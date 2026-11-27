@@ -23,14 +23,18 @@ class TransferModule : public BaseModule {
 
   /* class_define_index assigns only the requested types; the others stay -1, and are still
      read (transfer_type_properties passes every one of them by value) */
-  int index_tt_t0_      = -1; /**< index for transfer type = temperature (j=0 term) */
-  int index_tt_t1_      = -1; /**< index for transfer type = temperature (j=1 term) */
-  int index_tt_t2_      = -1; /**< index for transfer type = temperature (j=2 term) */
-  int index_tt_e_       = -1; /**< index for transfer type = E-polarization */
-  int index_tt_b_       = -1; /**< index for transfer type = B-polarization */
-  int index_tt_lcmb_    = -1; /**< index for transfer type = CMB lensing */
-  int index_tt_density_ = -1; /**< index for first bin of transfer type = matter density */
-  int index_tt_lensing_ = -1; /**< index for first bin of transfer type = galaxy lensing */
+  int index_tt_t0_ = -1; /**< index for transfer type = temperature (j=0 term) */
+  int index_tt_t1_ = -1; /**< index for transfer type = temperature (j=1 term) */
+  int index_tt_t2_ = -1; /**< index for transfer type = temperature (j=2 term) */
+  int index_tt_e_  = -1; /**< index for transfer type = E-polarization */
+  int index_tt_b_  = -1; /**< index for transfer type = B-polarization (tensors) */
+  /* Vectors have their own j = 1 temperature and B indices: the types of each mode are numbered
+     from the common ones, so a shared index would hold whichever mode came last. */
+  int index_tt_vector_t1_ = -1; /**< temperature (j=1 term), vectors */
+  int index_tt_vector_b_  = -1; /**< B-polarization, vectors */
+  int index_tt_lcmb_      = -1; /**< index for transfer type = CMB lensing */
+  int index_tt_density_   = -1; /**< index for first bin of transfer type = matter density */
+  int index_tt_lensing_   = -1; /**< index for first bin of transfer type = galaxy lensing */
 
   int index_tt_rsd_ =
       -1; /**< index for first bin of transfer type = redshift space distortion of number count */

@@ -600,6 +600,16 @@ void PrimordialModule::primordial_analytic_spectrum_init() {
         }
       }
 
+      if (_vectorsEXT_) {
+        /* the same spectrum for both vector initial conditions, 2410.03612 eq. 3.12 */
+        if (((ppt->has_iso_v) && (index_ic1 == perturbations_module_->index_ic_iso_v_)) ||
+            ((ppt->has_oct_v) && (index_ic1 == perturbations_module_->index_ic_oct_v_))) {
+          one_amplitude = A_s_ * ppm->r_v;
+          one_tilt      = ppm->n_v + 1.; /* +1 to match usual definition of n_v (as for n_t) */
+          one_running   = ppm->alpha_v;
+        }
+      }
+
       if (_tensorsEXT_) {
         if (index_ic1 == perturbations_module_->index_ic_ten_) {
           one_amplitude = A_s_ * r_;
@@ -626,6 +636,10 @@ void PrimordialModule::primordial_analytic_spectrum_init() {
 
     for (index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
       for (index_ic2 = index_ic1 + 1; index_ic2 < ic_size_[index_md]; index_ic2++) {
+        /* uncorrelated unless a pair below says otherwise (the vector iso and oct modes) */
+        one_correlation = 0.;
+        one_tilt        = 0.;
+        one_running     = 0.;
         if (_scalarsEXT_) {
           if ((ppt->has_ad) && (ppt->has_bi) &&
               (((index_ic1 == perturbations_module_->index_ic_ad_) &&

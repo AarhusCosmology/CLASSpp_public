@@ -1391,6 +1391,13 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
       ppt->has_velocity_transfers = true;
       ppt->has_perturbations      = true;
     }
+
+    /* w for vorticity: the vector-mode velocities and V */
+    if ((output->find("wTk") != std::string::npos) || (output->find("WTk") != std::string::npos) ||
+        (output->find("WTK") != std::string::npos)) {
+      ppt->has_vector_velocity_transfers = true;
+      ppt->has_perturbations             = true;
+    }
   }
 
   if (ppt->has_density_transfers) {
@@ -1538,10 +1545,41 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
     if (ppt->has_vectors) {
       class_test_severe(
-          (!ppt->has_cl_cmb_temperature) && (!ppt->has_cl_cmb_polarization),
+          (!ppt->has_cl_cmb_temperature) && (!ppt->has_cl_cmb_polarization) &&
+              (!ppt->has_vector_velocity_transfers),
           "inconsistent input: you asked for vectors, so you should have at least one "
-          "non-zero "
-          "tensor source type (temperature or polarization). Please adjust your input.");
+          "vector output (temperature or polarization C_l's, or wTk). Please adjust your input.");
+
+      /* initial conditions of the vector modes, 2410.03612 section 3 */
+      if (auto ic_v = pfc->get<std::string>("ic_v")) {
+        ppt->has_iso_v = (ic_v->find("iso") != std::string::npos) ||
+                         (ic_v->find("ISO") != std::string::npos);
+        ppt->has_oct_v = (ic_v->find("oct") != std::string::npos) ||
+                         (ic_v->find("OCT") != std::string::npos);
+        class_test_severe(!ppt->has_iso_v && !ppt->has_oct_v,
+                          "You wrote: ic_v='%s'. Could not identify any of the vector initial "
+                          "conditions ('iso', 'oct') in such input",
+                          ic_v->c_str());
+      }
+
+      /* ncdm in the vector modes: as massless ur in the ur hierarchy, or its own hierarchy */
+      if (auto vector_method = read_one_of<std::string>(*pfc, "vector_method", "vector method")) {
+        if (vector_method->find("massless") != std::string::npos) {
+          ppt->vector_method = vm_massless_approximation;
+        }
+        else if (vector_method->find("exact") != std::string::npos) {
+          ppt->vector_method = vm_exact;
+        }
+        else {
+          class_stop_severe("You wrote: vector_method='%s'. It should be 'massless' or 'exact'",
+                            vector_method->c_str());
+        }
+      }
+    }
+    else {
+      class_test_severe(ppt->has_vector_velocity_transfers,
+                        "Inconsistency: you want vector velocity transfers (wTk), but no vector "
+                        "modes ('v' in 'modes')");
     }
 
     if (ppt->has_tensors) {
@@ -1853,6 +1891,16 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
         if (auto v = read_one_of<double>(*pfc, "alpha_nid_niv", "alpha_niv_nid")) {
           ppm->alpha_nid_niv = *v;
         }
+      }
+    }
+
+    if (ppt->has_vectors) {
+      /* A_v = r_v A_s, with tilt n_v and running alpha_v at the pivot (2410.03612 eq. 3.12) */
+      ppm->r_v     = pfc->get_or("r_v", ppm->r_v);
+      ppm->n_v     = pfc->get_or("n_v", ppm->n_v);
+      ppm->alpha_v = pfc->get_or("alpha_v", ppm->alpha_v);
+      if (!ppt->has_scalars) {
+        ppm->A_s = pfc->get_or("A_s", ppm->A_s);
       }
     }
 
@@ -2179,7 +2227,11 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
     if (P_k_max_1_Mpc) {
       ppt->k_max_for_pk = *P_k_max_1_Mpc;
     }
+  }
 
+  /* the redshifts of the P(k) and transfer-function output, also for the vector transfers (wTk) */
+  if ((ppt->has_pk_matter) || (ppt->has_density_transfers) || (ppt->has_velocity_transfers) ||
+      (ppt->has_vector_velocity_transfers)) {
     std::vector<double> zPkValues;
     bool found;
     readDoubleList(pfc, "z_pk", zPkValues, &found);
@@ -2472,14 +2524,16 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
   /* deal with z_max issues */
   if ((ppt->has_pk_matter) || (ppt->has_density_transfers) || (ppt->has_velocity_transfers) ||
-      (ppt->has_cl_number_count) || (ppt->has_cl_lensing_potential)) {
+      (ppt->has_vector_velocity_transfers) || (ppt->has_cl_number_count) ||
+      (ppt->has_cl_lensing_potential)) {
     if (auto z_max_pk = pfc->get<double>("z_max_pk")) {
       ppt->z_max_pk = *z_max_pk;
     }
     else {
       ppt->z_max_pk = 0.;
 
-      if ((ppt->has_pk_matter) || (ppt->has_density_transfers) || (ppt->has_velocity_transfers)) {
+      if ((ppt->has_pk_matter) || (ppt->has_density_transfers) || (ppt->has_velocity_transfers) ||
+          (ppt->has_vector_velocity_transfers)) {
         for (i = 0; i < pop->z_pk_num; i++) {
           ppt->z_max_pk = std::max(ppt->z_max_pk, pop->z_pk[i]);
         }
@@ -2902,6 +2956,11 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
              "ppr->l_max_g_ten should be at least 4, i.e. we must integrate at least over photon "
              "density, velocity, shear, third momentum");
   class_test(ppr->l_max_pol_g_ten < 4, "ppr->l_max_pol_g_ten should be at least 4");
+  class_test(ppr->l_max_g_vec < 4,
+             "ppr->l_max_g_vec should be at least 4, i.e. we must integrate at least over photon "
+             "density, velocity, shear, third momentum");
+  class_test(ppr->l_max_pol_g_vec < 4, "ppr->l_max_pol_g_vec should be at least 4");
+  class_test(ppr->l_max_ur_vec < 4, "ppr->l_max_ur_vec should be at least 4");
   class_test(ppr->l_max_ncdm < 4,
              "ppr->l_max_ncdm=%d should be at least 4, i.e. we must integrate at least "
              "over first four momenta of non-cold dark matter perturbed phase-space "
@@ -2952,6 +3011,19 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                       "invalid. Decrease the former or increase the latter.",
                       ppr->start_small_k_at_tau_c_over_tau_h,
                       ppr->tight_coupling_trigger_tau_c_over_tau_h_ten);
+  }
+
+  if (ppt->has_vectors) {
+    class_test_severe(ppr->start_small_k_at_tau_c_over_tau_h >=
+                          ppr->tight_coupling_trigger_tau_c_over_tau_h_vec,
+                      "inconsistent precision parameters: "
+                      "start_small_k_at_tau_c_over_tau_h=%g must be smaller than "
+                      "tight_coupling_trigger_tau_c_over_tau_h_vec=%g, otherwise the smallest "
+                      "wavenumbers start being integrated after the vector tight-coupling "
+                      "approximation has switched off and their initial conditions are "
+                      "invalid. Decrease the former or increase the latter.",
+                      ppr->start_small_k_at_tau_c_over_tau_h,
+                      ppr->tight_coupling_trigger_tau_c_over_tau_h_vec);
   }
 }
 
@@ -3131,6 +3203,7 @@ void precision::parse(const FileContent& fc) {
   read(fc, "start_small_k_at_tau_c_over_tau_h", start_small_k_at_tau_c_over_tau_h);
   read(fc, "start_large_k_at_tau_h_over_tau_k", start_large_k_at_tau_h_over_tau_k);
   read(fc, "start_isocurvature_at_omega_tau", start_isocurvature_at_omega_tau);
+  read(fc, "start_vectors_at_omega_tau", start_vectors_at_omega_tau);
   read(fc, "tight_coupling_trigger_tau_c_over_tau_h", tight_coupling_trigger_tau_c_over_tau_h);
   read(fc, "tight_coupling_trigger_tau_c_over_tau_k", tight_coupling_trigger_tau_c_over_tau_k);
   read(fc,
@@ -3139,6 +3212,12 @@ void precision::parse(const FileContent& fc) {
   read(fc,
        "tight_coupling_trigger_tau_c_over_tau_k_ten",
        tight_coupling_trigger_tau_c_over_tau_k_ten);
+  read(fc,
+       "tight_coupling_trigger_tau_c_over_tau_h_vec",
+       tight_coupling_trigger_tau_c_over_tau_h_vec);
+  read(fc,
+       "tight_coupling_trigger_tau_c_over_tau_k_vec",
+       tight_coupling_trigger_tau_c_over_tau_k_vec);
   read(fc, "start_sources_at_tau_c_over_tau_h", start_sources_at_tau_c_over_tau_h);
   read(fc, "tight_coupling_approximation", tight_coupling_approximation);
   read(fc,
@@ -3158,6 +3237,9 @@ void precision::parse(const FileContent& fc) {
   read(fc, "l_max_ncdm", l_max_ncdm);
   read(fc, "l_max_g_ten", l_max_g_ten);
   read(fc, "l_max_pol_g_ten", l_max_pol_g_ten);
+  read(fc, "l_max_g_vec", l_max_g_vec);
+  read(fc, "l_max_pol_g_vec", l_max_pol_g_vec);
+  read(fc, "l_max_ur_vec", l_max_ur_vec);
   read(fc, "curvature_ini", curvature_ini);
   read(fc, "entropy_ini", entropy_ini);
   read(fc, "gw_ini", gw_ini);

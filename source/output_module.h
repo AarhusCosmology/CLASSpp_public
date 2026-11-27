@@ -22,6 +22,8 @@ class OutputModule : public BaseModule {
   void output_cl();
   void output_pk(enum pk_outputs pk_output);
   void output_tk();
+  /** The vector-mode transfer functions (output 'wTk'): tk_v.dat, or tk_v_<ic>.dat. */
+  void output_vector_tk();
   void output_background();
   void output_thermodynamics();
   void output_perturbations();

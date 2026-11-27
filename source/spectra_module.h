@@ -19,7 +19,8 @@ class SpectraModule : public BaseModule {
   ~SpectraModule();
   void spectra_cl_at_l(double l, double* cl, double** cl_md, double** cl_md_ic) const;
   std::map<std::string, int> cl_output_index_map() const;
-  std::map<std::string, std::vector<double>> cl_output(int lmax) const;
+  /** The C_l to lmax by type, summed over modes, or of one mode (index_md >= 0) alone. */
+  std::map<std::string, std::vector<double>> cl_output(int lmax, int index_md = -1) const;
 
   /** @name - information on number of modes and pairs of initial conditions */
 

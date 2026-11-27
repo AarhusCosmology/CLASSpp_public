@@ -621,7 +621,7 @@ int main() {
     fc.set("drx.l_max", "6");
     auto sp = MakeDrPsd(fc, Statistics::Boson);
     assert(sp->LMax(&ppr) == 6);
-    assert(sp->MaxMultipole(&ppr, false) == 6);
+    assert(sp->MaxMultipole(&ppr, PerturbMode::scalar) == 6);
     FileContent fc_default = BaseFc();
     auto sp_default        = MakeDrPsd(fc_default, Statistics::Boson);
     assert(sp_default->LMax(&ppr) == 17);

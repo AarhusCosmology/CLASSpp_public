@@ -29,8 +29,9 @@ class UltraRelativisticSpecies : public BaseSpecies {
 
   UltraRelativisticSpecies(const background& pba, double omega0_ur);
 
-  /** Both modes: the scalar and tensor ur hierarchies both run to l_max_ur. */
-  int MaxMultipole(const precision* ppr, bool /*tensors*/) const override {
+  /** Every mode: l_max_ur. The tensor and vector hierarchies are the module's, which sizes them
+   *  itself (l_max_ur for tensors, l_max_ur_vec for vectors); over-reporting is safe. */
+  int MaxMultipole(const precision* ppr, PerturbMode /*mode*/) const override {
     return ppr->l_max_ur;
   }
 

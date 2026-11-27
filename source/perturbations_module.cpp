@@ -156,13 +156,11 @@ void PerturbationsModule::perturb_sources_at_tau(
  * @param z Input: redshift
  */
 
-std::vector<double> PerturbationsModule::perturb_transfers_at_z(double z) const {
+std::vector<double> PerturbationsModule::perturb_transfers_at_z(double z, int index_md) const {
   std::vector<double> tkfull;
   std::vector<double> pvecsources;
 
   double tau;
-
-  int index_md = index_md_scalars_;
 
   if (k_size_[index_md] * ic_size_[index_md] * tp_size_[index_md] > 0) {
     tkfull.resize(k_size_[index_md] * ic_size_[index_md] * tp_size_[index_md]);
@@ -231,10 +229,9 @@ std::vector<double> PerturbationsModule::perturb_transfers_at_z(double z) const 
  * @param index_tau Input: index in the late-time sampling, in [0, ln_tau_size_)
  */
 
-std::vector<double> PerturbationsModule::perturb_transfers_at_index_tau(int index_tau) const {
+std::vector<double> PerturbationsModule::perturb_transfers_at_index_tau(int index_tau,
+                                                                        int index_md) const {
   std::vector<double> tkfull;
-
-  int index_md = index_md_scalars_;
 
   /* late_sources_ is filled only when there is a late-time sampling to point
      into (perturb_indices_of_perturbs); with ln_tau_size_ == 1 its entries are
@@ -277,10 +274,9 @@ std::vector<double> PerturbationsModule::perturb_transfers_at_index_tau(int inde
  * @param tkfull        Input: T_i(k) for every k, initial condition and type
  */
 
-std::vector<OutputTable> PerturbationsModule::TransferTables(
-    file_format output_format, const std::vector<double>& tkfull) const {
-  const int index_md = index_md_scalars_;
-
+std::vector<OutputTable> PerturbationsModule::TransferTables(file_format output_format,
+                                                             const std::vector<double>& tkfull,
+                                                             int index_md) const {
   std::vector<OutputTable> tables;
   tables.reserve(ic_size_[index_md]);
 
@@ -293,7 +289,16 @@ std::vector<OutputTable> PerturbationsModule::TransferTables(
 
       row.Set("k (h/Mpc)", k / pba->h);
 
-      if (output_format == file_format::class_format) {
+      if (_vectors_) {
+        /* wTk: the metric perturbation and the velocities (vorticities), as class_public v3.4.0 */
+        row.Set("V (metric)", tk[index_tp_V_]);
+        row.Set("t_g", tk[index_tp_vector_theta_g_]);
+        row.Set("t_b", tk[index_tp_vector_theta_b_]);
+        if (index_tp_vector_theta_ur_ >= 0) {
+          row.Set("t_ur", tk[index_tp_vector_theta_ur_]);
+        }
+      }
+      else if (output_format == file_format::class_format) {
         if (ppt->has_density_transfers) {
           for (const auto& [name, sp] : all_species_) {
             sp->AddTransferOutput(row,
@@ -373,12 +378,22 @@ std::vector<OutputTable> PerturbationsModule::TransferTables(
 
 std::vector<OutputTable> PerturbationsModule::GetTransferTables(file_format output_format,
                                                                 double z) const {
-  return TransferTables(output_format, perturb_transfers_at_z(z));
+  return TransferTables(output_format,
+                        perturb_transfers_at_z(z, index_md_scalars_),
+                        index_md_scalars_);
 }
 
 std::vector<OutputTable> PerturbationsModule::GetTransferTablesAtIndexTau(file_format output_format,
                                                                           int index_tau) const {
-  return TransferTables(output_format, perturb_transfers_at_index_tau(index_tau));
+  return TransferTables(output_format,
+                        perturb_transfers_at_index_tau(index_tau, index_md_scalars_),
+                        index_md_scalars_);
+}
+
+std::vector<OutputTable> PerturbationsModule::GetVectorTransferTables(double z) const {
+  return TransferTables(file_format::class_format,
+                        perturb_transfers_at_z(z, index_md_vectors_),
+                        index_md_vectors_);
 }
 
 /**
@@ -394,9 +409,22 @@ std::vector<OutputTable> PerturbationsModule::GetTransferTablesAtIndexTau(file_f
 
 void PerturbationsModule::perturb_output_firstline_and_ic_suffix(int index_ic,
                                                                  std::string& first_line,
-                                                                 std::string& ic_suffix) const {
+                                                                 std::string& ic_suffix,
+                                                                 int index_md) const {
   first_line.clear();
   ic_suffix.clear();
+
+  if (_vectors_) {
+    if ((ppt->has_iso_v) && (index_ic == index_ic_iso_v_)) {
+      ic_suffix  = "iso";
+      first_line = "for the vector neutrino-photon isocurvature (ISO) mode (normalized to V=1) ";
+    }
+    if ((ppt->has_oct_v) && (index_ic == index_ic_oct_v_)) {
+      ic_suffix  = "oct";
+      first_line = "for the vector neutrino octupole (OCT) mode (normalized to V=1) ";
+    }
+    return;
+  }
 
   if ((ppt->has_ad) && (index_ic == index_ic_ad_)) {
     ic_suffix  = "ad";
@@ -639,7 +667,25 @@ void PerturbationsModule::perturb_init() {
     }
   }
 
-  class_test(ppt->has_vectors, "Vectors not coded yet");
+  if (ppt->has_vectors) {
+    /* As for tensors: one module-owned hierarchy for ur, and ncdm in the massless approximation;
+       with vector_method = exact each ncdm species evolves its own. Only these source V in
+       vector modes (class_public's set). */
+    evolve_vector_ur_   = false;
+    evolve_vector_ncdm_ = false;
+    switch (ppt->vector_method) {
+      case vm_massless_approximation:
+        evolve_vector_ur_ = !resolved_.ur.empty() || all_species_.has_ncdm();
+        break;
+      case vm_exact:
+        evolve_vector_ur_ = !resolved_.ur.empty();
+        if (all_species_.has_ncdm()) {
+          class_test(has_dncdm_dr, "Cannot evolve vector modes with decaying NCDM species.");
+          evolve_vector_ncdm_ = true;
+        }
+        break;
+    }
+  }
 
   if ((ppt->has_niv) && (ppt->perturbations_verbose > 0)) {
     printf(
@@ -1080,19 +1126,31 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
     if (_vectors_) {
       /** - --> source flags and indices, for sources that are specific to vectors */
 
+      /* The j = 1 temperature term has its own index: the sources of each mode are numbered
+         from index_type_common, so a shared index_tp_t1_ would hold whichever mode came last. */
       index_type = index_type_common;
-      class_define_index(index_tp_t1_, has_source_t_, index_type, 1);
+      class_define_index(index_tp_vector_t1_, has_source_t_, index_type, 1);
+      /* wTk: the velocities (vorticities) and V */
+      class_define_index(index_tp_vector_theta_g_,
+                         ppt->has_vector_velocity_transfers,
+                         index_type,
+                         1);
+      class_define_index(index_tp_vector_theta_b_,
+                         ppt->has_vector_velocity_transfers,
+                         index_type,
+                         1);
+      class_define_index(index_tp_vector_theta_ur_,
+                         ppt->has_vector_velocity_transfers && evolve_vector_ur_,
+                         index_type,
+                         1);
+      class_define_index(index_tp_V_, ppt->has_vector_velocity_transfers, index_type, 1);
       tp_size_[index_md] = index_type;
 
-      /*
-        class_test(index_type == 0,
-        "inconsistent input: you asked for vectors, so you should have at least one non-zero vector source type (temperature or polarization). Please adjust your input.");
-      */
-
-      /** - --> initial conditions for vectors*/
+      /** - --> initial conditions for vectors (2410.03612 section 3) */
 
       index_ic = 0;
-      /* not coded yet */
+      class_define_index(index_ic_iso_v_, ppt->has_iso_v, index_ic, 1);
+      class_define_index(index_ic_oct_v_, ppt->has_oct_v, index_ic, 1);
       ic_size_[index_md] = index_ic;
     }
 
@@ -2008,7 +2066,15 @@ void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace
       being named something this function has never heard of. */
   ppw->max_l_max = 0;
   for (const auto& species : all_species_) {
-    ppw->max_l_max = std::max(ppw->max_l_max, species->MaxMultipole(ppr, _tensors_));
+    ppw->max_l_max = std::max(ppw->max_l_max,
+                              species->MaxMultipole(ppr,
+                                                    _tensors_   ? PerturbMode::tensor
+                                                    : _vectors_ ? PerturbMode::vector
+                                                                : PerturbMode::scalar));
+  }
+  if (_vectors_ && evolve_vector_ur_) {
+    /* the vector relativistic-neutrino hierarchy, owned by pv like the tensor one below */
+    ppw->max_l_max = std::max(ppw->max_l_max, ppr->l_max_ur_vec + 1);
   }
   if (_tensors_) {
     /* The tensor relativistic-neutrino hierarchy is owned by pv rather than by a
@@ -2062,15 +2128,8 @@ void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace
   }
 
   if (_vectors_) {
-    /* newtonian gauge */
-
-    if (ppt->gauge == possible_gauges::newtonian) {
-      class_define_index(ppw->index_mt_V_prime, true, index_mt, 1);
-    }
-
-    if (ppt->gauge == possible_gauges::synchronous) {
-      class_define_index(ppw->index_mt_hv_prime_prime, true, index_mt, 1);
-    }
+    /* V' in both gauges (V is the metric perturbation of both, see index_pt_V) */
+    class_define_index(ppw->index_mt_V_prime, true, index_mt, 1);
   }
 
   if (_tensors_) {
@@ -2312,17 +2371,21 @@ void PerturbationsModule::perturb_solve(int index_md,
     }
   }
 
-  /* and for the non-adiabatic modes, on om*tau (see the bisection below): otherwise every midpoint would fail
-     and the bisection would return a start that violates start_isocurvature_at_omega_tau */
-  if (_scalars_ && !(ppt->has_ad && index_ic == index_ic_ad_)) {
+  /* and for the non-adiabatic modes and the vector modes, on om*tau (see the bisection below): otherwise
+     every midpoint would fail and the bisection would return a start that violates the condition */
+  const bool start_on_omega_tau = (_scalars_ && !(ppt->has_ad && index_ic == index_ic_ad_)) ||
+                                  _vectors_;
+  const double start_omega_tau  = _vectors_ ? ppr->start_vectors_at_omega_tau
+                                            : ppr->start_isocurvature_at_omega_tau;
+  if (start_on_omega_tau) {
     const EarlyDensities early = early_densities(ppw->pvecback.data());
     const double om_tau_lower  = ppw->pvecback[background_module_->index_bg_a_] * early.rho_m /
                                  sqrt(early.rho_r) * tau_lower;
-    class_test(om_tau_lower > ppr->start_isocurvature_at_omega_tau,
+    class_test(om_tau_lower > start_omega_tau,
                "your choice of initial time for integrating wavenumbers is inappropriate: it "
                "corresponds to a time before that at which the background has been integrated. You "
-               "should increase 'start_isocurvature_at_omega_tau' up to at least %g, or decrease "
-               "'a_ini_over_a_today_default'\n",
+               "should increase '%s' up to at least %g, or decrease 'a_ini_over_a_today_default'\n",
+               _vectors_ ? "start_vectors_at_omega_tau" : "start_isocurvature_at_omega_tau",
                om_tau_lower);
   }
 
@@ -2377,11 +2440,13 @@ void PerturbationsModule::perturb_solve(int index_md,
          two conditions above start small k at om*tau ~ 1 (0.65 for start_small_k_at_tau_c_over_tau_h =
          0.0015, 1.5 for 0.006), where the series is wrong at the percent level, so these modes also
          need om*tau < start_isocurvature_at_omega_tau. */
-      if (is_early_enough && _scalars_ && !(ppt->has_ad && index_ic == index_ic_ad_)) {
+      /* The vector modes too: V starts as V_0 (1 - c_H tau), c_H of the order of om (eq. 3.9 of
+         2410.03612), with corrections of order (om tau)^2 that the initial conditions drop. */
+      if (is_early_enough && start_on_omega_tau) {
         const EarlyDensities early = early_densities(ppw->pvecback.data());
         const double om            = ppw->pvecback[background_module_->index_bg_a_] * early.rho_m /
                                      sqrt(early.rho_r);
-        if (om * tau_mid > ppr->start_isocurvature_at_omega_tau) {
+        if (om * tau_mid > start_omega_tau) {
           is_early_enough = false;
         }
       }
@@ -3118,13 +3183,19 @@ void PerturbationsModule::perturb_vector_init(
       }
     }
 
-    /** - (a) metric perturbations V or \f$ h_v \f$ depending on gauge */
-    if (ppt->gauge == possible_gauges::synchronous) {
-      class_define_index(ppv->index_pt_hv_prime, true, index_pt, 1);
+    /* Vector relativistic-neutrino hierarchy (ur, and ncdm in the massless approximation), owned
+       by pv like the tensor one. Not evolved under radiation streaming: class_public v3.4.0 drops
+       it there, since it otherwise keeps the late-time integration slow. */
+    if (evolve_vector_ur_ && (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_off))) {
+      auto& ur_lay  = ppv->vector_ur_layout;
+      ur_lay.size   = resolved_.photons->VectorFreeStreamingSize(ppr->l_max_ur_vec);
+      ur_lay.idx    = index_pt;
+      index_pt     += ur_lay.size;
     }
-    if (ppt->gauge == possible_gauges::newtonian) {
-      class_define_index(ppv->index_pt_V, true, index_pt, 1);
-    }
+
+    /** - (a) the metric perturbation V, in both gauges (the synchronous gauge shifts only the
+        velocities: v_sync = v_newt - V, text after eq. 2.5 of 2410.03612) */
+    class_define_index(ppv->index_pt_V, true, index_pt, 1);
   }
 
   if (_tensors_) {
@@ -3243,6 +3314,14 @@ void PerturbationsModule::perturb_vector_init(
 
       class_test(ppw->approx[ppw->index_ap_tca] == (int) tca_off,
                  "scalar initial conditions assume tight-coupling approximation turned on");
+    }
+
+    if (_vectors_) {
+      class_test(ppw->approx[ppw->index_ap_tca] == (int) tca_off,
+                 "vector initial conditions assume tight-coupling approximation turned on");
+
+      class_test(ppw->approx[ppw->index_ap_rsa] == (int) rsa_on,
+                 "vector initial conditions assume radiation streaming approximation turned off");
     }
 
     if (_tensors_) {
@@ -3461,52 +3540,57 @@ void PerturbationsModule::perturb_vector_init(
                  "at tau=%g: the tight-coupling approximation can be switched off, not on",
                  tau);
 
-      /** - ---> (b.2.) some variables (gw, gwdot, ...) are not affected by
-          any approximation. They need to be reconducted whatever
-          the approximation switching is. We treat them here. Below
-          we will treat other variables case by case. */
+      /** - ---> (b.2.) V and the baryon slot are not affected by any approximation, nor is the ur
+          hierarchy while it is evolved on both sides. */
 
-      if (ppt->gauge == possible_gauges::synchronous) {
-        ppv->y[ppv->index_pt_hv_prime] = ppw->pv->y[ppw->pv->index_pt_hv_prime];
-      }
-      if (ppt->gauge == possible_gauges::newtonian) {
-        ppv->y[ppv->index_pt_V] = ppw->pv->y[ppw->pv->index_pt_V];
-      }
+      ppv->y[ppv->index_pt_V] = ppw->pv->y[ppw->pv->index_pt_V];
 
-      {
-        const size_t b_vsw_i  = all_species_.index_of("Baryons");
-        const auto& b_vsw_old = static_cast<const BaryonsSpecies::PerturbLayout&>(
-            *ppw->pv->species_layouts[b_vsw_i]);
-        auto& b_vsw_new = static_cast<BaryonsSpecies::PerturbLayout&>(
-            *ppv->species_layouts[b_vsw_i]);
-        ppv->y[b_vsw_new.idx_theta] = ppw->pv->y[b_vsw_old.idx_theta];
+      const auto& b_old = static_cast<const BaryonsSpecies::PerturbLayout&>(
+          *ppw->pv->baryon_layout);
+      const auto& b_new = static_cast<const BaryonsSpecies::PerturbLayout&>(*ppv->baryon_layout);
+      ppv->y[b_new.idx_theta] = ppw->pv->y[b_old.idx_theta];
+
+      const auto& ur_old = ppw->pv->vector_ur_layout;
+      const auto& ur_new = ppv->vector_ur_layout;
+      if ((ur_old.idx >= 0) && (ur_new.idx >= 0)) {
+        for (int i = 0; i < ur_new.size; i++) {
+          ppv->y[ur_new.idx + i] = ppw->pv->y[ur_old.idx + i];
+        }
       }
 
-      /* -- case of switching off tight coupling
-         approximation. Provide correct initial conditions to new set
-         of variables */
+      /* -- case of switching off tight coupling approximation. Under tight coupling the baryon
+         slot holds the velocity of the tight-coupled fluid, v_fl = (v_g + R v_b)/(1 + R) with
+         R = 3 rho_b/(4 rho_g), and the slip v_b - v_g is tca_slip_vector (2410.03612 eqs. 2.31,
+         2.34, 2.36): hand the baryons and the photon hierarchy their own velocities. */
 
       if ((pa_old[ppw->index_ap_tca] == static_cast<int>(tca_on)) &&
           (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_off))) {
         if (ppt->perturbations_verbose > 2) {
-          fprintf(stdout, "Mode k=%e: switch off tight-coupling approximation at tau=%e\n", k, tau);
+          fprintf(stdout,
+                  "Mode k=%e: switch off tight-coupling approximation at tau=%e for vector modes\n",
+                  k,
+                  tau);
         }
-
-        /* Vector modes exist only in the optimal basis so far (and do not run: perturb_init
-           stops on them). */
-        const size_t new_g_i = all_species_.index_of("Photons");
-        auto& new_g_lay      = static_cast<PhotonsOptimalSpecies::PerturbLayout&>(
-            *ppv->species_layouts[new_g_i]);
-        ppv->y[new_g_lay.idx_delta] = 0.0;  //TBC
-        //-4./3.*ppw->pv->y[ppw->pv->index_pt_gwdot]/ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_];
-
-        ppv->y[new_g_lay.idx_pol0] = 0.0;  //TBC
-        //1./3.*ppw->pv->y[ppw->pv->index_pt_gwdot]/ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_];
+        background_module_->background_at_tau(tau,
+                                              pba->normal_info,
+                                              pba->inter_normal,
+                                              &(ppw->last_index_back),
+                                              ppw->pvecback.data());
+        const double R          = 3. / 4. * all_species_.baryons().Rho(ppw->pvecback.data()) /
+                                  all_species_.photons().Rho(ppw->pvecback.data());
+        const double v_fl       = ppw->pv->y[b_old.idx_theta];
+        const double slip       = ppw->tca_slip_vector;
+        ppv->y[b_new.idx_theta] = v_fl + slip / (1. + R);
+        resolved_.photons->StartVectorHierarchy(static_cast<const PhotonsSpecies::PerturbLayout&>(
+                                                    *ppv->photon_layout),
+                                                ppv->y.data(),
+                                                PhotonsSpecies::VectorState{v_fl -
+                                                                                R / (1. + R) * slip,
+                                                                            ppw->tca_T2_vector});
       }
 
-      /* -- case of switching on radiation streaming
-         approximation. Provide correct initial conditions to new set
-         of variables */
+      /* -- case of switching on radiation streaming approximation: the photons and the ur
+         hierarchy are no longer evolved, nothing to hand over */
 
       if ((pa_old[ppw->index_ap_rsa] == static_cast<int>(rsa_off)) &&
           (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on))) {
@@ -3643,17 +3727,75 @@ PerturbationsModule::EarlyDensities PerturbationsModule::early_densities(
   return d;
 }
 
-double PerturbationsModule::tensor_ur_hierarchy_rho(const double* pvecback) const {
+double PerturbationsModule::relativistic_hierarchy_rho(const double* pvecback,
+                                                       bool with_massless_ncdm) const {
   double rho = 0.;
   for (const BaseSpecies* sp : resolved_.ur) {
     rho += sp->Rho(pvecback);
   }
-  if (ppt->tensor_method == tm_massless_approximation && all_species_.has_ncdm()) {
+  if (with_massless_ncdm && all_species_.has_ncdm()) {
     for (const auto& sp : all_species_) {
-      rho += sp->TensorMasslessRelativisticRho(pvecback);
+      rho += sp->MasslessRelativisticRho(pvecback);
     }
   }
   return rho;
+}
+
+PerturbationsModule::VectorTca PerturbationsModule::vector_tight_coupling(
+    const double* y, double k, const perturb_workspace* ppw) const {
+  const double* pvecback = ppw->pvecback.data();
+  const double a         = pvecback[background_module_->index_bg_a_];
+  const double aH        = a * pvecback[background_module_->index_bg_H_];
+  const double dkappa    = ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_];
+  const double R         = 3. / 4. * all_species_.baryons().Rho(pvecback) /
+                           all_species_.photons().Rho(pvecback);
+  const double kappa0_2  = _SQRT3_ * sqrt(std::max(k * k - 2. * pba->K, 0.));
+  const double V         = y[ppw->pv->index_pt_V];
+  const double v_slot =
+      y[static_cast<const BaryonsSpecies::PerturbLayout&>(*ppw->pv->baryon_layout).idx_theta];
+  const bool newtonian = (ppt->gauge == possible_gauges::newtonian);
+  const double v_newt  = v_slot + (newtonian ? 0. : V);
+  const double v_sync  = v_slot - (newtonian ? V : 0.);
+  VectorTca t;
+  t.T2   = 4. / 9. * kappa0_2 / dkappa * v_newt;
+  t.slip = -R / (1. + R) / dkappa * (aH * v_sync - kappa0_2 / 5. * t.T2);
+  return t;
+}
+
+PerturbationsModule::VectorPhotonBaryonState PerturbationsModule::vector_photon_baryon_state(
+    const double* y, double k, const perturb_workspace* ppw) const {
+  VectorPhotonBaryonState st;
+  const double theta_slot =
+      y[static_cast<const BaryonsSpecies::PerturbLayout&>(*ppw->pv->baryon_layout).idx_theta];
+
+  if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on)) {
+    /* free streaming: the photon multipoles average out in the Newtonian frame (Theta_l = 0 for
+       l >= 1, 2410.03612 figure 3), so Theta_1 = -V in the synchronous one */
+    st.theta_g = (ppt->gauge == possible_gauges::synchronous) ? -y[ppw->pv->index_pt_V] : 0.;
+    st.theta_b = theta_slot;
+    return st;
+  }
+
+  if (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_on)) {
+    /* the baryon slot holds the tight-coupled fluid; the velocities follow from the slip
+       (2410.03612 section 2.2.4), the quadrupole from eq. 3.32, and P = Theta_2/4 */
+    const double R      = 3. / 4. * all_species_.baryons().Rho(ppw->pvecback.data()) /
+                          all_species_.photons().Rho(ppw->pvecback.data());
+    const VectorTca tca = vector_tight_coupling(y, k, ppw);
+    const double slip   = tca.slip;
+    st.theta_g          = theta_slot - R / (1. + R) * slip;
+    st.theta2_g         = tca.T2;
+    st.P                = (st.theta2_g - _SQRT6_ * PhotonsSpecies::VectorTcaE2(st.theta2_g)) / 10.;
+    st.theta_b          = theta_slot + slip / (1. + R);
+    return st;
+  }
+
+  const auto& g_lay = static_cast<const PhotonsSpecies::PerturbLayout&>(*ppw->pv->photon_layout);
+  st.theta_g        = resolved_.photons->VectorDipole(g_lay, y);
+  st.theta2_g       = resolved_.photons->VectorQuadrupole(g_lay, y);
+  st.P              = resolved_.photons->VectorPolarisationSource(g_lay, y);
+  st.theta_b        = theta_slot;
+  return st;
 }
 
 /**
@@ -4013,6 +4155,119 @@ void PerturbationsModule::perturb_initial_conditions(
   }
   /** --> For tensors */
 
+  /** --> For vectors: Cyril Pitrou's initial conditions, 2410.03612 section 3 (class_public
+      v3.4.0), written in the synchronous frame and moved once into the Newtonian frame. */
+
+  if (_vectors_) {
+    background_module_->background_at_tau(tau,
+                                          pba->normal_info,
+                                          pba->inter_normal,
+                                          &(ppw->last_index_back),
+                                          ppw->pvecback.data());
+    const double* pvecback = ppw->pvecback.data();
+    const double a         = pvecback[background_module_->index_bg_a_];
+    const double rho_g     = all_species_.photons().Rho(pvecback);
+    const double rho_b     = all_species_.baryons().Rho(pvecback);
+    const double K         = pba->K;
+    const double k2        = k * k;
+
+    /* 8piG/3 rho_r and rho_m, as for the scalar modes; rho_nu is the free-streaming radiation
+       that sources V: the species of the vector ur hierarchy and the ncdm ones, all relativistic
+       now */
+    const EarlyDensities early = early_densities(pvecback);
+    const double rho_r         = early.rho_r;
+    const double rho_m         = early.rho_m;
+    const double rho_nu        = relativistic_hierarchy_rho(pvecback, true);
+    class_test(rho_nu <= 0.,
+               "vector modes need free-streaming relativistic species (ur or ncdm): their "
+               "initial conditions are set by the neutrino velocity or octupole");
+
+    /* R as in Hu & Sugiyama, 3 rho_b / (4 rho_g) */
+    const double R      = 3. / 4. * rho_b / rho_g;
+    const double ssqrt3 = sqrt(1. - 2. * K / k2);
+    /* om = Omega_m H_0 / sqrt(Omega_r), eq. 3.2 of 2410.03612: a = (H_0^2 Omega_m / 4) (tau^2 +
+       4 tau / om) during radiation and matter domination */
+    const double om = a * rho_m / sqrt(rho_r);
+    /* eq. 3.9 */
+    const double c_H = om * 15. * rho_r / (30. * rho_r + 8. * rho_nu);
+
+    const double Phi0 = 1.;
+    double V          = 0.;
+    double v_fl       = 0.; /* the tight-coupled fluid, which the baryon slot holds */
+    double N1         = 0.;
+    double N2         = 0.;
+    double N3         = 0.;
+    double N4         = 0.;
+
+    /* iso, section 3.1: the neutrinos' and the photons' vorticities balance */
+    if (ppt->has_iso_v && (index_ic == index_ic_iso_v_)) {
+      V    = Phi0 * (1. - c_H * tau);
+      N1   = -Phi0 * (5. * rho_r + 4. * rho_nu) / (4. * rho_nu);
+      v_fl = Phi0 / (1. + R) * (5. * rho_r + 4. * rho_nu) / (4. * rho_g); /* eq. 3.8 */
+      N2 = -Phi0 * k * _SQRT3_ * ssqrt3 * (5. / 12. * rho_r / rho_nu * tau + c_H / 6. * tau * tau);
+      /* q/sqrt(K) = 3 has no l = 3 */
+      if ((K <= 0.) || (k2 > 7. * K)) {
+        /* C. Pitrou */
+        N3 = -Phi0 / (2. * _SQRT6_) * sqrt((k2 - 2. * K) * (k2 - 7. * K)) * rho_r / rho_nu * tau *
+             tau;
+      }
+    }
+
+    /* oct, section 3.2: a neutrino octupole */
+    if (ppt->has_oct_v && (index_ic == index_ic_oct_v_)) {
+      V  = Phi0 * (1. - c_H * tau);                                /* eq. 3.27 */
+      N1 = Phi0 / 8. * (k2 - 2. * K) * rho_r / rho_nu * tau * tau; /* eq. 3.28 */
+      N2 = -Phi0 * k * _SQRT3_ * ssqrt3 * (5. / 12. * rho_r / rho_nu * tau + c_H / 6. * tau * tau);
+      if ((K <= 0.) || (k2 > 7. * K)) {
+        /* eq. 3.30 */
+        N3 = Phi0 * 7. / 3. * (_SQRT6_ / 4.) * sqrt((k2 - 2. * K) / (k2 - 7. * K)) *
+             (5. * rho_r + 4. * rho_nu) / (4. * rho_nu);
+      }
+      /* q/sqrt(K) = 4 has no l = 4 */
+      if ((K <= 0.) || (k2 > 14. * K)) {
+        /* C. Pitrou */
+        N4 = Phi0 * (5. * rho_r + 4. * rho_nu) / rho_nu / 8. * _SQRT5_ / _SQRT2_ *
+             sqrt((k2 - 2. * K) * (k2 - 14. * K) / (k2 - 7. * K)) * tau;
+      }
+    }
+
+    /* the ncdm (vector_method = exact) start from the synchronous frame, in the optimal basis */
+    const double F_sync[4] = {-2. * _SQRT2_ * N1 + 2. / _SQRT3_ * N3,
+                              -2. * _SQRT2_ / _SQRT3_ * N2 + 2. / _SQRT5_ * N4,
+                              -2. / _SQRT3_ * N3,
+                              -2. / _SQRT5_ * N4};
+
+    /* The Newtonian frame: v_newt = v_sync + V, for every velocity (the dipoles), once. class_public
+       v3.4.0 adds V twice to theta_b and to the neutrino dipole, which makes its Newtonian-gauge
+       spectra wrong. */
+    const double V_newtonian  = (ppt->gauge == possible_gauges::newtonian) ? V : 0.;
+    v_fl                     += V_newtonian;
+    N1                       += V_newtonian;
+
+    ppw->pv->y[ppw->pv->index_pt_V] = V;
+    ppw->pv
+        ->y[static_cast<const BaryonsSpecies::PerturbLayout&>(*ppw->pv->baryon_layout).idx_theta] =
+        v_fl;
+
+    const double N[5]  = {0., N1, N2, N3, N4};
+    const auto& ur_lay = ppw->pv->vector_ur_layout;
+    if (ur_lay.idx >= 0) {
+      resolved_.photons->StartVectorFreeStreaming(ppw->pv->y.data() + ur_lay.idx, ur_lay.size, N);
+    }
+    /* The ncdm hierarchies (vector_method = exact) are in the optimal basis whatever the photons',
+       as in class_public: the state F_0^(1) .. F_3^(1) from Theta_l^(1) = -sqrt(l (l+1))/4
+       (F_{l-1} + F_{l+1}) (B.15 of 1305.3261) with F_l = 0 above l = 3, which each species moves to
+       the Newtonian frame with its own epsilon/q. In curved space the optimal basis is an
+       approximation (see PhotonsSpecies::VectorFreeStreamingSize). */
+    for (const auto& [species, layout] : ppw->pv->active_species) {
+      species->ApplyVectorInitialConditions(*layout,
+                                            ppw->pv->y.data(),
+                                            F_sync,
+                                            V_newtonian,
+                                            pvecback);
+    }
+  }
+
   if (_tensors_) {
     /** tensor initial conditions take into account the fact that
         scalar (resp. tensor) \f$ C_l\f$'s are related to the real space
@@ -4162,10 +4417,13 @@ void PerturbationsModule::perturb_initial_conditions(
                                           &(ppw->last_index_back),
                                           ppw->pvecback.data());
     const double* pvecback = ppw->pvecback.data();
-    double rho_fs          = evolve_tensor_ur_ ? tensor_ur_hierarchy_rho(pvecback) : 0.;
+    double rho_fs =
+        evolve_tensor_ur_
+            ? relativistic_hierarchy_rho(pvecback, ppt->tensor_method == tm_massless_approximation)
+            : 0.;
     if (evolve_tensor_ncdm_) {
       for (const auto& sp : all_species_) {
-        rho_fs += sp->TensorMasslessRelativisticRho(pvecback);
+        rho_fs += sp->MasslessRelativisticRho(pvecback);
       }
     }
     const double h_corr_2 = -ppw->pv->y[ppw->pv->index_pt_gw] * (k2 + 2. * pba->K) /
@@ -4396,6 +4654,41 @@ void PerturbationsModule::perturb_approximations(int index_md,
         ppw->approx[ppw->species_approx_index[i] + which] =
             all_species_[i]->ApproximationRegimeAt(which, k, ppw->pvecback.data());
       }
+    }
+  }
+
+  /** - for vector modes: as for tensors, with the vector triggers */
+
+  if (_vectors_) {
+    thermodynamics_module_
+        ->thermodynamics_at_z(1. / ppw->pvecback[background_module_->index_bg_a_] -
+                                  1., /* redshift z=1/a-1 */
+                              ppw->inter_mode,
+                              &(ppw->last_index_thermo),
+                              ppw->pvecback.data(),
+                              ppw->pvecthermo.data());
+
+    if (ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_] == 0.) {
+      ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_off);
+    }
+    else {
+      tau_c = 1. / ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_];
+      if ((tau_c / tau_h < ppr->tight_coupling_trigger_tau_c_over_tau_h_vec) &&
+          (tau_c / tau_k < ppr->tight_coupling_trigger_tau_c_over_tau_k_vec)) {
+        ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_on);
+      }
+      else {
+        ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_off);
+      }
+    }
+
+    if ((tau / tau_k > ppr->radiation_streaming_trigger_tau_over_tau_k) &&
+        (tau > thermodynamics_module_->tau_free_streaming_) &&
+        (ppr->radiation_streaming_approximation != static_cast<int>(rsa_method::rsa_none))) {
+      ppw->approx[ppw->index_ap_rsa] = static_cast<int>(rsa_on);
+    }
+    else {
+      ppw->approx[ppw->index_ap_rsa] = static_cast<int>(rsa_off);
     }
   }
 
@@ -4631,18 +4924,10 @@ void PerturbationsModule::perturb_einstein(
   /** - for vector modes */
 
   if (_vectors_) {
-    if (ppt->gauge == possible_gauges::newtonian) {
-      ppw->pvecmetric[ppw->index_mt_V_prime] = -2. * a_prime_over_a * y[ppw->pv->index_pt_V] -
-                                               3. * ppw->vector_source_pi / k;
-    }
-
-    if (ppt->gauge == possible_gauges::synchronous) {
-      // assuming    vector_source_pi = p_class a^2 pi_T^{(1)} and  vector_source_v = (rho_class+p_class)a^2 v^{(1)}
-
-      // from Hu and White:
-      ppw->pvecmetric[ppw->index_mt_hv_prime_prime] =
-          -2. * a_prime_over_a * y[ppw->pv->index_pt_hv_prime] - 3. * ppw->vector_source_pi / k2;
-    }
+    /* Eq. 2.12 of 2410.03612 (A16 of astro-ph/9709066), the same in both gauges; the 3 because
+       the densities of CLASS are 8piG/3 rho */
+    ppw->pvecmetric[ppw->index_mt_V_prime] = -2. * a_prime_over_a * y[ppw->pv->index_pt_V] -
+                                             3. * ppw->vector_source_pi / k;
   }
 
   /** - for tensor modes */
@@ -4742,32 +5027,42 @@ void PerturbationsModule::perturb_total_stress_energy(int index_md,
   /** - for vector modes */
 
   if (_vectors_) {
+    /* a^2 p pi^(1) summed over the free-streaming species (and the photons when their hierarchy is
+       evolved). Under tight coupling the photon stress is suppressed by 1/kappa' and left out, as in
+       class_public; under radiation streaming the photons and the ur hierarchy have none. */
     ppw->vector_source_pi = 0.;
-    ppw->vector_source_v  = 0.;
+    const double ssqrt3   = sqrt(1. - 2. * pba->K / k2);
 
-    /** - --> photon contribution to vector sources: */
-    {
-      /* Vector modes: optimal basis only (see perturb_vector_init). */
-      const auto& g_vec_lay = static_cast<const PhotonsOptimalSpecies::PerturbLayout&>(
+    if ((ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_off)) &&
+        (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_off))) {
+      const auto& g_lay = static_cast<const PhotonsSpecies::PerturbLayout&>(
           *ppw->pv->photon_layout);
-      if (ppw->approx[ppw->index_ap_rsa] ==
-          static_cast<int>(rsa_off)) { /* if radiation streaming approximation is off */
-        if (ppw->approx[ppw->index_ap_tca] ==
-            static_cast<int>(tca_off)) { /* if tight-coupling approximation is off */
-
-          ppw->vector_source_v += 4. / 3. * a2 * all_species_.photons().Rho(ppw->pvecback.data()) *
-                                  (-1. / 4. * _SQRT2_) *
-                                  (y[g_vec_lay.idx_delta] + 2. * y[g_vec_lay.idx_delta] +
-                                   y[g_vec_lay.idx_shear]);
-
-          ppw->vector_source_pi += 1. / 3. * a2 * all_species_.photons().Rho(ppw->pvecback.data()) *
-                                   (6. * _SQRT2_ / 5. / sqrt(1. - 2. * pba->K / k / k)) *
-                                   (4. / 3. / k * y[g_vec_lay.idx_theta] + y[g_vec_lay.idx_l3]);
-        }
-      }
+      ppw->vector_source_pi +=
+          PhotonsSpecies::VectorStress(a2,
+                                       all_species_.photons().Rho(ppw->pvecback.data()),
+                                       resolved_.photons->VectorQuadrupole(g_lay, y),
+                                       ssqrt3);
     }
 
-    /** - --> baryons */
+    const auto& ur_lay = ppw->pv->vector_ur_layout;
+    if (ur_lay.idx >= 0) {
+      const double rho_fs = relativistic_hierarchy_rho(ppw->pvecback.data(),
+                                                       ppt->vector_method ==
+                                                           vm_massless_approximation);
+      ppw->vector_source_pi +=
+          PhotonsSpecies::VectorStress(a2,
+                                       rho_fs,
+                                       resolved_.photons
+                                           ->VectorFreeStreamingMultipole(y + ur_lay.idx,
+                                                                          ur_lay.size,
+                                                                          2),
+                                       ssqrt3);
+    }
+
+    /* ncdm with vector_method = exact: their own hierarchies */
+    for (const auto& [species, layout] : ppw->pv->active_species) {
+      species->ContributeVectorStress(*layout, a, ssqrt3, y, ppw);
+    }
   }
 
   /** - for tensor modes */
@@ -4804,7 +5099,9 @@ void PerturbationsModule::perturb_total_stress_energy(int index_md,
 
     /** - --> ur contribution to gravitational wave source: */
     if (evolve_tensor_ur_) {
-      const double rho_relativistic = tensor_ur_hierarchy_rho(ppw->pvecback.data());
+      const double rho_relativistic = relativistic_hierarchy_rho(ppw->pvecback.data(),
+                                                                 ppt->tensor_method ==
+                                                                     tm_massless_approximation);
 
       const auto& ur_tens_lay  = ppw->pv->tensor_ur_layout;
       ppw->gw_source          += (-_SQRT6_ * 4 * a2 * rho_relativistic *
@@ -5217,6 +5514,50 @@ void PerturbationsModule::perturb_sources(
     }
   }
 
+  /** - for vectors: 2410.03612 eq. 2.26 (35 of astro-ph/9709066) in the Newtonian gauge. In the
+      synchronous gauge the dipole is that of the synchronous frame, which moves the metric term
+      from j = 1 (V') to j = 2 (V): 7.25 of 1909.13687 with B -> -V. The two give the same C_l,
+      by parts, since the j = 1 radial function is k/sqrt(3) sqrt(1-2K/k^2) times the j = 2 one
+      integrated. */
+  if (_vectors_) {
+    const VectorPhotonBaryonState st = vector_photon_baryon_state(y, k, ppw);
+    const double g                   = pvecthermo[thermodynamics_module_->index_th_g_];
+    const double exp_m_kappa         = pvecthermo[thermodynamics_module_->index_th_exp_m_kappa_];
+    const double V                   = y[ppw->pv->index_pt_V];
+
+    if (has_source_t_) {
+      if (ppt->gauge == possible_gauges::synchronous) {
+        _set_source_(index_tp_vector_t1_) = g * st.theta_b;
+        _set_source_(index_tp_t2_) =
+            k * sqrt(1. - 2. * pba->K / (k * k)) / _SQRT3_ * V * exp_m_kappa + g * st.P;
+      }
+      else {
+        /* V' from dy: the evolver interpolates y and dy to this time without calling
+           perturb_derivs, so ppw->pvecmetric belongs to another time */
+        _set_source_(index_tp_vector_t1_) = dy[ppw->pv->index_pt_V] * exp_m_kappa + g * st.theta_b;
+        _set_source_(index_tp_t2_)        = g * st.P;
+      }
+    }
+
+    /* the sign of CMBFAST and CAMB, as for scalars and tensors (Hu & White have the opposite) */
+    if (has_source_p_) {
+      _set_source_(index_tp_p_) = _SQRT6_ * g * st.P;
+    }
+
+    if (ppt->has_vector_velocity_transfers) {
+      _set_source_(index_tp_V_)              = V;
+      _set_source_(index_tp_vector_theta_g_) = st.theta_g;
+      _set_source_(index_tp_vector_theta_b_) = st.theta_b;
+      if (index_tp_vector_theta_ur_ >= 0) {
+        const auto& ur_lay = ppw->pv->vector_ur_layout;
+        _set_source_(index_tp_vector_theta_ur_) =
+            (ur_lay.idx >= 0)
+                ? resolved_.photons->VectorFreeStreamingMultipole(y + ur_lay.idx, ur_lay.size, 1)
+                : ((ppt->gauge == possible_gauges::synchronous) ? -V : 0.);
+      }
+    }
+  }
+
   /** - for tensors */
   if (_tensors_) {
     /** - --> compute quantities depending on approximation schemes */
@@ -5370,6 +5711,48 @@ void PerturbationsModule::perturb_print_variables(double tau,
     }
     row.EndRow();
   }
+  /** - for vector modes: class_public's columns, in the TAM variables whatever the basis */
+
+  if (_vectors_) {
+    const VectorPhotonBaryonState st = vector_photon_baryon_state(y, k, ppw);
+    const double V                   = y[ppw->pv->index_pt_V];
+    const bool evolved = (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_off)) &&
+                         (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_off));
+
+    row.Set("tau [Mpc]", tau);
+    row.Set("a", pvecback[background_module_->index_bg_a_]);
+    row.Set("V (vec. mod.)", V);
+    row.Set("theta_b", st.theta_b);
+    const PhotonsSpecies::VectorState g_state{st.theta_g, st.theta2_g};
+    resolved_.photons
+        ->AddVectorPerturbationOutput(row,
+                                      static_cast<const PhotonsSpecies::PerturbLayout&>(
+                                          *ppw->pv->photon_layout),
+                                      y,
+                                      evolved ? nullptr : &g_state);
+    /* the slip v_b - v_g, which sources the magnetic field (2410.03612 section 2.3); under tight
+       coupling straight from the slip, not as a difference of two nearly equal columns */
+    row.Set("delta_v",
+            (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_on))
+                ? vector_tight_coupling(y, k, ppw).slip
+                : st.theta_b - st.theta_g);
+
+    if (evolve_vector_ur_) {
+      /* at rest in the Newtonian frame under radiation streaming */
+      const auto& ur_lay = ppw->pv->vector_ur_layout;
+      double N[4]        = {0., (ppt->gauge == possible_gauges::synchronous) ? -V : 0., 0., 0.};
+      if (ur_lay.idx >= 0) {
+        for (int l = 1; l <= 3; l++) {
+          N[l] = resolved_.photons->VectorFreeStreamingMultipole(y + ur_lay.idx, ur_lay.size, l);
+        }
+      }
+      row.Set("N_1", N[1]);
+      row.Set("N_2", N[2]);
+      row.Set("N_3", N[3]);
+    }
+    row.EndRow();
+  }
+
   /** - for tensor modes: */
 
   if (_tensors_) {
@@ -5730,47 +6113,73 @@ void PerturbationsModule::perturb_derivs(double tau,
     }
   }
 
-  /** - vector mode */
+  /** - vector mode: Cyril Pitrou's equations (class_public v3.4.0, 2410.03612 section 2) */
   if (_vectors_) {
-    double cb2 = pvecthermo[thermodynamics_module_->index_th_cb2_];
+    const double cb2    = pvecthermo[thermodynamics_module_->index_th_cb2_];
+    const double dkappa = pvecthermo[thermodynamics_module_->index_th_dkappa_];
+    const int idx_b =
+        static_cast<const BaryonsSpecies::PerturbLayout&>(*pv->baryon_layout).idx_theta;
+    const double V       = y[pv->index_pt_V];
+    const double V_prime = pvecmetric[ppw->index_mt_V_prime];
+    const bool newtonian = (ppt->gauge == possible_gauges::newtonian);
+    /* R as in Hu & Sugiyama (and CAMB), 3 rho_b / (4 rho_g): the inverse of Ma & Bertschinger's */
+    const double R = 3. / 4. * all_species_.baryons().Rho(pvecback) /
+                     all_species_.photons().Rho(pvecback);
+    /* {}_0 kappa_2^1 = sqrt(3 (k^2 - 2K)) */
+    const double kappa0_2 = _SQRT3_ * sqrt(std::max(k2 - 2. * pba->K, 0.));
 
-    /** - --> baryon velocity */
-
-    /* delta_g is needed by the baryon theta equation; use sentinel-safe read */
-    const auto& g_vec_dr_lay = static_cast<const PhotonsSpecies::PerturbLayout&>(
-        *pv->photon_layout);
-    const double delta_g_vec = (g_vec_dr_lay.idx_delta >= 0) ? y[g_vec_dr_lay.idx_delta] : 0.;
-    const auto& b_vec_dr_lay = static_cast<const BaryonsSpecies::PerturbLayout&>(
-        *pv->baryon_layout);
-
-    if (ppt->gauge == possible_gauges::synchronous) {
-      dy[b_vec_dr_lay.idx_theta] = -(1 - 3. * cb2) * a_prime_over_a * y[b_vec_dr_lay.idx_theta] -
-                                   pvecthermo[thermodynamics_module_->index_th_dkappa_] *
-                                       (_SQRT2_ / 4. * delta_g_vec + y[b_vec_dr_lay.idx_theta]);
+    if (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_on)) {
+      /* The baryon slot holds the tight-coupled fluid, v_fl = (v_g + R v_b)/(1 + R). Its Euler
+         equation (2.35 of 2410.03612 in flat space, A18 with (40) of astro-ph/9709066 in curved
+         space) keeps the photon quadrupole at first order, Theta_2 = 4/9 {}_0kappa_2 Theta_1^newt /
+         kappa' (eq. 3.32): it is the leading term for the oct mode, whose fluid starts at rest,
+         and it makes the hand-over to the hierarchy continuous. The slip v_b - v_g is (2.36), in
+         curved space too, with the synchronous-frame fluid velocity. */
+      const VectorTca tca  = vector_tight_coupling(y, k, ppw);
+      ppw->tca_T2_vector   = tca.T2; /* for the hand-over in perturb_vector_init */
+      ppw->tca_slip_vector = tca.slip;
+      dy[idx_b]            = -a_prime_over_a * R / (1. + R) * y[idx_b] -
+                             kappa0_2 / 5. / (1. + R) * ppw->tca_T2_vector;
+      if (newtonian) {
+        dy[idx_b] += V_prime + a_prime_over_a * R / (1. + R) * V;
+      }
+    }
+    else {
+      /* Baryons: 2.32 of 2410.03612 (A18 of astro-ph/9709066), dragged by the photon dipole. Under
+         radiation streaming the photons are at rest in the Newtonian frame, the paper's choice
+         (class_public's equation puts them at rest in the synchronous frame instead, and drops
+         the 1/R of the drag). */
+      double theta_g = (ppt->gauge == possible_gauges::synchronous) ? -V : 0.;
+      if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_off)) {
+        theta_g = resolved_.photons->VectorDipole(static_cast<const PhotonsSpecies::PerturbLayout&>(
+                                                      *pv->photon_layout),
+                                                  y);
+      }
+      dy[idx_b] = -(1. - 3. * cb2) * a_prime_over_a * y[idx_b] - dkappa * (y[idx_b] - theta_g) / R;
+      if (newtonian) {
+        dy[idx_b] += V_prime + (1. - 3. * cb2) * a_prime_over_a * V;
+      }
     }
 
-    else if (ppt->gauge == possible_gauges::newtonian) {
-      dy[b_vec_dr_lay.idx_theta] = -(1 - 3. * cb2) * a_prime_over_a * y[b_vec_dr_lay.idx_theta] -
-                                   _SQRT2_ / 4. *
-                                       pvecthermo[thermodynamics_module_->index_th_dkappa_] *
-                                       (delta_g_vec + 2. * _SQRT2_ * y[b_vec_dr_lay.idx_theta]) +
-                                   pvecmetric[ppw->index_mt_V_prime] +
-                                   (1. - 3. * cb2) * a_prime_over_a * y[pv->index_pt_V];
-    }
-
-    /** - --> species Boltzmann hierarchies (vector modes) */
+    /** - --> species Boltzmann hierarchies (vector modes): the photons when evolved, the ncdm
+        with vector_method = exact */
     for (const auto& [species, layout] : pv->active_species) {
       species->PerturbVectorDerivs(*layout, tau, y, dy, *pppaw);
     }
 
-    if (ppt->gauge == possible_gauges::synchronous) {
-      /* Vector metric perturbation in synchronous gauge: */
-      dy[pv->index_pt_hv_prime] = pvecmetric[ppw->index_mt_hv_prime_prime];
+    /** - --> the relativistic-neutrino hierarchy, in the photons' basis */
+    const auto& ur_lay = pv->vector_ur_layout;
+    if (ur_lay.idx >= 0) {
+      resolved_.photons->VectorFreeStreamingDerivs(y + ur_lay.idx,
+                                                   dy + ur_lay.idx,
+                                                   ur_lay.size,
+                                                   V,
+                                                   V_prime,
+                                                   *pppaw);
     }
-    else if (ppt->gauge == possible_gauges::newtonian) {
-      /* Vector metric perturbation in Newtonian gauge: */
-      dy[pv->index_pt_V] = pvecmetric[ppw->index_mt_V_prime];
-    }
+
+    /* the metric perturbation V, in both gauges */
+    dy[pv->index_pt_V] = V_prime;
   }
 
   /** - tensor modes: */

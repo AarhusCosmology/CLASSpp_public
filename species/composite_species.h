@@ -146,10 +146,10 @@ class CompositeSpecies : public BaseSpecies {
   /** s_l must cover the deepest hierarchy anywhere in the subtree, so this DOES
    *  scan children -- a composite owns no multipoles of its own, and the whole
    *  point of #421 is that the daughter's requirement must reach the module. */
-  int MaxMultipole(const precision* ppr, bool tensors) const override {
+  int MaxMultipole(const precision* ppr, PerturbMode mode) const override {
     int l_max = 0;
     for (const auto& c : children_) {
-      l_max = std::max(l_max, c->MaxMultipole(ppr, tensors));
+      l_max = std::max(l_max, c->MaxMultipole(ppr, mode));
     }
     return l_max;
   }
@@ -231,10 +231,10 @@ class CompositeSpecies : public BaseSpecies {
     }
   }
 
-  double TensorMasslessRelativisticRho(const double* pvecback) const override {
+  double MasslessRelativisticRho(const double* pvecback) const override {
     double sum = 0.0;
     for (const auto& c : children_) {
-      sum += c->TensorMasslessRelativisticRho(pvecback);
+      sum += c->MasslessRelativisticRho(pvecback);
     }
     return sum;
   }

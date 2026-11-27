@@ -72,6 +72,10 @@ struct primordial {
   double n_s = 0.9619; /**< usual scalar tilt = [curvature power spectrum tilt at pivot scale -1] */
   double alpha_s = 0.; /**< usual scalar running */
 
+  double r_v     = 1.; /**< vector to scalar ratio of power spectra, \f$ r_v=A_V/A_S \f$ */
+  double n_v     = 0.; /**< vector tilt (0: scale invariant) */
+  double alpha_v = 0.; /**< vector running */
+
   double r = 1.; /**< usual tensor to scalar ratio of power spectra, \f$ r=A_T/A_S=P_h/P_R \f$*/
   double n_t =
       -r / 8. *

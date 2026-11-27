@@ -19,8 +19,10 @@
  *  l_max_pol_g_ten, as class_public does: Theta_2 .. Theta_{L+2} are as many multipoles as
  *  F_0 .. F_L, so each hierarchy is as long as the optimal basis's, and B is a third one.
  *  Truncation alone, TAM at L+2 then lies between the optimal basis at L+1 and L+2 (tensor
- *  EE at l <= 30, L = 5: 0.6-0.8% against 2.3-2.9%); TAM at L+1 matches it at L. No vector
- *  modes yet.
+ *  EE at l <= 30, L = 5: 0.6-0.8% against 2.3-2.9%); TAM at L+1 matches it at L. Vector modes
+ *  run one multipole beyond l_max_g_vec and l_max_pol_g_vec, for the same reason (Theta_1 ..
+ *  Theta_{L+1} as many as F_0 .. F_L); their polarisation closure is eq. (10) of 2005.12119,
+ *  which differs from class_public's (see PerturbVectorDerivs).
  *
  *  Design: docs/superpowers/specs/2026-11-27-tam-photon-hierarchy-design.md */
 class PhotonsTamSpecies final : public PhotonsSpecies {
@@ -30,18 +32,29 @@ class PhotonsTamSpecies final : public PhotonsSpecies {
   /** Tensor hierarchies start at l = 2: two more multipoles make each as long as the optimal
    *  basis's, which starts at l = 0. */
   static constexpr int kTensorExtraMultipoles = 2;
+  /** Vector hierarchies start at l = 1 (temperature) and l = 2 (E, B): one more multipole, for
+   *  the same reason. */
+  static constexpr int kVectorExtraMultipoles = 1;
 
-  int MaxMultipole(const precision* ppr, bool tensors) const override {
-    return tensors ? std::max(ppr->l_max_g_ten, ppr->l_max_pol_g_ten) + kTensorExtraMultipoles
-                   : std::max(ppr->l_max_g, ppr->l_max_pol_g);
+  int MaxMultipole(const precision* ppr, PerturbMode mode) const override {
+    switch (mode) {
+      case PerturbMode::vector:
+        return std::max(ppr->l_max_g_vec, ppr->l_max_pol_g_vec) + kVectorExtraMultipoles;
+      case PerturbMode::tensor:
+        return std::max(ppr->l_max_g_ten, ppr->l_max_pol_g_ten) + kTensorExtraMultipoles;
+      default:
+        return std::max(ppr->l_max_g, ppr->l_max_pol_g);
+    }
   }
 
   /** Scalar modes: idx_delta, idx_theta, idx_shear (PhotonsSpecies); idx_l3 is Theta_3, followed
    *  by Theta_4 .. Theta_l_max; idx_e2 is E_2, followed by E_3 .. E_l_max_pol. No B for m = 0.
-   *  Tensor modes: idx_t2 is Theta_2^(2), followed by Theta_3 .. Theta_l_max; idx_e2 and idx_b2
-   *  are E_2^(2) and B_2^(2), each followed by l = 3 .. l_max_pol. */
+   *  Vector modes: idx_t1 is Theta_1^(1), followed by Theta_2 .. Theta_l_max; idx_e2 and idx_b2
+   *  as for tensors. Tensor modes: idx_t2 is Theta_2^(2), followed by Theta_3 .. Theta_l_max;
+   *  idx_e2 and idx_b2 are E_2^(2) and B_2^(2), each followed by l = 3 .. l_max_pol. */
   struct PerturbLayout : PhotonsSpecies::PerturbLayout {
     int idx_l3    = -1;
+    int idx_t1    = -1;
     int idx_t2    = -1;
     int idx_e2    = -1;
     int idx_b2    = -1;
@@ -144,8 +157,29 @@ class PhotonsTamSpecies final : public PhotonsSpecies {
                                    const PhotonsSpecies::PerturbLayout& base,
                                    const double* y,
                                    const TensorTcaClosure* tca) const override;
+  void StartVectorHierarchy(const PhotonsSpecies::PerturbLayout& base,
+                            double* y,
+                            const VectorState& tca) const override;
+  double VectorDipole(const PhotonsSpecies::PerturbLayout& base, const double* y) const override;
+  double VectorQuadrupole(const PhotonsSpecies::PerturbLayout& base,
+                          const double* y) const override;
+  double VectorE2(const PhotonsSpecies::PerturbLayout& base, const double* y) const override;
+  int VectorFreeStreamingSize(int l_max) const override;
+  void StartVectorFreeStreaming(double* y, int size, const double* N) const override;
+  void VectorFreeStreamingDerivs(const double* y,
+                                 double* dy,
+                                 int size,
+                                 double V,
+                                 double V_prime,
+                                 const perturb_parameters_and_workspace& ppaw) const override;
+  double VectorFreeStreamingMultipole(const double* y, int size, int l) const override;
 
  protected:
+  /** B_2^(1) */
+  void AddVectorBasisOutput(OutputTable& row,
+                            const PhotonsSpecies::PerturbLayout& base,
+                            const double* y) const override;
+
   void AddPolarisationOutput(OutputTable& row,
                              const PhotonsSpecies::PerturbLayout& base,
                              const double* y,

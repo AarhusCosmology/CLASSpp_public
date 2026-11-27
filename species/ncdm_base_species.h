@@ -43,8 +43,8 @@ struct NcdmSettings {
 class NCDMBaseSpecies : public BaseSpecies {
  public:
   /** Every NCDM-family hierarchy (ncdm, dncdm, dr_psd, wdm daughters) runs to its own
-   *  LMax, in both modes. */
-  int MaxMultipole(const precision* ppr, bool /*tensors*/) const override {
+   *  LMax, in every mode. */
+  int MaxMultipole(const precision* ppr, PerturbMode /*mode*/) const override {
     return LMax(ppr);
   }
 
@@ -179,7 +179,7 @@ class NCDMBaseSpecies : public BaseSpecies {
   double NeffContribution(double z) const override {
     return GetNeff(z);
   }
-  double TensorMasslessRelativisticRho(const double* pvecback) const override {
+  double MasslessRelativisticRho(const double* pvecback) const override {
     return 3. * P(pvecback);
   }
   double DeviationFromRadiation(const double* pvecback) const override {
@@ -232,6 +232,34 @@ class NCDMBaseSpecies : public BaseSpecies {
                                 double a,
                                 const double* y,
                                 perturb_workspace* ppw) const override;
+
+  // ── Vector modes (vector_method = exact) ─────────────────────────────────
+  /** The same slots as for tensors, Psi_0^(1) .. Psi_l_max^(1) per momentum bin. */
+  void RegisterVectorPerturbationIndices(BaseSpecies::PerturbLayout& base,
+                                         perturb_vector* pv,
+                                         const precision* ppr,
+                                         int& index_pt,
+                                         const perturb_workspace* ppw,
+                                         int gauge) override;
+  /** The massless vector hierarchy (2.35 of 1305.3261, m = 1) at speed q/epsilon. */
+  void PerturbVectorDerivs(const BaseSpecies::PerturbLayout& base,
+                           double tau,
+                           const double* y,
+                           double* dy,
+                           const perturb_parameters_and_workspace& ppaw) const override;
+  /** Psi_l(q) = -1/4 dlnf0/dlnq F_l, l = 0 .. 3, while the species is relativistic; in the
+   *  Newtonian gauge Psi_0 then moves by the boost, weighted by epsilon/q as in
+   *  PerturbVectorDerivs. */
+  void ApplyVectorInitialConditions(const BaseSpecies::PerturbLayout& base,
+                                    double* y,
+                                    const double* F,
+                                    double V_newtonian,
+                                    const double* pvecback) const override;
+  void ContributeVectorStress(const BaseSpecies::PerturbLayout& base,
+                              double a,
+                              double ssqrt3,
+                              const double* y,
+                              perturb_workspace* ppw) const override;
 
   // ── MarkUsedInSources ────────────────────────────────────────────────────
   /** NCDM multipoles l > 2 do not enter source functions. */

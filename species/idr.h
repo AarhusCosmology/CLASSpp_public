@@ -56,8 +56,8 @@ class IDRSpecies : public BaseSpecies {
     return b_idr_;
   }
   /** Only a free-streaming IDR carries a hierarchy; a fluid IDR does not. */
-  int MaxMultipole(const precision* ppr, bool tensors) const override {
-    return (!tensors && idr_nature_ == idr_free_streaming) ? ppr->l_max_idr : 0;
+  int MaxMultipole(const precision* ppr, PerturbMode mode) const override {
+    return (mode == PerturbMode::scalar && idr_nature_ == idr_free_streaming) ? ppr->l_max_idr : 0;
   }
 
   int idr_nature() const {

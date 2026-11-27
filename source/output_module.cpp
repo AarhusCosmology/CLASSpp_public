@@ -50,8 +50,8 @@ void OutputModule::output_init() {
   /** - check that we really want to output at least one file */
 
   if ((!ppt->has_cls) && (!ppt->has_pk_matter) && (!ppt->has_density_transfers) &&
-      (!ppt->has_velocity_transfers) && (!pop->write_background) && (!pop->write_thermodynamics) &&
-      (!pop->write_primordial)) {
+      (!ppt->has_velocity_transfers) && (!ppt->has_vector_velocity_transfers) &&
+      (!pop->write_background) && (!pop->write_thermodynamics) && (!pop->write_primordial)) {
     if (pop->output_verbose > 0) {
       printf("No output files requested. Output module skipped.\n");
     }
@@ -81,6 +81,10 @@ void OutputModule::output_init() {
 
   if ((ppt->has_density_transfers) || (ppt->has_velocity_transfers)) {
     output_tk();
+  }
+
+  if (ppt->has_vector_velocity_transfers) {
+    output_vector_tk();
   }
 
   /** - deal with background quantities */
@@ -163,6 +167,11 @@ void OutputModule::output_cl() {
       if (_scalarsEXT_) {
         file_name  = pop->root + "cls.dat";
         first_line = "[l(l+1)/2pi] C_l's for scalar mode";
+      }
+
+      if (_vectorsEXT_) {
+        file_name  = pop->root + "clv.dat";
+        first_line = "[l(l+1)/2pi] C_l's for vector mode";
       }
 
       if (_tensorsEXT_) {
@@ -285,6 +294,25 @@ void OutputModule::output_cl() {
                 (index_ic2 == perturbations_module_->index_ic_niv_)) {
               file_name  = pop->root + "cls_nid_niv.dat";
               first_line = "[l(l+1)/2pi] C_l's for scalar cross NIDxNIV mode";
+            }
+          }
+
+          if (_vectorsEXT_) {
+            const bool iso1 = ppt->has_iso_v &&
+                              (index_ic1 == perturbations_module_->index_ic_iso_v_);
+            const bool oct2 = ppt->has_oct_v &&
+                              (index_ic2 == perturbations_module_->index_ic_oct_v_);
+            if (iso1 && (index_ic2 == index_ic1)) {
+              file_name  = pop->root + "clv_iso.dat";
+              first_line = "[l(l+1)/2pi] C_l's for vector isocurvature (ISO) mode";
+            }
+            if (oct2 && (index_ic2 == index_ic1)) {
+              file_name  = pop->root + "clv_oct.dat";
+              first_line = "[l(l+1)/2pi] C_l's for vector octupole (OCT) mode";
+            }
+            if (iso1 && oct2) {
+              file_name  = pop->root + "clv_iso_oct.dat";
+              first_line = "[l(l+1)/2pi] C_l's for vector cross ISOxOCT mode";
             }
           }
 
@@ -756,6 +784,57 @@ void OutputModule::output_tk() {
       output_print_table(tkfile, tables[index_ic]);
 
       /** - free memory and close files */
+      fclose(tkfile);
+    }
+  }
+}
+
+void OutputModule::output_vector_tk() {
+  const int index_md = perturbations_module_->index_md_vectors_;
+  const int ic_size  = perturbations_module_->ic_size_[index_md];
+
+  for (int index_z = 0; index_z < pop->z_pk_num; index_z++) {
+    const double z = pop->z_pk[index_z];
+    class_test(z > ppt->z_max_pk,
+               "T_i(k,z) computed up to z=%f but requested at z=%f. Must increase z_max_pk in "
+               "precision file.",
+               ppt->z_max_pk,
+               z);
+    const std::string redshift_suffix = (pop->z_pk_num != 1)
+                                            ? "z" + std::to_string(index_z + 1) + "_"
+                                            : "";
+
+    const std::vector<OutputTable> tables = perturbations_module_->GetVectorTransferTables(z);
+
+    for (int index_ic = 0; index_ic < ic_size; index_ic++) {
+      std::string first_line;
+      std::string ic_suffix;
+      perturbations_module_->perturb_output_firstline_and_ic_suffix(index_ic,
+                                                                    first_line,
+                                                                    ic_suffix,
+                                                                    index_md);
+      const std::string file_name = pop->root + redshift_suffix +
+                                    ((ic_size == 1) ? "tk_v.dat" : "tk_v_" + ic_suffix + ".dat");
+      FILE* tkfile;
+      class_open(tkfile, file_name.c_str(), "w");
+      if (pop->write_header) {
+        fprintf(tkfile,
+                "# Transfer functions T_i(k) %sat redshift z=%g for vector modes\n",
+                first_line.c_str(),
+                z);
+        fprintf(tkfile,
+                "# for k=%g to %g h/Mpc,\n",
+                perturbations_module_->k_[index_md][0] / pba->h,
+                perturbations_module_->k_[index_md][perturbations_module_->k_size_[index_md] - 1] /
+                    pba->h);
+        fprintf(tkfile,
+                "# number of wavenumbers equal to %d\n",
+                perturbations_module_->k_size_[index_md]);
+        fprintf(tkfile,
+                "# t_i stands for v^(1)_i(k,z), in the frame of the gauge, and is dimensionless\n");
+        fprintf(tkfile, "#\n");
+      }
+      output_print_table(tkfile, tables[index_ic]);
       fclose(tkfile);
     }
   }

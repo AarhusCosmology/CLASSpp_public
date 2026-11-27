@@ -260,7 +260,7 @@ class PyCosmology {
     return ToArray(std::move(pk), {k_size, z_size, mu_size});
   }
 
-  nb::dict GeneralCl(int lmax, bool is_lensed) {
+  nb::dict GeneralCl(int lmax, bool is_lensed, const std::string& mode = "total") {
     std::map<std::string, std::vector<double>> cl;
     if (is_lensed) {
       const auto lensing = cosmo().GetLensingModule();
@@ -274,7 +274,26 @@ class PyCosmology {
       if (lmax == -1) {
         lmax = spectra->l_max_tot_;
       }
-      cl = spectra->cl_output(lmax);
+      int index_md = -1;
+      if (mode != "total") {
+        const PerturbationsModule& module = perturbations();
+        if (mode == "scalar" && pt().has_scalars) {
+          index_md = module.index_md_scalars_;
+        }
+        else if (mode == "vector" && pt().has_vectors) {
+          index_md = module.index_md_vectors_;
+        }
+        else if (mode == "tensor" && pt().has_tensors) {
+          index_md = module.index_md_tensors_;
+        }
+        else {
+          throw nb::value_error(("mode is 'total', or 'scalar', 'vector' or 'tensor' when 'modes' "
+                                 "has it, not '" +
+                                 mode + "'")
+                                    .c_str());
+        }
+      }
+      cl = spectra->cl_output(lmax, index_md);
     }
     nb::dict out = ClDict(std::move(cl));
     out["ell"]   = Ells(lmax);
@@ -607,8 +626,13 @@ NB_MODULE(_core, m) {  // NOLINT(cppcoreguidelines-pro-type-cstyle-cast): nanobi
                    [](PyCosmology& self) { return static_cast<int>(self.nl().method); })
       .def(
           "raw_cl",
-          [](PyCosmology& self, int lmax) { return self.GeneralCl(lmax, false); },
-          "lmax"_a = -1)
+          [](PyCosmology& self, int lmax, const std::string& mode) {
+            return self.GeneralCl(lmax, false, mode);
+          },
+          "lmax"_a = -1,
+          "mode"_a = "total",
+          R"doc(Return the unlensed C_l to lmax (-1: the largest computed) as a dictionary by type,
+with 'ell'. mode = 'total' sums the modes; 'scalar', 'vector' or 'tensor' gives that one alone.)doc")
       .def(
           "lensed_cl",
           [](PyCosmology& self, int lmax) { return self.GeneralCl(lmax, true); },

@@ -54,6 +54,7 @@ enum ncdmfa_flags { ncdmfa_off, ncdmfa_on };
 
 enum idr_method { idr_free_streaming, idr_fluid }; /* for the idm-idr case */
 enum tensor_methods { tm_photons_only, tm_massless_approximation, tm_exact };
+enum vector_methods { vm_massless_approximation, vm_exact };
 
 //@}
 
@@ -119,12 +120,18 @@ struct perturbs {
   bool has_nid = false; /**< do we need isocurvature nid mode? */
   bool has_niv = false; /**< do we need isocurvature niv mode? */
 
+  /* vector-mode initial conditions, 2410.03612 section 3 (`ic_v`) */
+  bool has_iso_v = true;  /**< neutrino-photon velocity isocurvature (iso), the default */
+  bool has_oct_v = false; /**< neutrino octupole (oct) */
+
   /* perturbed recombination */
   /** Do we want to consider perturbed temperature and ionization fraction? */
   bool has_perturbed_recombination = false;
   /** Neutrino contribution to tensors */
   enum tensor_methods tensor_method =
       tm_massless_approximation; /**< way to treat neutrinos in tensor perturbations(neglect, approximate as massless, take exact equations) */
+  /** Neutrino contribution to vectors: ncdm as massless ur in one hierarchy, or its own */
+  enum vector_methods vector_method = vm_massless_approximation;
 
   bool has_cl_cmb_temperature  = false; /**< do we need \f$ C_l \f$'s for CMB temperature? */
   bool has_cl_cmb_polarization = false; /**< do we need \f$ C_l \f$'s for CMB polarization? */
@@ -140,6 +147,8 @@ struct perturbs {
   bool has_pk_matter       = false; /**< do we need matter Fourier spectrum? */
   bool has_density_transfers =
       false; /**< do we need to output individual matter density transfer functions? */
+  bool has_vector_velocity_transfers =
+      false; /**< do we need the vector-mode velocities and V (output `wTk`, w for vorticity)? */
   bool has_velocity_transfers =
       false; /**< do we need to output individual matter velocity transfer functions? */
   bool has_metricpotential_transfers =
@@ -304,10 +313,10 @@ struct perturb_vector {
   int index_pt_perturbed_recombination_delta_temp = -1; /**< Gas temperature perturbation */
   int index_pt_perturbed_recombination_delta_chi  = -1; /**< Inionization fraction perturbation */
 
-  int index_pt_eta      = -1; /**< synchronous gauge metric perturbation eta*/
-  int index_pt_phi      = -1; /**< newtonian gauge metric perturbation phi */
-  int index_pt_hv_prime = -1; /**< vector metric perturbation h_v' in synchronous gauge */
-  int index_pt_V        = -1; /**< vector metric perturbation V in Newtonian gauge */
+  int index_pt_eta = -1; /**< synchronous gauge metric perturbation eta*/
+  int index_pt_phi = -1; /**< newtonian gauge metric perturbation phi */
+  int index_pt_V   = -1; /**< vector metric perturbation V (eqs. 12-14 of astro-ph/9709066), in both
+                           gauges: the synchronous gauge only shifts the velocities, v = v_newt - V */
 
   int index_pt_gw    = -1; /**< tensor metric perturbation h (gravitational waves) */
   int index_pt_gwdot = -1; /**< its time-derivative */
@@ -326,6 +335,15 @@ struct perturb_vector {
     int idx_l3    = -1; /**< was index_pt_l3_ur (only registered when l_max >= 3) */
     int l_max     = -1; /**< was l_max_ur */
   } tensor_ur_layout;
+
+  /** Vector "relativistic neutrino" Boltzmann hierarchy, like the tensor one: ur, and ncdm
+      in the massless approximation, in one hierarchy owned by the perturb_vector, written in
+      the photons' basis (PhotonsSpecies::VectorFreeStreamingDerivs). Not evolved while
+      radiation streaming is on (class_public v3.4.0). */
+  struct VectorRelativisticLayout {
+    int idx  = -1; /**< first slot */
+    int size = -1; /**< number of slots */
+  } vector_ur_layout;
 
   int pt_size = 0; /**< size of perturbation vector */
 
@@ -360,10 +378,8 @@ struct perturb_workspace {
   int index_mt_alpha_prime = -1; /**< \f$ \alpha'\f$ wrt conf. time) in synchronous gauge */
   int index_mt_gw_prime_prime =
       -1; /**< second derivative wrt conformal time of gravitational wave field, often called h */
-  int index_mt_V_prime = -1; /**< derivative of Newtonian gauge vector metric perturbation V */
-  int index_mt_hv_prime_prime =
-      -1; /**< Second derivative of Synchronous gauge vector metric perturbation \f$ h_v\f$ */
-  int mt_size = 0; /**< size of metric perturbation vector */
+  int index_mt_V_prime = -1; /**< V', the derivative of the vector metric perturbation */
+  int mt_size          = 0;  /**< size of metric perturbation vector */
 
   //@}
 
@@ -404,9 +420,7 @@ struct perturb_workspace {
   double gw_source =
       0.0; /**< stress-energy source term in Einstein's tensor equations (gives Tij[tensor]) */
   double vector_source_pi =
-      0.0; /**< first stress-energy source term in Einstein's vector equations */
-  double vector_source_v =
-      0.0; /**< second stress-energy source term in Einstein's vector equations */
+      0.0; /**< the anisotropic stress in the equation of V: a^2 p pi^(1), summed over species */
 
   /* Module-owned approximation closures. Computed by the perturbations module
      (perturb_tca_slip_and_shear and perturb_rsa_* / perturb_rsa_idr_*, the
@@ -415,8 +429,12 @@ struct perturb_workspace {
      (photons, ultra-relativistic, IDM_DR). These are not per-species private
      state despite the species-suffixed names: they live here because the module
      owns the approximation machinery and several consumers cross species. */
-  double tca_shear_g  = 0.0; /**< photon shear in tight-coupling approximation */
-  double tca_slip     = 0.0; /**< photon-baryon slip in tight-coupling approximation */
+  double tca_shear_g = 0.0; /**< photon shear in tight-coupling approximation */
+  double tca_slip    = 0.0; /**< photon-baryon slip in tight-coupling approximation */
+  double tca_T2_vector =
+      0.0; /**< vector modes: the photon quadrupole Theta_2^(1) under tight coupling */
+  double tca_slip_vector =
+      0.0; /**< vector modes: the slip v_b - v_g under tight coupling (eq. 2.36 of 2410.03612) */
   double rsa_delta_g  = 0.0; /**< photon density in radiation streaming approximation */
   double rsa_theta_g  = 0.0; /**< photon velocity in radiation streaming approximation */
   double rsa_delta_ur = 0.0; /**< photon density in radiation streaming approximation */

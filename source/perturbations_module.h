@@ -49,9 +49,12 @@ class PerturbationsModule : public BaseModule {
                       BackgroundModulePtr background_module,
                       ThermodynamicsModulePtr thermodynamics_module);
   ~PerturbationsModule();
+  /** The name of a scalar initial condition, or with index_md = index_md_vectors_ of a vector
+      one, for file names and headers. */
   void perturb_output_firstline_and_ic_suffix(int index_ic,
                                               std::string& first_line,
-                                              std::string& ic_suffix) const;
+                                              std::string& ic_suffix,
+                                              int index_md = -1) const;
   /** The transfer functions at redshift z, as named columns: one table per initial
       condition, in the order of index_ic. Nothing is checked at initialisation: a repeated
       column name (two species instances named alike) fails here. */
@@ -62,6 +65,9 @@ class PerturbationsModule : public BaseModule {
       Design: docs/superpowers/specs/2026-09-16-classy-lss-methods-design.md */
   std::vector<OutputTable> GetTransferTablesAtIndexTau(file_format output_format,
                                                        int index_tau) const;
+  /** The vector-mode transfer functions at z (output 'wTk'): V and the velocities (vorticities)
+      of photons, baryons and ur, one table per vector initial condition. */
+  std::vector<OutputTable> GetVectorTransferTables(double z) const;
   /** The evolution of the perturbations of mode index_md at each of the k_output_values,
       as in the perturbations_k*.dat files: one table per k, in the order of the input. With
       several initial conditions, the rows of each follow those of the one before, in the
@@ -113,12 +119,14 @@ class PerturbationsModule : public BaseModule {
   //@}
   /** @name - indices running on initial conditions (for scalars: ad, cdi, nid, niv; for tensors: only one) */
   //@{
-  int index_ic_ad_  = -1; /**< index value for adiabatic */
-  int index_ic_cdi_ = -1; /**< index value for CDM isocurvature */
-  int index_ic_bi_  = -1; /**< index value for baryon isocurvature */
-  int index_ic_nid_ = -1; /**< index value for neutrino density isocurvature */
-  int index_ic_niv_ = -1; /**< index value for neutrino velocity isocurvature */
-  int index_ic_ten_ = -1; /**< index value for unique possibility for tensors */
+  int index_ic_ad_    = -1; /**< index value for adiabatic */
+  int index_ic_cdi_   = -1; /**< index value for CDM isocurvature */
+  int index_ic_bi_    = -1; /**< index value for baryon isocurvature */
+  int index_ic_nid_   = -1; /**< index value for neutrino density isocurvature */
+  int index_ic_niv_   = -1; /**< index value for neutrino velocity isocurvature */
+  int index_ic_ten_   = -1; /**< index value for unique possibility for tensors */
+  int index_ic_iso_v_ = -1; /**< vectors: neutrino-photon velocity isocurvature (2410.03612 3.1) */
+  int index_ic_oct_v_ = -1; /**< vectors: neutrino octupole (2410.03612 3.2) */
   std::vector<int>
       ic_size_; /**< for a given mode, ic_size[index_md] = number of initial conditions included in computation */
   //@}
@@ -130,11 +138,17 @@ class PerturbationsModule : public BaseModule {
      terms that we call 0,1,2 (since the strategy in class v > 1.7 is
      to avoid the integration by part that would reduce the source to
      a single term) */
-  int index_tp_t0_        = -1; /**< index value for temperature (j=0 term) */
-  int index_tp_t1_        = -1; /**< index value for temperature (j=1 term) */
-  int index_tp_t2_        = -1; /**< index value for temperature (j=2 term) */
-  int index_tp_p_         = -1; /**< index value for polarization */
-  int index_tp_delta_tot_ = -1; /**< index value for total density fluctuation */
+  int index_tp_t0_              = -1; /**< index value for temperature (j=0 term) */
+  int index_tp_t1_              = -1; /**< index value for temperature (j=1 term), scalars */
+  int index_tp_vector_t1_       = -1; /**< temperature (j=1 term), vectors: a separate index, since
+                                     the sources of each mode are numbered from the common ones */
+  int index_tp_V_               = -1; /**< vectors: the metric perturbation V (wTk) */
+  int index_tp_vector_theta_g_  = -1; /**< vectors: photon velocity (wTk) */
+  int index_tp_vector_theta_b_  = -1; /**< vectors: baryon velocity (wTk) */
+  int index_tp_vector_theta_ur_ = -1; /**< vectors: ur velocity (wTk) */
+  int index_tp_t2_              = -1; /**< index value for temperature (j=2 term) */
+  int index_tp_p_               = -1; /**< index value for polarization */
+  int index_tp_delta_tot_       = -1; /**< index value for total density fluctuation */
   int index_tp_perturbed_recombination_delta_temp_ = -1; /**< Gas temperature perturbation */
   int index_tp_perturbed_recombination_delta_chi_  = -1; /**< Inionization fraction perturbation */
 
@@ -254,10 +268,11 @@ class PerturbationsModule : public BaseModule {
   double k_max_ = 0.0;                 /**< maximum value (over all modes) */
 
  private:
-  std::vector<double> perturb_transfers_at_z(double z) const;
-  std::vector<double> perturb_transfers_at_index_tau(int index_tau) const;
+  std::vector<double> perturb_transfers_at_z(double z, int index_md) const;
+  std::vector<double> perturb_transfers_at_index_tau(int index_tau, int index_md) const;
   std::vector<OutputTable> TransferTables(file_format output_format,
-                                          const std::vector<double>& tkfull) const;
+                                          const std::vector<double>& tkfull,
+                                          int index_md) const;
   void perturb_sources_at_tau(
       int index_md, int index_ic, int index_tp, double tau, double* psource) const;
   void perturb_init();
@@ -294,9 +309,31 @@ class PerturbationsModule : public BaseModule {
     double rho_nu;
   };
   EarlyDensities early_densities(const double* pvecback) const;
-  /** 8piG/3 times the density of the species on the tensor hierarchy of relativistic neutrinos: ur, and ncdm
-      in the massless approximation (3 p). */
-  double tensor_ur_hierarchy_rho(const double* pvecback) const;
+  /** 8piG/3 times the density of the species on the tensor or vector hierarchy of relativistic
+      neutrinos: ur, and ncdm (3 p) when the mode's method is the massless approximation. */
+  double relativistic_hierarchy_rho(const double* pvecback, bool with_massless_ncdm) const;
+  /** Vector modes: the photons (in the TAM variables), their polarisation source P^(1) and the
+      baryon velocity, under any approximation, all in the frame of the gauge, from y and the
+      background and thermodynamics in ppw (which must be those of the time of y). */
+  struct VectorPhotonBaryonState {
+    double theta_g  = 0.; /**< photon dipole Theta_1^(1) */
+    double theta2_g = 0.; /**< photon quadrupole Theta_2^(1) */
+    double P        = 0.; /**< P^(1) */
+    double theta_b  = 0.; /**< baryon velocity */
+  };
+  VectorPhotonBaryonState vector_photon_baryon_state(const double* y,
+                                                     double k,
+                                                     const perturb_workspace* ppw) const;
+  /** Vector modes under tight coupling: the photon quadrupole Theta_2^(1) (eq. 3.32 of
+      2410.03612) and the slip v_b - v_g (eq. 2.36), from y and the background and
+      thermodynamics in ppw. Computed where they are needed rather than stored: the evolver
+      calls perturb_sources and perturb_print_variables at interpolated times, without
+      perturb_derivs. */
+  struct VectorTca {
+    double T2   = 0.;
+    double slip = 0.;
+  };
+  VectorTca vector_tight_coupling(const double* y, double k, const perturb_workspace* ppw) const;
   void perturb_initial_conditions(
       int index_md, int index_ic, double k, double tau, perturb_workspace* ppw);
   void perturb_approximations(int index_md, double k, double tau, perturb_workspace* ppw);
@@ -325,6 +362,10 @@ class PerturbationsModule : public BaseModule {
       false; /**< will we evolve ur tensor perturbations (either because we have ur species, or we have ncdm species with massless approximation) ? */
   bool evolve_tensor_ncdm_ =
       false; /**< will we evolve ncdm tensor perturbations (if we have ncdm species and we use the exact method) ? */
+  bool evolve_vector_ur_ =
+      false; /**< the vector ur hierarchy: ur, or ncdm in the massless approximation */
+  bool evolve_vector_ncdm_ =
+      false; /**< ncdm species evolve their own vector hierarchies (vector_method = exact) */
 
   /** @name - useful flags  */
 

@@ -42,9 +42,9 @@ class DarkRadiationSpecies : public BaseSpecies {
     return true;
   }
 
-  /** Scalars only: DR carries no tensor hierarchy. */
-  int MaxMultipole(const precision* ppr, bool tensors) const override {
-    return tensors ? 0 : LMax(ppr);
+  /** Scalars only: DR carries no vector or tensor hierarchy. */
+  int MaxMultipole(const precision* ppr, PerturbMode mode) const override {
+    return mode == PerturbMode::scalar ? LMax(ppr) : 0;
   }
 
   /** The hierarchy's l_max (#137): what the composite set from `<parent>.l_max_dr`, else

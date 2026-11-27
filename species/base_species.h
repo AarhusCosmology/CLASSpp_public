@@ -15,6 +15,9 @@ struct background;
 struct SpeciesBuildContext;
 struct precision;
 struct perturb_vector;
+
+/** The three kinds of perturbation modes, for hooks whose answer depends on the mode. */
+enum class PerturbMode { scalar, vector, tensor };
 struct perturb_workspace;
 struct perturb_parameters_and_workspace;
 
@@ -355,6 +358,26 @@ class BaseSpecies {
                                             double /*f0*/,
                                             const double* /*pvecback*/) const {}
 
+  /** Vector modes: start this species' own hierarchy at the initial time. @p F holds F_0^(1) ..
+   *  F_3^(1) of a massless free-streaming species in the optimal basis, in the synchronous frame
+   *  (see PerturbationsModule::perturb_initial_conditions); @p V_newtonian is V in the Newtonian
+   *  gauge, whose frame moves by V, and 0 in the synchronous one. Default: no-op, for a species
+   *  without a vector hierarchy of its own. */
+  virtual void ApplyVectorInitialConditions(const PerturbLayout& /*layout*/,
+                                            double* /*y*/,
+                                            const double* /*F*/,
+                                            double /*V_newtonian*/,
+                                            const double* /*pvecback*/) const {}
+
+  /** Vector modes: add this species' anisotropic stress, a^2 p pi^(1), to
+   *  perturb_workspace::vector_source_pi (the source of V). @p ssqrt3 is sqrt(1 - 2K/k^2).
+   *  Default: no-op. */
+  virtual void ContributeVectorStress(const PerturbLayout& /*layout*/,
+                                      double /*a*/,
+                                      double /*ssqrt3*/,
+                                      const double* /*y*/,
+                                      perturb_workspace* /*ppw*/) const {}
+
   /** This species' columns in one row of a tensor k_output_values table (perturbations_k*_t.dat):
    *  row.Set(name, value) per column, at wavenumber k and scale factor a. Called only when the
    *  tensor ncdm hierarchy is evolved. Default: no columns. */
@@ -676,9 +699,9 @@ class BaseSpecies {
   virtual void PrintBackgroundDetails(const double* /*pvecback_today*/,
                                       double /*rho_crit_today*/) const {}
 
-  /** Contribution to the tensor-mode "relativistic" density in the massless
-   *  approximation. Default 0; NCDM returns 3*P; composites sum. */
-  virtual double TensorMasslessRelativisticRho(const double* /*pvecback*/) const {
+  /** Contribution to the "relativistic" density of the tensor and vector ur hierarchies in the
+   *  massless approximation. Default 0; NCDM returns 3*P; composites sum. */
+  virtual double MasslessRelativisticRho(const double* /*pvecback*/) const {
     return 0.;
   }
 
@@ -865,7 +888,7 @@ class BaseSpecies {
    * Over-reporting is safe (s_l is merely longer, and the unused entries are
    * never read); under-reporting is a heap overflow. When in doubt, report more.
    */
-  virtual int MaxMultipole(const precision* /*ppr*/, bool /*tensors*/) const {
+  virtual int MaxMultipole(const precision* /*ppr*/, PerturbMode /*mode*/) const {
     return 0;
   }
 

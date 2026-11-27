@@ -299,3 +299,22 @@ std::vector<Named> PhotonsSpecies::CreateAll(const SpeciesBuildContext& ctx) {
   }
   return result;
 }
+
+// ── Vector modes ──────────────────────────────────────────────────────────────
+
+void PhotonsSpecies::AddVectorPerturbationOutput(OutputTable& row,
+                                                 const PerturbLayout& layout,
+                                                 const double* y,
+                                                 const VectorState* state) const {
+  if (state != nullptr) {
+    row.Set("T_1", state->theta1);
+    row.Set("T_2", state->theta2);
+    row.Set("E_2", VectorTcaE2(state->theta2));
+    AddVectorBasisOutput(row, layout, nullptr);
+    return;
+  }
+  row.Set("T_1", VectorDipole(layout, y));
+  row.Set("T_2", VectorQuadrupole(layout, y));
+  row.Set("E_2", VectorE2(layout, y));
+  AddVectorBasisOutput(row, layout, y);
+}

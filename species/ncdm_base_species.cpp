@@ -944,6 +944,140 @@ void NCDMBaseSpecies::ContributeTensorGwSource(const BaseSpecies::PerturbLayout&
   ppw->gw_source += gwncdm;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Vector modes, vector_method = exact (Cyril Pitrou, class_public v3.4.0)
+//
+// The massless hierarchy of the ur in the optimal basis at speed q/epsilon. The metric terms are
+// derived here rather than taken from class_public, which marks its synchronous one "TBC": in the
+// synchronous gauge the metric changes q through dq/dtau = -q h'_ij n^i n^j / 2, so its term is the
+// massless one times -1/4 dlnf0/dlnq, without the q/epsilon class_public has (as for the tensor
+// hierarchy above). The Newtonian gauge follows by the boost v_newt = v_sync + V, which moves the
+// momenta by epsilon n.V: Psi_0^newt = Psi_0^sync + 2 sqrt(2) (epsilon/q) V (1/4 dlnf0/dlnq), so
+// its derivative brings (epsilon/q) V' and V d(epsilon/q)/dtau = V (a'/a) a^2 M^2/(q epsilon).
+// Both reduce to the ur equations for M -> 0.
+// ─────────────────────────────────────────────────────────────────────────────
+
+void NCDMBaseSpecies::RegisterVectorPerturbationIndices(BaseSpecies::PerturbLayout& base,
+                                                        perturb_vector* /*pv*/,
+                                                        const precision* ppr,
+                                                        int& index_pt,
+                                                        const perturb_workspace* /*ppw*/,
+                                                        int /*gauge*/) {
+  auto& layout = static_cast<PerturbLayout&>(base);
+  if (ppt_ == nullptr || ppt_->vector_method != vm_exact) {
+    return;
+  }
+  layout.l_max  = LMax(ppr);
+  layout.q_size = q_size();
+  layout.index_per_q.clear();
+  layout.index_per_q.reserve(layout.q_size);
+  for (int iq = 0; iq < layout.q_size; ++iq) {
+    layout.index_per_q.push_back(index_pt + iq * (layout.l_max + 1));
+  }
+  index_pt += layout.total_size();
+}
+
+void NCDMBaseSpecies::PerturbVectorDerivs(const BaseSpecies::PerturbLayout& base,
+                                          double /*tau*/,
+                                          const double* y,
+                                          double* dy,
+                                          const perturb_parameters_and_workspace& ppaw) const {
+  const auto& layout = static_cast<const PerturbLayout&>(base);
+  if (layout.q_size <= 0 || layout.index_per_q.empty()) {
+    return;
+  }
+
+  const perturb_workspace* ppw = ppaw.ppw;
+  const perturb_vector* pv     = ppw->pv.get();
+  const double* pvecback       = ppw->pvecback.data();
+  const double* s_l            = ppw->s_l.data();
+  const double k               = ppaw.k;
+  const double a               = pvecback[bgm_->index_bg_a_];
+  const double a2              = a * a;
+  const double a_prime_over_a  = pvecback[bgm_->index_bg_H_] * a;
+  const double cotKgen         = ppw->cotKgen;
+  const int lmax               = layout.l_max;
+  const double V               = y[pv->index_pt_V];
+  const double V_prime         = ppw->pvecmetric[ppw->index_mt_V_prime];
+  const bool newtonian         = (ppt_->gauge == possible_gauges::newtonian);
+  const double ssqrt3 = std::sqrt(1. -
+                                  2. * ppaw.perturbations_module->GetBackground()->K / (k * k));
+
+  for (int iq = 0; iq < layout.q_size; ++iq) {
+    const double q                   = q_[iq];
+    const double minus_quarter_dlnf0 = -0.25 * GetDlnf0Dlnq(iq, pvecback);
+    const double epsilon             = std::sqrt(q * q + a2 * M_ * M_);
+    const double qk_div_epsilon      = k * q / epsilon;
+    const int idx                    = layout.index_per_q[iq];
+
+    dy[idx]     = -qk_div_epsilon * y[idx + 1];
+    dy[idx + 1] = qk_div_epsilon / 3. * (y[idx] - 2. * s_l[2] * y[idx + 2]);
+    if (newtonian) {
+      dy[idx] -= 2. * _SQRT2_ * minus_quarter_dlnf0 *
+                 (epsilon / q * V_prime + a_prime_over_a * a2 * M_ * M_ / (q * epsilon) * V);
+    }
+    else {
+      dy[idx + 1] += minus_quarter_dlnf0 * 4. / (3. * _SQRT2_) * ssqrt3 * (-k * V);
+    }
+
+    for (int l = 2; l < lmax; ++l) {
+      dy[idx + l] = qk_div_epsilon / (2. * l + 1.) *
+                    (l * s_l[l] * y[idx + l - 1] - (l + 1.) * s_l[l + 1] * y[idx + l + 1]);
+    }
+    dy[idx + lmax] = qk_div_epsilon * s_l[lmax] * y[idx + lmax - 1] -
+                     (1. + lmax) * k * cotKgen * y[idx + lmax];
+  }
+}
+
+void NCDMBaseSpecies::ApplyVectorInitialConditions(const BaseSpecies::PerturbLayout& base,
+                                                   double* y,
+                                                   const double* F,
+                                                   double V_newtonian,
+                                                   const double* pvecback) const {
+  const auto& layout = static_cast<const PerturbLayout&>(base);
+  if (layout.q_size <= 0 || layout.index_per_q.empty()) {
+    return;
+  }
+  const double a = pvecback[bgm_->index_bg_a_];
+  for (int iq = 0; iq < layout.q_size; ++iq) {
+    const double minus_quarter_dlnf0 = -0.25 * GetDlnf0Dlnq(iq, pvecback);
+    for (int l = 0; l < 4 && l <= layout.l_max; ++l) {
+      y[layout.index_per_q[iq] + l] = minus_quarter_dlnf0 * F[l];
+    }
+    /* The boost to the Newtonian frame with the epsilon/q of this bin. Leaving it at 1 (the
+       massless shift) is a dipole error of order (a M/q)^2 V_ini that never decays while V does:
+       24% in V at a = 0.01 for m = 0.5 eV in the oct mode, and the gauges disagree. */
+    const double q             = q_[iq];
+    const double epsilon       = std::sqrt(q * q + a * a * M_ * M_);
+    y[layout.index_per_q[iq]] += minus_quarter_dlnf0 * (-2. * _SQRT2_) * epsilon / q * V_newtonian;
+  }
+}
+
+void NCDMBaseSpecies::ContributeVectorStress(const BaseSpecies::PerturbLayout& base,
+                                             double a,
+                                             double ssqrt3,
+                                             const double* y,
+                                             perturb_workspace* ppw) const {
+  const auto& layout = static_cast<const PerturbLayout&>(base);
+  if (layout.q_size <= 0 || layout.index_per_q.empty()) {
+    return;
+  }
+  const double* pvecback = ppw->pvecback.data();
+  const double a2        = a * a;
+  const double factor    = factor_ * std::pow(1. / a, 4);
+
+  /* as for the ur: a^2 p pi = -1/3 a^2 (6 sqrt(2)/5) / sqrt(1-2K/k^2) * [rho (F_1 + F_3)], with
+     rho F_l -> the momentum integral of q^4/epsilon Psi_l */
+  double sum = 0.;
+  for (int iq = 0; iq < layout.q_size; ++iq) {
+    const int idx        = layout.index_per_q[iq];
+    const double q       = q_[iq];
+    const double epsilon = std::sqrt(q * q + M_ * M_ * a2);
+    sum += q * q * q * q / epsilon * GetW0ForGwSource(iq, pvecback) * (y[idx + 1] + y[idx + 3]);
+  }
+  ppw->vector_source_pi += -1. / 3. * a2 * 6. * _SQRT2_ / 5. / ssqrt3 * factor * sum;
+}
+
 // ── Transfer-source registration (#309) ──────────────────────────────────────
 
 void NCDMBaseSpecies::RegisterTransferSourceIndices(int& index_tp,

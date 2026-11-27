@@ -292,8 +292,8 @@ void TransferModule::transfer_indices_of_transfers(double q_period, double K, in
   if (ppt->has_vectors) {
     index_tt = index_tt_common;
 
-    class_define_index(index_tt_t1_, ppt->has_cl_cmb_temperature, index_tt, 1);
-    class_define_index(index_tt_b_, ppt->has_cl_cmb_polarization, index_tt, 1);
+    class_define_index(index_tt_vector_t1_, ppt->has_cl_cmb_temperature, index_tt, 1);
+    class_define_index(index_tt_vector_b_, ppt->has_cl_cmb_polarization, index_tt, 1);
 
     tt_size_[perturbations_module_->index_md_vectors_] = index_tt;
   }
@@ -1044,7 +1044,7 @@ void TransferModule::transfer_type_properties() {
       }
       else {
         if (ppt->has_cl_cmb_temperature) {
-          if (_vectorsEXT_ && (index_tt == index_tt_t1_)) {
+          if (_vectorsEXT_ && (index_tt == index_tt_vector_t1_)) {
             type.term = TransferTerm::cmb_t1;
           }
           if (index_tt == index_tt_t2_) {
@@ -1055,7 +1055,8 @@ void TransferModule::transfer_type_properties() {
           if (index_tt == index_tt_e_) {
             type.term = TransferTerm::cmb_e;
           }
-          if (index_tt == index_tt_b_) {
+          if ((_vectorsEXT_ && (index_tt == index_tt_vector_b_)) ||
+              (_tensorsEXT_ && (index_tt == index_tt_b_))) {
             type.term = TransferTerm::cmb_b;
           }
         }
@@ -1185,12 +1186,19 @@ void TransferModule::transfer_type_properties() {
 
       if (_vectorsEXT_) {
         type.l_max = ppt->l_vector_max;
+        /* The late time sources of vector temperature cannot be neglected either: V decays only
+           as a^-2 after recombination, and it enters as V' e^-kappa on the j = 1 term in the
+           Newtonian gauge but as V e^-kappa on the j = 2 term in the synchronous one, so cutting
+           them makes the spectra depend on the gauge (class_public v3.4.0 cuts them). */
         switch (type.term) {
           case TransferTerm::cmb_t1:
-            cmb(pt->index_tp_t1_, VECTOR_TEMPERATURE_1, ppr->transfer_neglect_delta_k_V_t1, true);
+            cmb(pt->index_tp_vector_t1_,
+                VECTOR_TEMPERATURE_1,
+                ppr->transfer_neglect_delta_k_V_t1,
+                false);
             break;
           case TransferTerm::cmb_t2:
-            cmb(pt->index_tp_t2_, VECTOR_TEMPERATURE_2, ppr->transfer_neglect_delta_k_V_t2, true);
+            cmb(pt->index_tp_t2_, VECTOR_TEMPERATURE_2, ppr->transfer_neglect_delta_k_V_t2, false);
             break;
           case TransferTerm::cmb_e:
             cmb(pt->index_tp_p_, VECTOR_POLARISATION_E, ppr->transfer_neglect_delta_k_V_e, true);

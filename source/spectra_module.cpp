@@ -105,9 +105,13 @@ std::map<std::string, int> SpectraModule::cl_output_index_map() const {
   return index_map;
 }
 
-std::map<std::string, std::vector<double>> SpectraModule::cl_output(int lmax) const {
+std::map<std::string, std::vector<double>> SpectraModule::cl_output(int lmax, int index_md) const {
   // Refused before anything is allocated.
   class_test_severe(!ppt->has_cls, "Error: Cls have not been computed! lmax = %d\n", lmax);
+  class_test_severe(index_md >= md_size_,
+                    "Error: mode index %d, but %d modes\n",
+                    index_md,
+                    md_size_);
   class_test_severe((lmax > l_max_tot_) || (lmax < 0),
                     "Error: lmax = %d is outside the allowed range [0, %d]\n",
                     lmax,
@@ -144,8 +148,10 @@ std::map<std::string, std::vector<double>> SpectraModule::cl_output(int lmax) co
   std::vector<double> cl_tot(ct_size_);
   for (int l = 2; l <= lmax; l++) {
     spectra_cl_at_l(l, cl_tot.data(), cl_md.data(), cl_md_ic.data());
+    /* spectra_cl_at_l fills cl_md only with several modes; one mode alone is the total */
+    const double* cl_l = (index_md < 0 || md_size_ == 1) ? cl_tot.data() : cl_md[index_md];
     for (int index_ct = 0; index_ct < ct_size_; ++index_ct) {
-      cl[index_ct][l] = cl_tot[index_ct];
+      cl[index_ct][l] = cl_l[index_ct];
     }
   }
 
@@ -695,6 +701,22 @@ void SpectraModule::spectra_indices() {
         }
       }
     }
+    if (ppt->has_vectors) {
+      /* spectra computed up to l_vector_max */
+      const int md = perturbations_module_->index_md_vectors_;
+      if (has_tt_) {
+        l_max_ct_[md][index_ct_tt_] = ppt->l_vector_max;
+      }
+      if (has_ee_) {
+        l_max_ct_[md][index_ct_ee_] = ppt->l_vector_max;
+      }
+      if (has_te_) {
+        l_max_ct_[md][index_ct_te_] = ppt->l_vector_max;
+      }
+      if (has_bb_) {
+        l_max_ct_[md][index_ct_bb_] = ppt->l_vector_max;
+      }
+    }
     if (ppt->has_tensors) {
       /* spectra computed up to l_tensor_max */
 
@@ -885,10 +907,18 @@ void SpectraModule::spectra_cls() {
 
     /** - --> (e) the scalar CMB spectra oscillate with the acoustic peaks: interpolate them with
         an AcousticSpline, exact for a sinusoid of the peaks' frequency, where it applies
-        (docs/superpowers/specs/2026-10-27-acoustic-l-interpolation-design.md) */
-    if (ppt->has_scalars && (index_md == perturbations_module_->index_md_scalars_)) {
+        (docs/superpowers/specs/2026-10-27-acoustic-l-interpolation-design.md). The vector
+        spectra too, BB included: against l_linstep = 2 it takes the 'oct' troughs at l ~ 400-500
+        from 13% to 7% (BB) and 4.7% to 1.3% (TT) at the default step, and keeps 'iso' within
+        2e-4 (2026-11-27). l_linstep = 10 takes 'oct' to 4e-4. */
+    const bool scalars = ppt->has_scalars && (index_md == perturbations_module_->index_md_scalars_);
+    const bool vectors = ppt->has_vectors && (index_md == perturbations_module_->index_md_vectors_);
+    if (scalars || vectors) {
+      const std::vector<int> types =
+          vectors ? std::vector<int>{index_ct_tt_, index_ct_ee_, index_ct_te_, index_ct_bb_}
+                  : std::vector<int>{index_ct_tt_, index_ct_ee_, index_ct_te_};
       for (int index_ic1_ic2 = 0; index_ic1_ic2 < ic_ic_size_[index_md]; index_ic1_ic2++) {
-        for (const int index_ct : {index_ct_tt_, index_ct_ee_, index_ct_te_}) {
+        for (const int index_ct : types) {
           if ((index_ct < 0) || !is_non_zero_[index_md][index_ic1_ic2]) {
             continue;
           }
@@ -1015,9 +1045,9 @@ void SpectraModule::spectra_compute_cl(int index_md,
       }
 
       if (_vectorsEXT_) {
-        transfer_ic1_temp = transfer_ic1[transfer_module_->index_tt_t1_] +
+        transfer_ic1_temp = transfer_ic1[transfer_module_->index_tt_vector_t1_] +
                             transfer_ic1[transfer_module_->index_tt_t2_];
-        transfer_ic2_temp = transfer_ic2[transfer_module_->index_tt_t1_] +
+        transfer_ic2_temp = transfer_ic2[transfer_module_->index_tt_vector_t1_] +
                             transfer_ic2[transfer_module_->index_tt_t2_];
       }
 
@@ -1130,6 +1160,12 @@ void SpectraModule::spectra_compute_cl(int index_md,
           (transfer_ic1_temp * transfer_ic2[transfer_module_->index_tt_e_] +
            transfer_ic1[transfer_module_->index_tt_e_] * transfer_ic2_temp) *
           factor;
+    }
+
+    if (_vectorsEXT_ && (has_bb_)) {
+      cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct_bb_] =
+          primordial_pk_value * transfer_ic1[transfer_module_->index_tt_vector_b_] *
+          transfer_ic2[transfer_module_->index_tt_vector_b_] * factor;
     }
 
     if (_tensorsEXT_ && (has_bb_)) {
@@ -1279,18 +1315,17 @@ void SpectraModule::spectra_compute_cl(int index_md,
   }
 
   for (index_ct = 0; index_ct < ct_size_; index_ct++) {
-    /* treat null spectra (C_l^BB of scalars, C_l^pp of tensors, etc. */
+    /* treat null spectra (C_l^BB of scalars, C_l^pp of tensors, etc.): vector and tensor modes
+       contribute nothing to lensing or number counts here */
+    const bool null_beyond_cmb =
+        (_tensorsEXT_ || _vectorsEXT_) &&
+        (((has_pp_) && (index_ct == index_ct_pp_)) || ((has_tp_) && (index_ct == index_ct_tp_)) ||
+         ((has_ep_) && (index_ct == index_ct_ep_)) || ((has_dd_) && (index_ct == index_ct_dd_)) ||
+         ((has_td_) && (index_ct == index_ct_td_)) || ((has_pd_) && (index_ct == index_ct_pd_)) ||
+         ((has_ll_) && (index_ct == index_ct_ll_)) || ((has_tl_) && (index_ct == index_ct_tl_)) ||
+         ((has_dl_) && (index_ct == index_ct_dl_)));
 
-    if ((_scalarsEXT_ && (has_bb_) && (index_ct == index_ct_bb_)) ||
-        (_tensorsEXT_ && (has_pp_) && (index_ct == index_ct_pp_)) ||
-        (_tensorsEXT_ && (has_tp_) && (index_ct == index_ct_tp_)) ||
-        (_tensorsEXT_ && (has_ep_) && (index_ct == index_ct_ep_)) ||
-        (_tensorsEXT_ && (has_dd_) && (index_ct == index_ct_dd_)) ||
-        (_tensorsEXT_ && (has_td_) && (index_ct == index_ct_td_)) ||
-        (_tensorsEXT_ && (has_pd_) && (index_ct == index_ct_pd_)) ||
-        (_tensorsEXT_ && (has_ll_) && (index_ct == index_ct_ll_)) ||
-        (_tensorsEXT_ && (has_tl_) && (index_ct == index_ct_tl_)) ||
-        (_tensorsEXT_ && (has_dl_) && (index_ct == index_ct_dl_))) {
+    if (null_beyond_cmb || (_scalarsEXT_ && (has_bb_) && (index_ct == index_ct_bb_))) {
       cl_[index_md][(index_l * ic_ic_size_[index_md] + index_ic1_ic2) * ct_size_ + index_ct] = 0.;
     }
     /* for non-zero spectra, integrate over q */

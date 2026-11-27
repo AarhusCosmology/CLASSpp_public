@@ -19,6 +19,7 @@
 #include "dncdm_species.h"
 #include "parser.h"
 #include "photons_optimal.h"
+#include "photons_tam.h"
 #include "precision.h"
 #include "ultra_relativistic.h"
 
@@ -41,9 +42,9 @@ void test_dark_radiation_reports_l_max_dr() {
   ppr.l_max_dr = 80;
   background pba{};
   DarkRadiationSpecies dr("DR", &pba, /*bgm=*/nullptr);
-  expect(dr.MaxMultipole(&ppr, /*tensors=*/false) == 80,
+  expect(dr.MaxMultipole(&ppr, PerturbMode::scalar) == 80,
          "DarkRadiationSpecies must report l_max_dr for scalars");
-  expect(dr.MaxMultipole(&ppr, /*tensors=*/true) == 0,
+  expect(dr.MaxMultipole(&ppr, PerturbMode::tensor) == 0,
          "DarkRadiationSpecies carries no tensor hierarchy");
 }
 
@@ -73,7 +74,7 @@ void test_dncdm_composite_forwards_its_dr_daughter() {
                &pba,
                /*bgm=*/nullptr);
 
-  expect(dncdm_dr.MaxMultipole(&ppr, /*tensors=*/false) >= ppr.l_max_dr,
+  expect(dncdm_dr.MaxMultipole(&ppr, PerturbMode::scalar) >= ppr.l_max_dr,
          "DNCDM_DR_Species must forward its DarkRadiationSpecies daughter's l_max_dr");
 }
 
@@ -86,7 +87,7 @@ void test_dcdm_dr_composite_forwards_too() {
                           /*omega0_dcdmdr=*/0.05,
                           /*Gamma_dcdm=*/100.,
                           /*Omega_ini_dcdm=*/0.);
-  expect(dcdm_dr.MaxMultipole(&ppr, /*tensors=*/false) >= ppr.l_max_dr,
+  expect(dcdm_dr.MaxMultipole(&ppr, PerturbMode::scalar) >= ppr.l_max_dr,
          "DCDM_DR_Species must forward its DarkRadiationSpecies daughter's l_max_dr");
 }
 
@@ -101,8 +102,16 @@ void test_photons_are_mode_dependent() {
   ppr.l_max_pol_g_ten = 7;
   background pba{};
   PhotonsOptimalSpecies g(pba);
-  expect(g.MaxMultipole(&ppr, /*tensors=*/false) == 12, "photons: scalars use l_max_g");
-  expect(g.MaxMultipole(&ppr, /*tensors=*/true) == 7, "photons: tensors use l_max_pol_g_ten");
+  expect(g.MaxMultipole(&ppr, PerturbMode::scalar) == 12, "photons: scalars use l_max_g");
+  expect(g.MaxMultipole(&ppr, PerturbMode::tensor) == 7, "photons: tensors use l_max_pol_g_ten");
+  ppr.l_max_g_vec     = 9;
+  ppr.l_max_pol_g_vec = 6;
+  expect(g.MaxMultipole(&ppr, PerturbMode::vector) == 9, "photons: vectors use l_max_g_vec");
+  PhotonsTamSpecies tam(pba);
+  expect(tam.MaxMultipole(&ppr, PerturbMode::vector) == 10,
+         "TAM photons: vectors run one multipole beyond l_max_g_vec");
+  expect(tam.MaxMultipole(&ppr, PerturbMode::tensor) == 9,
+         "TAM photons: tensors run two multipoles beyond l_max_pol_g_ten");
 }
 
 void test_ultra_relativistic_reports_l_max_ur() {
@@ -110,8 +119,8 @@ void test_ultra_relativistic_reports_l_max_ur() {
   ppr.l_max_ur = 33;
   background pba{};
   UltraRelativisticSpecies ur(pba, /*omega0_ur=*/1.7e-5);
-  expect(ur.MaxMultipole(&ppr, /*tensors=*/false) == 33, "ur: scalars use l_max_ur");
-  expect(ur.MaxMultipole(&ppr, /*tensors=*/true) == 33, "ur: tensors use l_max_ur too");
+  expect(ur.MaxMultipole(&ppr, PerturbMode::scalar) == 33, "ur: scalars use l_max_ur");
+  expect(ur.MaxMultipole(&ppr, PerturbMode::tensor) == 33, "ur: tensors use l_max_ur too");
 }
 
 }  // namespace

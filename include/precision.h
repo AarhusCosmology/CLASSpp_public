@@ -403,6 +403,9 @@ struct precision {
   double start_large_k_at_tau_h_over_tau_k =
       0.07; /**< largest wavelengths start being sampled when mode is sufficiently outside Hubble scale. This is quantified in terms of the ratio of hubble time scale to wavenumber time scale, \f$ \tau_h/\tau_k \f$ which is roughly equal to (k*tau). Start when this ratio equals start_large_k_at_tau_k_over_tau_h. Decrease this value to start integrating the wavenumbers earlier in time. */
 
+  double start_vectors_at_omega_tau =
+      0.01; /**< vector modes also start no later than om*tau equals this value (om as for start_isocurvature_at_omega_tau): V starts as V_0 (1 - c_H tau), c_H of the order of om (eq. 3.9 of 2410.03612). Decrease to start earlier in time. */
+
   double start_isocurvature_at_omega_tau =
       0.01; /**< non-adiabatic scalar modes (cdi, bi, nid, niv) also start no later than om*tau equals this value, om = a rho_m / sqrt(rho_r): their initial conditions are series in om*tau, whose error falls as (om*tau)^3 (cdi, bi) and (om*tau)^2 (nid). Decrease to start earlier in time. */
 
@@ -440,6 +443,12 @@ struct precision {
   double tight_coupling_trigger_tau_c_over_tau_h_ten = 0.015;
   double tight_coupling_trigger_tau_c_over_tau_k_ten = 0.01;
 
+  /** The same two triggers for vector modes (class_public v3.4.3's values). Their tight
+   *  coupling is first order too: the photon quadrupole follows the fluid velocity, eq. 3.32
+   *  of 2410.03612. */
+  double tight_coupling_trigger_tau_c_over_tau_h_vec = 0.015;
+  double tight_coupling_trigger_tau_c_over_tau_k_vec = 0.01;
+
   double start_sources_at_tau_c_over_tau_h =
       0.008; /**< sources start being sampled when universe is sufficiently opaque. This is quantified in terms of the ratio of thermo to hubble time scales, \f$ \tau_c/\tau_H \f$. Start when start_sources_at_tau_c_over_tau_h equals this ratio. Decrease this value to start sampling the sources earlier in time. */
 
@@ -474,6 +483,12 @@ struct precision {
       5; /**< number of momenta in Boltzmann hierarchy for photon temperature (tensor), at least 4 */
   int l_max_pol_g_ten =
       5; /**< number of momenta in Boltzmann hierarchy for photon polarization (tensor), at least 4 */
+  int l_max_g_vec =
+      5; /**< number of momenta in Boltzmann hierarchy for photon temperature (vector), at least 4; one more in the TAM basis */
+  int l_max_pol_g_vec =
+      5; /**< number of momenta in Boltzmann hierarchy for photon polarization (vector), at least 4; one more in the TAM basis */
+  int l_max_ur_vec =
+      17; /**< number of momenta in the vector Boltzmann hierarchy of relativistic neutrinos/relics, at least 4 */
 
   double curvature_ini = 1.0; /**< initial condition for curvature for adiabatic */
   double entropy_ini   = 1.0; /**< initial condition for entropy perturbation for isocurvature */

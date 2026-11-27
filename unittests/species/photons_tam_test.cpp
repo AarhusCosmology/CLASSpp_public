@@ -9,6 +9,9 @@
      basis it must give the same polarisation source P^(2) and the same anisotropic stress in
      the gravitational-wave source. At leading order it is Theta_2 = -4/3 h'/kappa',
      E_2 = sqrt(2/3) h'/kappa' (C. Pitrou, class_public v3.4.0).
+   - The vector (m = 1) tight-coupled state, Theta_1 and Theta_2 with E_2 = -sqrt(6)/4 Theta_2
+     (C. Pitrou, class_public v3.4.0; 2410.03612), started in either basis, reads back as the
+     same Theta_1, Theta_2, E_2 and polarisation source P^(1) = Theta_2/4.
    - `hierarchy = optimal | tam` builds one photon species of that basis; with
      `<name>.type = photons`, `<name>.hierarchy` is the same key; anything else is a severe
      input error. */
@@ -51,7 +54,7 @@ void test_m0_temperature_coefficient_is_k_l_s_l() {
 }
 
 void test_flat_coefficients() {
-  for (const int m : {0, 2}) {
+  for (const int m : {0, 1, 2}) {
     PhotonsTamSpecies::Coefficients c;
     PhotonsTamSpecies::FillCoefficients(c, kK, 0., m, 20);
     assert(Close(c.q, kK));
@@ -72,6 +75,25 @@ void test_curved_coefficients() {
   const int l = 7;
   assert(Close(c.kappa2[l], std::sqrt((49. - 4.) * (49. - 4.) / 49. * (q2 - 49. * K))));
   assert(Close(c.kappa0[l], std::sqrt((49. - 4.) * (q2 - 49. * K))));
+}
+
+/* m = 1, the vector modes: q^2 = k^2 + 2K */
+void test_curved_vector_coefficients() {
+  /* open, and closed with q^2 - K l^2 > 0 up to l = 12 */
+  for (const double K : {-3e-4, 1e-5}) {
+    PhotonsTamSpecies::Coefficients c;
+    PhotonsTamSpecies::FillCoefficients(c, kK, K, 1, 12);
+    const double q2 = kK * kK + 2. * K;
+    assert(Close(c.q, std::sqrt(q2)));
+    for (int l = 3; l <= 12; ++l) {
+      const double l2 = l * l;
+      assert(Close(c.kappa0[l], std::sqrt((l2 - 1.) * (q2 - K * l2))));
+      assert(Close(c.kappa2[l], std::sqrt((l2 - 1.) * (l2 - 4.) / l2 * (q2 - K * l2))));
+    }
+    /* Theta_1 -> Theta_2 couples; E_2 has no l = 2 coefficient with s = 2 */
+    assert(Close(c.kappa0[2], std::sqrt(3. * (q2 - 4. * K))));
+    assert(c.kappa2[2] == 0.);
+  }
 }
 
 void test_coefficients_vanish_at_and_below_m_and_s() {
@@ -159,6 +181,59 @@ void test_tensor_state_at_leading_order() {
   assert(Close(y[lay.idx_e2], std::sqrt(2. / 3.) * u));
 }
 
+// ── Vector tight coupling ─────────────────────────────────────────────────────
+
+void test_vector_state_is_the_same_in_both_bases() {
+  background pba{};
+  const PhotonsTamSpecies tam(pba);
+  const PhotonsOptimalSpecies opt(pba);
+  PhotonsSpecies::VectorState tca;
+  tca.theta1 = 0.37;
+  tca.theta2 = 4. / 9. * 0.37 * 1.7 / 2.4e3; /* 4/9 kappa_2 Theta_1 / kappa', with kappa_2 = 1.7 */
+
+  PhotonsTamSpecies::PerturbLayout tlay;
+  tlay.l_max     = 8;
+  tlay.l_max_pol = 8;
+  tlay.idx_t1    = 0;
+  tlay.idx_e2    = tlay.idx_t1 + tlay.l_max;
+  tlay.idx_b2    = tlay.idx_e2 + tlay.l_max_pol - 1;
+  std::vector<double> yt(tlay.idx_b2 + tlay.l_max_pol - 1, 0.);
+  tam.StartVectorHierarchy(tlay, yt.data(), tca);
+
+  PhotonsOptimalSpecies::PerturbLayout olay;
+  olay.l_max     = 7;
+  olay.l_max_pol = 7;
+  olay.idx_delta = 0;
+  olay.idx_theta = 1;
+  olay.idx_shear = 2;
+  olay.idx_l3    = 3;
+  olay.idx_pol0  = olay.l_max + 1;
+  olay.idx_pol1  = olay.idx_pol0 + 1;
+  olay.idx_pol2  = olay.idx_pol0 + 2;
+  olay.idx_pol3  = olay.idx_pol0 + 3;
+  std::vector<double> yo(olay.idx_pol0 + olay.l_max_pol + 1, 0.);
+  opt.StartVectorHierarchy(olay, yo.data(), tca);
+
+  const double E2 = -std::sqrt(6.) / 4. * tca.theta2;
+  for (const PhotonsSpecies* ph :
+       {static_cast<const PhotonsSpecies*>(&tam), static_cast<const PhotonsSpecies*>(&opt)}) {
+    const PhotonsSpecies::PerturbLayout& lay =
+        (ph == &tam) ? static_cast<const PhotonsSpecies::PerturbLayout&>(tlay) : olay;
+    const double* y = (ph == &tam) ? yt.data() : yo.data();
+    assert(Close(ph->VectorDipole(lay, y), tca.theta1));
+    assert(Close(ph->VectorQuadrupole(lay, y), tca.theta2));
+    assert(Close(ph->VectorE2(lay, y), E2));
+    assert(Close(ph->VectorPolarisationSource(lay, y), tca.theta2 / 4.));
+  }
+  /* in TAM, B_2 and every multipole above Theta_2 and E_2 stay at zero (higher order in
+     1/kappa') */
+  for (int i = 0; i < static_cast<int>(yt.size()); ++i) {
+    if (i != tlay.idx_t1 && i != tlay.idx_t1 + 1 && i != tlay.idx_e2) {
+      assert(yt[i] == 0.);
+    }
+  }
+}
+
 // ── The input key ─────────────────────────────────────────────────────────────
 
 FileContent Quiet() {
@@ -222,9 +297,11 @@ int main() {
   test_m0_temperature_coefficient_is_k_l_s_l();
   test_flat_coefficients();
   test_curved_coefficients();
+  test_curved_vector_coefficients();
   test_coefficients_vanish_at_and_below_m_and_s();
   test_tensor_state_is_the_same_in_both_bases();
   test_tensor_state_at_leading_order();
+  test_vector_state_is_the_same_in_both_bases();
   test_hierarchy_key();
   std::printf("photons TAM tests passed\n");
   return 0;
