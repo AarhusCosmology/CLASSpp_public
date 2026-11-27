@@ -101,3 +101,7 @@ hyper_sampling_flat = 8
 # precision_pre_2026_11_05.pre).
 ncdm_driver_normalisation = 0
 tol_perturb_newtonian_k_over_a0H0 = 0
+# On 2026-11-27 the k range of the tensor and vector C_l began to reach l_max + 1500 (see
+# precision_pre_2026_11_27.pre).
+k_max_tau0_above_l_max_tensors = 0
+k_max_tau0_above_l_max_vectors = 0

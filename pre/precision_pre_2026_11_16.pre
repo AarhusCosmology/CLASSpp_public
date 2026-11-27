@@ -21,7 +21,12 @@
 #
 # Pass this file to reproduce a result computed in that period, or to bisect.
 #
-# For earlier periods use precision_pre_2026_11_05.pre, precision_pre_2026_10_27.pre,
+# For the next period use precision_pre_2026_11_27.pre; for earlier ones
+# precision_pre_2026_11_05.pre, precision_pre_2026_10_27.pre,
 # precision_pre_2026_10_21.pre, precision_pre_2026_10_09.pre or precision_pre_2026_08_21.pre.
 start_small_k_at_tau_c_over_tau_h = 0.006
 l_switch_limber = 40
+# On 2026-11-27 the k range of the tensor and vector C_l began to reach l_max + 1500 (see
+# precision_pre_2026_11_27.pre).
+k_max_tau0_above_l_max_tensors = 0
+k_max_tau0_above_l_max_vectors = 0

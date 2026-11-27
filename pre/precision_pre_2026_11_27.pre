@@ -1,0 +1,26 @@
+# CLASS++ precision: the defaults as they were from 2026-11-16 to 2026-11-27.
+#
+# On 2026-11-27 the k range of the tensor and vector CMB C_l began to follow the scalar form:
+# k_max tau0 went from 1.8 l_max to max(1.8 l_max, l_max + 1500), with l_max = l_max_tensors
+# or l_max_vectors. The source of the gravitational waves is not damped, so the tail of the
+# Bessel functions above l carries tensor power up to the cut of the B transfer function,
+# about l + 1400 in k tau0. For r = 0.1 at l_max_tensors = 500 (k_max tau0 = 900 -> 2000),
+# against a reference without transfer cuts at k_max tau0 = 40500: tensor BB at l = 200, 300
+# and 400 was 1e-2, 3e-2 and 8e-2 off and is 1e-3, 2e-3 and 6e-3 off now, TT at l = 300 7e-3
+# and 4e-4, EE 1e-2 and 6e-4; in curved space (Omega_k = +-0.05) the same. At l <= 400 the
+# C_l asked for up to l = 500 now agree with those asked for up to 2000 to 7e-5 (BB), 7e-4
+# (TT) and 2.4e-3 (EE), against 7%, 2% and 6% before. Vector EE ('iso') was up to 5% off at
+# l <= 450 for l_max_vectors = 500 and is within 1.4e-4 now. Scalars do not change. A lensed
+# run with scalars and tensors at the defaults is 20% slower on one thread and 17% on eight;
+# tensor modes alone 72% and 48%.
+#
+# Vector modes were added the same day (#511): for them this file only restores their k range
+# of that day.
+#
+# Pass this file to reproduce a result computed in that period, or to bisect.
+#
+# For earlier periods use precision_pre_2026_11_16.pre, precision_pre_2026_11_05.pre,
+# precision_pre_2026_10_27.pre, precision_pre_2026_10_21.pre, precision_pre_2026_10_09.pre or
+# precision_pre_2026_08_21.pre. See docs/superpowers/specs/2026-11-27-tensor-vector-k-range-design.md.
+k_max_tau0_above_l_max_tensors = 0
+k_max_tau0_above_l_max_vectors = 0

@@ -1816,11 +1816,14 @@ void PerturbationsModule::perturb_get_k_list() {
          pi/lmax: this is equivalent to
          k_max_cl*[comvoving.ang.diameter.distance] > l_max */
 
-      k_max_cmb[index_md_vectors_] = ppr->k_max_tau0_over_l_max * ppt->l_vector_max /
-                                     background_module_->conformal_age_ /
-                                     thermodynamics_module_->angular_rescaling_;
-      k_max_cl[index_md_vectors_]  = k_max_cmb[index_md_vectors_];
-      k_max                        = k_max_cmb[index_md_vectors_];
+      /* as for the scalars, at least l_max + a margin: the Bessel tail above l carries power
+         (docs/superpowers/specs/2026-11-27-tensor-vector-k-range-design.md) */
+      k_max_cmb[index_md_vectors_] =
+          std::max(ppr->k_max_tau0_over_l_max * ppt->l_vector_max,
+                   ppt->l_vector_max + ppr->k_max_tau0_above_l_max_vectors) /
+          background_module_->conformal_age_ / thermodynamics_module_->angular_rescaling_;
+      k_max_cl[index_md_vectors_] = k_max_cmb[index_md_vectors_];
+      k_max                       = k_max_cmb[index_md_vectors_];
     }
 
     /** - --> test that result for k_min, k_max make sense */
@@ -1896,11 +1899,15 @@ void PerturbationsModule::perturb_get_k_list() {
          pi/lmax: this is equivalent to
          k_max_cl[index_md_tensors_]*[comvoving.ang.diameter.distance] > l_max */
 
-      k_max_cmb[index_md_tensors_] = ppr->k_max_tau0_over_l_max * ppt->l_tensor_max /
-                                     background_module_->conformal_age_ /
-                                     thermodynamics_module_->angular_rescaling_;
-      k_max_cl[index_md_tensors_]  = k_max_cmb[index_md_tensors_];
-      k_max                        = k_max_cmb[index_md_tensors_];
+      /* as for the scalars, at least l_max + a margin: the gravitational-wave source is not
+         damped, so the Bessel tail above l carries power up to the cut of the B transfer
+         function (docs/superpowers/specs/2026-11-27-tensor-vector-k-range-design.md) */
+      k_max_cmb[index_md_tensors_] =
+          std::max(ppr->k_max_tau0_over_l_max * ppt->l_tensor_max,
+                   ppt->l_tensor_max + ppr->k_max_tau0_above_l_max_tensors) /
+          background_module_->conformal_age_ / thermodynamics_module_->angular_rescaling_;
+      k_max_cl[index_md_tensors_] = k_max_cmb[index_md_tensors_];
+      k_max                       = k_max_cmb[index_md_tensors_];
     }
 
     /** - --> test that result for k_min, k_max make sense */

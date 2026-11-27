@@ -55,3 +55,7 @@ tol_perturb_newtonian_k_over_a0H0 = 0
 # the Limber approximation for C_L^phiphi at L = 30 instead of 40 (see precision_pre_2026_11_16.pre).
 start_small_k_at_tau_c_over_tau_h = 0.006
 l_switch_limber = 40
+# On 2026-11-27 the k range of the tensor and vector C_l began to reach l_max + 1500 (see
+# precision_pre_2026_11_27.pre).
+k_max_tau0_above_l_max_tensors = 0
+k_max_tau0_above_l_max_vectors = 0

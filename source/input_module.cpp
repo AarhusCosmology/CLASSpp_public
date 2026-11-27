@@ -3191,6 +3191,8 @@ void precision::parse(const FileContent& fc) {
   read(fc, "k_min_tau0", k_min_tau0);
   read(fc, "k_max_tau0_over_l_max", k_max_tau0_over_l_max);
   read(fc, "k_max_tau0_above_l_max", k_max_tau0_above_l_max);
+  read(fc, "k_max_tau0_above_l_max_tensors", k_max_tau0_above_l_max_tensors);
+  read(fc, "k_max_tau0_above_l_max_vectors", k_max_tau0_above_l_max_vectors);
   read(fc, "k_step_sub", k_step_sub);
   read(fc, "k_step_super", k_step_super);
   read(fc, "k_step_transition", k_step_transition);

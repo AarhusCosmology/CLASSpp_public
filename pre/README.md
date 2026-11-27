@@ -20,7 +20,7 @@ exactly that. S ≈ 2 × the induced parameter bias in σ, so S = 0.5 is roughly
 
 | file | S | speed vs defaults | use it for |
 |---|---|---|---|
-| *(compiled defaults)* | 0.387 ³ ⁴ ⁵ ⁶ ⁷ | 1.00× | everything |
+| *(compiled defaults)* | 0.387 ³ ⁴ ⁵ ⁶ ⁷ ⁸ | 1.00× | everything |
 | `precision_precise.pre` | 0.009 | ~60× slower | reference-grade, for convergence tests |
 | `precision_pre_2026_08_21.pre` | 1.725 | 2.2× slower | reproducing results from before 2026-08-21 |
 | `precision_pre_2026_10_09.pre` | 0.387 | 2% faster on one thread | reproducing results from 2026-08-21 to 2026-10-09 |
@@ -28,6 +28,7 @@ exactly that. S ≈ 2 × the induced parameter bias in σ, so S = 0.5 is roughly
 | `precision_pre_2026_10_27.pre` | 0.387 ³ | 8% slower on one thread, 61% on w0waCDM | reproducing results from 2026-10-21 to 2026-10-27 |
 | `precision_pre_2026_11_05.pre` | 0.387 ³ | as fast | reproducing results from 2026-10-27 to 2026-11-05 |
 | `precision_pre_2026_11_16.pre` | 0.387 ³ | 2% slower on one thread | reproducing results from 2026-11-05 to 2026-11-16 |
+| `precision_pre_2026_11_27.pre` | 0.387 ³ | as fast; with tensors 17% faster | reproducing results from 2026-11-16 to 2026-11-27 |
 | `act_dr6.pre` | — ¹ | 3.3× slower ² | ACT DR6 and SPT-3G D1: temperature, polarisation and lensing |
 
 ¹ Not scored on `plik_lite`. Its own metric is the distance to a converged reference
@@ -103,6 +104,17 @@ L = 30–39 is 7e-4 off a run without Limber, against 1.6e-4 with 40. At L < 30 
 two are equally far off, and the lensed TT and EE differ by 2e-6. One thread is 2% faster.
 `act_dr6` and `precise` keep 40.
 
+⁸ On 2026-11-27 the k range of the tensor and vector C_l began to follow the scalar form,
+k_max τ0 = max(1.8 l_max, l_max + 1500) instead of 1.8 l_max (`k_max_tau0_above_l_max_tensors`,
+`k_max_tau0_above_l_max_vectors`). The source of the gravitational waves is not damped, so the
+tail of the Bessel functions above ℓ carries tensor power up to the cut of the B transfer
+function, about ℓ + 1400 in k τ0. At `l_max_tensors = 500`, tensor BB at ℓ = 200, 300 and 400 was
+1e-2, 3e-2 and 8e-2 off a reference without transfer cuts, and is 1e-3, 2e-3 and 6e-3 off now:
+the cut sets that error, and it does not depend on `l_max_tensors`. Vector EE was up to 5% off at
+ℓ ≤ 450 for `l_max_vectors = 500`, 1.4e-4 now. Scalars do not change, so S does not. A lensed
+run with scalars and tensors is 20% slower on one thread and 17% on eight. See
+`docs/superpowers/specs/2026-11-27-tensor-vector-k-range-design.md`.
+
 ## Two things these files do not cover
 
 **Low-ℓ EE.** `plik_lite` starts at ℓ = 30, so nothing below that entered the
@@ -158,6 +170,9 @@ reference* than the old ones — not merely different from them.
 Since 2026-10-27 the scalar k range follows the multipoles asked for, not the lensing headroom
 above them: k_max τ0 = max(`k_max_tau0_over_l_max` l_max, l_max + `k_max_tau0_above_l_max`).
 `act_dr6` and `precise` take the new rule (`precise` 30% faster, the same spectra to 0.1 CV).
+Since 2026-11-27 the tensors and vectors take the same form with their own margin, 1500
+(`k_max_tau0_above_l_max_tensors`, `_vectors`): at 1.8 l_max alone tensor BB at `l_max_tensors =
+500` was 3% low at ℓ = 300 (footnote ⁸).
 
 A fifth, `tight_coupling_trigger_tau_c_over_tau_k`, was **split by mode** instead
 of held back. It cost 14% on tensor BB over ℓ = 100–300 at the campaign's value,

@@ -373,6 +373,10 @@ struct precision {
       1.8; /**< number defining k_max for the computation of Cl's (dimensionless): (k_max tau_0)/l_max, usually chosen around two. Since v3.2.2, the separate full-Limber grid keeps CMB lensing accurate at high l, allowing the standard transfer grid to stop at 1.8 instead of 2.4. */
   double k_max_tau0_above_l_max =
       2500.; /**< the scalar CMB C_l's take k_max tau_0 = max(k_max_tau0_over_l_max l_max, l_max + this), with l_max the multipoles asked for (without the lensing headroom delta_l_max). Below l_max ~ 3000 the transfer functions carry power above k tau_0 = 1.8 l_max: with that alone, unlensed TT is 11% low at l = 200 for l_max_scalars = 200, and the lensed TT at the top of l_max_scalars = 2000 has twice the error. Above l_max ~ 3000 the damping tail removes it. See docs/superpowers/specs/2026-10-27-cmb-k-range-design.md. */
+  double k_max_tau0_above_l_max_tensors =
+      1500.; /**< the same for the tensor CMB C_l's: k_max tau_0 = max(k_max_tau0_over_l_max l_max_tensors, l_max_tensors + this). With 1.8 l_max alone tensor BB was 1%, 3% and 8% low at l = 200, 300 and 400 for l_max_tensors = 500, because the source of the gravitational waves is not damped and the Bessel tail above l carries its power. 1500 reaches the cut of the B transfer function (transfer_neglect_delta_k_T_b r_a(tau_rec) ~ 1400), which then sets the error: 1e-3, 2e-3 and 6e-3. 0 restores the old range. See docs/superpowers/specs/2026-11-27-tensor-vector-k-range-design.md. */
+  double k_max_tau0_above_l_max_vectors =
+      1500.; /**< the same for the vector CMB C_l's: with 1.8 l_max_vectors alone vector EE ('iso') was up to 5% off at l <= 450 for l_max_vectors = 500, 8% at l = 500; with 1500 every vector spectrum is within 1.4e-4, flat or curved. 0 restores the old range. */
   double k_step_sub =
       0.08; /**< step in k space, in units of one period of acoustic oscillation at decoupling, for scales inside sound horizon at decoupling */
   double k_step_super =

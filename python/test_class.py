@@ -2000,6 +2000,26 @@ class TestReviewRegressions(TestClass):
             self.cosmo.struct_cleanup()
             self.cosmo.empty()
         np.testing.assert_allclose(spectra[200], spectra[1000], rtol=1e-3, atol=0.)
+
+    def test_tensor_and_vector_cls_do_not_depend_on_l_max(self):
+        """The k range of the tensor and vector CMB C_l's was k_max tau0 = 1.8 l_max, 900 at
+        l_max = 500: asked for up to l = 500, tensor BB came out 2.5% low at l = 300 and vector
+        EE 1.3%, against the same C_l's asked for up to l = 1000. It is now at least l_max +
+        k_max_tau0_above_l_max_tensors / _vectors (2026-11-27, #512): the two must agree at
+        l <= 300 (3.5e-4 and 1.3e-5 here)."""
+        for modes, key in (({'modes': 't', 'r': 0.1}, 'l_max_tensors'), ({'modes': 'v'}, 'l_max_vectors')):
+            spectra = {}
+            for l_max in (500, 1000):
+                self.cosmo.set(dict(self.verbose, output='tCl,pCl', **modes, **{key: l_max}))
+                self.cosmo.compute()
+                spectra[l_max] = self.cosmo.raw_cl(300)
+                self.cosmo.struct_cleanup()
+                self.cosmo.empty()
+            for spectrum in ('tt', 'ee', 'bb'):
+                np.testing.assert_allclose(np.asarray(spectra[500][spectrum])[2:],
+                                           np.asarray(spectra[1000][spectrum])[2:],
+                                           rtol=1e-3, atol=0., err_msg=f'{key} {spectrum}')
+
     def test_pk_equal_with_lensing(self):
         """halofit's Pk_equal method tabulates w0 and Omega_m from z = 0 to pk_eq_z_max, but the
         lensing potential asks for halofit at higher z, to where sigma(R) falls below 1 (beyond
