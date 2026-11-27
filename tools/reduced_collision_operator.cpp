@@ -216,7 +216,7 @@ ReducedCollisionOperator::ReducedCollisionOperator(const DecayTransitionKernel& 
     : kernel_(&kernel), parent_(parent), fermion_(fermion), boson_(boson),
       fermion_stat_(fermion_stat), boson_stat_(boson_stat), cfg_(cfg) {
   if (cfg_.n_moments < 1) {
-    throw std::runtime_error("ReducedCollisionOperator: n_moments must be >= 1");
+    throw std::logic_error("ReducedCollisionOperator: n_moments must be >= 1");
   }
 }
 
@@ -347,7 +347,7 @@ void ReducedCollisionOperator::AdoptFrozenBasis(double a,
                                                 const double* f_H,
                                                 const ReducedCollisionOperator& src) {
   if (src.cfg_.n_moments != cfg_.n_moments) {
-    throw std::runtime_error("ReducedCollisionOperator: AdoptFrozenBasis moment-count mismatch");
+    throw std::logic_error("ReducedCollisionOperator: AdoptFrozenBasis moment-count mismatch");
   }
   a_ = a;
   m_ = m;
@@ -783,10 +783,10 @@ void ReducedOperatorTable::Reset(int size, int l_max) {
 void ReducedOperatorTable::AddRow(double a, const std::vector<double>& M) {
   const size_t block = static_cast<size_t>(l_max_ + 1) * size_ * size_;
   if (size_ <= 0 || l_max_ < 0) {
-    throw std::runtime_error("ReducedOperatorTable: AddRow before Reset");
+    throw std::logic_error("ReducedOperatorTable: AddRow before Reset");
   }
   if (M.size() != block) {
-    throw std::runtime_error("ReducedOperatorTable: row has the wrong block size");
+    throw std::logic_error("ReducedOperatorTable: row has the wrong block size");
   }
   // Ascending is not a convenience, it is what makes the binary search in Apply valid;
   // an out-of-order row would silently return the wrong operator at every a above it.

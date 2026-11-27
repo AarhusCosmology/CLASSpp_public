@@ -3,7 +3,8 @@
 They are defined once, here, and both the compiled core and the package raise them, so that
 `except classy.CosmoSevereError` catches whatever is raised. The C++ code throws
 std::invalid_argument (class_test_severe), which becomes CosmoSevereError, and
-std::runtime_error (class_test), which becomes CosmoComputationError.
+std::runtime_error (class_test), which becomes CosmoComputationError. Any other C++
+exception is one of the two as IsComputationError (include/errors.h) says: by its base class.
 """
 
 

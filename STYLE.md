@@ -217,8 +217,9 @@ if (cond) {
 # 8. Error Handling
 
 Errors are C++ exceptions thrown at the error origin via the macros in
-`include/errors.h`. The exception type encodes severity; the Python wrapper
-maps it to sampler behaviour (`src/classy/_core.cpp: TranslateException`):
+`include/errors.h`. The exception type encodes severity, `IsComputationError`
+(`include/errors.h`) reads it, and the Python wrapper maps it to sampler
+behaviour (`src/classy/_core.cpp: TranslateException`):
 
 * `class_test_severe` / `class_stop_severe` → `std::invalid_argument` →
   `CosmoSevereError`: the sampler **aborts**. Use ONLY for checks that depend
@@ -233,11 +234,21 @@ maps it to sampler behaviour (`src/classy/_core.cpp: TranslateException`):
 * The governing rule: a severe check must never depend on possibly-varying
   parameters. Aborting a long chain on one unlucky proposal destroys work;
   rejecting is always the safe direction.
-* Programmer-error invariants throw `std::logic_error` (surfaces as
-  `CosmoSevereError` via the classy fallback).
+* Programmer-error invariants throw `std::logic_error` → `CosmoSevereError`.
+* Any other exception is classified by its base class. `std::runtime_error`
+  and its subclasses (`overflow_error`, `underflow_error`, `range_error`) are
+  computation errors, except `std::system_error`, which reports the machine (a
+  thread that did not start). Everything else is severe, `bad_alloc` included:
+  a size that depends on the parameters gets a `class_test` where it is
+  computed.
+* Code that catches exceptions to retry (the shooting Jacobian, a fallback)
+  rethrows every exception that is not `IsComputationError`. Swallowing one
+  turns a bug into a rejected point.
 * Do not introduce alternative error mechanisms.
 
-Design rationale: `docs/superpowers/specs/2026-07-17-error-severity-conventions-design.md`.
+Design rationale: `docs/superpowers/specs/2026-07-17-error-severity-conventions-design.md`;
+the classification of other exceptions:
+`docs/superpowers/specs/2026-11-27-classy-exception-translation-design.md`.
 
 ---
 

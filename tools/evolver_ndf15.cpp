@@ -1224,7 +1224,13 @@ void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
           func_succeeded = true;
           (*fevals)++;
         }
-        catch (...) {
+        catch (const std::exception& e) {
+          // A computation error at the perturbed x is retried with another step. Anything
+          // else (a bug, bad_alloc, the machine) is not about this x, and a retry would turn
+          // it into the computation error below.
+          if (!IsComputationError(e)) {
+            throw;
+          }
           func_succeeded = false;
         }
         if (func_succeeded) {

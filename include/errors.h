@@ -3,6 +3,7 @@
 #define CLASS_ERRORS_H
 
 #include <cstdio>  // fopen / nullptr-compare in class_open
+#include <exception>
 
 [[noreturn]] void ThrowFormatted(
     const char* func, int line, const char* prefix, const char* fmt, ...);
@@ -77,5 +78,25 @@
                      #mode);                                       \
     }                                                              \
   }
+
+/* Whether an exception means that this point cannot be computed (classy:
+   CosmoComputationError, the sampler rejects the point and the chain survives)
+   or that the run is wrong (CosmoSevereError, the sampler aborts). The macros
+   above make that choice where they throw; for any other exception its base
+   class makes it:
+   - std::runtime_error and its subclasses: a computation error. class_test
+     throws it, and overflow_error, underflow_error and range_error report a
+     computed number out of range, which correct code meets for some parameters.
+   - std::system_error, although a runtime_error: severe. It reports the
+     machine (a thread that did not start, a mutex), not the cosmology.
+   - everything else, class_test_severe's invalid_argument, logic_error
+     invariants, out_of_range, length_error and bad_alloc among them: severe.
+     These are the input's structure, the configuration or a bug, and a
+     rejected point would hide them as a hole in the posterior (#395). A size
+     that depends on the parameters gets a class_test where it is computed.
+   Code that catches exceptions to retry must rethrow every exception this
+   returns false for.
+   docs/superpowers/specs/2026-11-27-classy-exception-translation-design.md */
+bool IsComputationError(const std::exception& e);
 
 #endif  // CLASS_ERRORS_H

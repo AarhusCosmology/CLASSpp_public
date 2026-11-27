@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 
 namespace {
 
@@ -44,4 +45,9 @@ std::string FormatThrowMessage(
   const std::string message = FormatThrowMessage(func, line, prefix, fmt, args);
   va_end(args);
   throw std::invalid_argument(message);
+}
+
+bool IsComputationError(const std::exception& e) {
+  return dynamic_cast<const std::runtime_error*>(&e) != nullptr &&
+         dynamic_cast<const std::system_error*>(&e) == nullptr;
 }

@@ -8,6 +8,7 @@
 // API, which Cobaya, MontePython and the tests use.
 #include <algorithm>
 #include <cstdint>
+#include <exception>
 #include <map>
 #include <memory>
 #include <nanobind/nanobind.h>
@@ -15,17 +16,15 @@
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
-#include <new>
 #include <numeric>
-#include <stdexcept>
 #include <string>
-#include <typeinfo>
 #include <utility>
 #include <vector>
 
 #include "background_module.h"
 #include "bessel_table_cache.h"
 #include "cosmology.h"
+#include "errors.h"
 #include "hyperspherical.h"
 #include "input_module.h"
 #include "lensing_module.h"
@@ -52,54 +51,19 @@ PyObject* severe_error      = nullptr;  // <pkg>._errors.CosmoSevereError
 PyObject* computation_error = nullptr;  // <pkg>._errors.CosmoComputationError
 std::string data_dir;                   // <pkg>/data: bbn/, hyrec/, the default class_dir
 
-// The C++ errors as classy's exceptions (STYLE.md, error conventions): by the dynamic type's
-// name, std::invalid_argument (class_test_severe) is CosmoSevereError, std::runtime_error
-// (class_test) is CosmoComputationError, and anything else is CosmoSevereError, because a
-// sampler must not take an unexpected failure for a bad point. The exact type, not a base: a
-// std::overflow_error is severe too. The message goes as bytes; CosmoError decodes it.
+// The C++ errors as classy's exceptions, for every function here, the Bessel functions
+// included: IsComputationError (errors.h) picks CosmoComputationError or CosmoSevereError.
+// The message goes as bytes; CosmoError decodes it. nanobind's own exceptions (nb::value_error,
+// nb::python_error) never reach a translator, and one not derived from std::exception passes
+// on to nanobind's default, which raises SystemError.
 void TranslateException(const std::exception_ptr& exception, void* /*payload*/) {
   try {
     std::rethrow_exception(exception);
   }
   catch (const std::exception& e) {
-    const std::string type = typeid(e).name();
-    PyObject* error        = severe_error;
-    if (type.find("invalid_argument") == std::string::npos &&
-        type.find("runtime_error") != std::string::npos) {
-      error = computation_error;
-    }
+    PyObject* error = IsComputationError(e) ? computation_error : severe_error;
     PyErr_SetObject(error, nb::bytes(e.what()).ptr());
   }
-}
-
-// The Bessel functions are not a cosmology: their C++ errors become Python's built-in
-// exceptions, invalid_argument a ValueError and so on, as they always did.
-[[noreturn]] void RaiseAsBuiltin(const std::exception& e) {
-  PyObject* type = PyExc_RuntimeError;
-  if (dynamic_cast<const std::bad_alloc*>(&e) != nullptr) {
-    PyErr_NoMemory();
-    throw nb::python_error();
-  }
-  if (dynamic_cast<const std::bad_cast*>(&e) != nullptr ||
-      dynamic_cast<const std::bad_typeid*>(&e) != nullptr) {
-    type = PyExc_TypeError;
-  }
-  else if (dynamic_cast<const std::domain_error*>(&e) != nullptr ||
-           dynamic_cast<const std::invalid_argument*>(&e) != nullptr) {
-    type = PyExc_ValueError;
-  }
-  else if (dynamic_cast<const std::out_of_range*>(&e) != nullptr) {
-    type = PyExc_IndexError;
-  }
-  else if (dynamic_cast<const std::overflow_error*>(&e) != nullptr) {
-    type = PyExc_OverflowError;
-  }
-  else if (dynamic_cast<const std::range_error*>(&e) != nullptr ||
-           dynamic_cast<const std::underflow_error*>(&e) != nullptr) {
-    type = PyExc_ArithmeticError;
-  }
-  PyErr_SetString(type, e.what());
-  throw nb::python_error();
 }
 
 // A numpy array that owns `values`, moved into a capsule: nothing is copied.
@@ -470,24 +434,16 @@ NB_MODULE(_core, m) {  // NOLINT(cppcoreguidelines-pro-type-cstyle-cast): nanobi
         if (l.shape(0) == 0 || x.shape(0) == 0) {
           throw nb::value_error("l and x must not be empty");
         }
-        try {
-          std::vector<int> lvec(l.data(), l.data() + l.shape(0));
-          std::vector<double> phi(l.shape(0) * x.shape(0));
-          hyperspherical_bessel_direct_vector(K,
-                                              beta,
-                                              lvec.data(),
-                                              static_cast<int>(l.shape(0)),
-                                              x.data(),
-                                              static_cast<int>(x.shape(0)),
-                                              phi.data());
-          return ToArray(std::move(phi), {l.shape(0), x.shape(0)});
-        }
-        catch (const nb::python_error&) {
-          throw;
-        }
-        catch (const std::exception& e) {
-          RaiseAsBuiltin(e);
-        }
+        std::vector<int> lvec(l.data(), l.data() + l.shape(0));
+        std::vector<double> phi(l.shape(0) * x.shape(0));
+        hyperspherical_bessel_direct_vector(K,
+                                            beta,
+                                            lvec.data(),
+                                            static_cast<int>(l.shape(0)),
+                                            x.data(),
+                                            static_cast<int>(x.shape(0)),
+                                            phi.data());
+        return ToArray(std::move(phi), {l.shape(0), x.shape(0)});
       },
       "K"_a,
       "beta"_a,
@@ -511,56 +467,41 @@ NB_MODULE(_core, m) {  // NOLINT(cppcoreguidelines-pro-type-cstyle-cast): nanobi
         if (l_unique.shape(0) == 0 || x.shape(0) == 0) {
           throw nb::value_error("l_unique and x must not be empty");
         }
-        try {
-          const size_t nl = l_unique.shape(0);
-          const size_t nx = x.shape(0);
-          std::vector<int> lvec(l_unique.data(), l_unique.data() + nl);
-          std::vector<double> phi(nl * nx);
-          std::vector<double> dphi(with_derivatives ? nl * nx : 0);
-          std::vector<double> d2phi(with_derivatives ? nl * nx : 0);
-          const HyperInterpStruct his(K,
-                                      beta,
-                                      static_cast<int>(nl),
-                                      lvec.data(),
-                                      xmin,
-                                      xmax,
-                                      sampling,
-                                      l_WKB,
-                                      phiminabs);
-          for (size_t i = 0; i < nl; i++) {
-            if (with_derivatives) {
-              hyperspherical_Hermite_interpolation<6, true, true, true>(&his,
+        const size_t nl = l_unique.shape(0);
+        const size_t nx = x.shape(0);
+        std::vector<int> lvec(l_unique.data(), l_unique.data() + nl);
+        std::vector<double> phi(nl * nx);
+        std::vector<double> dphi(with_derivatives ? nl * nx : 0);
+        std::vector<double> d2phi(with_derivatives ? nl * nx : 0);
+        const HyperInterpStruct
+            his(K, beta, static_cast<int>(nl), lvec.data(), xmin, xmax, sampling, l_WKB, phiminabs);
+        for (size_t i = 0; i < nl; i++) {
+          if (with_derivatives) {
+            hyperspherical_Hermite_interpolation<6, true, true, true>(&his,
+                                                                      static_cast<int>(nx),
+                                                                      static_cast<int>(i),
+                                                                      x.data(),
+                                                                      phi.data() + i * nx,
+                                                                      dphi.data() + i * nx,
+                                                                      d2phi.data() + i * nx);
+          }
+          else {
+            hyperspherical_Hermite_interpolation<6, true, false, false>(&his,
                                                                         static_cast<int>(nx),
                                                                         static_cast<int>(i),
                                                                         x.data(),
                                                                         phi.data() + i * nx,
-                                                                        dphi.data() + i * nx,
-                                                                        d2phi.data() + i * nx);
-            }
-            else {
-              hyperspherical_Hermite_interpolation<6, true, false, false>(&his,
-                                                                          static_cast<int>(nx),
-                                                                          static_cast<int>(i),
-                                                                          x.data(),
-                                                                          phi.data() + i * nx,
-                                                                          nullptr,
-                                                                          nullptr);
-            }
+                                                                        nullptr,
+                                                                        nullptr);
           }
-          nb::object Phi = ToArray(std::move(phi), {nl, nx});
-          if (!with_derivatives) {
-            return nb::make_tuple(Phi, nb::none(), nb::none());
-          }
-          return nb::make_tuple(Phi,
-                                ToArray(std::move(dphi), {nl, nx}),
-                                ToArray(std::move(d2phi), {nl, nx}));
         }
-        catch (const nb::python_error&) {
-          throw;
+        nb::object Phi = ToArray(std::move(phi), {nl, nx});
+        if (!with_derivatives) {
+          return nb::make_tuple(Phi, nb::none(), nb::none());
         }
-        catch (const std::exception& e) {
-          RaiseAsBuiltin(e);
-        }
+        return nb::make_tuple(Phi,
+                              ToArray(std::move(dphi), {nl, nx}),
+                              ToArray(std::move(d2phi), {nl, nx}));
       },
       "K"_a,
       "beta"_a,
@@ -581,14 +522,8 @@ NB_MODULE(_core, m) {  // NOLINT(cppcoreguidelines-pro-type-cstyle-cast): nanobi
         std::vector<double> phi(l.shape(0) * x.shape(0));
         for (size_t il = 0; il < l.shape(0); il++) {
           for (size_t ix = 0; ix < x.shape(0); ix++) {
-            bool ok = false;
-            try {
-              ok = hyperspherical_WKB(K, l(il), beta, x(ix), &phi[il * x.shape(0) + ix]);
-            }
-            catch (const std::exception& e) {
-              RaiseAsBuiltin(e);
-            }
-            if (!ok) {
+            // It returns false only for K = 0, where WKB does not apply: an argument error.
+            if (!hyperspherical_WKB(K, l(il), beta, x(ix), &phi[il * x.shape(0) + ix])) {
               PyErr_SetString(severe_error, "hyperspherical_WKB failed");
               throw nb::python_error();
             }
