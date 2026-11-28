@@ -445,7 +445,7 @@ CLASS_ALWAYS_INLINE int array_search_bracket(
     class_test(x > x_array[sup * stride] + epsilon, "x=%e > x_max=%e", x, x_array[sup * stride]);
 
     while (sup - inf > 1) {
-      int mid = static_cast<int>(0.5 * (inf + sup));
+      int mid = inf + (sup - inf) / 2;
       if (x < x_array[mid * stride]) {
         sup = mid;
       }
@@ -460,7 +460,7 @@ CLASS_ALWAYS_INLINE int array_search_bracket(
     class_test(x > x_array[inf * stride] + epsilon, "x=%e > x_max=%e", x, x_array[inf * stride]);
 
     while (sup - inf > 1) {
-      int mid = static_cast<int>(0.5 * (inf + sup));
+      int mid = inf + (sup - inf) / 2;
       if (x > x_array[mid * stride]) {
         sup = mid;
       }

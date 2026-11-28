@@ -3388,7 +3388,7 @@ void TransferModule::transfer_get_lmax(
   }
   /* binary search */
   while (((*index_l_right) - (*index_l_left)) > 1) {
-    index_l_mid = static_cast<int>(0.5 * ((*index_l_right) + (*index_l_left)));
+    index_l_mid = *index_l_left + (*index_l_right - *index_l_left) / 2;
     get_xmin_generic(sgnK, lvec[index_l_mid], nu, xtol, phiminabs, &x_nonzero, &fevals);
     if (x_nonzero < xmax) {
       *index_l_left = index_l_mid;

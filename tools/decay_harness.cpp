@@ -27,7 +27,10 @@ DecayNetwork::Grid DecayNetwork::LogGrid(double qmin, double qmax, int n, bool f
   for (int i = 0; i < n; ++i) {
     g.q[i] = qmin * std::exp(i * h);
   }
-  g.dq[0] = 0.5 * (g.q[1] - g.q[0]);
+  // The grid ends exactly at q_max: qmin * exp((n - 1) * h) only rounds to it, so a second grid
+  // asked to end at this one's last node would get a different h and different nodes.
+  g.q[n - 1] = qmax;
+  g.dq[0]    = 0.5 * (g.q[1] - g.q[0]);
   for (int i = 1; i < n - 1; ++i) {
     g.dq[i] = 0.5 * (g.q[i + 1] - g.q[i - 1]);
   }
