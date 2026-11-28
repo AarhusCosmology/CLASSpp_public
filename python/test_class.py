@@ -1312,6 +1312,30 @@ class TestReviewRegressions(TestClass):
                                    / np.interp(1e4, thermo0['z'], thermo0[key]), 1.,
                                    places=10, msg=key)
 
+    def test_four_parameter_recombination_shift_and_bump(self):
+        """Four-parameter recombination history (H0 World Cup 2607.13283 eq.
+        mod_rec): Delta z > 0 recombines earlier by about Delta z, and the bump
+        multiplies x_e at its centre but leaves the reionized x_e alone."""
+        def thermodynamics(**modrec):
+            cosmo = Class(modrec)
+            try:
+                cosmo.compute(level=['thermodynamics'])
+                return (cosmo.get_current_derived_parameters(['z_rec'])['z_rec'],
+                        cosmo.get_thermodynamics())
+            finally:
+                cosmo.struct_cleanup()
+                cosmo.empty()
+
+        z_rec0, thermo0 = thermodynamics()
+        self.assertAlmostEqual(thermodynamics(modrec_Delta_z=50)[0] - z_rec0, 48.1, delta=0.5)
+        _, thermo = thermodynamics(modrec_A_gauss=0.3, modrec_z_gauss=500,
+                                   modrec_sigma_gauss=500)
+        def ratio(z):
+            return (np.interp(z, thermo['z'], thermo['x_e'])
+                    / np.interp(z, thermo0['z'], thermo0['x_e']))
+        self.assertAlmostEqual(ratio(500.), 1.3, places=10)
+        self.assertAlmostEqual(ratio(2.), 1., places=6)
+
     def test_hyrec_and_recfast_agree_to_a_few_tenths_of_a_percent(self):
         """The point of the upgrade. Before it, HyRec sat ~1% from CLASS's own
         RECFAST in TT and cost dchi2 ~ +25 against Planck; the two codes should

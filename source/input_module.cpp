@@ -1233,6 +1233,20 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                       "baryon clumping is implemented for RECFAST only");
   }
 
+  /** - four-parameter recombination history (H0 World Cup 2607.13283 eq. mod_rec) */
+  pth->modrec_Delta_z = pfc->get_or("modrec_Delta_z", pth->modrec_Delta_z);
+  if (auto A = pfc->get<double>("modrec_A_gauss")) {
+    const auto z_gauss     = pfc->get<double>("modrec_z_gauss");
+    const auto sigma_gauss = pfc->get<double>("modrec_sigma_gauss");
+    class_test_severe(!z_gauss || !sigma_gauss,
+                      "modrec_A_gauss needs modrec_z_gauss and modrec_sigma_gauss");
+    pth->modrec_A_gauss     = *A;
+    pth->modrec_z_gauss     = *z_gauss;
+    pth->modrec_sigma_gauss = *sigma_gauss;
+    class_test(*sigma_gauss <= 0., "modrec_sigma_gauss = %g must be > 0", *sigma_gauss);
+    class_test(*A <= -1., "modrec_A_gauss = %g would make x_e negative", *A);
+  }
+
   /** - reionization parametrization */
   pfc->read_choice("reio_parametrization",
                    pth->reio_parametrization,
@@ -1474,6 +1488,11 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
     /* perturbed recombination */
     if (pfc->get_yes("perturbed recombination")) {
       ppt->has_perturbed_recombination = true;
+      /* Its delta x_e equations linearise the standard rates around the background x_e. */
+      class_test_severe(pth->modrec_Delta_z != 0. || pth->modrec_A_gauss != 0.,
+                        "perturbed recombination cannot follow the four-parameter recombination "
+                        "history (modrec_*): x_e is no longer a solution of the rates it "
+                        "linearises");
     }
 
     /* modes */

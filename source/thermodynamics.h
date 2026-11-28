@@ -115,6 +115,16 @@ struct thermo {
   double baryon_clumping_Delta_2 = 1.;      /**< baryon density of zone 2 over the mean */
   //@}
 
+  /** @name - four-parameter recombination history (H0 World Cup 2607.13283 eq. mod_rec):
+   *  x_e(z) = x_e^(0)(z - Delta z) [1 + A exp(-(z - z_gauss)^2 / (2 sigma^2))]. Off for
+   *  Delta z = A = 0. */
+  //@{
+  double modrec_Delta_z     = 0.; /**< shift of the standard history; > 0 recombines earlier */
+  double modrec_A_gauss     = 0.; /**< amplitude of the Gaussian bump */
+  double modrec_z_gauss     = 0.; /**< centre of the bump */
+  double modrec_sigma_gauss = 0.; /**< width of the bump in z */
+  //@}
+
   /** parameters for reio_camb */
 
   double reionization_width = 0.5; /**< width of H reionization */

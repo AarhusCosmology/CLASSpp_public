@@ -2942,6 +2942,65 @@ void ThermodynamicsModule::thermodynamics_recombination(recombination* preco, do
   else {
     thermodynamics_recombination_integrate(preco, pvecback, 1.);
   }
+  if (pth->modrec_Delta_z != 0. || pth->modrec_A_gauss != 0.) {
+    ModifyRecombinationHistory(preco);
+  }
+}
+
+namespace {
+/* dT_b/dz of a stored row, from c_b^2 = w_b (1 + (1+z) dT_b/dz / (3 T_b)). */
+double StoredDTbDz(const recombination* preco, const double* row) {
+  return 3. * row[preco->index_re_Tb] * (row[preco->index_re_cb2] / row[preco->index_re_wb] - 1.) /
+         (1. + row[preco->index_re_z]);
+}
+}  // namespace
+
+/* x_e(z) = x_e^(0)(z - Delta z) [1 + A exp(-(z - z_gauss)^2 / (2 sigma^2))], the H0 World Cup's
+   eq. mod_rec (arXiv:2607.13283) for the model of Mirpoorian et al. (arXiv:2411.16678). The sign
+   of Delta z is the printed one: Delta z > 0 recombines earlier. Mirpoorian's fits used the
+   opposite sign (the spec shows how their figure settles it).
+
+   The solved table is rewritten before reionization is merged in, so reionization starts from the
+   new tail and the bump never multiplies the reionized x_e. z - Delta z is clamped to the table,
+   which is flat at both ends. T_b and dT_b/dz stay the standard history's; w_b, c_b^2 and kappa'
+   follow the new x_e. */
+void ThermodynamicsModule::ModifyRecombinationHistory(recombination* preco) const {
+  const int n          = preco->rt_size;
+  const double* table  = preco->recombination_table.data();
+  const double z_first = table[preco->index_re_z];
+  const double z_last  = table[(n - 1) * preco->re_size + preco->index_re_z];
+
+  std::vector<double> z(n);
+  std::vector<double> xe(n);
+  std::vector<double> Tb(n);
+  std::vector<double> dTbdz(n);
+  int last_index = 0;
+  for (int j = 0; j < n; ++j) {
+    const double* row = &table[j * preco->re_size];
+    z[j]              = row[preco->index_re_z];
+    Tb[j]             = row[preco->index_re_Tb];
+    dTbdz[j]          = StoredDTbDz(preco, row);
+
+    const double z_standard = std::clamp(z[j] - pth->modrec_Delta_z, z_first, z_last);
+    double xe_standard;
+    array_interpolate_one_growing_closeby(table,
+                                          preco->re_size,
+                                          n,
+                                          preco->index_re_z,
+                                          z_standard,
+                                          &last_index,
+                                          preco->index_re_xe,
+                                          &xe_standard);
+    xe[j] = xe_standard;
+    if (pth->modrec_A_gauss != 0.) {
+      const double u  = (z[j] - pth->modrec_z_gauss) / pth->modrec_sigma_gauss;
+      xe[j]          *= 1. + pth->modrec_A_gauss * exp(-0.5 * u * u);
+    }
+  }
+
+  for (int j = 0; j < n; ++j) {
+    thermodynamics_recfast_store_row(preco, n - j - 1, z[j], xe[j], Tb[j], dTbdz[j]);
+  }
 }
 
 /* The Saha right-hand side n_e n_+ / (n_0 n_H) for a level with ionization temperature
@@ -3054,12 +3113,9 @@ void ThermodynamicsModule::thermodynamics_recombination_clumpy(recombination* pr
     thermodynamics_recombination_integrate(preco, pvecback, zone.Delta);
     for (int j = 0; j < preco->rt_size; ++j) {
       const double* row  = &preco->recombination_table[j * preco->re_size];
-      const double z     = row[preco->index_re_z];
       xe[j]             += weight * row[preco->index_re_xe];
       Tb[j]             += weight * row[preco->index_re_Tb];
-      /* dT_b/dz from c_b^2 = w_b (1 + (1+z) dT_b/dz / (3 T_b)) */
-      dTbdz[j] += weight * 3. * row[preco->index_re_Tb] *
-                  (row[preco->index_re_cb2] / row[preco->index_re_wb] - 1.) / (1. + z);
+      dTbdz[j]          += weight * StoredDTbDz(preco, row);
     }
   }
 

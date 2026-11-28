@@ -177,6 +177,9 @@ class ThermodynamicsModule : public BaseModule {
   void thermodynamics_get_xe_before_reionization(recombination* preco, double z, double* xe);
   void thermodynamics_recombination(recombination* preco, double* pvecback);
   void thermodynamics_recombination_clumpy(recombination* preco, double* pvecback);
+  /** The four-parameter recombination history (modrec_*): rewrites the solved table.
+   *  Spec: docs/superpowers/specs/2026-11-28-four-parameter-recombination-design.md */
+  void ModifyRecombinationHistory(recombination* preco) const;
   /** density_factor: the baryon density recombining, over the mean (a clumping zone). */
   void thermodynamics_recombination_integrate(recombination* prec,
                                               double* pvecback,
