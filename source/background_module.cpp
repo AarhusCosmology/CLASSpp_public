@@ -46,6 +46,15 @@ static std::vector<NCDMBaseSpecies*> GetNcdmSpecies(const SpeciesCollection& all
 
 BackgroundModule::BackgroundModule(InputModulePtr input_module)
     : BaseModule(std::move(input_module)) {
+  if (const auto* p = all_species_.find("Fluid")) {
+    fluid_ = static_cast<const FluidSpecies*>(p->get());
+  }
+  if (const auto* p = all_species_.find("DCDM_DR")) {
+    dcdm_dr_ = &dynamic_cast<const DCDM_DR_Species&>(**p);
+  }
+  if (const auto* p = all_species_.find("IDM_DRMD_IDR_DRMD")) {
+    drmd_ = static_cast<IDM_DRMD_IDR_DRMD_Species*>(p->get());
+  }
   background_init();
 }
 
@@ -470,9 +479,8 @@ void BackgroundModule::background_w_fld(double a,
                                         double* w_fld,
                                         double* dw_over_da_fld,
                                         double* integral_fld) const {
-  if (all_species_.contains("Fluid")) {
-    static_cast<FluidSpecies&>(*all_species_.at("Fluid"))
-        .ComputeWFld(a, w_fld, dw_over_da_fld, integral_fld);
+  if (fluid_) {
+    fluid_->ComputeWFld(a, w_fld, dw_over_da_fld, integral_fld);
     return;
   }
   /* No Fluid species: fall back to CLP defaults (w0=-1, wa=0) so callers
@@ -527,7 +535,7 @@ void BackgroundModule::background_init() {
   background_indices();
 
   /* fluid equation of state */
-  if (all_species_.contains("Fluid")) {
+  if (fluid_) {
     double w_fld;
     double dw_over_da;
     double integral_fld;
@@ -793,9 +801,8 @@ void BackgroundModule::background_solve_evolver() {
   for (const auto& sp : all_species_) {
     Omega0_dr_ += sp->DarkRadiationRhoToday(pvecback_integration.data()) / pba->H0 / pba->H0;
   }
-  if (all_species_.contains("DCDM_DR")) {
-    auto& dcdm_dr = dynamic_cast<DCDM_DR_Species&>(*all_species_.at("DCDM_DR"));
-    Omega0_dcdm_  = pvecback_integration[dcdm_dr.dcdm().bi_rho_index()] / pba->H0 / pba->H0;
+  if (dcdm_dr_) {
+    Omega0_dcdm_ = pvecback_integration[dcdm_dr_->dcdm().bi_rho_index()] / pba->H0 / pba->H0;
   }
 
   /** Recover some quantities today */
@@ -861,8 +868,8 @@ void BackgroundModule::background_solve_evolver() {
   }
 
   if (pba->background_verbose > 2) {
-    if (all_species_.contains("DCDM_DR")) {
-      const auto& dcdm_dr_comp2 = static_cast<const DCDM_DR_Species&>(*all_species_.at("DCDM_DR"));
+    if (dcdm_dr_) {
+      const auto& dcdm_dr_comp2 = *dcdm_dr_;
       printf("    Decaying Cold Dark Matter details: (DCDM --> DR)\n");
       printf("     -> Omega0_dcdm = %f\n", Omega0_dcdm_);
       printf("     -> Omega0_dr = %f\n", Omega0_dr_);
@@ -872,8 +879,8 @@ void BackgroundModule::background_solve_evolver() {
       printf("     -> Omega_ini_dcdm/Omega_b = %f\n",
              dcdm_dr_comp2.dcdm().Omega_ini_dcdm() / pba->Omega0_b);
     }
-    if (all_species_.contains("IDM_DRMD_IDR_DRMD")) {
-      auto& drmd = static_cast<IDM_DRMD_IDR_DRMD_Species&>(*all_species_.at("IDM_DRMD_IDR_DRMD"));
+    if (drmd_) {
+      const auto& drmd = *drmd_;
       printf(" -> Dark Radiation Matter Decoupling details: (DRMD)\n");
       printf(
           "     -> values: (initial) Gamma0 = %f 1/Mpc, zstop= %e,f_idr_drmd=%e, and f_idm= %e \n",
@@ -979,9 +986,11 @@ void BackgroundModule::background_initial_conditions(
              "H = %e instead of strictly positive",
              pvecback[index_bg_H_]);
 
-  if (all_species_.contains("IDM_DRMD_IDR_DRMD")) {
-    static_cast<IDM_DRMD_IDR_DRMD_Species&>(*all_species_.at("IDM_DRMD_IDR_DRMD"))
-        .InitializeDrmdBackground(pvecback[index_bg_rho_tot_], pvecback[index_bg_H_], a, pvecback);
+  if (drmd_) {
+    drmd_->InitializeDrmdBackground(pvecback[index_bg_rho_tot_],
+                                    pvecback[index_bg_H_],
+                                    a,
+                                    pvecback);
   }
 
   pvecback_integration[index_bi_time_] = 1. / (2. * pvecback[index_bg_H_]);

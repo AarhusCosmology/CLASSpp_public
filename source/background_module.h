@@ -10,6 +10,9 @@
 #include "input_module.h"
 
 class ModifiedGravity;
+class FluidSpecies;
+class DCDM_DR_Species;
+class IDM_DRMD_IDR_DRMD_Species;
 struct background_parameters_and_workspace;
 
 class BackgroundModule : public BaseModule {
@@ -140,6 +143,13 @@ class BackgroundModule : public BaseModule {
   }
 
  private:
+  /* Species this module has a dedicated step for, named once in the constructor (each is
+     nullptr when absent): the fluid's w(a), the decaying dark matter's Omega0 today and its
+     verbose budget, and the initial DRMD state. */
+  const FluidSpecies* fluid_       = nullptr;
+  const DCDM_DR_Species* dcdm_dr_  = nullptr;
+  IDM_DRMD_IDR_DRMD_Species* drmd_ = nullptr;
+
   /** Parameters that follow from the solved background table alone, so any
    *  species can answer them without writing code: "f_peak" is the maximum of
    *  rho/rho_crit(a) over the table, "a_peak"/"z_peak" say where that maximum

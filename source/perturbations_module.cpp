@@ -65,11 +65,15 @@ void PerturbationsModule::ResolveSpecies() {
     resolved_.lambda = p->get();
   }
 
-  resolved_.cdm_index = all_species_.index_of("CDM");
+  if (const auto* p = all_species_.find("CDM")) {
+    resolved_.cdm       = p->get();
+    resolved_.cdm_index = all_species_.index_of("CDM");
+  }
 
   resolved_.photons = static_cast<const PhotonsSpecies*>(&all_species_.photons());
 
   if (const auto* p = all_species_.find("Fluid")) {
+    resolved_.fluid = static_cast<const FluidSpecies*>(p->get());
     if (auto* f = dynamic_cast<PpfFluid*>(p->get())) {
       resolved_.ppf_fluid = f;
     }
@@ -550,7 +554,7 @@ void PerturbationsModule::perturb_init() {
     printf("Computing sources\n");
   }
 
-  class_test((ppt->gauge == possible_gauges::synchronous) && (!all_species_.contains("CDM")) &&
+  class_test((ppt->gauge == possible_gauges::synchronous) && (resolved_.cdm == nullptr) &&
                  (!all_species_.contains("CDM_SCF_Momentum")),
              "In the synchronous gauge, it is not self-consistent to assume no CDM: the later is "
              "used to define the initial timelike hypersurface. You can either add a negligible "
@@ -569,7 +573,7 @@ void PerturbationsModule::perturb_init() {
              "perturbations.h",
              ppr->radiation_streaming_approximation);
 
-  if (all_species_.contains("IDM_DR_IDR")) {
+  if (resolved_.idm_dr_idr) {
     class_test((ppr->idr_streaming_approximation <
                 static_cast<int>(rsa_idr_method::rsa_idr_none)) ||
                    (ppr->idr_streaming_approximation >
@@ -606,7 +610,7 @@ void PerturbationsModule::perturb_init() {
     }
   }
 
-  if (all_species_.contains("Fluid")) {
+  if (resolved_.fluid) {
     /* check values of w_fld at initial time and today */
     background_module_->background_w_fld(0., &w_fld_ini, &dw_over_da_fld, &integral_fld);
     background_module_->background_w_fld(1., &w_fld_0, &dw_over_da_fld, &integral_fld);
@@ -618,7 +622,7 @@ void PerturbationsModule::perturb_init() {
                w_fld_ini);
 
     if (!ppf_fluid()) {  // a non-PPF fluid is present (single-fluid: count && !ppf)
-      class_test(static_cast<const FluidSpecies&>(*all_species_.at("Fluid")).ReachesPhantomDivide(),
+      class_test(resolved_.fluid->ReachesPhantomDivide(),
                  "w crosses -1 between the infinite past and today, and this would lead to "
                  "divergent perturbation equations for the fluid perturbations. Try to switch to "
                  "PPF scheme: use_ppf = yes");
@@ -1714,11 +1718,8 @@ void PerturbationsModule::perturb_get_k_list() {
        K=0, K<0, K>0 */
 
     /* the following is a boost on k_per_decade_for_pk for the interacting idm-idr cases (relevant for large k and a_idm_dr) */
-    const double idmdr_nindex = all_species_.contains("IDM_DR_IDR")
-                                    ? static_cast<const IDM_DR_IDR_Species&>(
-                                          *all_species_.at("IDM_DR_IDR"))
-                                          .idm_dr()
-                                          .nindex_idm_dr()
+    const double idmdr_nindex = resolved_.idm_dr_idr
+                                    ? resolved_.idm_dr_idr->idm_dr().nindex_idm_dr()
                                     : 0.;
     k_[index_md_scalars_].clear();
 
@@ -1751,7 +1752,7 @@ void PerturbationsModule::perturb_get_k_list() {
     /* values until k_max */
 
     while (k < k_max) {
-      if ((all_species_.contains("IDM_DR_IDR")) && (idmdr_nindex >= 2)) {
+      if (resolved_.idm_dr_idr && (idmdr_nindex >= 2)) {
         k *= pow(10.,
                  1. / (ppr->k_per_decade_for_pk * ppr->idmdr_boost_k_per_decade_for_pk *
                            idmdr_nindex +
@@ -2162,8 +2163,8 @@ void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace
   if (_scalars_) {
     class_define_index(ppw->index_ap_ufa, !resolved_.ur.empty(), index_ap, 1);
     class_define_index(ppw->index_ap_ncdmfa, all_species_.has_ncdm(), index_ap, 1);
-    class_define_index(ppw->index_ap_tca_idm_dr, all_species_.contains("IDM_DR_IDR"), index_ap, 1);
-    class_define_index(ppw->index_ap_rsa_idr, all_species_.contains("IDM_DR_IDR"), index_ap, 1);
+    class_define_index(ppw->index_ap_tca_idm_dr, resolved_.idm_dr_idr != nullptr, index_ap, 1);
+    class_define_index(ppw->index_ap_rsa_idr, resolved_.idm_dr_idr != nullptr, index_ap, 1);
 
     /* Approximations owned by species, after the module's own. */
     ppw->species_approx_index.assign(all_species_.size(), -1);
@@ -2189,10 +2190,10 @@ void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace
     ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_on);
     ppw->approx[ppw->index_ap_rsa] = static_cast<int>(rsa_off);
 
-    if (all_species_.contains("IDM_DR_IDR")) {
+    if (resolved_.idm_dr_idr) {
       ppw->approx[ppw->index_ap_rsa_idr] = static_cast<int>(rsa_idr_off);
     }
-    if (all_species_.contains("IDM_DR_IDR")) {
+    if (resolved_.idm_dr_idr) {
       ppw->approx[ppw->index_ap_tca_idm_dr] = static_cast<int>(tca_idm_dr_on);
     }
     if (!resolved_.ur.empty()) {
@@ -2944,7 +2945,7 @@ void PerturbationsModule::perturb_find_approximation_switches(
                     interval_limit[index_switch]);
           }
 
-          if (all_species_.contains("IDM_DR_IDR")) {
+          if (resolved_.idm_dr_idr) {
             if ((interval_approx[index_switch - 1][ppw->index_ap_rsa_idr] ==
                  static_cast<int>(rsa_idr_off)) &&
                 (interval_approx[index_switch][ppw->index_ap_rsa_idr] ==
@@ -2957,7 +2958,7 @@ void PerturbationsModule::perturb_find_approximation_switches(
             }
           }
 
-          if (all_species_.contains("IDM_DR_IDR")) {
+          if (resolved_.idm_dr_idr) {
             if ((interval_approx[index_switch - 1][ppw->index_ap_tca_idm_dr] ==
                  static_cast<int>(tca_idm_dr_on)) &&
                 (interval_approx[index_switch][ppw->index_ap_tca_idm_dr] ==
@@ -3302,7 +3303,7 @@ void PerturbationsModule::perturb_vector_init(
       class_test(ppw->approx[ppw->index_ap_rsa] == (int) rsa_on,
                  "scalar initial conditions assume radiation streaming approximation turned off");
 
-      if (all_species_.contains("IDM_DR_IDR")) {
+      if (resolved_.idm_dr_idr) {
         class_test(ppw->approx[ppw->index_ap_rsa_idr] == (int) rsa_idr_on,
                    "scalar initial conditions assume dark radiation approximation turned off");
       }
@@ -3383,7 +3384,7 @@ void PerturbationsModule::perturb_vector_init(
                  "at tau=%g: the tight-coupling approximation can be switched off, not on",
                  tau);
 
-      if (all_species_.contains("IDM_DR_IDR")) {
+      if (resolved_.idm_dr_idr) {
         class_test((pa_old[ppw->index_ap_tca_idm_dr] == (int) tca_idm_dr_off) &&
                        (ppw->approx[ppw->index_ap_tca_idm_dr] == (int) tca_idm_dr_on),
                    "at tau=%g: the dark tight-coupling approximation can be switched off, not on",
@@ -3427,7 +3428,7 @@ void PerturbationsModule::perturb_vector_init(
         /* perturbed recombination */
         /* the initial conditions are set when tca is switched off (current block) */
         if (ppt->has_perturbed_recombination) {
-          const size_t b_pr_i  = all_species_.index_of("Baryons");
+          const size_t b_pr_i  = all_species_.baryons_index();
           const auto& b_pr_lay = static_cast<const BaryonsSpecies::PerturbLayout&>(
               *ppv->species_layouts[b_pr_i]);
           ppv->y[ppv->index_pt_perturbed_recombination_delta_temp] = 1. / 3. *
@@ -3478,7 +3479,7 @@ void PerturbationsModule::perturb_vector_init(
       }
 
       /* Case of switching on rsa for interacting dark radiation */
-      if (all_species_.contains("IDM_DR_IDR")) {
+      if (resolved_.idm_dr_idr) {
         if ((pa_old[ppw->index_ap_rsa_idr] == static_cast<int>(rsa_idr_off)) &&
             (ppw->approx[ppw->index_ap_rsa_idr] == static_cast<int>(rsa_idr_on))) {
           if (ppt->perturbations_verbose > 2) {
@@ -3490,7 +3491,7 @@ void PerturbationsModule::perturb_vector_init(
         }
       }
 
-      if (all_species_.contains("IDM_DR_IDR")) {
+      if (resolved_.idm_dr_idr) {
         /* Case of switching off interacting dark radiation tight coupling approximation */
 
         if ((pa_old[ppw->index_ap_tca_idm_dr] == static_cast<int>(tca_idm_dr_on)) &&
@@ -3503,9 +3504,9 @@ void PerturbationsModule::perturb_vector_init(
           }
 
           /* idr is always free streaming if tca_idm_dr is on */
-          auto& idm_dr_idr = static_cast<IDM_DR_IDR_Species&>(*all_species_.at("IDM_DR_IDR"));
-          if (idm_dr_idr.idr().idr_nature() == idr_free_streaming) {
-            const size_t idr_swi    = all_species_.index_of("IDM_DR_IDR");
+          const auto& idm_dr_idr = *resolved_.idm_dr_idr;
+          if (resolved_.idr_nature == idr_free_streaming) {
+            const size_t idr_swi    = resolved_.idm_dr_idr_index;
             const auto& old_idr_lay = IDM_DR_IDR_Species::idr_layout(
                 *ppw->pv->species_layouts[idr_swi]);
             const auto& new_idr_lay = IDM_DR_IDR_Species::idr_layout(
@@ -3710,7 +3711,7 @@ PerturbationsModule::EarlyDensities PerturbationsModule::early_densities(
     const double* pvecback) const {
   EarlyDensities d{all_species_.baryons().Rho(pvecback), all_species_.photons().Rho(pvecback), 0.};
   for (const auto& [name, sp] : all_species_) {
-    if (name == "Photons" || name == "Baryons") {
+    if (sp.get() == &all_species_.photons() || sp.get() == &all_species_.baryons()) {
       continue;
     }
     const double rho = sp->Rho(pvecback);
@@ -3863,8 +3864,8 @@ void PerturbationsModule::perturb_initial_conditions(
 
     /* f_cdm = Omega_cdm(t_i) / Omega_m(t_i) */
     double fraccdm = 0.;
-    if (all_species_.contains("CDM")) {
-      fraccdm = all_species_.at("CDM")->Rho(ppw->pvecback.data()) / rho_m;
+    if (resolved_.cdm) {
+      fraccdm = resolved_.cdm->Rho(ppw->pvecback.data()) / rho_m;
     }
 
     /* omega = Omega_m(t_i) a(t_i) H(t_i) / sqrt(Omega_r(t_i))
@@ -3979,7 +3980,7 @@ void PerturbationsModule::perturb_initial_conditions(
     /** - --> (b.2.) Cold dark matter Isocurvature */
 
     if ((ppt->has_cdi) && (index_ic == index_ic_cdi_)) {
-      class_test(!all_species_.contains("CDM"), "not consistent to ask for CDI in absence of CDM!");
+      class_test(resolved_.cdm == nullptr, "not consistent to ask for CDI in absence of CDM!");
 
       ic_ctx.delta_g_ic = ppr->entropy_ini * fraccdm * om * tau * (-2. / 3. + om * tau / 4.);
       ic_ctx.theta_g_ic = -ppr->entropy_ini * fraccdm * om * ktau_two / 12.;

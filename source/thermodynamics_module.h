@@ -25,6 +25,7 @@ std::array<BaryonClumpingZone, 3> BaryonClumpingZones(double b,
                                                       double Delta_2);
 
 struct thermodynamics_parameters_and_workspace;
+class IDM_DR_IDR_Species;
 
 class ThermodynamicsModule : public BaseModule {
  public:
@@ -154,6 +155,11 @@ class ThermodynamicsModule : public BaseModule {
   //@}
 
  private:
+  /* The interacting dark matter + dark radiation composite, or nullptr. Its dark plasma has
+     its own opacity, optical depths, visibility and temperature here (a second photon-baryon
+     plasma), so the module names it once, in the constructor, and uses this handle. */
+  const IDM_DR_IDR_Species* idm_dr_idr_ = nullptr;
+
   void thermodynamics_init();
   void thermodynamics_indices(recombination* preco, reionization* preio);
   double thermodynamics_delta_neff_at_bbn();

@@ -21,6 +21,9 @@
 ThermodynamicsModule::ThermodynamicsModule(InputModulePtr input_module,
                                            BackgroundModulePtr background_module)
     : BaseModule(std::move(input_module)), background_module_(std::move(background_module)) {
+  if (const auto* p = all_species_.find("IDM_DR_IDR")) {
+    idm_dr_idr_ = static_cast<const IDM_DR_IDR_Species*>(p->get());
+  }
   thermodynamics_init();
 }
 
@@ -182,9 +185,8 @@ void ThermodynamicsModule::thermodynamics_at_z(
     pvecthermo[index_th_rate_] = pvecthermo[index_th_dkappa_];
 
     /* quantities related to DM interacting with DR */
-    if (all_species_.contains("IDM_DR_IDR")) {
-      const auto& idm_dr_comp = static_cast<const IDM_DR_IDR_Species&>(
-          *all_species_.at("IDM_DR_IDR"));
+    if (idm_dr_idr_) {
+      const auto& idm_dr_comp           = *idm_dr_idr_;
       const double Omega0_idm_dr_thermo = idm_dr_comp.idm_dr().GetOmega0();
       const double Omega0_idr_thermo    = idm_dr_comp.idr().GetOmega0();
       const double T_idr                = idm_dr_comp.idr().T_idr();
@@ -518,8 +520,8 @@ void ThermodynamicsModule::thermodynamics_init() {
     thermodynamics_table_[index_tau * th_size_ + index_th_ddkappa_] =
         -1. / R * thermodynamics_table_[index_tau * th_size_ + index_th_dkappa_];
 
-    if (all_species_.contains("IDM_DR_IDR")) {
-      auto& idm_idr = static_cast<IDM_DR_IDR_Species&>(*all_species_.at("IDM_DR_IDR"));
+    if (idm_dr_idr_) {
+      const auto& idm_idr              = *idm_dr_idr_;
       const double Omega0_idm_dr_table = idm_idr.idm_dr().GetOmega0();
       const double Omega0_idr_table    = idm_idr.idr().GetOmega0();
       /* - --> idr interaction rate with idm_dr (i.e. idr opacity to idm_dr scattering) */
@@ -575,7 +577,7 @@ void ThermodynamicsModule::thermodynamics_init() {
      will not be used anymore, so they can be overwritten by other
      intermediate steps of other computations */
 
-  if (all_species_.contains("IDM_DR_IDR")) {
+  if (idm_dr_idr_) {
     /** --> second derivative of idm_dr interaction rate (with idr), [Sinv*dmu_idm_dr]'', stored temporarily in column dddmu */
     array_spline_table_line_to_line(tau_table.data(),
                                     tt_size_,
@@ -776,7 +778,7 @@ void ThermodynamicsModule::thermodynamics_init() {
              thermodynamics_table_[index_tau * th_size_ + index_th_dkappa_]));
 
     /* - ---> restore correct sign for idm_dr and idr optical depth, and calculate idm_dr visibility function */
-    if (all_species_.contains("IDM_DR_IDR")) {
+    if (idm_dr_idr_) {
       /* restore the correct sign for tau_idm_dr */
       thermodynamics_table_[index_tau * th_size_ + index_th_tau_idm_dr_] *= -1.;
 
@@ -799,8 +801,8 @@ void ThermodynamicsModule::thermodynamics_init() {
                ppr->thermo_rate_smoothing_radius);
 
   /* - ---> fill columns for ddmu_idm_dr and dddmu_idm_dr with true values, and compute idm_dr temperature and sound speed */
-  if (all_species_.contains("IDM_DR_IDR")) {
-    const auto& comp_ref = static_cast<const IDM_DR_IDR_Species&>(*all_species_.at("IDM_DR_IDR"));
+  if (idm_dr_idr_) {
+    const auto& comp_ref          = *idm_dr_idr_;
     const double Omega0_idr_local = comp_ref.idr().GetOmega0();
     const double T_idr_param      = comp_ref.idr().T_idr();
     double Gamma_heat_idm_dr;
@@ -1092,8 +1094,8 @@ void ThermodynamicsModule::thermodynamics_init() {
 
   double tau_idm_dr_fs = 0.;
 
-  if (all_species_.contains("IDM_DR_IDR")) {
-    const auto& comp = static_cast<const IDM_DR_IDR_Species&>(*all_species_.at("IDM_DR_IDR"));
+  if (idm_dr_idr_) {
+    const auto& comp = *idm_dr_idr_;
     if (comp.has_idm_dr()) {
       if (comp.idm_dr().nindex_idm_dr() >= 2) {
         index_tau = index_tau_fs - 1;
@@ -1197,7 +1199,7 @@ void ThermodynamicsModule::thermodynamics_init() {
   /** - find idm_dr and idr drag times */
   double tau_idm_dr = 0.0;
   double tau_idr    = 0.0;
-  if (all_species_.contains("IDM_DR_IDR")) {
+  if (idm_dr_idr_) {
     if ((thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_tau_idm_dr_] > 1.) &&
         (thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_tau_idr_] > 1.)) {
       index_tau = 0;
@@ -1247,7 +1249,7 @@ void ThermodynamicsModule::thermodynamics_init() {
   /** - if verbose flag set to next-to-minimum value, print the main results */
 
   if (pth->thermodynamics_verbose > 0) {
-    if (all_species_.contains("IDM_DR_IDR")) {
+    if (idm_dr_idr_) {
       if ((thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_tau_idm_dr_] > 1.) &&
           (thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_tau_idr_] > 1.)) {
         printf(" -> idr decouples at tau_idr = %e Mpc\n", tau_idr);
@@ -1297,7 +1299,7 @@ void ThermodynamicsModule::thermodynamics_init() {
       printf(" -> free-streaming approximation can be turned on as soon as tau=%g Mpc\n",
              tau_free_streaming_);
     }
-    if ((all_species_.contains("IDM_DR_IDR")) && (pth->thermodynamics_verbose > 1)) {
+    if (idm_dr_idr_ && (pth->thermodynamics_verbose > 1)) {
       printf(" -> dark free-streaming approximation can be turned on as soon as tau=%g Mpc\n",
              tau_idm_dr_fs);
     }
@@ -1350,7 +1352,7 @@ void ThermodynamicsModule::thermodynamics_indices(recombination* preco, reioniza
   index_th_cb2_ = index;
   index++;
 
-  if (all_species_.contains("IDM_DR_IDR")) {
+  if (idm_dr_idr_) {
     index_th_dmu_idm_dr_ = index;
     index++;
     index_th_ddmu_idm_dr_ = index;
@@ -3661,7 +3663,7 @@ void ThermodynamicsModule::thermodynamics_merge_reco_and_reio(recombination* pre
 
   /** - add  more points to start earlier in presence of interacting DM */
 
-  if (all_species_.contains("IDM_DR_IDR")) {
+  if (idm_dr_idr_) {
     tt_size_ += ppr->thermo_Nz1_idm_dr + ppr->thermo_Nz2_idm_dr - 1;
   }
 
@@ -3708,7 +3710,7 @@ void ThermodynamicsModule::thermodynamics_merge_reco_and_reio(recombination* pre
         exactly up to high redshift. With extrapolations in
         thermodynamics_at_z() we could not obtain this. */
 
-  if (all_species_.contains("IDM_DR_IDR")) {
+  if (idm_dr_idr_) {
     for (int i = 0; i < ppr->thermo_Nz2_idm_dr + ppr->thermo_Nz1_idm_dr - 1; i++) {
       /* with an intermediate step Delta z = (thermo_z_initial_idm_dr-recfast_z_initial)/thermo_Nz1_idm_dr/thermo_Nz1_idm_dr */
       if (i < ppr->thermo_Nz2_idm_dr - 1) {
@@ -3765,7 +3767,7 @@ void ThermodynamicsModule::thermodynamics_merge_reco_and_reio(recombination* pre
 OutputTable ThermodynamicsModule::GetOutputTable() const {
   OutputTable table("thermodynamics");
   table.ReserveRows(tt_size_);
-  const bool has_idm_dr = all_species_.contains("IDM_DR_IDR");
+  const bool has_idm_dr = idm_dr_idr_ != nullptr;
   for (int index_z = 0; index_z < tt_size_; index_z++) {
     const double* pvecthermo = thermodynamics_table_.data() + index_z * th_size_;
     const double z           = z_table_[index_z];
