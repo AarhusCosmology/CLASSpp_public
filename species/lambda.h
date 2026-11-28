@@ -74,7 +74,7 @@ class LambdaSpecies : public BaseSpecies {
                      double* /*dy*/,
                      const perturb_parameters_and_workspace& /*ppaw*/) const override {}
 
- private:
+ protected:  // SignSwitchingLambdaSpecies replaces the density law
   double Omega0_lambda_;
   double H0_;
 

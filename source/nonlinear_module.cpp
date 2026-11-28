@@ -32,14 +32,18 @@ namespace {
    class_public. HMcode integrates its own growth in this cosmology, rather than using the one of
    the background module, so that P_nl/P_lin is the one HMcode was calibrated with. HMcode knows
    the fluid as w0 + (1-a) wa; here it follows the fluid's own w(a), which is the same for that
-   parametrisation and keeps the history of the others (PEDE). */
+   parametrisation and keeps the history of the others (PEDE). Lambda's density is read from the
+   background in the same spirit, so that a Lambda that is not constant (the sign-switching one,
+   docs/superpowers/specs/2026-11-28-sign-switching-lambda-design.md) is followed too. */
 struct HMcodeNoRadiation {
   double Omega_cdm; /* cold dark matter and massive neutrinos */
   double Omega_b;
-  double Omega_v;                     /* Lambda */
+  double Omega_v;                     /* Lambda today */
   double Omega_w;                     /* fluid */
-  const BackgroundModule* background; /* for the fluid's w(a) and density */
-  double Omega_nu;                    /* neutrinos counted as radiation */
+  const BackgroundModule* background; /* for the fluid's w(a) and density, and Lambda's */
+  const BaseSpecies* lambda;          /* nullptr without Lambda */
+  double rho_lambda_today;
+  double Omega_nu; /* neutrinos counted as radiation */
   double a_nu;
   double Omega_m; /* matter today: 1 - Omega_m - Omega_v - Omega_w is curvature, as in CAMB */
 
@@ -53,11 +57,21 @@ struct HMcodeNoRadiation {
       background->background_w_fld(a, &w_de, &dw_over_da, &integral);
       X_de = exp(integral); /* rho_fld(a) / rho_fld(today) */
     }
+    /* rho_Lambda(a) and p_Lambda(a) over rho_Lambda(today): 1 and -1 for a constant Lambda */
+    double X_v = 1.;
+    double X_p = -1.;
+    if (lambda) {
+      const std::vector<double> pvecback = background->GetBackgroundAtZ(1. / a - 1.);
+      X_v                                = lambda->Rho(pvecback.data()) / rho_lambda_today;
+      X_p                                = lambda->P(pvecback.data()) / rho_lambda_today;
+    }
     const double a3 = a * a * a;
     const double nu = (a > a_nu) ? Omega_nu / a3 : 0.;
-    *AH = -(Omega_cdm / a3 + Omega_b / a3 + nu - 2. * Omega_v + Omega_w * (1. + 3. * w_de) * X_de) /
+
+    *AH = -(Omega_cdm / a3 + Omega_b / a3 + nu + Omega_v * (X_v + 3. * X_p) +
+            Omega_w * (1. + 3. * w_de) * X_de) /
           2.;
-    *H2 = Omega_cdm / a3 + Omega_b / a3 + nu + Omega_v + Omega_w * X_de +
+    *H2 = Omega_cdm / a3 + Omega_b / a3 + nu + Omega_v * X_v + Omega_w * X_de +
           (1. - Omega_m - Omega_v - Omega_w) / a / a;
     /* correction from the inconsistent modelling of neutrinos between X_nu and H2 in HMcode */
     *H2 += Omega_nu * (pow(1. + pow(0.3173 * a / a_nu, 1.83), 1. / 1.83) - 1.) / a3 / a;
@@ -3509,6 +3523,12 @@ void NonlinearModule::nonlinear_hmcode_noradiation_growth(struct nonlinear_works
   cosmology.Omega_v    = Omega_v;
   cosmology.Omega_w    = Omega_w;
   cosmology.background = background_module_.get();
+  cosmology.lambda     = nullptr;
+  if (const auto* p = all_species_.find("Lambda")) {
+    cosmology.lambda           = p->get();
+    cosmology.rho_lambda_today = cosmology.lambda->Rho(
+        background_module_->GetBackgroundAtZ(0.).data());
+  }
   cosmology.Omega_nu = pba->Omega0_g * background_module_->Neff_ * 7. / 8. * pow(4. / 11., 4. / 3.);
   cosmology.a_nu     = 1.;
   cosmology.Omega_m  = background_module_->Omega0_m_;

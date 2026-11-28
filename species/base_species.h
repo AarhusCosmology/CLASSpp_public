@@ -868,6 +868,11 @@ class BaseSpecies {
    * at the default step, which brings that TT back within 0.4% of the converged
    * spectrum (ten samples left 1.2%). Design:
    * docs/superpowers/specs/2026-09-24-scalar-tensor-gravity-design.md
+   *
+   * The rate is read where the sampling stands, so a feature narrower than the default step must
+   * report a rate that already rises on its approach, not only inside it: the step before it is
+   * otherwise taken at the default rate and jumps over it (SignSwitchingLambdaSpecies,
+   * docs/superpowers/specs/2026-11-28-sign-switching-lambda-design.md).
    */
   virtual double SourceSamplingRate(const double* /*pvecback*/) const {
     return 0.;

@@ -1776,6 +1776,77 @@ class TestReviewRegressions(TestClass):
             ratio = spectra[1][key][ell]/spectra[0][key][ell]
             np.testing.assert_allclose(ratio, expected, atol=3e-3, err_msg=key)
 
+    _SIGN_SWITCH_BASE = {'omega_b': 0.02242, 'omega_cdm': 0.11933, 'N_ur': 3.044, 'output': ''}
+
+    @staticmethod
+    def _sign_switch_distance(h, omega_r, omega_m, z_t, eta, z):
+        """D_M(z) [Mpc] of a flat universe with massless neutrinos and the
+        sign-switching Lambda, Omega_Lambda X(a) with X = tanh[eta (ln a - ln a_t)]
+        / tanh[eta ln(1 + z_t)]: Simpson's rule in x = ln(1 + z). Also H(z)."""
+        def H(zz):
+            X = np.tanh(eta*(np.log1p(z_t) - np.log1p(zz)))/np.tanh(eta*np.log1p(z_t))
+            return 100.*h/299792.458*np.sqrt(omega_r/h**2*(1 + zz)**4 + omega_m/h**2*(1 + zz)**3
+                                             + (1. - (omega_m + omega_r)/h**2)*X)
+        x = np.linspace(0., np.log1p(z), 40001)
+        f = np.exp(x)/H(np.expm1(x))
+        return (x[1] - x[0])/3.*(f[0] + f[-1] + 4.*f[1:-1:2].sum() + 2.*f[2:-1:2].sum()), H(z)
+
+    def _sign_switch_run(self, params):
+        cosmo = Class(dict(self._SIGN_SWITCH_BASE, **params))
+        try:
+            cosmo.compute(level=['thermodynamics'])
+            background = cosmo.get_background()
+            z_star = cosmo.get_current_derived_parameters(['z_star'])['z_star']
+            out = {'h': cosmo.h(), 'z_star': z_star, 'background': background,
+                   'DM': {z: cosmo.angular_distance(z)*(1 + z)
+                          for z in (0.51, 0.934, 1.484, 2.33, z_star)},
+                   'Hz': {z: cosmo.Hubble(z) for z in (0.51, 0.934, 1.484, 2.33)}}
+        finally:
+            cosmo.struct_cleanup()
+            cosmo.empty()
+        i0 = np.argmin(np.abs(out['background']['z']))
+        bg = out['background']
+        out['omega_r'] = ((bg['(.)rho_g'][i0] + bg['(.)rho_ur'][i0])
+                          / bg['H [1/Mpc]'][i0]**2*out['h']**2)
+        return out
+
+    def test_sign_switching_lambda_distances_match_friedmann(self):
+        """The sign-switching Lambda (z_switch_lambda; H0 World Cup
+        arXiv:2607.13283) is negative before z_t and Omega_Lambda today after.
+        H(z) and D_M(z) at the DESI redshifts, at z_t and at z_* match an
+        independent integration of the Friedmann equation to 1e-6 and 2e-6
+        (LambdaCDM's own floor is 5e-7)."""
+        z_t, eta = 1.5, 20.
+        run = self._sign_switch_run({'h': 0.6766, 'z_switch_lambda': z_t, 'eta_switch_lambda': eta})
+        omega_m = self._SIGN_SWITCH_BASE['omega_b'] + self._SIGN_SWITCH_BASE['omega_cdm']
+        for z, D_M in run['DM'].items():
+            expected, H = self._sign_switch_distance(run['h'], run['omega_r'], omega_m, z_t, eta, z)
+            self.assertAlmostEqual(D_M/expected, 1., delta=2e-6, msg=f"D_M at z = {z}")
+            if z in run['Hz']:
+                self.assertAlmostEqual(run['Hz'][z]/H, 1., delta=1e-6, msg=f"H at z = {z}")
+        bg = run['background']
+        self.assertLess(bg['(.)rho_lambda'][np.argmin(np.abs(bg['z'] - 3.))], 0.)
+
+    def test_sign_switching_lambda_raises_H0_at_fixed_theta_s(self):
+        """At fixed 100*theta_s and omega's, the switch at z_t = 1.5 raises H0 from
+        67.9 to 75.1: the sound horizon is unchanged, so D_M(z_*) must stay at its
+        LambdaCDM value. The H0 that an independent integration needs for that
+        agrees with the shooting to 2e-5 (z_* moves by 1e-4 between the two)."""
+        z_t, eta = 1.5, 20.
+        lcdm = self._sign_switch_run({'100*theta_s': 1.04110})
+        switched = self._sign_switch_run({'100*theta_s': 1.04110, 'z_switch_lambda': z_t,
+                                          'eta_switch_lambda': eta})
+        omega_m = self._SIGN_SWITCH_BASE['omega_b'] + self._SIGN_SWITCH_BASE['omega_cdm']
+        target = lcdm['DM'][lcdm['z_star']]
+        def miss(h):
+            return self._sign_switch_distance(h, lcdm['omega_r'], omega_m, z_t, eta, lcdm['z_star'])[0] - target
+        lo, hi = 0.68, 0.85
+        for _ in range(60):
+            mid = 0.5*(lo + hi)
+            lo, hi = (mid, hi) if miss(mid) > 0. else (lo, mid)
+        self.assertGreater(100.*switched['h'], 74.)
+        self.assertAlmostEqual(switched['h']/(0.5*(lo + hi)), 1., delta=2e-5)
+
     def test_scalar_tensor_closes_on_H0(self):
         """The scalar-tensor species shoots its potential's constant so that its
         effective density vanishes today, i.e. H(z=0) = H0, beside Lambda's usual
