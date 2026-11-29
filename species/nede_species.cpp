@@ -12,169 +12,99 @@
 #include "perturbations_module.h"
 #include "species_collection.h"
 
-NEDESpecies::NEDESpecies(const background& pba,
-                         double f_NEDE,
-                         double m_NEDE,
-                         double w_NEDE,
-                         double H_star,
-                         double a_star)
-    : BaseSpecies("NEDE", EnergyType::DarkEnergy), pba_(pba), m_NEDE_(m_NEDE), w_NEDE_(w_NEDE),
+// ── The vacuum energy and its fluid ───────────────────────────────────────────
+
+NEDEFluidSpecies::NEDEFluidSpecies(
+    const background& pba, double f_NEDE, double w_NEDE, double H_star, double a_star)
+    : BaseSpecies("NEDE_fluid", EnergyType::DarkEnergy), pba_(pba), w_NEDE_(w_NEDE),
       rho_star_(f_NEDE * H_star * H_star), a_star_(a_star) {}
 
-double NEDESpecies::RhoAt(double a) const {
-  return (a < a_star_) ? rho_star_ : rho_star_ * pow(a_star_ / a, 3. * (1. + w_NEDE_));
-}
-
-double NEDESpecies::GetOmega0() const {
+double NEDEFluidSpecies::GetOmega0() const {
   return RhoAt(1.) / (pba_.H0 * pba_.H0);
 }
 
-std::optional<double> NEDESpecies::GetParam(const std::string& name) const {
+std::optional<double> NEDEFluidSpecies::GetParam(const std::string& name) const {
   if (name == "z_star") {
     return 1. / a_star_ - 1.;
   }
   return std::nullopt;
 }
 
-// ── Background ─────────────────────────────────────────────────────────────────
-
-void NEDESpecies::RegisterBackgroundIndices(int& index_bg) {
+void NEDEFluidSpecies::RegisterBackgroundIndices(int& index_bg) {
   class_define_index(index_bg_rho_, true, index_bg, 1);
-  class_define_index(index_bg_phi_prime_, true, index_bg, 1);
 }
 
-void NEDESpecies::RegisterIntegrationIndices(int& index_bi) {
-  class_define_index(index_bi_phi_, true, index_bi, 1);
-  class_define_index(index_bi_phi_prime_, true, index_bi, 1);
+void NEDEFluidSpecies::ComputeBackground(double a, const double* /*pvecback_B*/, double* pvecback) {
+  pvecback[index_bg_rho_] = RhoAt(a);
 }
 
-void NEDESpecies::SetBackgroundInitialConditions(const BackgroundICContext& ctx) {
-  /* Frozen by Hubble friction; the amplitude is arbitrary, see the class comment. */
-  ctx.pvecback_integration[index_bi_phi_]       = 1.;
-  ctx.pvecback_integration[index_bi_phi_prime_] = 0.;
-}
-
-void NEDESpecies::ComputeBackground(double a, const double* pvecback_B, double* pvecback) {
-  pvecback[index_bg_rho_]       = RhoAt(a);
-  pvecback[index_bg_phi_prime_] = pvecback_B[index_bi_phi_prime_];
-}
-
-void NEDESpecies::BackgroundDerivs(double /*tau*/,
-                                   const double* y,
-                                   double* dy,
-                                   const double* pvecback) {
-  const double a = pvecback[bgm_->index_bg_a_];
-  /* After the transition nothing reads the trigger, which would otherwise oscillate at
-     m = H_* / H_over_m for the rest of the integration. */
-  if (a >= a_star_) {
-    dy[index_bi_phi_]       = 0.;
-    dy[index_bi_phi_prime_] = 0.;
-    return;
-  }
-  /* phi'' + 2 aH phi' + a^2 m^2 phi = 0 */
-  dy[index_bi_phi_]       = y[index_bi_phi_prime_];
-  dy[index_bi_phi_prime_] = -2. * a * pvecback[bgm_->index_bg_H_] * y[index_bi_phi_prime_] -
-                            a * a * m_NEDE_ * m_NEDE_ * y[index_bi_phi_];
-}
-
-double NEDESpecies::Rho(const double* pvecback) const {
-  return pvecback[index_bg_rho_];
-}
-
-double NEDESpecies::P(const double* pvecback) const {
+double NEDEFluidSpecies::P(const double* pvecback) const {
   return WAt(pvecback[bgm_->index_bg_a_]) * pvecback[index_bg_rho_];
 }
 
-double NEDESpecies::PPrime(double a,
-                           double H,
-                           const double* /*pvecback_B*/,
-                           const double* pvecback) const {
+double NEDEFluidSpecies::PPrime(double a,
+                                double H,
+                                const double* /*pvecback_B*/,
+                                const double* pvecback) const {
   /* p = w rho with w constant on either side, and rho' = -3 aH (1+w) rho. */
   const double w = WAt(a);
   return -3. * a * H * (1. + w) * w * pvecback[index_bg_rho_];
 }
 
-void NEDESpecies::AddBackgroundOutput(OutputTable& row, const double* pvecback) const {
+void NEDEFluidSpecies::AddBackgroundOutput(OutputTable& row, const double* pvecback) const {
   row.Set("(.)rho_NEDE", pvecback[index_bg_rho_]);
 }
 
-// ── Perturbations ──────────────────────────────────────────────────────────────
-
-int NEDESpecies::ApproximationRegimeAt(int /*which*/, double /*k*/, const double* pvecback) const {
+int NEDEFluidSpecies::ApproximationRegimeAt(int /*which*/,
+                                            double /*k*/,
+                                            const double* pvecback) const {
   return (pvecback[bgm_->index_bg_a_] < a_star_) ? kBeforeTransition : kAfterTransition;
 }
 
-void NEDESpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
-                                              perturb_vector* /*pv*/,
-                                              const precision* /*ppr*/,
-                                              int& index_pt,
-                                              const perturb_workspace* ppw,
-                                              int /*gauge*/) {
+void NEDEFluidSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
+                                                   perturb_vector* /*pv*/,
+                                                   const precision* /*ppr*/,
+                                                   int& index_pt,
+                                                   const perturb_workspace* ppw,
+                                                   int /*gauge*/) {
   auto& layout = static_cast<PerturbLayout&>(base);
-  if (ApproximationRegime(ppw) == kBeforeTransition) {
-    class_define_index(layout.idx_delta_phi, true, index_pt, 1);
-    class_define_index(layout.idx_delta_phi_prime, true, index_pt, 1);
-  }
-  else {
+  if (ApproximationRegime(ppw) == kAfterTransition) {
     class_define_index(layout.idx_delta, true, index_pt, 1);
     class_define_index(layout.idx_theta, true, index_pt, 1);
   }
 }
 
-void NEDESpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
-                                double /*tau*/,
-                                const double* y,
-                                double* dy,
-                                const perturb_parameters_and_workspace& ppaw) const {
-  const auto& layout              = static_cast<const PerturbLayout&>(base);
-  const PerturbScalarContext& ctx = ppaw.ppw->scalar_ctx;
-
-  if (layout.idx_delta_phi >= 0) {
-    /* The trigger, sourced by the metric as a scalar field is in synchronous gauge
-       (metric_continuity = h'/2). */
-    dy[layout.idx_delta_phi] = y[layout.idx_delta_phi_prime];
-    dy[layout.idx_delta_phi_prime] =
-        -2. * ctx.a_prime_over_a * y[layout.idx_delta_phi_prime] -
-        ctx.metric_continuity * ppaw.ppw->pvecback[index_bg_phi_prime_] -
-        (ctx.k2 + ctx.a2 * m_NEDE_ * m_NEDE_) * y[layout.idx_delta_phi];
+void NEDEFluidSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
+                                     double /*tau*/,
+                                     const double* y,
+                                     double* dy,
+                                     const perturb_parameters_and_workspace& ppaw) const {
+  const auto& layout = static_cast<const PerturbLayout&>(base);
+  if (layout.idx_delta < 0) {
     return;
   }
-
   /* A fluid with constant w and c_s^2 = w, so the non-adiabatic terms vanish. */
-  const double w       = w_NEDE_;
-  dy[layout.idx_delta] = -(1. + w) * (y[layout.idx_theta] + ctx.metric_continuity);
-  dy[layout.idx_theta] = -(1. - 3. * w) * ctx.a_prime_over_a * y[layout.idx_theta] +
-                         w * ctx.k2 / (1. + w) * y[layout.idx_delta] + ctx.metric_euler;
+  const PerturbScalarContext& ctx = ppaw.ppw->scalar_ctx;
+  const double w                  = w_NEDE_;
+  dy[layout.idx_delta]            = -(1. + w) * (y[layout.idx_theta] + ctx.metric_continuity);
+  dy[layout.idx_theta]            = -(1. - 3. * w) * ctx.a_prime_over_a * y[layout.idx_theta] +
+                                    w * ctx.k2 / (1. + w) * y[layout.idx_delta] + ctx.metric_euler;
 }
 
-void NEDESpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
-                                                const BaseSpecies::PerturbLayout& new_base,
-                                                const double* old_y,
-                                                double* new_y,
-                                                const PerturbSwitchContext& ctx) const {
+void NEDEFluidSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
+                                                     const BaseSpecies::PerturbLayout& new_base,
+                                                     const double* old_y,
+                                                     double* new_y,
+                                                     const PerturbSwitchContext& /*ctx*/) const {
   const auto& old_layout = static_cast<const PerturbLayout&>(old_base);
   const auto& new_layout = static_cast<const PerturbLayout&>(new_base);
-  if (old_layout.idx_delta_phi < 0 || new_layout.idx_delta < 0) {
-    /* Not NEDE's switch: carry the fluid across. */
-    if (old_layout.idx_delta >= 0 && new_layout.idx_delta >= 0) {
-      new_y[new_layout.idx_delta] = old_y[old_layout.idx_delta];
-      new_y[new_layout.idx_theta] = old_y[old_layout.idx_theta];
-    }
-    else if (old_layout.idx_delta_phi >= 0 && new_layout.idx_delta_phi >= 0) {
-      new_y[new_layout.idx_delta_phi]       = old_y[old_layout.idx_delta_phi];
-      new_y[new_layout.idx_delta_phi_prime] = old_y[old_layout.idx_delta_phi_prime];
-    }
-    return;
+  if (old_layout.idx_delta >= 0 && new_layout.idx_delta >= 0) {
+    new_y[new_layout.idx_delta] = old_y[old_layout.idx_delta];
+    new_y[new_layout.idx_theta] = old_y[old_layout.idx_theta];
   }
-  /* Junction conditions of 2006.06686: the transition surface is delayed by
-     delta_phi/phi' in conformal time. */
-  const double delay          = old_y[old_layout.idx_delta_phi] / ctx.pvecback[index_bg_phi_prime_];
-  new_y[new_layout.idx_delta] = -3. * (1. + w_NEDE_) * ctx.a * ctx.pvecback[bgm_->index_bg_H_] *
-                                delay;
-  new_y[new_layout.idx_theta] = ctx.k * ctx.k * delay;
 }
 
-BaseSpecies::StressEnergyContribution NEDESpecies::StressEnergy(
+BaseSpecies::StressEnergyContribution NEDEFluidSpecies::StressEnergy(
     const BaseSpecies::PerturbLayout& base,
     const perturb_vector* /*pv*/,
     const double* y,
@@ -184,7 +114,7 @@ BaseSpecies::StressEnergyContribution NEDESpecies::StressEnergy(
   StressEnergyContribution se;
   se.rho = Rho(pvecback);
   se.p   = P(pvecback);
-  /* Before the transition NEDE is a cosmological constant and the trigger a clock. */
+  /* Before the transition NEDE is a cosmological constant. */
   if (layout.idx_delta >= 0) {
     se.delta_rho        = se.rho * y[layout.idx_delta];
     se.rho_plus_p_theta = (se.rho + se.p) * y[layout.idx_theta];
@@ -193,7 +123,54 @@ BaseSpecies::StressEnergyContribution NEDESpecies::StressEnergy(
   return se;
 }
 
-// ── Factory ────────────────────────────────────────────────────────────────────
+// ── The composite ─────────────────────────────────────────────────────────────
+
+NEDESpecies::NEDESpecies(std::unique_ptr<NEDEFluidSpecies> fluid,
+                         std::unique_ptr<UltraLightAxionSpecies> trigger)
+    : CompositeSpecies("NEDE", EnergyType::Other), fluid_(fluid.get()), trigger_(trigger.get()) {
+  /* The composite owns both approximations: the fluid reads the transition, and the trigger
+     its switch, or the transition too if it is a tracer that ends there. */
+  fluid_->ReadApproximationsFrom(*this, 0);
+  trigger_->ReadApproximationsFrom(*this, trigger_->solution().tracer ? 0 : 1);
+  children_.push_back(std::move(fluid));
+  children_.push_back(std::move(trigger));
+}
+
+std::optional<double> NEDESpecies::GetParam(const std::string& name) const {
+  if (name == "m_NEDE") {
+    return trigger_->solution().m;
+  }
+  return CompositeSpecies::GetParam(name);
+}
+
+int NEDESpecies::ApproximationRegimeAt(int which, double k, const double* pvecback) const {
+  return (which == 0) ? fluid_->ApproximationRegimeAt(0, k, pvecback)
+                      : trigger_->ApproximationRegimeAt(0, k, pvecback);
+}
+
+void NEDESpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
+                                                const BaseSpecies::PerturbLayout& new_base,
+                                                const double* old_y,
+                                                double* new_y,
+                                                const PerturbSwitchContext& ctx) const {
+  CompositeSpecies::CopyPerturbationsAcrossSwitch(old_base, new_base, old_y, new_y, ctx);
+  if (ApproximationRegimeBefore(ctx, 0) != NEDEFluidSpecies::kBeforeTransition ||
+      ApproximationRegime(ctx.ppw, 0) != NEDEFluidSpecies::kAfterTransition) {
+    return;
+  }
+  /* Junction conditions of 2006.06686: the transition surface is delayed by delta_phi/phi' in
+     conformal time. */
+  const auto& old_trigger = static_cast<const UltraLightAxionSpecies::PerturbLayout&>(
+      *static_cast<const CompositeSpecies::PerturbLayout&>(old_base).child_layouts[kTrigger]);
+  const auto& new_fluid = static_cast<const NEDEFluidSpecies::PerturbLayout&>(
+      *static_cast<const CompositeSpecies::PerturbLayout&>(new_base).child_layouts[kFluid]);
+  const double delay         = old_y[old_trigger.idx_delta_phi] / trigger_->PhiPrime(ctx.pvecback);
+  const double w             = fluid_->w_NEDE();
+  new_y[new_fluid.idx_delta] = -3. * (1. + w) * ctx.a * ctx.pvecback[bgm_->index_bg_H_] * delay;
+  new_y[new_fluid.idx_theta] = ctx.k * ctx.k * delay;
+}
+
+// ── Factory ───────────────────────────────────────────────────────────────────
 
 std::vector<Named> NEDESpecies::CreateAll(const SpeciesBuildContext& ctx) {
   std::vector<Named> result;
@@ -204,43 +181,136 @@ std::vector<Named> NEDESpecies::CreateAll(const SpeciesBuildContext& ctx) {
 
   /* m_NEDE is in 1/Mpc, as TriggerCLASS's trigger mass: the H0 Olympics prior of
      log10 m_NEDE in [1.3, 3.3] is labelled eV, but 20-2000/Mpc is what puts the
-     transition before recombination. */
-  const auto m_NEDE = ctx.pfc->get<double>("m_NEDE");
-  class_test_severe(!m_NEDE, "NEDE needs 'm_NEDE', the trigger mass in 1/Mpc");
-  const double w_NEDE   = ctx.pfc->get_or("w_NEDE", 2. / 3.);
-  const double H_over_m = ctx.pfc->get_or("H_over_m_NEDE", 0.2);
+     transition before recombination. The World Cup samples log10 z_c instead. */
+  const auto m_NEDE         = ctx.pfc->get<double>("m_NEDE");
+  const auto z_c            = ctx.pfc->get<double>("z_c_NEDE");
+  const auto log10_z_c      = ctx.pfc->get<double>("log10_z_c_NEDE");
+  const double w_NEDE       = ctx.pfc->get_or("w_NEDE", 2. / 3.);
+  const double H_over_m     = ctx.pfc->get_or("H_over_m_NEDE", 0.2);
+  const double Omega_target = ctx.pfc->get_or("Omega_trigger_NEDE", 0.);
+  class_test_severe(int(m_NEDE.has_value()) + int(z_c.has_value()) + int(log10_z_c.has_value()) !=
+                        1,
+                    "NEDE needs exactly one of 'm_NEDE' (the trigger mass in 1/Mpc), 'z_c_NEDE' "
+                    "and 'log10_z_c_NEDE' (the transition redshift)");
   class_test(*f_NEDE <= 0. || *f_NEDE >= 1., "f_NEDE = %g must lie in (0, 1)", *f_NEDE);
-  class_test(*m_NEDE <= 0., "m_NEDE = %g must be positive", *m_NEDE);
+  class_test(m_NEDE && !(*m_NEDE > 0.), "m_NEDE = %g must be positive", m_NEDE.value_or(0.));
   class_test(w_NEDE < 0. || w_NEDE > 1., "w_NEDE = %g must lie in [0, 1]", w_NEDE);
-  class_test(H_over_m <= 0., "H_over_m_NEDE = %g must be positive", H_over_m);
-
-  /* The transition is where H = H_*, i.e. where everything but NEDE contributes
-     H_*^2 (1 - f_NEDE) to H^2 = rho_tot - K/a^2. The species are all built by now except
-     the closure species, which is dark energy and negligible there. */
+  class_test(!(H_over_m > 0.), "H_over_m_NEDE = %g must be positive", H_over_m);
+  class_test(Omega_target < 0., "Omega_trigger_NEDE = %g must not be negative", Omega_target);
+  const std::optional<double> ln_a_c =
+      z_c ? std::optional<double>(-std::log1p(*z_c))
+          : (log10_z_c ? std::optional<double>(-std::log1p(std::pow(10., *log10_z_c)))
+                       : std::nullopt);
+  class_test(z_c && !(*z_c > 0.), "z_c_NEDE = %g must be positive", z_c.value_or(0.));
+  const double m_over_H_switch = ctx.ppr->ula_switch_m_over_H;
+  class_test(!(m_over_H_switch * H_over_m > 1.),
+             "ula_switch_m_over_H = %g must exceed 1/H_over_m_NEDE = %g: NEDE reads its trigger's "
+             "field at the transition",
+             m_over_H_switch,
+             1. / H_over_m);
   if (ctx.all_species == nullptr) {
     throw std::logic_error("NEDE needs the species collection (internal: all_species missing)");
   }
-  const double H0     = ctx.pba->H0;
-  const double H_star = H_over_m * *m_NEDE;
-  const double target = H_star * H_star * (1. - *f_NEDE) / (H0 * H0);
-  auto H2_others      = [&](double a) {  // in units of H0^2
-    double sum = ctx.pba->Omega0_k / (a * a);
+
+  /* H^2 without NEDE and its trigger, in units of H0^2: every species is built by now but the
+     closure, which is dark energy, closes the budget around Omega_trigger_NEDE and stands in as
+     a cosmological constant (NEDE's fluid today, ~1e-9, is left out of it). */
+  const double H0    = ctx.pba->H0;
+  double Omega_built = 0.;
+  for (const auto& sp : *ctx.all_species) {
+    Omega_built += sp->GetOmega0();
+  }
+  const double Omega_Lambda = (ctx.pba->closure_species != ClosureSpecies::None)
+                                  ? 1. - ctx.pba->Omega0_k - Omega_built - Omega_target
+                                  : 0.;
+  auto H2_others            = [&](double a) {
+    double sum = ctx.pba->Omega0_k / (a * a) + Omega_Lambda;
     for (const auto& sp : *ctx.all_species) {
       sum += sp->BackgroundDensityOverH0Sq(a, H0);
     }
-    return sum;
+    return sum * H0 * H0;
   };
-  const double a_ini = ctx.ppr->a_ini_over_a_today_default;
-  class_test(H2_others(1.) >= target || H2_others(a_ini) <= target,
-             "NEDE: H never equals H_* = %g/Mpc between a = %g and today",
-             H_star,
-             a_ini);
-  const double ln_a_star = bisect_value(log(a_ini), 0., 1e-12, [&](double ln_a) {
-    return H2_others(exp(ln_a)) < target;
-  });
+  const double ln_a_ini = std::log(ctx.ppr->a_ini_over_a_today_default);
+  UlaProblem problem;
+  problem.tracer          = (Omega_target == 0.);
+  problem.m_over_H_switch = m_over_H_switch;
+  problem.H0              = H0;
+  const UlaOtherExpansion others(ctx,
+                                 Omega_Lambda,
+                                 ln_a_ini,
+                                 problem.ln_a_end + UlaOtherExpansion::kStep);
+  problem.others = &others;
 
-  result.push_back(
-      {"NEDE",
-       std::make_unique<NEDESpecies>(*ctx.pba, *f_NEDE, *m_NEDE, w_NEDE, H_star, exp(ln_a_star))});
+  /* The transition is where H = H_*: where everything but NEDE, the trigger included, gives
+     H_*^2 (1 - f_NEDE). Given z_c, that is H_*; given m_NEDE, it is a_*. */
+  const double f   = *f_NEDE;
+  double H_star    = m_NEDE ? H_over_m * *m_NEDE : 0.;
+  double ln_a_star = ln_a_c.value_or(0.);
+  auto place       = [&](const UlaSolution* trigger) {
+    auto H2_rest = [&](double ln_a) {
+      return H2_others(std::exp(ln_a)) + ((trigger != nullptr) ? trigger->RhoAt(ln_a) : 0.);
+    };
+    if (ln_a_c) {
+      H_star = std::sqrt(H2_rest(*ln_a_c) / (1. - f));
+      return;
+    }
+    const double target = H_star * H_star * (1. - f);
+    class_test(H2_rest(0.) >= target || H2_rest(ln_a_ini) <= target,
+               "NEDE: H never equals H_* = %g/Mpc between a = %g and today",
+               H_star,
+               std::exp(ln_a_ini));
+    ln_a_star = bisect_value(ln_a_ini, 0., 1e-12, [&](double ln_a) {
+      return H2_rest(ln_a) < target;
+    });
+  };
+  /* NEDE's own density, for the trigger's H. */
+  problem.extra = [&](double ln_a, double& rho, double& drho) {
+    rho  = f * H_star * H_star;
+    drho = 0.;
+    if (ln_a >= ln_a_star) {
+      rho  *= std::exp(-3. * (1. + w_NEDE) * (ln_a - ln_a_star));
+      drho  = -3. * (1. + w_NEDE) * rho;
+    }
+  };
+
+  place(nullptr);
+  problem.m = H_star / H_over_m;
+  UlaSolution trigger;
+  if (problem.tracer) {
+    /* A clock: its amplitude cancels in delta_phi/phi'. */
+    problem.phi_ini = 1.;
+    trigger         = SolveUla(problem);
+  }
+  else {
+    /* The trigger's density moves the transition, which moves the trigger (through m, given z_c,
+       and through NEDE's density in H): iterate its initial field, H_* and a_* together. */
+    const double rho_target = Omega_target * H0 * H0;
+    problem.phi_ini         = UltraLightAxionSpecies::GuessPhiIni(problem, Omega_target);
+    bool converged          = false;
+    for (int iteration = 0; iteration < 100 && !converged; ++iteration) {
+      trigger                 = SolveUla(problem);
+      const double ratio      = rho_target / trigger.rho_today;
+      const double H_star_old = H_star;
+      const double ln_old     = ln_a_star;
+      class_test(!(ratio > 0.) || !std::isfinite(ratio),
+                 "NEDE's trigger has density %g today",
+                 trigger.rho_today);
+      place(&trigger);
+      converged = std::fabs(ratio - 1.) < 1e-11 && std::fabs(H_star / H_star_old - 1.) < 1e-11 &&
+                  std::fabs(ln_a_star - ln_old) < 1e-11;
+      problem.m = H_star / H_over_m;
+      problem.phi_ini *= std::sqrt(ratio);
+    }
+    class_test(!converged,
+               "NEDE found no trigger with Omega_trigger_NEDE = %g and its transition",
+               Omega_target);
+  }
+
+  auto fluid = std::make_unique<NEDEFluidSpecies>(*ctx.pba, f, w_NEDE, H_star, std::exp(ln_a_star));
+  auto ula   = std::make_unique<UltraLightAxionSpecies>("NEDE_trigger",
+                                                        "NEDE_trigger",
+                                                        *ctx.pba,
+                                                        std::move(trigger));
+  result.push_back({"NEDE", std::make_unique<NEDESpecies>(std::move(fluid), std::move(ula))});
   return result;
 }

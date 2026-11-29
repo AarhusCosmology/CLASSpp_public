@@ -3704,9 +3704,9 @@ void PerturbationsModule::perturb_vector_init(
 
 /**
  * 8piG/3 times the matter, radiation and free-streaming radiation densities at an early time: photons and
- * baryons seed rho_r and rho_m, every other species is counted by its energy type, a mixed one (ncdm leaving
- * the relativistic regime) split by its pressure, dark energy left out. Shared by the initial conditions and
- * by the start time of the non-adiabatic modes, so both use the same om = a rho_m / sqrt(rho_r).
+ * baryons seed rho_r and rho_m, every other species is counted as the background splits it
+ * (BaseSpecies::AddToEnergySplit), dark energy left out. Shared by the initial conditions and by the start
+ * time of the non-adiabatic modes, so both use the same om = a rho_m / sqrt(rho_r).
  */
 PerturbationsModule::EarlyDensities PerturbationsModule::early_densities(
     const double* pvecback) const {
@@ -3715,22 +3715,14 @@ PerturbationsModule::EarlyDensities PerturbationsModule::early_densities(
     if (sp.get() == &all_species_.photons() || sp.get() == &all_species_.baryons()) {
       continue;
     }
-    const double rho = sp->Rho(pvecback);
-    switch (sp->energy_type()) {
-      case BaseSpecies::EnergyType::Matter:
-        d.rho_m += rho;
-        break;
-      case BaseSpecies::EnergyType::Radiation:
-        d.rho_r += rho;
-        break;
-      case BaseSpecies::EnergyType::Other:
-        // Mixed (e.g. NCDM semi-relativistic): split by equation of state
-        d.rho_r += 3. * sp->P(pvecback);
-        d.rho_m += rho - 3. * sp->P(pvecback);
-        break;
-      default:  // DarkEnergy: no rho_r/rho_m contribution
-        break;
-    }
+    /* The background's split: a composite by its children, a mixed species (ncdm leaving the
+       relativistic regime) by its pressure, and dark energy left out, also a field that is frozen
+       (p < 0) and a composite's vacuum energy (NEDE's: 4 rho_vac went into rho_m). Added species
+       by species, in the order this sum always had. */
+    BaseSpecies::EnergySplit split;
+    sp->AddToEnergySplit(pvecback, split);
+    d.rho_r  += split.rho_r;
+    d.rho_m  += split.rho_m;
     d.rho_nu += sp->FreestreamingRho(pvecback);
   }
   return d;

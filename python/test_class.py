@@ -1835,6 +1835,90 @@ class TestReviewRegressions(TestClass):
             ratio = spectra[1][key][ell]/spectra[0][key][ell]
             np.testing.assert_allclose(ratio, expected, atol=3e-3, err_msg=key)
 
+    def test_nede_trigger_as_dark_matter_matches_triggerclass(self):
+        """Cold NEDE's fourth parameter (the H0 World Cup's Omega_phi): the trigger keeps
+        oscillating after the transition and is fuzzy dark matter of density Omega_trigger_NEDE
+        today. Against TriggerCLASS (commit 174227ad, z_decay_NEDE = 3000, Omega0_NEDE_trigger_DM
+        = 0.01, three_eos_NEDE = three_ceff2_NEDE = 2, NEDE_trigger_fluid_H_m = 0.1, i.e. the same
+        switch to Passaglia & Hu's effective fluid at m/H = 10): NEDE/LambdaCDM in lensed TT and
+        EE agree to 2.0e-3 over 30 <= l <= 2500 (1.3e-3 at Omega_phi = 0.003), and its shooting's
+        trigger mass to 4e-5. The initial field differs by 1e-3: TriggerCLASS evolves the fluid
+        with Passaglia & Hu's radiation-era w = (3/2)(H/m)^2, which near equality, where this
+        trigger switches, leaves ~2e-3 in its density today (ultralight_axion_test.cpp, check 1).
+        Given z_c_NEDE, z_star is z_c."""
+        cosmology = {'h': 0.6781, 'omega_b': 0.0223828, 'omega_cdm': 0.1201075,
+                     'N_ur': 3.046, 'YHe': 0.245, 'A_s': 2.1e-9, 'n_s': 0.9660499,
+                     'z_reio': 11.357, 'output': 'tCl,pCl,lCl', 'lensing': 'yes',
+                     'l_max_scalars': 1500}
+        spectra = []
+        for nede in ({}, {'f_NEDE': 0.1, 'z_c_NEDE': 3000., 'w_NEDE': 2./3.,
+                          'Omega_trigger_NEDE': 0.01}):
+            cosmo = Class(dict(cosmology, **nede))
+            try:
+                cosmo.compute()
+                spectra.append(cosmo.lensed_cl(1500))
+                if nede:
+                    derived = cosmo.get_current_derived_parameters(
+                        ['NEDE.z_star', 'NEDE.m_NEDE', 'NEDE.phi_ini'])
+            finally:
+                cosmo.struct_cleanup()
+                cosmo.empty()
+        self.assertAlmostEqual(derived['NEDE.z_star'], 3000., places=8)
+        self.assertAlmostEqual(derived['NEDE.m_NEDE']/150.92788, 1., delta=1e-4)
+        self.assertAlmostEqual(derived['NEDE.phi_ini']/0.16690723, 1., delta=2e-3)
+        triggerclass = {'tt': [1.00124, 1.03323, 1.06185],
+                        'ee': [1.11515, 1.01536, 0.90138]}
+        ell = [500, 1000, 1500]
+        for key, expected in triggerclass.items():
+            ratio = spectra[1][key][ell]/spectra[0][key][ell]
+            np.testing.assert_allclose(ratio, expected, atol=3e-3, err_msg=key)
+
+    def test_heavy_ultralight_axion_is_cold_dark_matter(self):
+        """An ultra-light axion of 1e-18 eV oscillates from a = 1e-8 on and has its Jeans scale at
+        k ~ 900/Mpc: it is cold dark matter. Replacing omega_cdm = 0.02 by omega_ula = 0.02 leaves
+        P(k) to 1.6e-7 (2201.10238's effective fluid, seeded before the perturbations start, with
+        the adiabatic initial conditions of CDM)."""
+        base = {'h': 0.6781, 'omega_b': 0.0223828, 'output': 'mPk', 'P_k_max_1/Mpc': 3.,
+                'evolver_perturbations': 1, 'tol_perturb_integration': 1e-8}
+        pk = []
+        for dm in ({'omega_cdm': 0.12}, {'omega_cdm': 0.10, 'omega_ula': 0.02, 'm_ula': 1e-18}):
+            cosmo = Class(dict(base, **dm))
+            try:
+                cosmo.compute()
+                pk.append([cosmo.pk_lin(k, 0.) for k in (1e-3, 1e-2, 0.1, 1., 3.)])
+            finally:
+                cosmo.struct_cleanup()
+                cosmo.empty()
+        np.testing.assert_allclose(pk[1], pk[0], rtol=2e-6)
+
+    def test_fuzzy_dark_matter_matches_passaglia_hu(self):
+        """A 1e-22 eV axion as all the dark matter: its transfer function relative to CDM's,
+        T_rel = d_ula/d_cdm today, against Passaglia & Hu's fit (2201.10238 eq. 4.2), which is
+        good to 1e-2 up to the half-amplitude scale k_1/2 (and ignores baryons): T_rel agrees to
+        5.3e-3 below k_1/2 and k_1/2 to 0.3% (4.82/Mpc)."""
+        base = {'h': 0.6781, 'omega_b': 0.0223828, 'output': 'mTk', 'P_k_max_1/Mpc': 10.,
+                'z_pk': 0.}
+        tk = []
+        for dm in ({'omega_cdm': 0.1200075}, {'omega_cdm': 1e-4, 'omega_ula': 0.12, 'm_ula': 1e-22}):
+            cosmo = Class(dict(base, **dm))
+            try:
+                cosmo.compute()
+                tk.append(cosmo.get_transfer(z=0.))
+            finally:
+                cosmo.struct_cleanup()
+                cosmo.empty()
+        k = tk[1]['k (h/Mpc)']*0.6781
+        T = tk[1]['d_ula']/np.interp(k, tk[0]['k (h/Mpc)']*0.6781, tk[0]['d_cdm'])
+        x = 2.22*k/9.
+        fit = np.sin(x**2.5)/(x**2.5*(1. + 0.16*x**3.5))
+        i = np.argmax(T < 0.5)
+        k_half = np.interp(0.5, [T[i], T[i - 1]], [k[i], k[i - 1]])
+        j = np.argmax(fit < 0.5)
+        k_half_fit = np.interp(0.5, [fit[j], fit[j - 1]], [k[j], k[j - 1]])
+        self.assertAlmostEqual(k_half/k_half_fit, 1., delta=1e-2)
+        below = k < k_half
+        self.assertLess(np.max(np.abs(T[below] - fit[below])), 1e-2)
+
     _SIGN_SWITCH_BASE = {'omega_b': 0.02242, 'omega_cdm': 0.11933, 'N_ur': 3.044, 'output': ''}
 
     @staticmethod

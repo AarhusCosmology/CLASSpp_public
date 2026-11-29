@@ -126,6 +126,15 @@ struct precision {
    */
   double tol_background_integration = 1e-7;
   /**
+   * The m/H at which an ultra-light axion (and NEDE's trigger) leaves the Klein-Gordon equation for
+   * Passaglia & Hu's effective fluid (arXiv:2201.10238): their reference scheme, which matches the
+   * cycle-averaged density to < 1e-3 at 10 and converges as (m/H)^-3. It must exceed 1, and
+   * 1/H_over_m_NEDE for the trigger, whose phase the NEDE junction conditions read at the
+   * transition. A later switch costs the background table rows per oscillation: at 10 the field
+   * makes 10 rad per e-fold, 90 rows per period at back_integration_stepsize 7e-3.
+   */
+  double ula_switch_m_over_H = 10.;
+  /**
    * Shooting (InputModule::DoShooting) stops once the summed |Newton step| in the unknowns
    * falls below this. Each unknown is measured in units of its own seed's magnitude, so this
    * is relative. class_public's name and default.

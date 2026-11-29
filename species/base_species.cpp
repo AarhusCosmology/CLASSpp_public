@@ -50,11 +50,13 @@ void BaseSpecies::AddToEnergySplit(const double* pvecback, EnergySplit& split) c
 }
 
 int BaseSpecies::ApproximationRegime(const perturb_workspace* ppw, int which) const {
-  return ppw->approx[ppw->species_approx_index[collection_index_] + which];
+  return ppw->approx[ppw->species_approx_index[approx_owner_->collection_index_] +
+                     approx_first_slot_ + which];
 }
 
 int BaseSpecies::ApproximationRegimeBefore(const PerturbSwitchContext& ctx, int which) const {
-  return ctx.old_approx[ctx.ppw->species_approx_index[collection_index_] + which];
+  return ctx.old_approx[ctx.ppw->species_approx_index[approx_owner_->collection_index_] +
+                        approx_first_slot_ + which];
 }
 
 double BaseSpecies::BackgroundDensityOverH0Sq(double a, double /*H0*/) const {
@@ -70,6 +72,6 @@ double BaseSpecies::BackgroundDensityOverH0Sq(double a, double /*H0*/) const {
   }
   class_stop_severe(
       "species '%s' cannot give its density before the background is solved, which NEDE "
-      "needs to place its transition",
+      "and ultra-light axions need for their own solve",
       name().c_str());
 }

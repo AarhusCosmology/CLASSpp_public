@@ -47,6 +47,7 @@
 #include "thawing_gravity_species.h"
 #include "type3_species.h"
 #include "ultra_relativistic.h"
+#include "ultralight_axion.h"
 #include "wzdr_species.h"
 
 struct SpeciesFactoryEntry {
@@ -83,6 +84,8 @@ inline constexpr std::array kAllSpeciesFactories = {
     // Before NEDE, which then asks it for a density it cannot give and refuses to run.
     SpeciesFactoryEntry{ScalarTensorSpecies::kTypeName, &ScalarTensorSpecies::CreateAll},
     SpeciesFactoryEntry{ThawingGravitySpecies::kTypeName, &ThawingGravitySpecies::CreateAll},
+    // After every species with a closed-form density, from which it solves its background.
+    SpeciesFactoryEntry{UltraLightAxionSpecies::kTypeName, &UltraLightAxionSpecies::CreateAll},
     // Last: it locates its transition from the densities of the species built before it.
     SpeciesFactoryEntry{NEDESpecies::kTypeName, &NEDESpecies::CreateAll},
 };

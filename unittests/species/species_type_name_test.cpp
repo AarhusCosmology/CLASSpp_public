@@ -33,6 +33,7 @@ int main() {
   assert(Type3Species::kTypeName == "cdm_scf_momentum");
   assert(ScalarTensorSpecies::kTypeName == "scalar_tensor");
   assert(ThawingGravitySpecies::kTypeName == "thawing_gravity");
+  assert(UltraLightAxionSpecies::kTypeName == "ula");
   assert(NEDESpecies::kTypeName == "nede");
 
   // The factory registry carries exactly these type strings.
@@ -64,6 +65,7 @@ int main() {
       "cdm_scf_momentum",
       "scalar_tensor",
       "thawing_gravity",
+      "ula",
       "nede",
   };
   assert(names == expected);

@@ -564,6 +564,15 @@ class BaseSpecies {
   /** The regime of approximation `which` that the workspace is integrating in. */
   int ApproximationRegime(const perturb_workspace* ppw, int which = 0) const;
 
+  /** Read this species' approximations from the slots `owner` owns, from `first_slot` on. A child
+   *  of a composite is not in the collection and owns no slots: its composite owns them (it
+   *  reports their count and regimes) and tells each child where its own are. Two children may
+   *  read one slot, when they switch together (NEDE's transition ends its trigger tracer). */
+  void ReadApproximationsFrom(const BaseSpecies& owner, int first_slot) {
+    approx_owner_      = &owner;
+    approx_first_slot_ = first_slot;
+  }
+
   /** The regime of approximation `which` before the switch that ctx describes. A switch
    *  that leaves a species' variables in place (a tight coupling ending) is told apart
    *  from the switches of other approximations only by this. */
@@ -1007,6 +1016,11 @@ class BaseSpecies {
   // Set by SpeciesCollection::freeze(); indexes ppw->pv->species_layouts and
   // ppw->species_scratch for species reached through the collection.
   std::size_t collection_index_ = SIZE_MAX;
+
+  // Whose approximation slots this species reads, and from which of them (ReadApproximationsFrom):
+  // its own from the first, unless it is a child of a composite that owns them.
+  const BaseSpecies* approx_owner_ = this;
+  int approx_first_slot_           = 0;
 
   // Set by RegisterBackgroundIndices(); -1 means "not registered / species absent"
   int index_bg_rho_ = -1;
