@@ -2367,16 +2367,18 @@ void PerturbationsModule::perturb_solve(int index_md,
              k_[index_md][k_size_[index_md] - 1] / ppw->pvecback[background_module_->index_bg_a_] /
                  ppw->pvecback[background_module_->index_bg_H_]);
 
-  if (all_species_.has_ncdm()) {
-    for (const auto& sp : all_species_) {
-      const double deviation = sp->DeviationFromRadiation(ppw->pvecback.data());
-      class_test(deviation > ppr->tol_ncdm_initial_w,
-                 "your choice of initial time for integrating wavenumbers is inappropriate: it "
-                 "corresponds to a time at which the species '%s' is not ultra-relativistic "
-                 "anymore, with |w - 1/3| = %g",
-                 sp->name().c_str(),
-                 deviation);
-    }
+  /* Every species that is not ultra-relativistic at all times says how far it is from it. Asked
+     of all species, not only when NCDM is present: Wess-Zumino dark radiation steps away from
+     w = 1/3 in a run without NCDM (docs/superpowers/specs/2026-11-29-wess-zumino-dark-radiation-
+     design.md). Only the NCDM family and WZDR return a non-zero deviation. */
+  for (const auto& sp : all_species_) {
+    const double deviation = sp->DeviationFromRadiation(ppw->pvecback.data());
+    class_test(deviation > ppr->tol_ncdm_initial_w,
+               "your choice of initial time for integrating wavenumbers is inappropriate: it "
+               "corresponds to a time at which the species '%s' is not ultra-relativistic "
+               "anymore, with |w - 1/3| = %g",
+               sp->name().c_str(),
+               deviation);
   }
 
   /* and for the non-adiabatic modes and the vector modes, on om*tau (see the bisection below): otherwise
@@ -2413,12 +2415,11 @@ void PerturbationsModule::perturb_solve(int index_md,
                                           &(ppw->last_index_back),
                                           ppw->pvecback.data());
 
-    /* if there are non-cold relics, check that they are relativistic enough */
-    if (all_species_.has_ncdm()) {
-      for (const auto& sp : all_species_) {
-        if (!(sp->DeviationFromRadiation(ppw->pvecback.data()) <= ppr->tol_ncdm_initial_w)) {
-          is_early_enough = false;
-        }
+    /* if there are non-cold relics or a stepped dark radiation, check that they are
+       relativistic enough */
+    for (const auto& sp : all_species_) {
+      if (!(sp->DeviationFromRadiation(ppw->pvecback.data()) <= ppr->tol_ncdm_initial_w)) {
+        is_early_enough = false;
       }
     }
 

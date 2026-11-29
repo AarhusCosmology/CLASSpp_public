@@ -46,6 +46,7 @@
 #include "species_build_context.h"
 #include "type3_species.h"
 #include "ultra_relativistic.h"
+#include "wzdr_species.h"
 
 struct SpeciesFactoryEntry {
   std::string_view name;
@@ -61,6 +62,7 @@ inline constexpr std::array kAllSpeciesFactories = {
     SpeciesFactoryEntry{CDMSpecies::kTypeName, &CDMSpecies::CreateAll},
     SpeciesFactoryEntry{UltraRelativisticSpecies::kTypeName, &UltraRelativisticSpecies::CreateAll},
     SpeciesFactoryEntry{MajoronSpecies::kTypeName, &MajoronSpecies::CreateAll},
+    SpeciesFactoryEntry{WZDRSpecies::kTypeName, &WZDRSpecies::CreateAll},
     SpeciesFactoryEntry{DCDM_DR_Species::kTypeName, &DCDM_DR_Species::CreateAll},
     SpeciesFactoryEntry{NCDMSpecies::kTypeName, &NCDMSpecies::CreateAll},
     SpeciesFactoryEntry{GreyBodyNCDMSpecies::kTypeName, &GreyBodyNCDMSpecies::CreateAll},

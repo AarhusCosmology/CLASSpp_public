@@ -55,6 +55,7 @@ class_unit_test(test-scf-multi-instance species/scalar_field_multi_instance_test
 class_unit_test(test-axion-ede-fluid species/axion_ede_fluid_test.cpp)
 class_unit_test(test-fluid-closure species/fluid_closure_test.cpp)
 class_unit_test(test-sign-switching-lambda species/sign_switching_lambda_test.cpp)
+class_unit_test(test-wzdr species/wzdr_test.cpp)
 class_unit_test(test-idm-ide species/idm_ide_test.cpp)
 class_unit_test(test-dark-energy-budget source/dark_energy_budget_test.cpp)
 class_unit_test(test-derived-parameters source/derived_parameters_test.cpp)

@@ -14,6 +14,7 @@ int main() {
   assert(CDMSpecies::kTypeName == "cdm");
   assert(UltraRelativisticSpecies::kTypeName == "ur");
   assert(MajoronSpecies::kTypeName == "majoron");
+  assert(WZDRSpecies::kTypeName == "wzdr");
   assert(DCDM_DR_Species::kTypeName == "dcdm_dr");
   assert(NCDMSpecies::kTypeName == "ncdm_standard");
   assert(GreyBodyNCDMSpecies::kTypeName == "ncdm_greybody");
@@ -44,6 +45,7 @@ int main() {
       "cdm",
       "ur",
       "majoron",
+      "wzdr",
       "dcdm_dr",
       "ncdm_standard",
       "ncdm_greybody",

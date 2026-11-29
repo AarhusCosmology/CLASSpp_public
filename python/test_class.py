@@ -1957,6 +1957,69 @@ class TestReviewRegressions(TestClass):
             expected = (u[1] - u[0])/3.*(f[0] + f[-1] + 4.*f[1:-1:2].sum() + 2.*f[2:-1:2].sum())
             self.assertAlmostEqual(DM[z]/expected, 1., delta=1e-6, msg=f"D_M at z = {z}")
 
+    def test_wess_zumino_dark_radiation_matches_its_thermodynamics(self):
+        """Wess-Zumino dark radiation (N_wzdr, log10_zt_wzdr; Aloni et al.
+        2111.00014, the H0 World Cup arXiv:2607.13283): massless particles and a
+        massive Bose-Einstein scalar at one temperature, whose entropy heats the
+        massless ones as T drops below m = T_0 (1 + z_t). Recomputed here from
+        the phase-space integrals (scipy quad) and entropy conservation, the
+        background's rho, w and c_s^2 agree to 1e-9; N_eff steps from
+        N (15/7)^(-1/3) to N; and BBN sees the fluid before the step: Y_He is
+        that of N_ur raised by N (15/7)^(-1/3)."""
+        from scipy.integrate import quad
+        from scipy.optimize import brentq
+        N, log10_zt, rg = 0.5, 4.3, 8./7.
+        base = {'h': 0.6766, 'omega_b': 0.02242, 'omega_cdm': 0.11933, 'output': ''}
+        cosmo = Class(dict(base, N_ur=3.044, N_wzdr=N, log10_zt_wzdr=log10_zt))
+        try:
+            cosmo.compute(level=['thermodynamics'])
+            bg = cosmo.get_background()
+            YHe = cosmo.get_current_derived_parameters(['YHe'])['YHe']
+        finally:
+            cosmo.struct_cleanup()
+            cosmo.empty()
+        N_UV = N*(1. + rg)**(-1./3.)
+        cosmo = Class(dict(base, N_ur=3.044 + N_UV))
+        try:
+            cosmo.compute(level=['thermodynamics'])
+            YHe_ur = cosmo.get_current_derived_parameters(['YHe'])['YHe']
+        finally:
+            cosmo.struct_cleanup()
+            cosmo.empty()
+        self.assertAlmostEqual(YHe, YHe_ur, delta=1e-9)
+
+        norm = np.pi**4/15.  # int q^3/(e^q - 1)
+
+        def integrals(x):
+            def eps(q):
+                return np.sqrt(q*q + x*x)
+
+            def f(q):  # 1/(e^eps - 1), with e^-eps: no overflow
+                return np.exp(-eps(q))/-np.expm1(-eps(q))
+            opts = dict(epsabs=1e-15, epsrel=1e-12, limit=400)
+            rho = quad(lambda q: q*q*eps(q)*f(q), 0., 60., **opts)[0]
+            p = quad(lambda q: q**4/eps(q)*f(q), 0., 60., **opts)[0]
+            # T d rho/dT: q^2 eps^2 e^eps/(e^eps - 1)^2
+            c = quad(lambda q: q*q*eps(q)**2*f(q)**2*np.exp(eps(q)), 0., 60., **opts)[0]
+            return rho/norm, p/norm, c/norm
+
+        zt = 10.**log10_zt
+        for z_target in (1e3, 1e4, 2e4, 1e5, 1e6):
+            i = np.argmin(np.abs(bg['z'] - z_target))
+            y = (1. + zt)/(1. + bg['z'][i])  # a/a_t
+            x = brentq(lambda x: (x/y)**3 - 1. - rg*np.dot([0.75, 0.25, 0.], integrals(x)),
+                       y, y*(1. + rg)**(1./3.), xtol=1e-13, rtol=1e-13)
+            rho, p, c = integrals(x)
+            s = 0.75*rho + 0.25*p
+            F_rho = (1. + rg*rho)/(1. + rg*s)**(4./3.)
+            rho_IR_over_rho_g = N*7./8.*(4./11.)**(4./3.)
+            self.assertAlmostEqual(bg['(.)rho_wzdr'][i]/bg['(.)rho_g'][i]/(rho_IR_over_rho_g*F_rho), 1.,
+                                   delta=1e-9, msg=f"rho at z = {bg['z'][i]:.3g}")
+            self.assertAlmostEqual(bg['(.)w_wzdr'][i], (1. + rg*p)/(1. + rg*rho)/3., delta=1e-9)
+            self.assertAlmostEqual(bg['(.)cs2_wzdr'][i], 4./3.*(1. + rg*s)/(4. + rg*c), delta=1e-9)
+        self.assertAlmostEqual(bg['(.)N_wzdr'][0]/N_UV, 1., delta=1e-10)
+        self.assertAlmostEqual(bg['(.)N_wzdr'][-1]/N, 1., delta=1e-10)
+
     def test_scalar_tensor_closes_on_H0(self):
         """The scalar-tensor species shoots its potential's constant so that its
         effective density vanishes today, i.e. H(z=0) = H0, beside Lambda's usual

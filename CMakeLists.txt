@@ -123,6 +123,7 @@ set(CLASS_SPECIES_FILES
   species/type3_species.cpp
   species/ultra_relativistic.cpp
   species/wdm_decay_product.cpp
+  species/wzdr_species.cpp
 )
 
 set(CLASS_TOOLS_FILES
