@@ -1569,21 +1569,28 @@ double ThermodynamicsModule::thermodynamics_delta_neff_at_bbn() {
  *
  * The alternative to thermodynamics_helium_from_bbn()'s interpolation table,
  * selected by `YHe = network`. Unlike the table it also yields D/H, He3/H and
- * Li7/H, and it responds to the neutron lifetime.
+ * Li7/H, and it responds to the neutron lifetime and the electron mass.
  *
- * Design: docs/superpowers/specs/2026-09-06-bbn-nuclear-network-design.md
+ * Design: docs/superpowers/specs/2026-09-06-bbn-nuclear-network-design.md, and
+ * docs/superpowers/specs/2026-11-28-electron-mass-bbn-design.md for m_e and the
+ * neutrino decoupling
  */
 void ThermodynamicsModule::thermodynamics_helium_from_bbn_network() {
   BbnInput input;
-  input.omega_b      = pba->Omega0_b * pba->h * pba->h;
-  input.delta_neff   = thermodynamics_delta_neff_at_bbn();
-  input.tau_n        = pth->tau_n;
-  input.T_cmb        = pba->T_cmb;
-  input.rates_file   = ppr->bbn_rates_file;
-  input.tolerance    = ppr->tol_bbn_integration;
-  input.T9_initial   = ppr->bbn_T9_initial;
-  input.T9_final     = ppr->bbn_T9_final;
-  input.history_file = ppr->bbn_history_file;
+  input.omega_b = pba->Omega0_b * pba->h * pba->h;
+  /* The network heats the three Standard-Model neutrinos itself, at the BBN
+     electron mass, so the shift a varying m_e put into the background (InputModule,
+     pba->delta_neff_electron_mass) is already in them and must not count twice. */
+  input.delta_neff          = thermodynamics_delta_neff_at_bbn() - pba->delta_neff_electron_mass;
+  input.electron_mass       = FundamentalConstantsAt(RedshiftOfBbn()).me;
+  input.tau_n               = pth->tau_n;
+  input.T_cmb               = pba->T_cmb;
+  input.rates_file          = ppr->bbn_rates_file;
+  input.neutrino_rates_file = ppr->neutrino_decoupling_rates_file;
+  input.tolerance           = ppr->tol_bbn_integration;
+  input.T9_initial          = ppr->bbn_T9_initial;
+  input.T9_final            = ppr->bbn_T9_final;
+  input.history_file        = ppr->bbn_history_file;
 
   const BbnResult result = SolveBbn(input);
 

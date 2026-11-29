@@ -29,8 +29,14 @@ class BbnWeakTable;
 
 class BbnWeakRates {
  public:
-  /** @param tau_n_seconds  free neutron lifetime; the single normalization input
-   *  @param nodes          Gauss-Legendre nodes per channel integral
+  /** @param tau_n_seconds        free neutron lifetime; the single normalization input
+   *  @param electron_mass_ratio  m_e during BBN over the laboratory value
+   *  @param nodes                Gauss-Legendre nodes per channel integral
+   *
+   *  The integrals are in units of m_e, so at m_e = r m_e,lab the rate is
+   *  K r^5 I(Q/m_e, m_e/T, m_e/T_nu): the phase space scales as m_e^5, while the
+   *  normalisation K = 1/(tau_n I_decay(Q/m_e,lab)) stays at the laboratory mass,
+   *  because tau_n is measured today. Q = m_n - m_p does not change.
    *
    *  These integrals converge algebraically rather than spectrally, because
    *  beta = sqrt(eps^2 - 1) puts a square-root branch point exactly at the
@@ -40,7 +46,7 @@ class BbnWeakRates {
    *  propagates to well under 1e-6 in Y_p, far below anything else in the
    *  budget, and the integrals are cheap enough that buying the extra margin
    *  over 128 costs nothing measurable. */
-  explicit BbnWeakRates(double tau_n_seconds, int nodes = 256);
+  explicit BbnWeakRates(double tau_n_seconds, double electron_mass_ratio = 1.0, int nodes = 256);
 
   /** Total n -> p and p -> n rates in s^-1, summed over all three channels.
    *
@@ -50,7 +56,9 @@ class BbnWeakRates {
 
  private:
   double tau_n_;
-  double norm_;           /**< K, s^-1: 1 / (tau_n * vacuum phase-space integral) */
+  double m_e_;            /**< electron mass during BBN, MeV */
+  double q_ = 0.;         /**< Q / m_e at that mass */
+  double norm_;           /**< K r^5, s^-1: 1 / (tau_n * vacuum phase-space integral), rescaled */
   std::vector<double> x_; /**< Gauss-Legendre abscissae on [0,1] */
   std::vector<double> w_; /**< Gauss-Legendre weights on [0,1] */
 

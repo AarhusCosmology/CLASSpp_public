@@ -213,6 +213,14 @@ struct precision {
    */
   std::string bbn_rates_file = "/bbn/rates_reaclib.dat";
 
+  /**
+   * Rate coefficients of the neutrino decoupling in the solved BBN network, and
+   * of the N_eff shift a varying electron mass causes: the electron-mass factors
+   * of Escudero, Jackson, Laine and Sandner (arXiv:2511.04747); see
+   * tools/bbn_neutrino.h.
+   */
+  std::string neutrino_decoupling_rates_file = "/bbn/neutrino_decoupling_rates.dat";
+
   /** Relative tolerance for the BBN network integration. */
   double tol_bbn_integration = 1.e-8;
 

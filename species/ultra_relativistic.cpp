@@ -504,6 +504,19 @@ std::vector<Named> UltraRelativisticSpecies::CreateAll(const SpeciesBuildContext
     omega0_ur = omega_ur_small / ctx.pba->h / ctx.pba->h;
   }
 
+  // (d) A varying electron mass heats the Standard-Model neutrinos more or less as
+  // they decouple; the massless ones carry that N_eff shift, whatever form gave their
+  // density. Design: docs/superpowers/specs/2026-11-28-electron-mass-bbn-design.md
+  const double shift = ctx.pba->delta_neff_electron_mass;
+  if (shift != 0.) {
+    omega0_ur += shift * 7. / 8. * pow(4. / 11., 4. / 3.) * omega0_g;
+    class_test(omega0_ur < 0.,
+               "the N_eff shift %+g of varying_me is carried by the massless neutrinos, and "
+               "there are too few of them (N_ur < %g) to carry it",
+               shift,
+               -shift);
+  }
+
   if (omega0_ur == 0.) {
     return result;
   }

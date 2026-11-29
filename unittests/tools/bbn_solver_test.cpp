@@ -73,7 +73,8 @@ SbbnTable LoadTable() {
 
 BbnInput BaseInput() {
   BbnInput in;
-  in.rates_file = RatesFile();
+  in.rates_file          = RatesFile();
+  in.neutrino_rates_file = std::string(__CLASSDIR__) + "/bbn/neutrino_decoupling_rates.dat";
   /* The table's own header states it was computed for tau_n = 880.2 s, so the
      comparison is run there. Using the current PDG value instead would compare
      two different physical inputs and call the difference an error. */
@@ -149,7 +150,8 @@ void test_light_element_abundances() {
 
 /** The entropy transfer across e+- annihilation.
  *
- *  (aT)^3 must grow by 11/4 in the instantaneous, massless-electron limit. The
+ *  (aT)^3 must grow by 11/4 in the instantaneous, massless-electron limit, so the
+ *  neutrinos must decouple instantaneously and the plasma be free. The
  *  solver measures this rather than assuming it -- that is what makes the eta
  *  normalization exact -- so agreement with (11/4)^(1/3) to a few times 1e-4 is a
  *  check on the entire plasma sector and the expansion together. */
@@ -166,9 +168,11 @@ void test_entropy_transfer() {
      pair |f(2h) - f(h)| is the coarse run's error, not the fine one's, and would
      overstate the accuracy of the finer result. */
   auto deficit_at = [&](double T9_start) {
-    BbnInput in       = BaseInput();
-    in.T9_initial     = T9_start;
-    const BbnResult r = SolveBbn(in);
+    BbnInput in         = BaseInput();
+    in.neutrino_heating = false;
+    in.qed_plasma       = false;
+    in.T9_initial       = T9_start;
+    const BbnResult r   = SolveBbn(in);
     assert(r.aT_ratio < ideal);
     return ideal - r.aT_ratio;
   };
@@ -182,6 +186,113 @@ void test_entropy_transfer() {
   /* And the default start is already close enough that this is not a limiting
      error anywhere else. */
   assert(deficit[0] / ideal < 2.0e-4);
+}
+
+/** N_eff of the Standard Model, piece by piece, against the literature.
+ *
+ *  Instantaneous decoupling gives 3; the QED equation of state adds ~0.010 and the
+ *  heating of the neutrinos by the annihilating pairs ~0.035, together ~0.044
+ *  (Mangano et al. 2005; Bennett et al. 2020, arXiv:2008.01074; Escudero 2020,
+ *  arXiv:2001.04466). One temperature for all flavours and no chemical potential is
+ *  not the full density-matrix calculation, so the total is checked to 3.04, not
+ *  3.044.
+ *
+ *  MEASURED 2026-11-28: 3.00097 instantaneous (the 1e-3 is the finite start, as in
+ *  test_entropy_transfer), +0.00962 from QED, +0.03500 from the heating, 3.04528
+ *  with both. */
+void test_standard_model_neff() {
+  auto neff = [](bool heating, bool qed) {
+    BbnInput in         = BaseInput();
+    in.neutrino_heating = heating;
+    in.qed_plasma       = qed;
+    return SolveNeutrinoDecoupling(in).neff_standard;
+  };
+  const double instantaneous = neff(false, false);
+  const double qed_only      = neff(false, true) - instantaneous;
+  const double heating_only  = neff(true, false) - instantaneous;
+  const double both          = neff(true, true);
+
+  assert(std::fabs(instantaneous - 3.0) < 2.0e-3);
+  assert(qed_only > 0.008 && qed_only < 0.011);
+  assert(heating_only > 0.030 && heating_only < 0.040);
+  assert(both > 3.040 && both < 3.048);
+
+  /* With the heating the start no longer biases it: the neutrinos are in
+     equilibrium there, whatever the pairs' residual mass does. */
+  for (double T9_start : {60.0, 200.0}) {
+    BbnInput in   = BaseInput();
+    in.T9_initial = T9_start;
+    assert(std::fabs(SolveNeutrinoDecoupling(in).neff_standard - both) < 1.0e-5);
+  }
+
+  /* The full solve reports the same N_eff as the decoupling alone. */
+  assert(std::fabs(SolveBbn(BaseInput()).neff_standard - both) < 1.0e-5);
+}
+
+/** The N_eff shift of a varying electron mass, against Escudero et al.'s own code.
+ *
+ *  The reference is Schoeneberg's N_eff(m_e) table for the H0 World Cup
+ *  (schoeneberg/class_public_versions, branch class-bbn-me,
+ *  external/bbn/meBBN_2025_primat_linx_Neff.dat), made with nudec_BSM_v2. Over its
+ *  3012 points it is a cubic in m_e alone to 1e-7, independent of omega_b and
+ *  tau_n:
+ *      N_eff = 3.04437 + 0.0658955 d + 0.0278357 d^2 - 0.0030562 d^3,  d = m_e - 1.
+ *  A heavier electron annihilates earlier, while the neutrinos are more coupled,
+ *  so they take more of its entropy.
+ *
+ *  MEASURED 2026-11-28: our shift is 2.6% larger at every m_e in [0.8, 1.2]
+ *  (-0.01235 against -0.01204 at 0.8, +0.01464 against +0.01427 at 1.2). nudec's
+ *  default carries a chemical potential, which ours does not. */
+void test_electron_mass_neff() {
+  const double lab = SolveNeutrinoDecoupling(BaseInput()).neff_standard;
+  for (double m_e : {0.8, 0.9, 1.1, 1.2}) {
+    BbnInput in            = BaseInput();
+    in.electron_mass       = m_e;
+    const double shift     = SolveNeutrinoDecoupling(in).neff_standard - lab;
+    const double d         = m_e - 1.0;
+    const double reference = d * (0.0658955 + d * (0.0278357 - d * 0.0030562));
+    assert(std::fabs(shift / reference - 1.0) < 0.04);
+  }
+}
+
+/** Helium and deuterium at a varying electron mass, against PRIMAT.
+ *
+ *  The reference is Schoeneberg's PRIMAT table for the H0 World Cup (same branch,
+ *  external/bbn/meBBN_2025_primat.dat): 3071 scattered points over omega_b in
+ *  [0.0183, 0.0256] and m_e in [0.8, 1.2]. A cubic in (omega_b, m_e) fits its
+ *  helium mass fraction to 9e-6 rms and ln(D/H) to 7e-4 rms; the numbers below
+ *  are that fit's differences from m_e = 1, so the codes' different nuclear rates
+ *  and N_eff baselines drop out and the response to m_e is what is compared.
+ *
+ *  MEASURED 2026-11-28 at omega_b = 0.0224: Delta Y_p agrees to 0.2% or better
+ *  (-0.01623 against -0.01625 at m_e = 0.8, +0.02094 against +0.02095 at 1.2), and
+ *  Delta ln(D/H) to 3% (-0.1154 against -0.1187, +0.0805 against +0.0826). */
+void test_electron_mass_abundances() {
+  struct Reference {
+    double omega_b, m_e, delta_Yp, delta_ln_DH;
+  };
+  const Reference reference[] = {
+      {0.0224, 0.8, -0.01625, -0.1187},
+      {0.0224, 0.9, -0.00902, -0.0530},
+      {0.0224, 1.1, +0.01020, +0.0440},
+      {0.0224, 1.2, +0.02095, +0.0826},
+      {0.019, 0.8, -0.01661, -0.1174},
+      {0.025, 1.2, +0.02069, +0.0829},
+  };
+  for (const Reference& ref : reference) {
+    BbnInput lab_in         = BaseInput();
+    lab_in.tau_n            = 878.4;
+    lab_in.omega_b          = ref.omega_b;
+    const BbnResult lab     = SolveBbn(lab_in);
+    BbnInput varied_in      = lab_in;
+    varied_in.electron_mass = ref.m_e;
+    const BbnResult varied  = SolveBbn(varied_in);
+
+    const double delta_Yp    = varied.Yp_mass - lab.Yp_mass;
+    const double delta_ln_DH = std::log(varied.DoverH / lab.DoverH);
+    assert(std::fabs(delta_Yp / ref.delta_Yp - 1.0) < 0.01);
+    assert(std::fabs(delta_ln_DH / ref.delta_ln_DH - 1.0) < 0.05);
+  }
 }
 
 /** Self-convergence. Reported as a comparison of successive refinements, not as
@@ -350,6 +461,27 @@ void test_input_guards() {
     assert(rejects(in));
   }
 
+  for (double bad_mass : {0.0, -1.0, 3.0}) {
+    BbnInput in      = BaseInput();
+    in.electron_mass = bad_mass;
+    assert(rejects(in));
+  }
+
+  /* The heating cannot run without its coefficients, and says so. */
+  BbnInput no_coefficients = BaseInput();
+  no_coefficients.neutrino_rates_file.clear();
+  assert(rejects(no_coefficients));
+  BbnInput decoupling_alone = no_coefficients;
+  decoupling_alone.rates_file.clear();
+  bool decoupling_rejects = false;
+  try {
+    SolveNeutrinoDecoupling(decoupling_alone);
+  }
+  catch (const std::exception&) {
+    decoupling_rejects = true;
+  }
+  assert(decoupling_rejects);
+
   /* 0 means "no table, exact integrals" and must remain legal. */
   BbnInput exact          = BaseInput();
   exact.weak_table_points = 0;
@@ -362,6 +494,9 @@ int main() {
   test_Yp_against_table();
   test_light_element_abundances();
   test_entropy_transfer();
+  test_standard_model_neff();
+  test_electron_mass_neff();
+  test_electron_mass_abundances();
   test_self_convergence();
   test_endpoint_independence();
   test_neutron_lifetime_sensitivity();

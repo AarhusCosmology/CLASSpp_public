@@ -80,6 +80,14 @@ struct background {
 
   double Omega0_k = 0.; /**< \f$ \Omega_{0_k} \f$: curvature contribution */
 
+  /** Shift of N_eff when the electron mass differs from its laboratory value while
+   *  the neutrinos decouple (varying_me): the pairs then annihilate at another
+   *  temperature, and the neutrinos take another share of their entropy. Computed by
+   *  InputModule with the solved decoupling of tools/bbn_solver.h, relative to
+   *  m_e = 1, and added to the massless neutrinos. Design:
+   *  docs/superpowers/specs/2026-11-28-electron-mass-bbn-design.md */
+  double delta_neff_electron_mass = 0.;
+
   /** @name - related parameters */
 
   //@{

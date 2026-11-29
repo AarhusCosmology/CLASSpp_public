@@ -22,6 +22,10 @@
  *  photons, so it appears in the plasma sector too. */
 inline constexpr double kElectronMassMeV = 0.51099895069;
 
+/** Fine-structure constant (CODATA 2022): the Coulomb correction of the weak rates
+ *  and the QED correction of the plasma. */
+inline constexpr double kAlphaEM = 7.2973525643e-3;
+
 struct BbnNuclide {
   const char* name;
   int A;                  /**< mass number */

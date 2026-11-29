@@ -112,7 +112,12 @@ class InputModule {
    *  Called from ReadContext. */
   void ReadCoupledCluster();
 
-  void ReadContext();                // phase i: inputs needed to build species
+  void ReadContext();           // phase i: inputs needed to build species
+  void ReadVaryingConstants();  // part of phase i: m_e moves the neutrinos' N_eff
+  /** m_e over its laboratory value through the BBN window (bbn_T9_initial to
+   *  bbn_T9_final), which also holds the neutrino decoupling. A transition inside
+   *  the window is refused: m_e would not be constant through it. */
+  double ElectronMassDuringBbn() const;
   void ReadDerived();                // phase iii: everything else + species-dependent reads
   void SelectPerturbationEvolver();  // phase iv: opt into the explicit evolver
   void WriteParameterFiles();        // read/unread parameter dump (runs after ReadDerived)

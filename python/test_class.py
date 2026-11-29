@@ -1451,9 +1451,44 @@ class TestReviewRegressions(TestClass):
                 np.testing.assert_allclose(kappa_dot[0]/kappa_dot[1],
                                            [1., alpha**2/me**2], rtol=1e-5, err_msg=msg)
 
-        # Only alpha moves the helium yield of BBN, linearly as in class_public.
+        # Alpha moves the helium yield of BBN linearly, as in class_public.
         self.assertAlmostEqual(thermodynamics(1.02, 1.)[0]['YHe']
                                / thermodynamics(1., 1.)[0]['YHe'], 1.02, places=10)
+
+    def test_varying_electron_mass_reaches_bbn(self):
+        """A varying m_e (the H0 World Cup's model) holds through BBN and the neutrino
+        decoupling. The solved network follows it in Y_He and D/H, and the neutrinos'
+        N_eff moves with it; the sBBN table, computed at the laboratory mass, refuses.
+        References: Schoeneberg's PRIMAT and nudec_BSM_v2 tables for the World Cup
+        (see unittests/tools/bbn_solver_test.cpp), Delta Y_He = +0.01020 and
+        Delta N_eff = +0.00686 at m_e = 1.1 for omega_b = 0.0224."""
+        def derived(me, **extra):
+            cosmo = Class(dict({'omega_b': 0.0224, 'varying_fundamental_constants': 'instantaneous',
+                                'varying_me': me}, **extra))
+            try:
+                cosmo.compute(level=['thermodynamics'])
+                return cosmo.get_current_derived_parameters(['YHe', 'Neff', 'D_H'] if
+                                                            extra.get('YHe') == 'network'
+                                                            else ['YHe', 'Neff'])
+            finally:
+                cosmo.struct_cleanup()
+                cosmo.empty()
+
+        lab, varied = derived(1., YHe='network'), derived(1.1, YHe='network')
+        self.assertAlmostEqual((varied['YHe'] - lab['YHe']) / 0.01020, 1., delta=0.02)
+        self.assertAlmostEqual((varied['Neff'] - lab['Neff']) / 0.00686, 1., delta=0.05)
+        self.assertGreater(varied['D_H'], 1.03 * lab['D_H'])
+
+        # A typed Y_He stays as typed, while the neutrinos still feel m_e.
+        typed = derived(1.1, YHe=0.25)
+        self.assertEqual(typed['YHe'], 0.25)
+        self.assertAlmostEqual(typed['Neff'], varied['Neff'], places=10)
+
+        # The table cannot follow m_e, and says so rather than returning a standard Y_He.
+        with self.assertRaises(CosmoSevereError):
+            derived(1.1)
+        # At the laboratory mass nothing changes, and the table is fine.
+        self.assertAlmostEqual(derived(1.)['Neff'], 3.046, places=6)
 
     def test_halofit_tail_accepts_non_analytic_primordial_table(self):
         """Halofit's extended sigma tail must not query non-analytic primordial

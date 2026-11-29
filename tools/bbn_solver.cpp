@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 
+#include "bbn_neutrino.h"
 #include "bbn_plasma.h"
 #include "bbn_rates.h"
 #include "bbn_weak.h"
@@ -19,24 +20,36 @@ namespace {
 constexpr int kIdxLnA  = 0;
 constexpr int kIdxEta  = 1;
 constexpr int kIdxTime = 2;
-constexpr int kIdxY    = 3;
-constexpr int kNeq     = kIdxY + kBbnNumNuclides;
+/** r_nu = a T_nu / T_initial: 1 at the start, where the neutrinos are in
+ *  equilibrium, and constant once they have decoupled. Free streaming alone keeps
+ *  it at 1, so it moves only through the heating; T_nu is r_nu T_initial / a. */
+constexpr int kIdxNu = 3;
+constexpr int kIdxY  = 4;
+constexpr int kNeq   = kIdxY + kBbnNumNuclides;
+
+/** Standard-Model neutrino flavours, which share one temperature. */
+constexpr double kStandardNeutrinos = 3.0;
+
+/** (8/7)(11/4)^(4/3): N_eff per unit rho_nu/rho_gamma. */
+const double kNeffPerRatio = 8.0 / 7.0 * std::pow(11.0 / 4.0, 4.0 / 3.0);
 
 /** Everything the right-hand side needs, plus the history buffer. */
 struct BbnWorkspace {
-  const BbnInput* input          = nullptr;
-  const BbnRates* rates          = nullptr;
-  const BbnWeakRates* weak       = nullptr;
-  const BbnWeakTable* weak_table = nullptr; /**< null -> evaluate the integrals directly */
-  const BbnPlasma* plasma        = nullptr;
+  const BbnInput* input               = nullptr;
+  const BbnRates* rates               = nullptr;
+  const BbnWeakRates* weak            = nullptr;
+  const BbnWeakTable* weak_table      = nullptr; /**< null -> evaluate the integrals directly */
+  const BbnPlasma* plasma             = nullptr;
+  const BbnNeutrinoTransfer* neutrino = nullptr; /**< null -> instantaneous decoupling */
 
   double T9_initial       = 0.0;
   double T_nu_initial_mev = 0.0;   /**< neutrino temperature at a = 1 */
-  double neff_total       = 0.0;   /**< 3 Standard-Model species plus delta_neff */
+  double neff_extra       = 0.0;   /**< delta_neff: radiation beyond the three neutrinos */
   bool freeze_network     = false; /**< normalization pre-pass: expansion only, no reactions */
 
   std::vector<double> history;        /**< flattened rows of (T9, t, and the abundances) */
   std::vector<double> trajectory_lna; /**< ln a at each sampled tau, from the pre-pass */
+  std::vector<double> trajectory_rnu; /**< r_nu at the same points */
 };
 
 /** Photon temperature in MeV at integration coordinate tau = ln(T9_ini / T9). */
@@ -58,11 +71,11 @@ void BbnDerivs(double tau, double* y, double* dy, BbnWorkspace& ws) {
   const double eta = y[kIdxEta];
   const double* Y  = &y[kIdxY];
 
-  /* Neutrinos are instantaneously decoupled: their temperature is simply 1/a,
-     never re-thermalized. Above ~2 MeV they are still coupled, but there the
-     photons also go as 1/a because e+- annihilation has not begun, so the two
-     descriptions agree and starting at T_nu = T_gamma is consistent. */
-  const double T_nu = ws.T_nu_initial_mev / a;
+  /* The Standard-Model neutrinos start in equilibrium with the plasma and are
+     heated by it as they decouple. Radiation beyond them has free-streamed since
+     before the start, at the instantaneous-decoupling temperature. */
+  const double T_free = ws.T_nu_initial_mev / a;
+  const double T_nu   = y[kIdxNu] * T_free;
 
   /* --- densities ------------------------------------------------------------ */
   const double n_gamma_cm3 = BbnPlasma::NumberDensityPhoton(T);
@@ -79,10 +92,14 @@ void BbnDerivs(double tau, double* y, double* dy, BbnWorkspace& ws) {
   const BbnEmState em    = ws.plasma->ElectromagneticState(T);
   const double rho_b     = n_b_mev3 * (sum_Ym + 1.5 * T * sum_Y);
   const double p_b       = n_b_mev3 * T * sum_Y;
-  const double rho_nu    = BbnPlasma::RhoNeutrino(T_nu, ws.neff_total);
+  const double rho_nu    = BbnPlasma::RhoNeutrino(T_nu, kStandardNeutrinos);
+  const double rho_free  = BbnPlasma::RhoNeutrino(T_free, ws.neff_extra);
   const double rho_extra = ws.input->rho_extra ? ws.input->rho_extra(a) : 0.0;
 
-  const double H = BbnPlasma::HubbleFromRho(em.rho + rho_b + rho_nu + rho_extra);
+  const double H = BbnPlasma::HubbleFromRho(em.rho + rho_b + rho_nu + rho_free + rho_extra);
+
+  /* Energy per volume and time leaving the plasma for the neutrinos. */
+  const double heating = ws.neutrino != nullptr ? ws.neutrino->Rate(T, T_nu) : 0.0;
 
   /* --- abundance rates, per second ------------------------------------------ */
   double dYdt[kBbnNumNuclides] = {0.0};
@@ -139,9 +156,10 @@ void BbnDerivs(double tau, double* y, double* dy, BbnWorkspace& ws) {
   }
 
   /* --- temperature, from energy conservation of the coupled sector ---------- */
-  /* d(rho a^3)/dt = -p d(a^3)/dt over photons + pairs + baryons. Expanding rho as
-     a function of (T, n_b, Y_i) and collecting the dT/dt terms gives
-         dT/dt = [ -3H(rho+p) + 3H rho_b - n_b sum_i (m_i + 3T/2) dY_i/dt ] / C.
+  /* d(rho a^3)/dt = -p d(a^3)/dt - a^3 Q over photons + pairs + baryons, Q the
+     heating of the neutrinos. Expanding rho as a function of (T, n_b, Y_i) and
+     collecting the dT/dt terms gives
+         dT/dt = [ -3H(rho+p) + 3H rho_b - n_b sum_i (m_i + 3T/2) dY_i/dt - Q ] / C.
      The sum over dY_i/dt is the nuclear back-heating: because rho_b is built from
      real nuclear masses, binding-energy release needs no separate term. */
   const double heat_capacity = em.drho_dT + 1.5 * n_b_mev3 * sum_Y;
@@ -152,8 +170,12 @@ void BbnDerivs(double tau, double* y, double* dy, BbnWorkspace& ws) {
   }
 
   const double dT_dt = (-3.0 * H * (em.rho + em.pressure + rho_b + p_b) + 3.0 * H * rho_b -
-                        n_b_mev3 * nuclear_source) /
+                        n_b_mev3 * nuclear_source - heating) /
                        heat_capacity;
+
+  /* d(a T_nu)/dt = a Q / (d rho_nu/d T_nu), the free-streaming -H T_nu cancelling
+     against the growth of a. With rho_nu ~ T_nu^4 that is dr_nu/dt = r_nu Q / 4 rho_nu. */
+  const double dr_nu_dt = y[kIdxNu] * heating / (4.0 * rho_nu);
 
   /* tau = ln(T9_ini/T9) increases as the universe cools, so dtau/dt > 0. */
   const double dtau_dt = -dT_dt / T;
@@ -168,6 +190,7 @@ void BbnDerivs(double tau, double* y, double* dy, BbnWorkspace& ws) {
   /* eta = n_b/n_gamma with n_b ~ a^-3 and n_gamma ~ T^3. */
   dy[kIdxEta]  = eta * (-3.0 * H - 3.0 * dT_dt / T) / dtau_dt;
   dy[kIdxTime] = 1.0 / dtau_dt;
+  dy[kIdxNu]   = dr_nu_dt / dtau_dt;
   for (int i = 0; i < kBbnNumNuclides; ++i) {
     dy[kIdxY + i] = dYdt[i] / dtau_dt;
   }
@@ -178,6 +201,7 @@ void BbnOutput(double tau, double* y, int index, BbnWorkspace& ws) {
      integration coordinate and so makes the weak-rate table possible. */
   if (index < static_cast<int>(ws.trajectory_lna.size())) {
     ws.trajectory_lna[index] = y[kIdxLnA];
+    ws.trajectory_rnu[index] = y[kIdxNu];
   }
 
   if (ws.history.empty()) {
@@ -238,10 +262,8 @@ void SahaInitialConditions(
   }
 }
 
-}  // namespace
-
-BbnResult SolveBbn(const BbnInput& input) {
-  class_test_severe(input.rates_file.empty(), "BBN solve requires a reaction-rate file");
+/** The checks both entry points need. */
+void CheckCommonInput(const BbnInput& input) {
   class_test_severe(!(input.T9_initial > input.T9_final),
                     "BBN needs T9_initial (%g) above T9_final (%g)",
                     input.T9_initial,
@@ -249,6 +271,83 @@ BbnResult SolveBbn(const BbnInput& input) {
   class_test_severe(!(input.tolerance > 0.),
                     "BBN needs a positive integration tolerance, got %g",
                     input.tolerance);
+  class_test_severe(input.neutrino_heating && input.neutrino_rates_file.empty(),
+                    "BBN neutrino heating requires the decoupling rate file");
+  /* A physical parameter a sampler varies, so it rejects the point. */
+  class_test(!(input.electron_mass > 0.),
+             "BBN needs a positive electron mass, got m_e/m_e,lab = %g",
+             input.electron_mass);
+}
+
+BbnPlasmaOptions PlasmaOptions(const BbnInput& input) {
+  BbnPlasmaOptions options;
+  options.electron_mass_mev = input.electron_mass * kElectronMassMeV;
+  options.qed               = input.qed_plasma;
+  return options;
+}
+
+/** N_eff of rho_nu against the photons at the end of an integration. */
+double NeffStandard(const double* y, double T9_initial, double T9_final) {
+  const double T_initial = MeVFromT9(T9_initial);
+  const double T_final   = MeVFromT9(T9_final);
+  const double T_nu      = y[kIdxNu] * T_initial / std::exp(y[kIdxLnA]);
+  return kNeffPerRatio * BbnPlasma::RhoNeutrino(T_nu, kStandardNeutrinos) /
+         BbnPlasma::RhoPhoton(T_final);
+}
+
+}  // namespace
+
+BbnDecoupling SolveNeutrinoDecoupling(const BbnInput& input) {
+  CheckCommonInput(input);
+
+  const BbnPlasma plasma(PlasmaOptions(input));
+  std::unique_ptr<BbnNeutrinoTransfer> neutrino;
+  if (input.neutrino_heating) {
+    neutrino = std::make_unique<BbnNeutrinoTransfer>(input.neutrino_rates_file,
+                                                     plasma.ElectronMassMeV());
+  }
+
+  BbnWorkspace ws;
+  ws.input            = &input;
+  ws.plasma           = &plasma;
+  ws.neutrino         = neutrino.get();
+  ws.T9_initial       = input.T9_initial;
+  ws.T_nu_initial_mev = MeVFromT9(input.T9_initial);
+  ws.neff_extra       = input.delta_neff;
+  /* No baryons: eta = 0 removes them from every density, and a frozen network
+     never asks for a rate. */
+  ws.freeze_network = true;
+
+  std::vector<double> y(kNeq, 0.0);
+  y[kIdxNu] = 1.0;
+
+  std::vector<int> used_in_output(kNeq, 1);
+  const double tau_end = std::log(input.T9_initial / input.T9_final);
+  std::vector<double> samples{0.0, tau_end};
+
+  auto derivs = [&ws](double tau, double* y_tau, double* dy) { BbnDerivs(tau, y_tau, dy, ws); };
+  auto output = [&ws](double tau, double* y_tau, double* /*dy*/, int index) {
+    BbnOutput(tau, y_tau, index, ws);
+  };
+
+  EvolverOptions options;
+  options.rtol            = input.tolerance;
+  options.used_in_output  = used_in_output.data();
+  options.output          = output;
+  options.x_sampling      = samples.data();
+  options.x_sampling_size = static_cast<int>(samples.size());
+
+  evolver_ndf15(derivs, 0.0, tau_end, y.data(), kNeq, options);
+
+  BbnDecoupling result;
+  result.neff_standard = NeffStandard(y.data(), input.T9_initial, input.T9_final);
+  result.aT_ratio      = std::exp(y[kIdxLnA]) * input.T9_final / input.T9_initial;
+  return result;
+}
+
+BbnResult SolveBbn(const BbnInput& input) {
+  class_test_severe(input.rates_file.empty(), "BBN solve requires a reaction-rate file");
+  CheckCommonInput(input);
   /* Either no table at all, or enough nodes to spline: the sampling grid divides
      by (points - 1), so 1 would divide by zero and anything below 4 cannot carry
      a cubic. */
@@ -262,8 +361,13 @@ BbnResult SolveBbn(const BbnInput& input) {
   class_test(!(input.tau_n > 0.), "BBN needs a positive neutron lifetime, got %g s", input.tau_n);
 
   const BbnRates rates(input.rates_file);
-  const BbnWeakRates weak(input.tau_n);
-  const BbnPlasma plasma;
+  const BbnWeakRates weak(input.tau_n, input.electron_mass);
+  const BbnPlasma plasma(PlasmaOptions(input));
+  std::unique_ptr<BbnNeutrinoTransfer> neutrino;
+  if (input.neutrino_heating) {
+    neutrino = std::make_unique<BbnNeutrinoTransfer>(input.neutrino_rates_file,
+                                                     plasma.ElectronMassMeV());
+  }
 
   const double T_initial_mev = MeVFromT9(input.T9_initial);
   const double tau_end       = std::log(input.T9_initial / input.T9_final);
@@ -273,11 +377,12 @@ BbnResult SolveBbn(const BbnInput& input) {
   ws.rates            = &rates;
   ws.weak             = &weak;
   ws.plasma           = &plasma;
+  ws.neutrino         = neutrino.get();
   ws.T9_initial       = input.T9_initial;
   ws.T_nu_initial_mev = T_initial_mev;
-  /* Three Standard-Model species at the instantaneous-decoupling temperature,
-     plus whatever delta_neff asks for as genuinely extra radiation. */
-  ws.neff_total     = 3.0 + input.delta_neff;
+  /* Three Standard-Model species, heated as they decouple, plus whatever
+     delta_neff asks for as genuinely extra radiation. */
+  ws.neff_extra     = input.delta_neff;
   ws.freeze_network = false;
   ws.weak_table     = nullptr;
 
@@ -323,6 +428,7 @@ BbnResult SolveBbn(const BbnInput& input) {
   }
   if (tabulate_weak) {
     ws.trajectory_lna.assign(prepass_samples, 0.0);
+    ws.trajectory_rnu.assign(prepass_samples, 1.0);
   }
 
   /* --- eta normalization pre-pass, run ONCE ---------------------------------
@@ -350,6 +456,7 @@ BbnResult SolveBbn(const BbnInput& input) {
   ws.history.clear();
   y.assign(kNeq, 0.0);
   y[kIdxEta] = eta_target;
+  y[kIdxNu]  = 1.0;
   SahaInitialConditions(weak,
                         T_initial_mev,
                         T_initial_mev,
@@ -375,22 +482,24 @@ BbnResult SolveBbn(const BbnInput& input) {
 
   /* --- the splined weak rates ----------------------------------------------
      Built from the pre-pass trajectory, which supplies the T_nu that the rates
-     need and that the network solve would otherwise have to be trusted to
-     reproduce. The residual approximation is the difference between this
-     trajectory and the real one -- the ~1e-6 baryon contribution to H -- and
-     bbn_solver_test measures what it costs rather than assuming it is nothing. */
+     need -- the heated one, from r_nu -- and that the network solve would
+     otherwise have to be trusted to reproduce. The residual approximation is the
+     difference between this trajectory and the real one -- the ~1e-6 baryon
+     contribution to H -- and bbn_solver_test measures what it costs rather than
+     assuming it is nothing. */
   std::unique_ptr<BbnWeakTable> weak_table;
   if (tabulate_weak) {
     std::vector<double> T_gamma(prepass_samples);
     std::vector<double> T_nu(prepass_samples);
     for (int i = 0; i < prepass_samples; ++i) {
       T_gamma[i] = TemperatureMeV(prepass_tau[i], input.T9_initial);
-      T_nu[i]    = T_initial_mev * std::exp(-ws.trajectory_lna[i]);
+      T_nu[i]    = ws.trajectory_rnu[i] * T_initial_mev * std::exp(-ws.trajectory_lna[i]);
     }
     weak_table    = std::make_unique<BbnWeakTable>(weak, prepass_tau, T_gamma, T_nu);
     ws.weak_table = weak_table.get();
   }
   ws.trajectory_lna.clear();
+  ws.trajectory_rnu.clear();
 
   /* --- the coupled solve, refining the mean baryon mass --------------------- */
   for (int iteration = 0; iteration < 8; ++iteration) {
@@ -412,6 +521,7 @@ BbnResult SolveBbn(const BbnInput& input) {
     const double eta_initial = eta_target / eta_growth;
     y.assign(kNeq, 0.0);
     y[kIdxEta] = eta_initial;
+    y[kIdxNu]  = 1.0;
     SahaInitialConditions(weak,
                           T_initial_mev,
                           T_initial_mev,
@@ -466,7 +576,7 @@ BbnResult SolveBbn(const BbnInput& input) {
   result.Li7overH      = (y[kIdxY + kNucLi7] + y[kIdxY + kNucBe7]) / Y_p;
   result.Li6overH      = y[kIdxY + kNucLi6] / Y_p;
   result.eta10         = result.eta_final * 1.0e10;
-  result.neutrino_neff = ws.neff_total;
+  result.neff_standard = NeffStandard(y.data(), input.T9_initial, input.T9_final);
   result.time_final    = y[kIdxTime];
 
   if (!input.history_file.empty()) {

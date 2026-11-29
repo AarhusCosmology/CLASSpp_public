@@ -11,11 +11,8 @@
 
 namespace {
 
-/** Fine-structure constant (CODATA 2022), for the Coulomb correction. */
-constexpr double kAlphaEM = 7.2973525643e-3;
-
-/** Neutron-proton mass difference in units of the electron mass. Built from the
- *  NUCLEAR masses in bbn_nuclides.h -- atomic masses would give the
+/** Neutron-proton mass difference in units of the laboratory electron mass. Built
+ *  from the NUCLEAR masses in bbn_nuclides.h -- atomic masses would give the
  *  neutron-to-hydrogen difference, which is wrong by one electron mass here. */
 const double kQ = kDeltaMnpMeV / kElectronMassMeV;
 
@@ -58,7 +55,8 @@ double BetaTimesFermi(double eps, int sign) {
 
 }  // namespace
 
-BbnWeakRates::BbnWeakRates(double tau_n_seconds, int nodes) : tau_n_(tau_n_seconds) {
+BbnWeakRates::BbnWeakRates(double tau_n_seconds, double electron_mass_ratio, int nodes)
+    : tau_n_(tau_n_seconds), m_e_(electron_mass_ratio * kElectronMassMeV) {
   /* Checked BEFORE anything is sized: a negative node count reaches the vector
      constructor as an enormous size_t, and a non-positive lifetime would divide
      into the normalization below and hand back rates of the wrong sign rather
@@ -68,6 +66,12 @@ BbnWeakRates::BbnWeakRates(double tau_n_seconds, int nodes) : tau_n_(tau_n_secon
   class_test_severe(!(tau_n_seconds > 0.),
                     "BbnWeakRates needs a positive neutron lifetime, got %g s",
                     tau_n_seconds);
+  /* A physical parameter a sampler varies, so this rejects the point. At m_e >= Q
+     the neutron would be stable and the decay integral below empty. */
+  class_test(!(electron_mass_ratio > 0.) || !(electron_mass_ratio < kQ),
+             "BBN needs 0 < m_e < m_n - m_p, got m_e/m_e,lab = %g",
+             electron_mass_ratio);
+  q_ = kQ / electron_mass_ratio;
 
   x_.resize(nodes);
   w_.resize(nodes);
@@ -88,7 +92,8 @@ BbnWeakRates::BbnWeakRates(double tau_n_seconds, int nodes) : tau_n_(tau_n_secon
     const double gap = kQ - eps;
     return eps * BetaTimesFermi(eps, +1) * gap * gap;
   });
-  norm_                       = 1.0 / (tau_n_ * decay_integral);
+  const double r2             = electron_mass_ratio * electron_mass_ratio;
+  norm_                       = r2 * r2 * electron_mass_ratio / (tau_n_ * decay_integral);
 }
 
 void BbnWeakRates::Rates(double T_gamma_mev,
@@ -96,8 +101,9 @@ void BbnWeakRates::Rates(double T_gamma_mev,
                          double* lambda_np,
                          double* lambda_pn) const {
   /* Inverse temperatures in units of the electron mass. */
-  const double z    = kElectronMassMeV / T_gamma_mev;
-  const double z_nu = kElectronMassMeV / T_nu_mev;
+  const double z    = m_e_ / T_gamma_mev;
+  const double z_nu = m_e_ / T_nu_mev;
+  const double q    = q_; /* Q in units of THIS electron mass */
 
   /* Occupations. f_e is evaluated at the electron/positron energy in T_gamma;
      f_nu at the neutrino energy in T_nu. Keeping these as two separate lambdas
@@ -116,20 +122,20 @@ void BbnWeakRates::Rates(double T_gamma_mev,
 
   /* (1) n + nu_e -> p + e-. Integrated over the neutrino energy w = eps - q. */
   const double i1 = Integrate(0.0, nu_span, [&](double w) {
-    const double eps = w + kQ;
+    const double eps = w + q;
     return w * w * f_nu(w) * eps * BetaTimesFermi(eps, +1) * (1.0 - f_e(eps));
   });
 
   /* (2) n + e+ -> p + nubar_e. No Coulomb factor: the positron shares its state
      with a neutron, not with the proton. Integrated over the positron energy. */
   const double i2 = Integrate(1.0, 1.0 + e_span, [&](double eps) {
-    const double w = eps + kQ;
+    const double w = eps + q;
     return eps * BetaTimesFermi(eps, -1) * f_e(eps) * w * w * (1.0 - f_nu(w));
   });
 
   /* (3) n -> p + e- + nubar_e, the decay channel, over the finite Dalitz range. */
-  const double i3 = Integrate(1.0, kQ, [&](double eps) {
-    const double w = kQ - eps;
+  const double i3 = Integrate(1.0, q, [&](double eps) {
+    const double w = q - eps;
     return eps * BetaTimesFermi(eps, +1) * (1.0 - f_e(eps)) * w * w * (1.0 - f_nu(w));
   });
 
@@ -137,22 +143,22 @@ void BbnWeakRates::Rates(double T_gamma_mev,
 
   /* (1') p + e- -> n + nu_e. */
   const double j1 = Integrate(0.0, e_span, [&](double y) {
-    const double eps = kQ + y;
+    const double eps = q + y;
     const double w   = y;
     return eps * BetaTimesFermi(eps, +1) * f_e(eps) * w * w * (1.0 - f_nu(w));
   });
 
   /* (2') p + nubar_e -> n + e+. */
   const double j2 = Integrate(1.0, 1.0 + nu_span, [&](double eps) {
-    const double w = eps + kQ;
+    const double w = eps + q;
     return eps * BetaTimesFermi(eps, -1) * (1.0 - f_e(eps)) * w * w * f_nu(w);
   });
 
   /* (3') p + e- + nubar_e -> n, the inverse of decay. Tiny, but it is what makes
      the two directions satisfy detailed balance exactly at a common temperature,
      which bbn_weak_test checks. */
-  const double j3 = Integrate(1.0, kQ, [&](double eps) {
-    const double w = kQ - eps;
+  const double j3 = Integrate(1.0, q, [&](double eps) {
+    const double w = q - eps;
     return eps * BetaTimesFermi(eps, +1) * f_e(eps) * w * w * f_nu(w);
   });
 

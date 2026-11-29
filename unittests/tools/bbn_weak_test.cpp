@@ -123,8 +123,8 @@ void test_rate_scale_at_freeze_out() {
    The bound is the measured 256-node figure, and the 64-node control below shows
    it is a real constraint rather than one any node count would meet. */
 void test_quadrature_is_converged() {
-  const BbnWeakRates coarse(kTauN, 256);
-  const BbnWeakRates fine(kTauN, 2048);
+  const BbnWeakRates coarse(kTauN, 1.0, 256);
+  const BbnWeakRates fine(kTauN, 1.0, 2048);
   for (double T9 : {300.0, 100.0, 30.0, 10.0, 3.0, 1.0, 0.3, 0.1}) {
     const double T = MeVFromT9(T9);
     double cn      = 0.0;
@@ -137,7 +137,7 @@ void test_quadrature_is_converged() {
     assert(Close(cp, fp, 1.0e-7));
   }
 
-  const BbnWeakRates too_coarse(kTauN, 64);
+  const BbnWeakRates too_coarse(kTauN, 1.0, 64);
   const double T = MeVFromT9(3.0);
   double a       = 0.0;
   double b       = 0.0;
@@ -200,6 +200,51 @@ void test_weak_table_reproduces_the_integrals() {
   assert(Close(a, c, 1.0e-12) && Close(b, d, 1.0e-12));
 }
 
+/** A varying electron mass (the H0 World Cup's varying-m_e model).
+ *
+ *  Detailed balance must survive it exactly, since Q = m_n - m_p is untouched. The
+ *  free decay is normalised to tau_n at the LABORATORY mass, so it reproduces 1/tau_n
+ *  only there: a lighter electron leaves more phase space and the neutron decays
+ *  faster, a heavier one slower. */
+void test_varying_electron_mass() {
+  const double cold = MeVFromT9(1.0e-4);
+  double lab_np     = 0.0;
+  double lab_pn     = 0.0;
+  BbnWeakRates(kTauN, 1.0).Rates(cold, cold, &lab_np, &lab_pn);
+  assert(Close(lab_np, 1.0 / kTauN, 1.0e-10));
+
+  double light_np = 0.0;
+  double heavy_np = 0.0;
+  double unused   = 0.0;
+  BbnWeakRates(kTauN, 0.8).Rates(cold, cold, &light_np, &unused);
+  BbnWeakRates(kTauN, 1.2).Rates(cold, cold, &heavy_np, &unused);
+  assert(light_np > 1.05 * lab_np);
+  assert(heavy_np < 0.95 * lab_np);
+
+  for (double ratio : {0.8, 1.2}) {
+    const BbnWeakRates weak(kTauN, ratio);
+    for (double T9 : {30.0, 3.0, 0.3}) {
+      const double T = MeVFromT9(T9);
+      double np      = 0.0;
+      double pn      = 0.0;
+      weak.Rates(T, T, &np, &pn);
+      assert(Close(pn / np, std::exp(-kDeltaMnpMeV / T), 1.0e-12));
+    }
+  }
+
+  /* At m_e >= Q the neutron is stable, and there is nothing to normalise. */
+  for (double bad_ratio : {0.0, -1.0, kDeltaMnpMeV / kElectronMassMeV, 3.0}) {
+    bool threw = false;
+    try {
+      BbnWeakRates bad(kTauN, bad_ratio);
+    }
+    catch (const std::exception&) {
+      threw = true;
+    }
+    assert(threw);
+  }
+}
+
 /** Nonsense construction arguments must abort, not produce plausible numbers.
  *
  *  A non-positive lifetime divides into the normalization and would hand back
@@ -222,7 +267,7 @@ void test_construction_guards() {
   for (int bad_nodes : {-16, 0, 1, 7}) {
     bool threw = false;
     try {
-      BbnWeakRates bad(kTauN, bad_nodes);
+      BbnWeakRates bad(kTauN, 1.0, bad_nodes);
     }
     catch (const std::exception&) {
       threw = true;
@@ -231,7 +276,7 @@ void test_construction_guards() {
   }
 
   /* The smallest accepted node count must still construct. */
-  BbnWeakRates minimal(kTauN, 8);
+  BbnWeakRates minimal(kTauN, 1.0, 8);
   double np = 0.0;
   double pn = 0.0;
   minimal.Rates(MeVFromT9(1.0), MeVFromT9(1.0), &np, &pn);
@@ -249,6 +294,7 @@ int main() {
   test_quadrature_is_converged();
   test_weak_table_reproduces_the_integrals();
   test_construction_guards();
+  test_varying_electron_mass();
   std::printf("bbn weak-rate tests passed\n");
   return 0;
 }

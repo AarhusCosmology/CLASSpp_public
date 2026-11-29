@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
+#include <mutex>
 #include <sstream>
 
 #include "background_module.h"
@@ -29,6 +30,7 @@
 #include "../species/dcdm_dr_species.h"
 #include "../species/ncdm_family.h"
 #include "../species/species_input.h"
+#include "bbn_solver.h"
 
 namespace {
 
@@ -195,6 +197,45 @@ void read_selection_file(const std::string& name,
   class_test_severe(z.size() < 2,
                     "File %s should contain at least two lines of values",
                     name.c_str());
+}
+
+/** N_eff of the solved neutrino decoupling at m_e against m_e = 1.
+ *
+ *  It depends on m_e and the BBN precision settings alone, while every step of a
+ *  shooting rebuilds the input: remembering the last answer makes it one pair of
+ *  decoupling solves per run (~5 ms) instead of one per step. */
+double NeffShiftOfElectronMass(double electron_mass, const precision& ppr) {
+  struct Memo {
+    double electron_mass = 0., T9_initial = 0., T9_final = 0., tolerance = 0.;
+    std::string rates_file;
+    double shift = 0.;
+  };
+  static std::mutex mutex;
+  static Memo last;
+
+  const std::scoped_lock lock(mutex);
+  if (last.electron_mass == electron_mass && last.T9_initial == ppr.bbn_T9_initial &&
+      last.T9_final == ppr.bbn_T9_final && last.tolerance == ppr.tol_bbn_integration &&
+      last.rates_file == ppr.neutrino_decoupling_rates_file) {
+    return last.shift;
+  }
+
+  BbnInput decoupling;
+  decoupling.T9_initial          = ppr.bbn_T9_initial;
+  decoupling.T9_final            = ppr.bbn_T9_final;
+  decoupling.tolerance           = ppr.tol_bbn_integration;
+  decoupling.neutrino_rates_file = ppr.neutrino_decoupling_rates_file;
+  const double lab               = SolveNeutrinoDecoupling(decoupling).neff_standard;
+  decoupling.electron_mass       = electron_mass;
+  const double varied            = SolveNeutrinoDecoupling(decoupling).neff_standard;
+
+  last = {electron_mass,
+          ppr.bbn_T9_initial,
+          ppr.bbn_T9_final,
+          ppr.tol_bbn_integration,
+          ppr.neutrino_decoupling_rates_file,
+          varied - lab};
+  return last.shift;
 }
 
 }  // namespace
@@ -1019,6 +1060,9 @@ void InputModule::ReadContext() {
   // exclusively in IDM_DR_IDR_Species::CreateAll.
   ReadCoupledCluster();
 
+  /* Before the species: a varying electron mass moves the neutrinos' N_eff. */
+  ReadVaryingConstants();
+
   // The idm/idr interaction parameters (a_idm_dr/nindex/idr_nature/m_idm/b_idr/
   // alpha/beta) and the "non-zero IDR density" validation are now owned and
   // parsed entirely by IDM_DR_IDR_Species::CreateAll. The transitional pth/ppt
@@ -1104,6 +1148,67 @@ void InputModule::ReadContext() {
      per-key writes to pba here. */
 }
 
+void InputModule::ReadVaryingConstants() {
+  FileContent* pfc = &file_content_;
+  background* pba  = &background_;
+  thermo* pth      = &thermodynamics_;
+
+  /** - varying fundamental constants, with the keys of class_public */
+  pfc->read_choice("varying_fundamental_constants",
+                   pth->varconst_dep,
+                   {{"none", varconst_none}, {"instantaneous", varconst_instant}});
+  if (pth->varconst_dep != varconst_none) {
+    pth->varconst_alpha               = pfc->get_or("varying_alpha", pth->varconst_alpha);
+    pth->varconst_me                  = pfc->get_or("varying_me", pth->varconst_me);
+    pth->varconst_transition_redshift = pfc->get_or("varying_transition_redshift",
+                                                    pth->varconst_transition_redshift);
+    pth->bbn_alpha_sensitivity = pfc->get_or("bbn_alpha_sensitivity", pth->bbn_alpha_sensitivity);
+    class_test(pth->varconst_alpha <= 0. || pth->varconst_me <= 0.,
+               "varying_alpha = %g and varying_me = %g must be positive",
+               pth->varconst_alpha,
+               pth->varconst_me);
+    class_test(pth->varconst_transition_redshift < 0.,
+               "varying_transition_redshift = %g must be non-negative",
+               pth->varconst_transition_redshift);
+  }
+
+  /** - the N_eff shift of a varying electron mass (H0 World Cup, 2607.13283): with
+        m_e != m_e,lab while the neutrinos decouple, the pairs annihilate at another
+        temperature and the neutrinos take another share of their entropy. Measured
+        by the solved decoupling of the BBN network, relative to m_e = 1, so that the
+        N_eff the input gives stays the Standard-Model reference.
+        Design: docs/superpowers/specs/2026-11-28-electron-mass-bbn-design.md */
+  pba->delta_neff_electron_mass = 0.;
+  const double electron_mass    = ElectronMassDuringBbn();
+  if (electron_mass != 1.) {
+    pba->delta_neff_electron_mass = NeffShiftOfElectronMass(electron_mass, precision_);
+    if (pfc->get_or("input_verbose", 0) > 0) {
+      printf(" -> N_eff shifted by %+.5f for m_e/m_e,lab = %g during neutrino decoupling\n",
+             pba->delta_neff_electron_mass,
+             electron_mass);
+    }
+  }
+}
+
+double InputModule::ElectronMassDuringBbn() const {
+  const thermo* pth = &thermodynamics_;
+  if (pth->varconst_dep != varconst_instant || pth->varconst_me == 1.) {
+    return 1.;
+  }
+  /* The redshifts at which the network starts and stops: T = T_cmb (1 + z). */
+  const double T_cmb   = background_.T_cmb;
+  const double z_start = precision_.bbn_T9_initial * 1.e9 / T_cmb - 1.;
+  const double z_end   = precision_.bbn_T9_final * 1.e9 / T_cmb - 1.;
+  const double z_t     = pth->varconst_transition_redshift;
+  class_test(z_t > z_end && z_t < z_start,
+             "varying_transition_redshift = %g lies inside BBN and the neutrino decoupling "
+             "(z = %g to %g), through which m_e must be constant",
+             z_t,
+             z_end,
+             z_start);
+  return z_t <= z_end ? pth->varconst_me : 1.;
+}
+
 /**
  * Phase iii: read everything that does not feed species construction —
  * thermodynamics, reionization, energy injection, output / perturbation /
@@ -1185,6 +1290,15 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   class_test_severe(pth->YHe == _BBN_ && pfc->get<double>("tau_n").has_value(),
                     "tau_n only affects 'YHe = network'; the sBBN interpolation table was "
                     "computed externally at a fixed neutron lifetime and cannot use it.");
+  /* The table was computed at the laboratory electron mass too, and a varying one
+     moves Y_He by ~0.1 per unit m_e. Structural although it reads a value: every
+     m_e but exactly 1 needs the network, so a sampler over varying_me stops at its
+     first point instead of losing a region of the posterior. */
+  class_test_severe(pth->YHe == _BBN_ && ElectronMassDuringBbn() != 1.,
+                    "varying_me = %g holds through BBN, which the sBBN interpolation table "
+                    "cannot follow: set 'YHe = network' to solve BBN at that electron mass, or "
+                    "give YHe a value.",
+                    pth->varconst_me);
 
   /** - recombination parameters */
   if (auto recombination = pfc->get<std::string>("recombination")) {
@@ -1193,25 +1307,6 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
         (recombination->find("HyRec") != std::string::npos)) {
       pth->recombination = hyrec;
     }
-  }
-
-  /** - varying fundamental constants, with the keys of class_public */
-  pfc->read_choice("varying_fundamental_constants",
-                   pth->varconst_dep,
-                   {{"none", varconst_none}, {"instantaneous", varconst_instant}});
-  if (pth->varconst_dep != varconst_none) {
-    pth->varconst_alpha               = pfc->get_or("varying_alpha", pth->varconst_alpha);
-    pth->varconst_me                  = pfc->get_or("varying_me", pth->varconst_me);
-    pth->varconst_transition_redshift = pfc->get_or("varying_transition_redshift",
-                                                    pth->varconst_transition_redshift);
-    pth->bbn_alpha_sensitivity = pfc->get_or("bbn_alpha_sensitivity", pth->bbn_alpha_sensitivity);
-    class_test(pth->varconst_alpha <= 0. || pth->varconst_me <= 0.,
-               "varying_alpha = %g and varying_me = %g must be positive",
-               pth->varconst_alpha,
-               pth->varconst_me);
-    class_test(pth->varconst_transition_redshift < 0.,
-               "varying_transition_redshift = %g must be non-negative",
-               pth->varconst_transition_redshift);
   }
 
   /** - how injected energy is split between deposition channels: the tabulated fractions
@@ -3073,9 +3168,10 @@ void read_enum(const FileContent& fc, const char* name, E& v) {
 
 void precision::ResolveDataPaths() {
   // Prepend the runtime class_dir to each field's relative-path default.
-  sBBN_file      = class_dir + sBBN_file;
-  bbn_rates_file = class_dir + bbn_rates_file;
-  hyrec_path     = class_dir + hyrec_path;
+  sBBN_file                      = class_dir + sBBN_file;
+  bbn_rates_file                 = class_dir + bbn_rates_file;
+  neutrino_decoupling_rates_file = class_dir + neutrino_decoupling_rates_file;
+  hyrec_path                     = class_dir + hyrec_path;
 }
 
 void precision::parse(const FileContent& fc) {
@@ -3100,6 +3196,7 @@ void precision::parse(const FileContent& fc) {
   read(fc, "Omega0_cdm_min_synchronous", Omega0_cdm_min_synchronous);
   read(fc, "sBBN file", sBBN_file);
   read(fc, "bbn_rates_file", bbn_rates_file);
+  read(fc, "neutrino_decoupling_rates_file", neutrino_decoupling_rates_file);
   read(fc, "tol_bbn_integration", tol_bbn_integration);
   read(fc, "evolver_histograms", evolver_histograms);
   read(fc, "bbn_T9_initial", bbn_T9_initial);
