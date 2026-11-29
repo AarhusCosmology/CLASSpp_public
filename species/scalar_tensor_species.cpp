@@ -32,9 +32,19 @@ ScalarTensorSpecies::ScalarTensorSpecies(const background& pba,
                                          double V_Lambda,
                                          double phi_ini,
                                          double phi_prime_ini)
-    : BaseSpecies("ScalarTensor", EnergyType::DarkEnergy), pba_(pba), xi_(xi), N_(N),
-      lambda_class_(lambda * pow(ReducedPlanckMassInverseMpc(), 2)), V_Lambda_(V_Lambda),
-      phi_ini_(phi_ini), phi_prime_ini_(phi_prime_ini) {}
+    : BaseSpecies("ScalarTensor", EnergyType::DarkEnergy), pba_(pba), xi_(xi), phi_ini_(phi_ini),
+      N_(N), lambda_class_(lambda * pow(ReducedPlanckMassInverseMpc(), 2)), V_Lambda_(V_Lambda),
+      phi_prime_ini_(phi_prime_ini) {}
+
+ScalarTensorSpecies::ScalarTensorSpecies(const char* name,
+                                         const char* output_suffix,
+                                         const background& pba,
+                                         double xi,
+                                         double N,
+                                         double phi_ini,
+                                         double phi_prime_ini)
+    : BaseSpecies(name, EnergyType::DarkEnergy), pba_(pba), xi_(xi), phi_ini_(phi_ini),
+      output_suffix_(output_suffix), N_(N), phi_prime_ini_(phi_prime_ini) {}
 
 double ScalarTensorSpecies::V(double phi) const {
   return V_Lambda_ + 0.25 * lambda_class_ * pow(phi, 4);
@@ -214,27 +224,62 @@ double ScalarTensorSpecies::PPrime(double a,
          3.;
 }
 
+double ScalarTensorSpecies::MassSquared(const double* pvecback) const {
+  /* S and C as in CloseFriedmann; their phi-derivatives as in DeltaPhiPrimePrime, at fixed
+     trace and kinetic term. */
+  const double a        = pvecback[bgm_->index_bg_a_];
+  const double phi      = pvecback[index_bg_phi_];
+  const double phi_dot  = pvecback[index_bg_phi_prime_] / a;
+  const double f        = F(phi);
+  const double f_phi    = 2. * xi_ * phi;
+  const double f_phiphi = 2. * xi_;
+  const double X2       = -phi_dot * phi_dot;
+  const double T        = pvecback[index_bg_trace_];
+  const double C        = 1. + 1.5 * f_phi * f_phi / f;
+  const double C_phi    = 3. * f_phi * f_phiphi / f - 1.5 * pow(f_phi, 3) / (f * f);
+  const double S        = dV(phi) - f_phi / (2. * f) * (3. * f_phiphi * X2 - T);
+  const double S_phi    = ddV(phi) - (f_phiphi / (2. * f) - f_phi * f_phi / (2. * f * f)) *
+                                         (3. * f_phiphi * X2 - T);
+  return (S_phi - C_phi * S / C) / C;
+}
+
+double ScalarTensorSpecies::SlipSamplingRate(const double* pvecback) const {
+  /* Inside the horizon delta phi oscillates at the frequency k, and through the slip
+     psi - phi = -delta f/f the metric does too, as long as f_phi = 2 xi phi is not 0. The
+     late ISW then aliases at the default source sampling: thawing gravity at the H0 World
+     Cup's posterior mean (xi = -1, phi = 0.28 today) put TT 7e-3 off at l = 40-50 against
+     a 8x finer sampling, Brans-Dicke 6e-3 at l < 200 (#446), against LambdaCDM's 1.1e-3.
+     A rate of 20 aH |f_phi|/sqrt(f) brings it to LambdaCDM's floor at no measurable cost;
+     10 leaves 2e-3. Measured: benchmarks/thawing_gravity/slip_rate.py. */
+  constexpr double kSlipSamplingFactor = 20.;
+  const double a                       = pvecback[bgm_->index_bg_a_];
+  const double phi                     = pvecback[index_bg_phi_];
+  return kSlipSamplingFactor * a * pvecback[bgm_->index_bg_H_] * fabs(2. * xi_ * phi) /
+         sqrt(F(phi));
+}
+
 double ScalarTensorSpecies::SourceSamplingRate(const double* pvecback) const {
   /* phi'' = -lambda phi^3 (per unit cosmic time) oscillates with period 7.4163/(sqrt(lambda) A)
      at amplitude A, and the energy lambda A^4/4 = phi_dot^2/2 + lambda phi^4/4 gives A.
      Twice the frequency: twenty source samples per period. */
+  const double slip = SlipSamplingRate(pvecback);
   if (lambda_class_ <= 0.) {
-    return 0.;
+    return slip;
   }
   const double a       = pvecback[bgm_->index_bg_a_];
   const double phi     = pvecback[index_bg_phi_];
   const double phi_dot = pvecback[index_bg_phi_prime_] / a;
   const double energy  = 0.5 * phi_dot * phi_dot + 0.25 * lambda_class_ * pow(phi, 4);
   const double A       = pow(4. * energy / lambda_class_, 0.25);
-  return 2. * a * sqrt(lambda_class_) * A / 7.4163;
+  return std::max(2. * a * sqrt(lambda_class_) * A / 7.4163, slip);
 }
 
 void ScalarTensorSpecies::AddBackgroundOutput(OutputTable& row, const double* pvecback) const {
-  row.Set("(.)rho_st", pvecback[index_bg_rho_]);
-  row.Set("(.)p_st", pvecback[index_bg_p_]);
-  row.Set("phi_st", pvecback[index_bg_phi_]);
-  row.Set("phi'_st", pvecback[index_bg_phi_prime_]);
-  row.Set("f_st", pvecback[index_bg_f_]);
+  row.Set("(.)rho_" + output_suffix_, pvecback[index_bg_rho_]);
+  row.Set("(.)p_" + output_suffix_, pvecback[index_bg_p_]);
+  row.Set("phi_" + output_suffix_, pvecback[index_bg_phi_]);
+  row.Set("phi'_" + output_suffix_, pvecback[index_bg_phi_prime_]);
+  row.Set("f_" + output_suffix_, pvecback[index_bg_f_]);
 }
 
 void ScalarTensorSpecies::ProcessBackgroundTable(const double* background_table,
@@ -452,11 +497,39 @@ void ScalarTensorSpecies::AddPerturbationOutput(OutputTable& row,
   const auto& layout = static_cast<const PerturbLayout&>(base);
   dphi               = y[layout.idx_phi];
   dphi_prime         = y[layout.idx_phi_prime];
-  row.Set("delta_phi_st", dphi);
-  row.Set("delta_phi_prime_st", dphi_prime);
+  row.Set("delta_phi_" + output_suffix_, dphi);
+  row.Set("delta_phi_prime_" + output_suffix_, dphi_prime);
 }
 
 // ── Factory ───────────────────────────────────────────────────────────────────
+
+void ScalarTensorSpecies::RefuseUnsupportedSetups(const SpeciesBuildContext& ctx, const char* who) {
+  /* Implemented for synchronous gauge, scalar modes, adiabatic initial conditions and a
+     flat universe. Anything else would run GR's equations or unchecked ones. (N-body-
+     gauge sources are refused by the perturbations module, which knows every route.) */
+  auto key_has = [&](const char* key, std::initializer_list<const char*> needles) {
+    const auto value = ctx.pfc->get<std::string>(key);
+    if (!value) {
+      return false;
+    }
+    return std::any_of(needles.begin(), needles.end(), [&value](const char* needle) {
+      return value->find(needle) != std::string::npos;
+    });
+  };
+  class_test_severe(key_has("gauge", {"new", "New"}),
+                    "%s is implemented in synchronous gauge only",
+                    who);
+  class_test_severe(key_has("modes", {"t", "T", "v", "V"}),
+                    "%s is implemented for scalar modes only (its tensor modes would need the "
+                    "friction f'/f)",
+                    who);
+  class_test_severe(key_has("ic", {"bi", "BI", "cdi", "CDI", "nid", "NID", "niv", "NIV"}),
+                    "%s is implemented for adiabatic initial conditions only",
+                    who);
+  /* Severe although Omega_k is numeric: this is a structural limit, and as a computation
+     error a sampler varying Omega_k would reject every point instead of reporting it. */
+  class_test_severe(ctx.pba->Omega0_k != 0., "%s is implemented for a flat universe only", who);
+}
 
 std::vector<Named> ScalarTensorSpecies::CreateAll(const SpeciesBuildContext& ctx) {
   std::vector<Named> result;
@@ -474,30 +547,7 @@ std::vector<Named> ScalarTensorSpecies::CreateAll(const SpeciesBuildContext& ctx
   const double phi_prime_ini = ctx.pfc->get_or("phi_prime_ini_st", 0.);
   const auto Omega_Lambda    = ctx.pfc->get<double>("Omega_Lambda_st");
 
-  /* Implemented for synchronous gauge, scalar modes, adiabatic initial conditions and a
-     flat universe. Anything else would run GR's equations or unchecked ones. (N-body-
-     gauge sources are refused by the perturbations module, which knows every route.) */
-  auto key_has = [&](const char* key, std::initializer_list<const char*> needles) {
-    const auto value = ctx.pfc->get<std::string>(key);
-    if (!value) {
-      return false;
-    }
-    return std::any_of(needles.begin(), needles.end(), [&value](const char* needle) {
-      return value->find(needle) != std::string::npos;
-    });
-  };
-  class_test_severe(key_has("gauge", {"new", "New"}),
-                    "the scalar-tensor species is implemented in synchronous gauge only");
-  class_test_severe(key_has("modes", {"t", "T", "v", "V"}),
-                    "the scalar-tensor species is implemented for scalar modes only (its "
-                    "tensor modes would need the friction f'/f)");
-  class_test_severe(key_has("ic", {"bi", "BI", "cdi", "CDI", "nid", "NID", "niv", "NIV"}),
-                    "the scalar-tensor species is implemented for adiabatic initial "
-                    "conditions only");
-  /* Severe although Omega_k is numeric: this is a structural limit, and as a computation
-     error a sampler varying Omega_k would reject every point instead of reporting it. */
-  class_test_severe(ctx.pba->Omega0_k != 0.,
-                    "the scalar-tensor species is implemented for a flat universe only");
+  RefuseUnsupportedSetups(ctx, "the scalar-tensor species");
 
   auto species = std::make_unique<ScalarTensorSpecies>(*ctx.pba,
                                                        *xi,

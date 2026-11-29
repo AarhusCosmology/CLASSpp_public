@@ -2148,6 +2148,163 @@ class TestReviewRegressions(TestClass):
         f = np.interp(np.log1p([1100., 100., 0.]), np.log1p(z), background['f_st'][::-1])
         np.testing.assert_allclose(f, [1.022987, 1.064279, 1.171768], rtol=1e-5, err_msg='f')
 
+    def test_thawing_gravity_closes_the_budget_on_H0(self):
+        """Thawing gravity (lambda_tg; the H0 World Cup's posterior mean xi phi_ini^2 = -0.04,
+        phi_ini = -0.2, lambda = 1.4) has no Lambda: its potential V0 exp(-lambda phi) closes
+        the budget, with V0 shot so that the effective density today is the closure value,
+        i.e. H(z=0) = H0. Also at fixed 100*theta_s, which shoots h at the same time."""
+        tg = {'lambda_tg': 1.4, 'xi_phi_ini2_tg': -0.04, 'phi_ini_tg': -0.2,
+              'omega_b': 0.02237, 'omega_cdm': 0.12}
+        for extra in ({'h': 0.67}, {'100*theta_s': 1.04092}):
+            cosmo = Class(dict(tg, **extra))
+            try:
+                cosmo.compute(level=['thermodynamics'])
+                background = cosmo.get_background()
+                h = cosmo.h()
+                V0 = cosmo.get_current_derived_parameters(['Omega_V0_tg'])['Omega_V0_tg']
+            finally:
+                cosmo.struct_cleanup()
+                cosmo.empty()
+            self.assertNotIn('(.)rho_lambda', background)
+            self.assertAlmostEqual(background['H [1/Mpc]'][-1] * 299792.458 / (100. * h), 1.,
+                                   delta=1e-4, msg=str(extra))
+            self.assertGreater(V0, 0.5)
+
+    def test_thawing_gravity_limits(self):
+        """At xi = 0 thawing gravity is exponential quintessence, which CLASS's own scalar
+        field solves in a separate code path: V = (1 + A) exp(-lambda chi) at alpha = 0, the
+        same potential under the shift chi = phi - ln(V0)/lambda. Given chi_ini from the shot
+        V0, the scalar field's own closure (tuning A) must find A = 0 and the same H(z); the
+        spectra agree to ~1e-4 at the default source sampling (1e-7 in TT once it is
+        converged; the scalar field samples its sources more coarsely). At xi = lambda = 0,
+        V0 is LambdaCDM's Lambda; the evolver both then use is ndf15."""
+        base = {'omega_b': 0.02237, 'omega_cdm': 0.12, 'h': 0.6736, 'output': 'tCl,pCl,lCl',
+                'lensing': 'yes', 'l_max_scalars': 2000}
+        lam = 1.41
+        runs = {}
+        for name, model in (('tg', {'lambda_tg': lam, 'xi_tg': 0.}),
+                            ('tg0', {'lambda_tg': 0., 'xi_tg': 0.}),
+                            ('lcdm', {'evolver_perturbations': 1})):
+            cosmo = Class(dict(base, **model))
+            try:
+                cosmo.compute()
+                runs[name] = {'cl': cosmo.lensed_cl(2000), 'bg': cosmo.get_background(),
+                              'Omega_Lambda': cosmo.Omega_Lambda() if name == 'lcdm' else None,
+                              'V0': (cosmo.get_current_derived_parameters(['Omega_V0_tg'])['Omega_V0_tg']
+                                     if name != 'lcdm' else None)}
+            finally:
+                cosmo.struct_cleanup()
+                cosmo.empty()
+        chi_ini = -np.log(3. * (base['h'] / 2997.92458)**2 * runs['tg']['V0']) / lam
+        scf = {'Omega_Lambda': 0., 'Omega_fld': 0., 'Omega_scf': -1, 'attractor_ic_scf': 'no',
+               'scf_tuning_index': 2,
+               'scf_parameters': f'{lam}, 0.0, 0.0, {chi_ini - 30.}, {chi_ini}, 0.0'}
+        cosmo = Class(dict(base, **scf))
+        try:
+            cosmo.compute()
+            runs['scf'] = {'cl': cosmo.lensed_cl(2000), 'bg': cosmo.get_background()}
+        finally:
+            cosmo.struct_cleanup()
+            cosmo.empty()
+
+        ell = np.arange(10, 2001)
+        for a, b, tol_H, tol_cl in (('tg', 'scf', 1e-6, 3e-4), ('tg0', 'lcdm', 1e-12, 2e-4)):
+            np.testing.assert_allclose(runs[a]['bg']['H [1/Mpc]'], runs[b]['bg']['H [1/Mpc]'],
+                                       rtol=tol_H, err_msg=f'H, {a} vs {b}')
+            for key in ('tt', 'ee'):
+                np.testing.assert_allclose(runs[a]['cl'][key][ell], runs[b]['cl'][key][ell],
+                                           rtol=tol_cl, err_msg=f'{key}, {a} vs {b}')
+        self.assertAlmostEqual(runs['tg0']['V0'], runs['lcdm']['Omega_Lambda'], places=12)
+
+    def test_thawing_gravity_matter_era_solution(self):
+        """Ye 2411.11743 eq. 3: in matter domination at small phi, phi oscillates with an
+        envelope a^-3/4 and sqrt(-48 xi - 9)/4 radians per e-fold when xi < -3/16 (the GR
+        attractor), and decays as a^-gamma, gamma = (3 - sqrt(9 + 48 xi))/4, when
+        -3/16 < xi < 0. Fitted over z = 15..60, where radiation is <= 1.8% of the matter;
+        lambda = 0 isolates the coupling. The radiation lowers the frequency by ~0.5%."""
+        from scipy.optimize import curve_fit
+        base = {'omega_b': 0.02237, 'omega_cdm': 0.12, 'h': 0.6736, 'lambda_tg': 0.}
+
+        def window(xi, phi_ini):
+            cosmo = Class(dict(base, xi_tg=xi, phi_ini_tg=phi_ini))
+            try:
+                cosmo.compute(level=['background'])
+                bg = cosmo.get_background()
+            finally:
+                cosmo.struct_cleanup()
+                cosmo.empty()
+            m = (bg['z'] >= 15.) & (bg['z'] <= 60.)
+            return -np.log1p(bg['z'][m]), bg['phi_tg'][m]
+
+        xi = -10.
+        N, phi = window(xi, -1e-4/np.sqrt(-xi))
+        N0 = N.mean()
+        w_ye = np.sqrt(-48.*xi - 9.)/4.
+
+        def model(N, A, p, w, d):
+            return A*np.exp(-p*(N - N0))*np.cos(w*(N - N0) + d)
+
+        fits = []
+        for d0 in np.linspace(0., 2.*np.pi, 8, endpoint=False):
+            try:
+                popt, _ = curve_fit(model, N, phi, p0=[np.abs(phi).max(), 0.75, w_ye, d0], maxfev=20000)
+            except RuntimeError:
+                continue
+            fits.append((np.sum((model(N, *popt) - phi)**2), popt))
+        _, (A, p, w, d) = min(fits, key=lambda t: t[0])
+        self.assertAlmostEqual(p, 0.75, delta=0.005)
+        self.assertAlmostEqual(w/w_ye, 0.995, delta=0.005)
+
+        xi = -0.1
+        N, phi = window(xi, -0.1)
+        gamma = (3. - np.sqrt(9. + 48.*xi))/4.
+        popt, _ = curve_fit(lambda N, c1, r1, c2, r2: c1*np.exp(r1*(N - N[0])) + c2*np.exp(r2*(N - N[0])),
+                            N, phi, p0=[phi[0], -gamma, 0., -1.26], maxfev=20000)
+        self.assertAlmostEqual(-popt[1]/gamma, 1., delta=0.01)
+
+    def test_scalar_tensor_slip_sampling(self):
+        """While the coupling is on today (f_phi = 2 xi phi != 0), sub-horizon delta phi
+        oscillates at the frequency k and reaches the metric through the slip -delta f/f, and
+        the late ISW aliased at the default source sampling: TT 7e-3 off at l = 40-50 for
+        thawing gravity at the World Cup's posterior mean and 1e-2 at l = 62 for Brans-Dicke,
+        against a 4x finer sampling (LambdaCDM: 1.1e-3). SlipSamplingRate brings both to
+        LambdaCDM's floor."""
+        base = {'omega_b': 0.02237, 'omega_cdm': 0.12, 'h': 0.6736, 'output': 'tCl,lCl',
+                'lensing': 'yes', 'l_max_scalars': 200}
+        models = {'thawing gravity': {'lambda_tg': 1.4, 'xi_phi_ini2_tg': -0.04, 'phi_ini_tg': -0.2},
+                  'Brans-Dicke': {'N_st': 0., 'xi_st': 1./200., 'phi_ini_st': 200.**0.5}}
+        ell = np.arange(2, 201)
+        for name, model in models.items():
+            cls = []
+            for step in (0.1, 0.025):
+                cosmo = Class(dict(base, perturb_sampling_stepsize=step, **model))
+                try:
+                    cosmo.compute()
+                    cls.append(cosmo.lensed_cl(200)['tt'][ell])
+                finally:
+                    cosmo.struct_cleanup()
+                    cosmo.empty()
+            np.testing.assert_allclose(cls[0], cls[1], rtol=2.5e-3, err_msg=name)
+
+    def test_thawing_gravity_refuses_a_second_closure(self):
+        """Thawing gravity closes the budget: a scalar field asked to close it too
+        (Omega_scf < 0), the interacting dark energy (which also closes it), and the
+        scalar-tensor species (a second modification of gravity) are refused."""
+        from classy import CosmoSevereError
+        tg = {'lambda_tg': 1.4, 'xi_phi_ini2_tg': -0.04, 'phi_ini_tg': -0.2, 'output': 'tCl'}
+        refused = [{'Omega_scf': -1, 'Omega_Lambda': 0., 'Omega_fld': 0.,
+                    'scf_parameters': '1., 0., 0., 0., 1., 0.'},
+                   {'omega_cdm': 0., 'omega_idm_eff': 0.12},
+                   {'xi_st': 0.3, 'phi_ini_st': 0.49}]
+        for extra in refused:
+            with self.assertRaises(CosmoSevereError, msg=str(extra)):
+                cosmo = Class(dict(tg, **extra))
+                try:
+                    cosmo.compute()
+                finally:
+                    cosmo.struct_cleanup()
+                    cosmo.empty()
+
     def test_monodromy_parameter_domain_is_rejected(self):
         """The monodromy potential divides by the decay constant V_1, so V_1 = 0
         reaches primordial_inflation_check_potential as a NaN -- and its V<=0 and

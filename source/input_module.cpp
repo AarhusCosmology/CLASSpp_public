@@ -537,6 +537,8 @@ void InputModule::ConstructSpecies() {
                                      ? "Omega_scf"
                                  : (pba->closure_species == ClosureSpecies::InteractingDarkEnergy)
                                      ? "Omega_idm + Omega_ide"
+                                 : (pba->closure_species == ClosureSpecies::ThawingGravity)
+                                     ? "Omega_tg"
                                      : "";
       printf(" -> matched budget equations by adjusting %s = %e\n", name_for_msg, closure_value);
     }
@@ -1105,9 +1107,18 @@ void InputModule::ReadContext() {
   class_test_severe(idm_ide_closes && Omega_scf && (*Omega_scf < 0.),
                     "The interacting dark energy (Omega_idm_eff) closes the budget: Omega_scf < 0 "
                     "asks the scalar field to close it as well");
+  /* Thawing gravity has no Lambda: its potential closes the budget (ThawingGravitySpecies). */
+  const bool tg_closes = pfc->get<double>("lambda_tg").has_value();
+  class_test_severe(tg_closes && idm_ide_closes,
+                    "Thawing gravity (lambda_tg) and the interacting dark energy (Omega_idm_eff) "
+                    "both close the budget; only one species can");
+  class_test_severe(tg_closes && Omega_scf && (*Omega_scf < 0.),
+                    "Thawing gravity (lambda_tg) closes the budget: Omega_scf < 0 asks the scalar "
+                    "field to close it as well");
 
   class_test_severe(
-      !idm_ide_closes && Omega_Lambda && Omega_fld && (!Omega_scf || (*Omega_scf >= 0.)),
+      !idm_ide_closes && !tg_closes && Omega_Lambda && Omega_fld &&
+          (!Omega_scf || (*Omega_scf >= 0.)),
       "In input file, either Omega_Lambda or Omega_fld must be left unspecified, except if "
       "Omega_scf is set and <0.0, in which case the contribution from the scalar field will "
       "be the free parameter.");
@@ -1129,6 +1140,9 @@ void InputModule::ReadContext() {
   // SpeciesBuildContext::omega0_closure_override.
   if (idm_ide_closes) {
     pba->closure_species = ClosureSpecies::InteractingDarkEnergy;
+  }
+  else if (tg_closes) {
+    pba->closure_species = ClosureSpecies::ThawingGravity;
   }
   else if (!Omega_Lambda) {
     pba->closure_species = ClosureSpecies::Lambda;

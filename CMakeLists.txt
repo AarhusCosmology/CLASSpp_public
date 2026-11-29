@@ -117,6 +117,7 @@ set(CLASS_SPECIES_FILES
   species/photons_tam.cpp
   species/scalar_field.cpp
   species/scalar_tensor_species.cpp
+  species/thawing_gravity_species.cpp
   species/scalar_field_potential.cpp
   species/species_collection.cpp
   species/species_input.cpp

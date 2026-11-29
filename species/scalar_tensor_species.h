@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include <string_view>
 
 #include "base_species.h"
@@ -52,11 +53,14 @@ class ScalarTensorSpecies : public BaseSpecies, public ModifiedGravity {
 
   static std::vector<Named> CreateAll(const SpeciesBuildContext& ctx);
 
-  /** The coupling f(φ) = F/M_pl² and the potential V(φ), in CLASS units (1/Mpc²). */
+  /** The coupling f(φ) = F/M_pl² and the potential V(φ), in CLASS units (1/Mpc²). A
+   *  subclass with another potential overrides V, dV and ddV together. */
   double F(double phi) const {
     return N_ + xi_ * phi * phi;
   }
-  double V(double phi) const;
+  virtual double V(double phi) const;
+  virtual double dV(double phi) const;
+  virtual double ddV(double phi) const;
 
   // ── Budget, shooting, derived parameters ────────────────────────────────────
   /** The effective density today is shot to zero; see the class comment. */
@@ -102,8 +106,8 @@ class ScalarTensorSpecies : public BaseSpecies, public ModifiedGravity {
                               const double* z_table) override;
 
   /** omega / pi for the field's oscillation in conformal time, from the period of
-   *  the quartic oscillator at the amplitude its energy implies; 0 for lambda = 0.
-   *  See BaseSpecies::SourceSamplingRate. */
+   *  the quartic oscillator at the amplitude its energy implies (0 for lambda = 0), or the
+   *  slip's rate (SlipSamplingRate) if larger. See BaseSpecies::SourceSamplingRate. */
   double SourceSamplingRate(const double* pvecback) const override;
 
   double PhiPrimePrime(const double* pvecback) const {
@@ -169,10 +173,36 @@ class ScalarTensorSpecies : public BaseSpecies, public ModifiedGravity {
                              const PerturbationsModule& mod,
                              const perturb_workspace* ppw) const override;
 
- private:
-  double dV(double phi) const;
-  double ddV(double phi) const;
+ protected:
+  /** For a subclass: its species name, and the suffix of its output columns (st here). */
+  ScalarTensorSpecies(const char* name,
+                      const char* output_suffix,
+                      const background& pba,
+                      double xi,
+                      double N,
+                      double phi_ini,
+                      double phi_prime_ini);
 
+  /** The structural limits the equations are implemented for (synchronous gauge, scalar
+   *  modes, adiabatic initial conditions, flat), refused severely for the species `who`. */
+  static void RefuseUnsupportedSetups(const SpeciesBuildContext& ctx, const char* who);
+
+  /** The field's mass squared on the background, m^2 = d(S/C)/dphi in the trace form of the
+   *  Klein-Gordon equation, phi_ddot + 3 H phi_dot = -S/C (per unit cosmic time squared). */
+  double MassSquared(const double* pvecback) const;
+
+  /** The rate the gravitational slip asks of the source sampling, 20 aH |f_phi|/sqrt(f):
+   *  sub-horizon delta phi oscillates at k and reaches the metric through delta f. */
+  double SlipSamplingRate(const double* pvecback) const;
+
+  const background& pba_;
+  const BackgroundModule* bgm_ = nullptr;
+  double xi_                   = 0.;
+  double phi_ini_              = 0.;
+  int index_bg_phi_            = -1;
+  int index_bg_phi_prime_      = -1;
+
+ private:
   /** The coupling and its perturbation at one (k, tau): delta f = f_phi delta phi and
    *  delta f' = f_phi delta phi' + f_phiphi phi' delta phi. */
   struct Coupling {
@@ -183,15 +213,11 @@ class ScalarTensorSpecies : public BaseSpecies, public ModifiedGravity {
   /** delta phi'' from the perturbed Klein-Gordon equation in trace form. */
   double DeltaPhiPrimePrime(double k, const double* y, const perturb_workspace* ppw) const;
 
-  const background& pba_;
-  const BackgroundModule* bgm_ = nullptr;
-
-  double xi_            = 0.;
-  double N_             = 1.;
-  double lambda_class_  = 0.;  // λ M_pl², the φ⁴ coefficient ×4 in CLASS units
-  double V_Lambda_      = 0.;
-  double phi_ini_       = 0.;
-  double phi_prime_ini_ = 0.;
+  std::string output_suffix_ = "st";
+  double N_                  = 1.;
+  double lambda_class_       = 0.;  // λ M_pl², the φ⁴ coefficient ×4 in CLASS units
+  double V_Lambda_           = 0.;
+  double phi_prime_ini_      = 0.;
 
   bool needs_shooting_ = false;
 
@@ -199,8 +225,6 @@ class ScalarTensorSpecies : public BaseSpecies, public ModifiedGravity {
   double G_eff_today_       = 1.;
   double gamma_PPN_minus_1_ = 0.;
 
-  int index_bg_phi_             = -1;
-  int index_bg_phi_prime_       = -1;
   int index_bg_phi_prime_prime_ = -1;
   int index_bg_trace_           = -1;  // T of every species plus the canonical scalar
   int index_bg_f_               = -1;

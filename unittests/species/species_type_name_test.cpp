@@ -32,6 +32,7 @@ int main() {
   assert(ScalarFieldSpecies::kTypeName == "scalar_field");
   assert(Type3Species::kTypeName == "cdm_scf_momentum");
   assert(ScalarTensorSpecies::kTypeName == "scalar_tensor");
+  assert(ThawingGravitySpecies::kTypeName == "thawing_gravity");
   assert(NEDESpecies::kTypeName == "nede");
 
   // The factory registry carries exactly these type strings.
@@ -62,6 +63,7 @@ int main() {
       "scalar_field",
       "cdm_scf_momentum",
       "scalar_tensor",
+      "thawing_gravity",
       "nede",
   };
   assert(names == expected);
@@ -71,5 +73,6 @@ int main() {
   assert(ClosureSpeciesName(ClosureSpecies::Fluid) == "fluid");
   assert(ClosureSpeciesName(ClosureSpecies::ScalarField) == "scalar_field");
   assert(ClosureSpeciesName(ClosureSpecies::InteractingDarkEnergy) == "idm_ide");
+  assert(ClosureSpeciesName(ClosureSpecies::ThawingGravity) == "thawing_gravity");
   return 0;
 }

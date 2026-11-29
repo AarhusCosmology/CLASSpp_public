@@ -31,8 +31,16 @@ enum equation_of_state { CLP, EDE, PhenoAxion, PEDE };
  *  negative-sentinel value (Omega_scf < 0), and consumed by
  *  InputModule::ConstructSpecies after all non-closure species are built.
  *  InteractingDarkEnergy, the dark energy of the IDM_IDE sector, closes whenever
- *  the sector is present (Omega_idm_eff or omega_idm_eff given). */
-enum class ClosureSpecies { None, Lambda, Fluid, ScalarField, InteractingDarkEnergy };
+ *  the sector is present (Omega_idm_eff or omega_idm_eff given), and ThawingGravity,
+ *  whose potential V0 replaces Lambda, whenever lambda_tg is given. */
+enum class ClosureSpecies {
+  None,
+  Lambda,
+  Fluid,
+  ScalarField,
+  InteractingDarkEnergy,
+  ThawingGravity
+};
 
 struct background {
   /** @name - input parameters initialized by user in input module

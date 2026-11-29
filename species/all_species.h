@@ -44,6 +44,7 @@
 #include "scalar_field.h"
 #include "scalar_tensor_species.h"
 #include "species_build_context.h"
+#include "thawing_gravity_species.h"
 #include "type3_species.h"
 #include "ultra_relativistic.h"
 #include "wzdr_species.h"
@@ -81,6 +82,7 @@ inline constexpr std::array kAllSpeciesFactories = {
     SpeciesFactoryEntry{Type3Species::kTypeName, &Type3Species::CreateAll},
     // Before NEDE, which then asks it for a density it cannot give and refuses to run.
     SpeciesFactoryEntry{ScalarTensorSpecies::kTypeName, &ScalarTensorSpecies::CreateAll},
+    SpeciesFactoryEntry{ThawingGravitySpecies::kTypeName, &ThawingGravitySpecies::CreateAll},
     // Last: it locates its transition from the densities of the species built before it.
     SpeciesFactoryEntry{NEDESpecies::kTypeName, &NEDESpecies::CreateAll},
 };
@@ -96,6 +98,8 @@ constexpr std::string_view ClosureSpeciesName(ClosureSpecies cs) {
       return ScalarFieldSpecies::kTypeName;
     case ClosureSpecies::InteractingDarkEnergy:
       return IDM_IDE_Species::kTypeName;
+    case ClosureSpecies::ThawingGravity:
+      return ThawingGravitySpecies::kTypeName;
     case ClosureSpecies::None:
       return "";
   }
