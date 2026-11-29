@@ -25,12 +25,14 @@ enum equation_of_state { CLP, EDE, PhenoAxion, PEDE };
  * the shared configuration read by InputModule.
  */
 
-/** Which of {Lambda, Fluid, ScalarField} (if any) is the budget-closure
- *  species — inferred during input parsing from which corresponding Omega
- *  parameter was left unspecified (Omega_Lambda or Omega_fld) or set to the
+/** Which of {Lambda, Fluid, ScalarField, InteractingDarkEnergy} (if any) is the
+ *  budget-closure species — inferred during input parsing from which corresponding
+ *  Omega parameter was left unspecified (Omega_Lambda or Omega_fld) or set to the
  *  negative-sentinel value (Omega_scf < 0), and consumed by
- *  InputModule::ConstructSpecies after all non-closure species are built. */
-enum class ClosureSpecies { None, Lambda, Fluid, ScalarField };
+ *  InputModule::ConstructSpecies after all non-closure species are built.
+ *  InteractingDarkEnergy, the dark energy of the IDM_IDE sector, closes whenever
+ *  the sector is present (Omega_idm_eff or omega_idm_eff given). */
+enum class ClosureSpecies { None, Lambda, Fluid, ScalarField, InteractingDarkEnergy };
 
 struct background {
   /** @name - input parameters initialized by user in input module

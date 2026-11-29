@@ -32,6 +32,7 @@
 #include "idm_dr_idr_species.h"
 #include "idm_drmd.h"
 #include "idm_drmd_idr_drmd_species.h"
+#include "idm_ide_species.h"
 #include "idr.h"
 #include "idr_drmd.h"
 #include "lambda.h"
@@ -73,6 +74,7 @@ inline constexpr std::array kAllSpeciesFactories = {
                         &IDM_DRMD_IDR_DRMD_Species::CreateAll},
     SpeciesFactoryEntry{LambdaSpecies::kTypeName, &LambdaSpecies::CreateAll},
     SpeciesFactoryEntry{FluidSpecies::kTypeName, &FluidSpecies::CreateAll},
+    SpeciesFactoryEntry{IDM_IDE_Species::kTypeName, &IDM_IDE_Species::CreateAll},
     SpeciesFactoryEntry{ScalarFieldSpecies::kTypeName, &ScalarFieldSpecies::CreateAll},
     SpeciesFactoryEntry{Type3Species::kTypeName, &Type3Species::CreateAll},
     // Before NEDE, which then asks it for a density it cannot give and refuses to run.
@@ -90,6 +92,8 @@ constexpr std::string_view ClosureSpeciesName(ClosureSpecies cs) {
       return FluidSpecies::kTypeName;
     case ClosureSpecies::ScalarField:
       return ScalarFieldSpecies::kTypeName;
+    case ClosureSpecies::InteractingDarkEnergy:
+      return IDM_IDE_Species::kTypeName;
     case ClosureSpecies::None:
       return "";
   }

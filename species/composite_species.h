@@ -310,6 +310,15 @@ class CompositeSpecies : public BaseSpecies {
   void FinalizeBackground(double a, double H, const double* pvecback_B, double* pvecback) override;
   double Rho(const double* pvecback) const override;
   double P(const double* pvecback) const override;
+  /** Each child adds itself, so that a sector whose children are of different kinds (dark
+   *  matter and dark energy in IDM_IDE, CDM and quintessence in Type3) is split into both. With
+   *  a single energy type of Other, the whole sector counted as dark energy while its pressure
+   *  was negative. */
+  void AddToEnergySplit(const double* pvecback, EnergySplit& split) const override {
+    for (const auto& c : children_) {
+      c->AddToEnergySplit(pvecback, split);
+    }
+  }
   double PPrime(double a,
                 double H,
                 const double* pvecback_B,

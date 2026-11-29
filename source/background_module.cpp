@@ -349,10 +349,9 @@ void BackgroundModule::background_functions(
   double a       = pvecback_B[index_bi_a_];
   double rho_tot = 0.;
   double p_tot   = 0.;
-  double rho_r   = 0.;
-  double rho_m   = 0.;
-  double rho_de  = 0.;
-  double p_de    = 0.;
+  /* rho_r, rho_m and the dark energy: each species adds itself by its energy type, a composite
+     by its children (BaseSpecies::AddToEnergySplit) */
+  BaseSpecies::EnergySplit split;
 
   class_test(a <= 0., "a = %e instead of strictly positive", a);
 
@@ -361,53 +360,20 @@ void BackgroundModule::background_functions(
 
   /** - compute each component's density and pressure */
 
-  /* Helper: accumulate rho/p/dp into totals and into rho_r, rho_m or the dark energy based on
-     species type. A species of type Other is split into radiation (3p) and matter (rho - 3p)
-     while its pressure is positive, and counts as dark energy while it is negative: a
-     quintessence field near w = -1 would otherwise put 4 rho into rho_m and -3 rho into rho_r
-     (Omega_m(z = 0) 0.486 instead of 0.312 for Omega_scf = 0.1 at w = -0.25), and so would the
-     axion EDE fluid before it thaws. See
-     docs/superpowers/specs/2026-10-27-halofit-dark-energy-design.md. */
-  auto accumulate = [&](const BaseSpecies& sp) {
-    const double rho  = sp.Rho(pvecback);
-    const double p    = sp.P(pvecback);
-    rho_tot          += rho;
-    p_tot            += p;
-    switch (sp.energy_type()) {
-      case BaseSpecies::EnergyType::Radiation:
-        rho_r += rho;
-        break;
-      case BaseSpecies::EnergyType::Matter:
-        rho_m += rho;
-        break;
-      case BaseSpecies::EnergyType::Other:
-        if (p < 0.) {
-          rho_de += rho;
-          p_de   += p;
-        }
-        else {
-          rho_r += 3. * p;
-          rho_m += rho - 3. * p;
-        }
-        break;
-      case BaseSpecies::EnergyType::DarkEnergy:
-        rho_de += rho;
-        p_de   += p;
-        break;
-    }
-  };
-
   /* Compute background for all species. Each species writes its own pvecback
      slots; the Fluid computes its own w(a) in ComputeBackground. */
   for (const auto& [name, sp] : all_species_) {
     sp->ComputeBackground(a, pvecback_B, pvecback);
-    accumulate(*sp);
+    rho_tot += sp->Rho(pvecback);
+    p_tot   += sp->P(pvecback);
+    sp->AddToEnergySplit(pvecback, split);
   }
 
   /* Modified gravity: the species that modifies it adds the effective density and
      pressure that make the two GR lines below exact. */
   if (gravity_) {
-    gravity_->CloseFriedmann(a, pba->K, pvecback_B, pvecback, rho_tot, p_tot, rho_r, rho_m);
+    gravity_
+        ->CloseFriedmann(a, pba->K, pvecback_B, pvecback, rho_tot, p_tot, split.rho_r, split.rho_m);
   }
 
   /** - compute expansion rate H from Friedmann equation: this is the
@@ -442,7 +408,7 @@ void BackgroundModule::background_functions(
   class_test(rho_crit <= 0., "rho_crit = %e instead of strictly positive", rho_crit);
 
   /** - compute relativistic density to total density ratio */
-  pvecback[index_bg_Omega_r_] = rho_r / rho_crit;
+  pvecback[index_bg_Omega_r_] = split.rho_r / rho_crit;
 
   /** - compute other quantities in the exhaustive, redundant format */
   if (return_format == pba->long_info) {
@@ -450,11 +416,11 @@ void BackgroundModule::background_functions(
     pvecback[index_bg_rho_crit_] = rho_crit;
 
     /** - compute Omega_m */
-    pvecback[index_bg_Omega_m_] = rho_m / rho_crit;
+    pvecback[index_bg_Omega_m_] = split.rho_m / rho_crit;
 
     /** - the dark energy: density fraction and equation of state (read by halofit) */
-    pvecback[index_bg_Omega_de_] = rho_de / rho_crit;
-    pvecback[index_bg_w_de_]     = (rho_de > 0.) ? p_de / rho_de : -1.;
+    pvecback[index_bg_Omega_de_] = split.rho_de / rho_crit;
+    pvecback[index_bg_w_de_]     = (split.rho_de > 0.) ? split.p_de / split.rho_de : -1.;
 
     /* one can put other variables here */
     /*  */

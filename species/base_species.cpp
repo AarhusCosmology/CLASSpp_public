@@ -22,6 +22,33 @@ BudgetBucket BudgetBucketOf(const BaseSpecies& s) {
   return BudgetBucket::Other;  // unreachable; silences -Wreturn-type
 }
 
+void BaseSpecies::AddToEnergySplit(const double* pvecback, EnergySplit& split) const {
+  const double rho = Rho(pvecback);
+  const double p   = P(pvecback);
+  switch (energy_type()) {
+    case EnergyType::Radiation:
+      split.rho_r += rho;
+      break;
+    case EnergyType::Matter:
+      split.rho_m += rho;
+      break;
+    case EnergyType::Other:
+      if (p < 0.) {
+        split.rho_de += rho;
+        split.p_de   += p;
+      }
+      else {
+        split.rho_r += 3. * p;
+        split.rho_m += rho - 3. * p;
+      }
+      break;
+    case EnergyType::DarkEnergy:
+      split.rho_de += rho;
+      split.p_de   += p;
+      break;
+  }
+}
+
 int BaseSpecies::ApproximationRegime(const perturb_workspace* ppw, int which) const {
   return ppw->approx[ppw->species_approx_index[collection_index_] + which];
 }

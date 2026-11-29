@@ -204,6 +204,24 @@ class BaseSpecies {
   /** Pressure at current background state. */
   virtual double P(const double* pvecback) const = 0;
 
+  /** The background's split of the content into radiation, matter and dark energy: Omega_r,
+   *  Omega_m, Omega_de and w_de in the background table, and Omega0_m. */
+  struct EnergySplit {
+    double rho_r  = 0.;
+    double rho_m  = 0.;
+    double rho_de = 0.;
+    double p_de   = 0.;
+  };
+
+  /** Adds this species to the split by its energy type: a species of type Other is radiation
+   *  (3p) and matter (rho - 3p) while its pressure is positive, and dark energy while it is
+   *  negative. A quintessence field near w = -1 would otherwise put 4 rho into rho_m and -3 rho
+   *  into rho_r (Omega_m(z = 0) 0.486 instead of 0.312 for Omega_scf = 0.1 at w = -0.25), and so
+   *  would the axion EDE fluid before it thaws. See
+   *  docs/superpowers/specs/2026-10-27-halofit-dark-energy-design.md. CompositeSpecies adds its
+   *  children instead, so that a sector of dark matter and dark energy is split into both. */
+  virtual void AddToEnergySplit(const double* pvecback, EnergySplit& split) const;
+
   /**
    * Post-Friedmann. This species' conformal-time pressure derivative p'
    * (a' / a = a*H). pvecback_B is the ODE state (IN); pvecback is fully

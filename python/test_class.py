@@ -1906,6 +1906,57 @@ class TestReviewRegressions(TestClass):
         self.assertGreater(100.*switched['h'], 74.)
         self.assertAlmostEqual(switched['h']/(0.5*(lo + hi)), 1., delta=2e-5)
 
+    def test_interacting_dark_matter_dark_energy_matches_friedmann(self):
+        """Dark matter and a w = -0.999 fluid that exchange Q = xi H rho_ide
+        (omega_idm_eff, xi_ide; the iDM-DE model of the H0 World Cup
+        arXiv:2607.13283, after 1910.09853). The coupled continuity equations,
+        integrated here from today's Omega0_idm and Omega0_ide with RK4 in ln a,
+        give CLASS's H(z) and D_M(z) at the DESI redshifts and at z_* to 1e-6;
+        the dark matter the early universe sees is omega_idm_eff; the background
+        counts the dark matter, and not the dark energy, in Omega_m."""
+        xi, w, h = -0.5, -0.999, 0.6766
+        cosmo = Class({'h': h, 'omega_b': 0.02242, 'omega_cdm': 0, 'omega_idm_eff': 0.11933,
+                       'xi_ide': xi, 'N_ur': 3.044, 'output': ''})
+        try:
+            cosmo.compute(level=['thermodynamics'])
+            d = cosmo.get_current_derived_parameters(['Omega0_idm', 'Omega0_ide', 'Omega_m', 'z_star'])
+            bg = cosmo.get_background()
+            zs = (0.51, 0.934, 1.484, 2.33, d['z_star'])
+            DM = {z: cosmo.angular_distance(z)*(1 + z) for z in zs}
+            Hz = {z: cosmo.Hubble(z) for z in zs}
+        finally:
+            cosmo.struct_cleanup()
+            cosmo.empty()
+        i0 = np.argmin(np.abs(bg['z']))
+        H0 = bg['H [1/Mpc]'][i0]
+        Omega_r = (bg['(.)rho_g'][i0] + bg['(.)rho_ur'][i0])/H0**2
+        Omega_b = bg['(.)rho_b'][i0]/H0**2
+        Omega_cdm = bg['(.)rho_cdm'][i0]/H0**2  # Omega0_cdm_min_synchronous
+        self.assertAlmostEqual(d['Omega_m'], Omega_b + Omega_cdm + d['Omega0_idm'], delta=1e-12)
+
+        def rhs(y):
+            return np.array([-3.*y[0] + xi*y[1], -(3.*(1. + w) + xi)*y[1]])
+        x_end = -np.log1p(1.2e8)  # far enough back for Omega_idm,eff
+        x = np.linspace(0., x_end, 200001)
+        y = np.empty((x.size, 2))
+        y[0] = [d['Omega0_idm'], d['Omega0_ide']]
+        dx = x[1] - x[0]
+        for n in range(x.size - 1):
+            k1 = rhs(y[n]); k2 = rhs(y[n] + 0.5*dx*k1); k3 = rhs(y[n] + 0.5*dx*k2); k4 = rhs(y[n] + dx*k3)
+            y[n + 1] = y[n] + dx/6.*(k1 + 2.*k2 + 2.*k3 + k4)
+        self.assertAlmostEqual(y[-1, 0]*np.exp(3.*x[-1])*h**2/0.11933, 1., delta=1e-6)
+
+        def H(zz):
+            xx = -np.log1p(zz)
+            rho = np.interp(-xx, -x, y[:, 0]) + np.interp(-xx, -x, y[:, 1])
+            return H0*np.sqrt(Omega_r*(1 + zz)**4 + (Omega_b + Omega_cdm)*(1 + zz)**3 + rho)
+        for z in zs:
+            self.assertAlmostEqual(Hz[z]/H(z), 1., delta=1e-6, msg=f"H at z = {z}")
+            u = np.linspace(0., np.log1p(z), 40001)
+            f = np.exp(u)/H(np.expm1(u))
+            expected = (u[1] - u[0])/3.*(f[0] + f[-1] + 4.*f[1:-1:2].sum() + 2.*f[2:-1:2].sum())
+            self.assertAlmostEqual(DM[z]/expected, 1., delta=1e-6, msg=f"D_M at z = {z}")
+
     def test_scalar_tensor_closes_on_H0(self):
         """The scalar-tensor species shoots its potential's constant so that its
         effective density vanishes today, i.e. H(z=0) = H0, beside Lambda's usual

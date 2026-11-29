@@ -535,6 +535,8 @@ void InputModule::ConstructSpecies() {
                                  : (pba->closure_species == ClosureSpecies::Fluid) ? "Omega_fld"
                                  : (pba->closure_species == ClosureSpecies::ScalarField)
                                      ? "Omega_scf"
+                                 : (pba->closure_species == ClosureSpecies::InteractingDarkEnergy)
+                                     ? "Omega_idm + Omega_ide"
                                      : "";
       printf(" -> matched budget equations by adjusting %s = %e\n", name_for_msg, closure_value);
     }
@@ -1095,9 +1097,17 @@ void InputModule::ReadContext() {
   auto Omega_Lambda = pfc->get<double>("Omega_Lambda");
   auto Omega_fld    = pfc->get<double>("Omega_fld");
   auto Omega_scf    = pfc->get<double>("Omega_scf");
+  /* The dark energy of interacting dark matter and dark energy (IDM_IDE_Species) closes the budget
+     whenever the sector is present; Lambda and the fluid are then fixed components, present only
+     if their Omega is given. */
+  const bool idm_ide_closes = pfc->get<double>("Omega_idm_eff").has_value() ||
+                              pfc->get<double>("omega_idm_eff").has_value();
+  class_test_severe(idm_ide_closes && Omega_scf && (*Omega_scf < 0.),
+                    "The interacting dark energy (Omega_idm_eff) closes the budget: Omega_scf < 0 "
+                    "asks the scalar field to close it as well");
 
   class_test_severe(
-      Omega_Lambda && Omega_fld && (!Omega_scf || (*Omega_scf >= 0.)),
+      !idm_ide_closes && Omega_Lambda && Omega_fld && (!Omega_scf || (*Omega_scf >= 0.)),
       "In input file, either Omega_Lambda or Omega_fld must be left unspecified, except if "
       "Omega_scf is set and <0.0, in which case the contribution from the scalar field will "
       "be the free parameter.");
@@ -1117,7 +1127,10 @@ void InputModule::ReadContext() {
   // FluidSpecies::CreateAll and ScalarFieldSpecies::CreateAll read pfc directly,
   // and Pass 2 of ConstructSpecies hands the closure species its closure value via
   // SpeciesBuildContext::omega0_closure_override.
-  if (!Omega_Lambda) {
+  if (idm_ide_closes) {
+    pba->closure_species = ClosureSpecies::InteractingDarkEnergy;
+  }
+  else if (!Omega_Lambda) {
     pba->closure_species = ClosureSpecies::Lambda;
   }
   else if (!Omega_fld) {

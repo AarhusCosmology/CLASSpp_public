@@ -27,6 +27,7 @@ int main() {
   assert(IDM_DRMD_IDR_DRMD_Species::kTypeName == "idm_drmd_idr_drmd");
   assert(LambdaSpecies::kTypeName == "lambda");
   assert(FluidSpecies::kTypeName == "fluid");
+  assert(IDM_IDE_Species::kTypeName == "idm_ide");
   assert(ScalarFieldSpecies::kTypeName == "scalar_field");
   assert(Type3Species::kTypeName == "cdm_scf_momentum");
   assert(ScalarTensorSpecies::kTypeName == "scalar_tensor");
@@ -55,6 +56,7 @@ int main() {
       "idm_drmd_idr_drmd",
       "lambda",
       "fluid",
+      "idm_ide",
       "scalar_field",
       "cdm_scf_momentum",
       "scalar_tensor",
@@ -66,5 +68,6 @@ int main() {
   assert(ClosureSpeciesName(ClosureSpecies::Lambda) == "lambda");
   assert(ClosureSpeciesName(ClosureSpecies::Fluid) == "fluid");
   assert(ClosureSpeciesName(ClosureSpecies::ScalarField) == "scalar_field");
+  assert(ClosureSpeciesName(ClosureSpecies::InteractingDarkEnergy) == "idm_ide");
   return 0;
 }

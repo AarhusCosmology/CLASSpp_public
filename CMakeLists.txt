@@ -101,6 +101,7 @@ set(CLASS_SPECIES_FILES
   species/greybody_ncdm_species.cpp
   species/axion_ncdm_species.cpp
   species/idm_dr_idr_species.cpp
+  species/idm_ide_species.cpp
   species/idm_drmd_idr_drmd_species.cpp
   species/interacting_species.cpp
   species/lambda.cpp
