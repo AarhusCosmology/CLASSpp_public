@@ -1098,13 +1098,16 @@ void InputModule::ReadContext() {
 
   auto Omega_Lambda = pfc->get<double>("Omega_Lambda");
   auto Omega_fld    = pfc->get<double>("Omega_fld");
-  auto Omega_scf    = pfc->get<double>("Omega_scf");
+  /* A negative Omega_scf asks the scalar field to close the budget. Tested once, through
+     value_or: from `Omega_scf && *Omega_scf < 0.` GCC 13 compared the value before testing
+     has_value(), a branch on the storage of an empty optional that Valgrind reports. */
+  const bool scf_closes = pfc->get<double>("Omega_scf").value_or(0.) < 0.;
   /* The dark energy of interacting dark matter and dark energy (IDM_IDE_Species) closes the budget
      whenever the sector is present; Lambda and the fluid are then fixed components, present only
      if their Omega is given. */
   const bool idm_ide_closes = pfc->get<double>("Omega_idm_eff").has_value() ||
                               pfc->get<double>("omega_idm_eff").has_value();
-  class_test_severe(idm_ide_closes && Omega_scf && (*Omega_scf < 0.),
+  class_test_severe(idm_ide_closes && scf_closes,
                     "The interacting dark energy (Omega_idm_eff) closes the budget: Omega_scf < 0 "
                     "asks the scalar field to close it as well");
   /* Thawing gravity has no Lambda: its potential closes the budget (ThawingGravitySpecies). */
@@ -1112,18 +1115,17 @@ void InputModule::ReadContext() {
   class_test_severe(tg_closes && idm_ide_closes,
                     "Thawing gravity (lambda_tg) and the interacting dark energy (Omega_idm_eff) "
                     "both close the budget; only one species can");
-  class_test_severe(tg_closes && Omega_scf && (*Omega_scf < 0.),
+  class_test_severe(tg_closes && scf_closes,
                     "Thawing gravity (lambda_tg) closes the budget: Omega_scf < 0 asks the scalar "
                     "field to close it as well");
 
   class_test_severe(
-      !idm_ide_closes && !tg_closes && Omega_Lambda && Omega_fld &&
-          (!Omega_scf || (*Omega_scf >= 0.)),
+      !idm_ide_closes && !tg_closes && Omega_Lambda && Omega_fld && !scf_closes,
       "In input file, either Omega_Lambda or Omega_fld must be left unspecified, except if "
       "Omega_scf is set and <0.0, in which case the contribution from the scalar field will "
       "be the free parameter.");
 
-  /** - --> (!Omega_scf || (*Omega_scf >= 0.)) explained:
+  /** - --> !scf_closes explained:
    *  it means that either we have not read Omega_scf so we are ignoring it
    *  (unlike lambda and fld!) OR we have read it, but it had a
    *  positive value and should not be used for filling.
@@ -1150,7 +1152,7 @@ void InputModule::ReadContext() {
   else if (!Omega_fld) {
     pba->closure_species = ClosureSpecies::Fluid;
   }
-  else if (Omega_scf && (*Omega_scf < 0.)) {
+  else if (scf_closes) {
     pba->closure_species = ClosureSpecies::ScalarField;
   }
   else {
@@ -1160,7 +1162,7 @@ void InputModule::ReadContext() {
   /** - Test that the user have not specified Omega_scf = -1 but left either
       Omega_lambda or Omega_fld unspecified:*/
   class_test_severe(
-      (!Omega_Lambda || !Omega_fld) && (Omega_scf && (*Omega_scf < 0.)),
+      (!Omega_Lambda || !Omega_fld) && scf_closes,
       "It looks like you want to fulfil the closure relation sum Omega = 1 using the scalar "
       "field, so you have to specify both Omega_lambda and Omega_fld in the .ini file");
 

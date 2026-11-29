@@ -3,6 +3,9 @@ name: Nosetests and Valgrind
 on:
   schedule:
     - cron: '0 17 * * *'  # Daily at UTC 17:00
+  # By hand, e.g. after fixing a red nightly: gh workflow run test_nightly.yml --ref master.
+  # iftest still skips a master the public repository already has.
+  workflow_dispatch:
 
 permissions:
   contents: read
