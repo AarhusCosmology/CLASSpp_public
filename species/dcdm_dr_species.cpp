@@ -224,18 +224,24 @@ std::vector<Named> DCDM_DR_Species::CreateAll(const SpeciesBuildContext& ctx) {
     Omega_ini_dcdm = omega_ini_dcdm_val / (ctx.pba->h * ctx.pba->h);
   }
 
-  // Detect guess-driven construction: target key present but direct unknown absent.
-  // Mapping: Omega_dcdmdr/omega_dcdmdr -> unknown Omega_ini_dcdm
-  //          Omega_ini_dcdm/omega_ini_dcdm -> unknown Omega_dcdmdr
+  // Detect guess-driven construction: target key present but the unknown absent, in either of
+  // its spellings. Mapping: Omega_dcdmdr/omega_dcdmdr -> unknown Omega_ini_dcdm
+  //                         Omega_ini_dcdm/omega_ini_dcdm -> unknown Omega_dcdmdr
+  // A shooting build carries the user's target and DoShooting's trial unknown. Seen in only one
+  // spelling, the trial unknown read as a second target when the user had written the other:
+  // with omega_ini_dcdm, the trial omega_dcdmdr replaced the initial density by a guess from
+  // itself, so the shooting diverged (rho_crit < 0); with omega_dcdmdr, the trial Omega_ini_dcdm
+  // replaced today's density, and the budget did not close (H(z = 0) up to 0.7% below H0).
   struct TargetSpec {
     const char* target_name;
     const char* unknown_param;
+    const char* unknown_alias;
   };
   static const TargetSpec kTargets[] = {
-      {"Omega_dcdmdr", "Omega_ini_dcdm"},
-      {"omega_dcdmdr", "Omega_ini_dcdm"},
-      {"Omega_ini_dcdm", "Omega_dcdmdr"},
-      {"omega_ini_dcdm", "omega_dcdmdr"},
+      {"Omega_dcdmdr", "Omega_ini_dcdm", "omega_ini_dcdm"},
+      {"omega_dcdmdr", "Omega_ini_dcdm", "omega_ini_dcdm"},
+      {"Omega_ini_dcdm", "Omega_dcdmdr", "omega_dcdmdr"},
+      {"omega_ini_dcdm", "omega_dcdmdr", "Omega_dcdmdr"},
   };
 
   ShootingTarget shooting_target{};
@@ -244,9 +250,9 @@ std::vector<Named> DCDM_DR_Species::CreateAll(const SpeciesBuildContext& ctx) {
   for (const auto& ts : kTargets) {
     double target_val    = 0.;
     auto target_opt      = ctx.pfc->get<double>(ts.target_name);
-    auto unknown_opt     = ctx.pfc->get<double>(ts.unknown_param);
     bool target_present  = target_opt.has_value();
-    bool unknown_present = unknown_opt.has_value();
+    bool unknown_present = ctx.pfc->get<double>(ts.unknown_param).has_value() ||
+                           ctx.pfc->get<double>(ts.unknown_alias).has_value();
     if (target_present) {
       target_val = *target_opt;
     }

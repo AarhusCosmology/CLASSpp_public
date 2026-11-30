@@ -13,6 +13,7 @@
 
 #include "background_module.h"
 #include "cosmology.h"
+#include "dcdm_dr_species.h"
 #include "input_module.h"
 #include "thermodynamics_module.h"
 
@@ -207,6 +208,65 @@ void integrated_representation_refuses_two_grids() {
   expect(refused, "refused");
 }
 
+// Decaying CDM to dark radiation: the density today (Omega_dcdmdr) or before any decay
+// (Omega_ini_dcdm) is the target, the other one the unknown, each in both spellings. Before, a
+// shooting build that saw DoShooting's trial unknown in the spelling the user had not used took
+// it for a second target and replaced the user's input by a guess: omega_ini_dcdm = 0.108 at
+// Gamma = 1-100 km/s/Mpc diverged (rho_crit < 0), and omega_dcdmdr = 0.1 left H(z = 0) below H0
+// (by 6.8e-4 at Gamma = 1, 0.7% at Gamma = 10).
+FileContent dcdm_sector(const std::string& key, double omega, const char* Gamma) {
+  FileContent fc = quiet();
+  fc.set("h", "0.685");
+  fc.set("omega_b", "0.0225");
+  fc.set("omega_cdm", "0.012");
+  fc.set("Gamma_dcdm", Gamma);
+  fc.set("output", "");
+  const double h2 = 0.685 * 0.685;
+  char value[32];
+  std::snprintf(value, sizeof value, "%.17g", key[0] == 'O' ? omega / h2 : omega);
+  fc.set(key, value);
+  return fc;
+}
+
+void dcdm_targets_in_both_spellings() {
+  const double h2 = 0.685 * 0.685;
+  for (const char* Gamma : {"1", "10"}) {
+    for (const char* key : {"omega_dcdmdr", "Omega_dcdmdr", "omega_ini_dcdm", "Omega_ini_dcdm"}) {
+      const bool today   = std::string(key).find("ini") == std::string::npos;
+      const double omega = today ? 0.1 : 0.108;
+      FileContent fc     = dcdm_sector(key, omega, Gamma);
+      Cosmology cosmology{fc};
+      const BackgroundModulePtr& bgm = cosmology.GetBackgroundModule();
+      const InputModulePtr& im       = cosmology.GetInputModule();
+      const double H0                = im->background_.H0;
+      const auto& sector = dynamic_cast<const DCDM_DR_Species&>(**im->all_species_.find("DCDM_DR"));
+      double got         = 0.;
+      if (today) {
+        const double* row = bgm->background_table_.data() + (bgm->bt_size_ - 1) * bgm->bg_size_;
+        got               = (sector.dcdm().Rho(row) + sector.dr().Rho(row)) / (H0 * H0);
+      }
+      else {  // before any decay: rho_dcdm a^3 at the first row
+        const double* row = bgm->background_table_.data();
+        const double a    = row[bgm->index_bg_a_];
+        got               = sector.dcdm().Rho(row) * a * a * a / (H0 * H0);
+      }
+      const double asked = omega / h2;
+      std::printf(
+          "  Gamma = %-2s %-14s: asked %.8e, got %.8e, H(0)/H0 - 1 = %+.2e, %d evaluations\n",
+          Gamma,
+          key,
+          asked,
+          got,
+          H_today_over_H0(cosmology) - 1.,
+          im->shooting_evaluations_);
+      // the shooting closes to tol_shooting_deltaF (Omega); the initial density is an input
+      expect(std::fabs(got / asked - 1.) < 1e-5, "std::fabs(got / asked - 1.) < 1e-5");
+      expect(std::fabs(H_today_over_H0(cosmology) - 1.) < 1e-6,
+             "std::fabs(H_today_over_H0(cosmology) - 1.) < 1e-6");
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -224,6 +284,7 @@ int main() {
   run("combined mode hits its target: proxy", [] { combined_mode_hits_its_target("proxy"); });
   run("initial mode, proxy", initial_mode_proxy_closes_the_budget);
   run("integrated representation refuses two grids", integrated_representation_refuses_two_grids);
+  run("decaying CDM targets in both spellings", dcdm_targets_in_both_spellings);
   std::printf(failures ? "shooting_test: %d FAILED\n" : "shooting_test: all passed\n", failures);
   return failures ? 1 : 0;
 }

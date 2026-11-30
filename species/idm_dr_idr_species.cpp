@@ -339,10 +339,11 @@ void IDM_DR_IDR_Species::AddCouplingDerivs(double /*tau*/,
                                 ctx.k2 * pvecthermo[pth_mod->index_th_cidm_dr2_] *
                                     y[idm_dr_lay.idx_delta];
 
-    // IDR velocity coupling
-    if (ctx.idr_nature == idr_free_streaming) {
-      dy[idr_lay.idx_theta] += dmu_idm_dr * (theta_idm_dr - theta_idr);
+    // IDR velocity coupling, for a fluid as for free streaming: the reaction to the drag on the
+    // IDM_DR, so that the two exchange momentum
+    dy[idr_lay.idx_theta] += dmu_idm_dr * (theta_idm_dr - theta_idr);
 
+    if (ctx.idr_nature == idr_free_streaming) {
       // IDR Compton collision terms in hierarchy l>=2
       const int l_max = idr_lay.l_max;
       for (int l = 2; l <= l_max; l++) {
@@ -359,13 +360,20 @@ void IDM_DR_IDR_Species::AddCouplingDerivs(double /*tau*/,
     const double tca_shear_idm_dr = 0.5 * 8. / 15. / dmu_idm_dr / idr_->alpha_idm_dr()[0] *
                                     (theta_idm_dr + ctx.metric_shear);
 
-    const double tca_slip_idm_dr = (idm_dr().nindex_idm_dr() - 2. / (1. + Sinv)) *
-                                       ctx.a_prime_over_a * (theta_idm_dr - theta_idr) +
-                                   1. / (1. + Sinv) / dmu_idm_dr *
-                                       (-ctx.a_prime_over_a * theta_idm_dr +
-                                        ctx.k2 * pvecthermo[pth_mod->index_th_cidm_dr2_] *
-                                            y[idm_dr_lay.idx_delta] +
-                                        ctx.k2 * Sinv * (delta_idr / 4. - tca_shear_idm_dr));
+    // The slip theta_idm_dr - theta_idr to first order in 1/dmu_idm_dr, as the baryon-photon
+    // slip: the second term is the time derivative of the uncoupled forces, with
+    // delta' = -(theta + metric_continuity) for both (class_public v3.4.3).
+    const double H_prime =
+        pvecback[ppaw.perturbations_module->GetBackgroundModule()->index_bg_H_prime_];
+    const double tca_slip_idm_dr =
+        (idm_dr().nindex_idm_dr() - 2. / (1. + Sinv)) * ctx.a_prime_over_a *
+            (theta_idm_dr - theta_idr) +
+        1. / (1. + Sinv) / dmu_idm_dr *
+            (-theta_idm_dr * (H_prime * ctx.a + 2. * ctx.a_prime_over_a * ctx.a_prime_over_a) -
+             ctx.a_prime_over_a * (0.5 * ctx.k2 * delta_idr + ctx.metric_euler) -
+             ctx.k2 * pvecthermo[pth_mod->index_th_cidm_dr2_] *
+                 (theta_idm_dr + ctx.metric_continuity) +
+             ctx.k2 / 3. * (theta_idr + ctx.metric_continuity));
 
     // ASSIGN (=): TCA replaces the free-streaming velocity written by the children
     dy[idm_dr_lay.idx_theta] = 1. / (1. + Sinv) *
