@@ -47,6 +47,10 @@ class PerturbationsModule : public BaseModule {
   PpfFluid* ppf_fluid() const {
     return resolved_.ppf_fluid;
   }
+  /** The species that modifies gravity, or nullptr. */
+  const ModifiedGravity* gravity() const {
+    return resolved_.gravity;
+  }
 
   PerturbationsModule(InputModulePtr input_module,
                       BackgroundModulePtr background_module,

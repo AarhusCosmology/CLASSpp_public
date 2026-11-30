@@ -44,6 +44,12 @@ class AxionEDEFluid : public FluidSpecies {
                    double* dw_over_da_fld,
                    double* integral_fld) const override;
   double Cs2(double k2, double a) const override;
+  /** (1 + w_i) + (w_f - w_i) s and w - (w_f - w_i)(r/3)(1 - s) s/(1 + w), s = 1/(1 + (a_c/a)^r):
+   *  with w_i = -1, 1 + w = 1.5 (a/a_c)^4.5 at n = 3 is 1e-17 by a = a_c/6000, where
+   *  -1 + 1e-17 is -1, and the fluid's 1/(1 + w) and c_a^2 were 0/0 for the modes that start
+   *  there (k >~ 3/Mpc at log10 z_c = 3.55). c_a^2 tends to w_i - r/3, finite. */
+  double OnePlusW(double a, double w_fld) const override;
+  double Ca2(double a, double a_prime_over_a, double w_fld, double dw_over_da_fld) const override;
   bool ReachesPhantomDivide() const override {
     // w(a) = w_i + (w_f - w_i)/(1 + (a_c/a)^r) > w_i = -1 strictly for all a > 0;
     // the exact -1 at the a = 0 asymptote lies outside the integration domain.

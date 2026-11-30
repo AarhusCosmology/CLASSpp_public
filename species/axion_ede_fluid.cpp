@@ -91,6 +91,49 @@ double AxionEDEFluid::Cs2(double k2, double a) const {
   return ((n_axion_ - 1.) * t + k2) / ((n_axion_ + 1.) * t + k2);
 }
 
+namespace {
+// s = 1/(1 + e^t) and 1 - s, without overflow for either sign of t.
+void Sigmoid(double t, double* s, double* one_minus_s) {
+  if (t > 0.) {
+    const double e = std::exp(-t);
+    *s             = e / (1. + e);
+    *one_minus_s   = 1. / (1. + e);
+  }
+  else {
+    const double e = std::exp(t);
+    *s             = 1. / (1. + e);
+    *one_minus_s   = e / (1. + e);
+  }
+}
+}  // namespace
+
+double AxionEDEFluid::OnePlusW(double a, double /*w_fld*/) const {
+  if (a <= 0.) {
+    return 1. + w_i_;
+  }
+  const double r = 3. * (w_f_ - w_i_) / nu_;
+  double s;
+  double one_minus_s;
+  Sigmoid(r * std::log(a_c_ / a), &s, &one_minus_s);
+  return (1. + w_i_) + (w_f_ - w_i_) * s;
+}
+
+double AxionEDEFluid::Ca2(double a,
+                          double /*a_prime_over_a*/,
+                          double w_fld,
+                          double /*dw_over_da_fld*/) const {
+  /* c_a^2 = w - a (dw/da) / (3 (1 + w)), with a dw/da = (w_f - w_i) r s (1 - s). */
+  if (a <= 0.) {
+    return w_fld;
+  }
+  const double dw = w_f_ - w_i_;
+  const double r  = 3. * dw / nu_;
+  double s;
+  double one_minus_s;
+  Sigmoid(r * std::log(a_c_ / a), &s, &one_minus_s);
+  return w_fld - dw * r / 3. * one_minus_s * s / ((1. + w_i_) + dw * s);
+}
+
 void AxionEDEFluid::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
                                            double* y,
                                            const PerturbIcContext& ctx) {
@@ -112,7 +155,7 @@ void AxionEDEFluid::ApplyInitialConditions(const BaseSpecies::PerturbLayout& bas
   const double cs2   = Cs2(ctx.k * ctx.k, ctx.a);
   const double denom = 32. + 6. * cs2 + 12. * w_f_;
 
-  y[layout.idx_delta] = 0.5 * ctx.ktau_two * (1. + w_fld) * (-4. + 3. * cs2) / denom *
+  y[layout.idx_delta] = 0.5 * ctx.ktau_two * OnePlusW(ctx.a, w_fld) * (-4. + 3. * cs2) / denom *
                         ctx.ppr->curvature_ini * ctx.s2_squared;
   y[layout.idx_theta] = -0.5 * ctx.k * ctx.ktau_three * cs2 / denom * ctx.ppr->curvature_ini *
                         ctx.s2_squared;

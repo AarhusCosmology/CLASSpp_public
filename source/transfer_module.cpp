@@ -1106,10 +1106,19 @@ void TransferModule::transfer_type_properties() {
                 ppr->transfer_neglect_l_half_S_t0);
             break;
           case TransferTerm::cmb_t1:
+            /* After recombination T1 is e^-kappa k (alpha' + 2 aH alpha - eta) = e^-kappa k
+               (psi - phi), the gravitational slip, which GR keeps near zero once the neutrinos'
+               shear has decayed. A modified gravity keeps one (-delta f/f for a scalar-tensor
+               theory), and dropping it above transfer_neglect_late_source cost Early Modified
+               Gravity 3.9% in TT at l = 410, 1.4% at l = 500. The cut also sits on the l = 400
+               sample itself (the threshold is 400 r_a/(tau0 - tau_rec), 1 to rounding when
+               flat), so the background step decided whether that sample was cut: 2% at the
+               first trough between steps 5e-4 and 4.95e-4. Late slip sources cost nothing
+               measurable to keep. */
             cmb(pt->index_tp_t1_,
                 SCALAR_TEMPERATURE_1,
                 ppr->transfer_neglect_delta_k_S_t1,
-                true,
+                pt->gravity() == nullptr,
                 ppr->transfer_neglect_l_half_S_t1);
             break;
           case TransferTerm::cmb_t2:

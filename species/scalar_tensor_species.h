@@ -109,6 +109,9 @@ class ScalarTensorSpecies : public BaseSpecies, public ModifiedGravity {
    *  the quartic oscillator at the amplitude its energy implies (0 for lambda = 0), or the
    *  slip's rate (SlipSamplingRate) if larger. See BaseSpecies::SourceSamplingRate. */
   double SourceSamplingRate(const double* pvecback) const override;
+  /** A twentieth of the quartic oscillation's period in ln a (0 for lambda = 0): at the default
+   *  step the table gives a late field 3 to 6 rows per period. */
+  double BackgroundTableStep(const double* pvecback) const override;
 
   double PhiPrimePrime(const double* pvecback) const {
     return pvecback[index_bg_phi_prime_prime_];
@@ -212,6 +215,12 @@ class ScalarTensorSpecies : public BaseSpecies, public ModifiedGravity {
   Coupling CouplingAt(const double* y, const perturb_workspace* ppw) const;
   /** delta phi'' from the perturbed Klein-Gordon equation in trace form. */
   double DeltaPhiPrimePrime(double k, const double* y, const perturb_workspace* ppw) const;
+  /** omega/pi of the quartic oscillator, per unit conformal time, at the amplitude the field's
+   *  energy implies; 0 for lambda = 0. */
+  double QuarticOscillationRate(const double* pvecback) const;
+  /** Refuses the point once the quartic field's parametric resonance has grown its perturbation
+   *  in this mode past what linear theory can carry into the late-time metric. */
+  void RefuseResonance(double k, const double* y, const perturb_workspace* ppw) const;
 
   std::string output_suffix_ = "st";
   double N_                  = 1.;

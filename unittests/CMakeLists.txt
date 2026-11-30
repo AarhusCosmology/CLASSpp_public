@@ -58,6 +58,7 @@ class_unit_test(test-sign-switching-lambda species/sign_switching_lambda_test.cp
 class_unit_test(test-wzdr species/wzdr_test.cpp)
 class_unit_test(test-ultralight-axion species/ultralight_axion_test.cpp)
 class_unit_test(test-idm-ide species/idm_ide_test.cpp)
+class_unit_test(test-quartic-scalar-tensor species/quartic_scalar_tensor_test.cpp)
 class_unit_test(test-idm-dr species/idm_dr_test.cpp)
 class_unit_test(test-dark-energy-budget source/dark_energy_budget_test.cpp)
 class_unit_test(test-derived-parameters source/derived_parameters_test.cpp)

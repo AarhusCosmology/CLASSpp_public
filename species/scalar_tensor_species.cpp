@@ -258,20 +258,40 @@ double ScalarTensorSpecies::SlipSamplingRate(const double* pvecback) const {
          sqrt(F(phi));
 }
 
-double ScalarTensorSpecies::SourceSamplingRate(const double* pvecback) const {
+double ScalarTensorSpecies::QuarticOscillationRate(const double* pvecback) const {
   /* phi'' = -lambda phi^3 (per unit cosmic time) oscillates with period 7.4163/(sqrt(lambda) A)
-     at amplitude A, and the energy lambda A^4/4 = phi_dot^2/2 + lambda phi^4/4 gives A.
-     Twice the frequency: twenty source samples per period. */
-  const double slip = SlipSamplingRate(pvecback);
+     at amplitude A, and the energy lambda A^4/4 = phi_dot^2/2 + lambda phi^4/4 gives A. */
   if (lambda_class_ <= 0.) {
-    return slip;
+    return 0.;
   }
   const double a       = pvecback[bgm_->index_bg_a_];
   const double phi     = pvecback[index_bg_phi_];
   const double phi_dot = pvecback[index_bg_phi_prime_] / a;
   const double energy  = 0.5 * phi_dot * phi_dot + 0.25 * lambda_class_ * pow(phi, 4);
   const double A       = pow(4. * energy / lambda_class_, 0.25);
-  return std::max(2. * a * sqrt(lambda_class_) * A / 7.4163, slip);
+  return 2. * a * sqrt(lambda_class_) * A / 7.4163;
+}
+
+double ScalarTensorSpecies::SourceSamplingRate(const double* pvecback) const {
+  /* Twice the frequency: twenty source samples per period. */
+  return std::max(QuarticOscillationRate(pvecback), SlipSamplingRate(pvecback));
+}
+
+double ScalarTensorSpecies::BackgroundTableStep(const double* pvecback) const {
+  /* The perturbations read phi, phi' and phi'' from the background table's spline. A quartic
+     field's conformal frequency stays constant once it oscillates (a phi is a cn function of
+     tau), so per e-fold it rises as 1/(aH): at the World Cup's lambda = 10^(2 alpha)/Mpc^2,
+     alpha = 3.2 and sigma_i = 0.3, 150 rad per e-fold today, 6 rows per period at the default
+     step, and TT 9e-3 off at low l (EMG at alpha = 3: 38x). From 12 rows per period on the
+     spectra agree with 100 rows to 1e-4 (2e-3 in TT at low l for EMG, which 100 rows does not
+     move further until it changes the LambdaCDM floor as well). Twenty rows: the period in ln a
+     is 2 aH/rate. */
+  constexpr double kRowsPerPeriod = 20.;
+  const double rate               = QuarticOscillationRate(pvecback);
+  if (rate <= 0.) {
+    return 0.;
+  }
+  return 2. * pvecback[bgm_->index_bg_a_] * pvecback[bgm_->index_bg_H_] / (kRowsPerPeriod * rate);
 }
 
 void ScalarTensorSpecies::AddBackgroundOutput(OutputTable& row, const double* pvecback) const {
@@ -438,6 +458,56 @@ void ScalarTensorSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
   const perturb_workspace* ppw = ppaw.ppw;
   dy[layout.idx_phi]           = y[layout.idx_phi_prime];
   dy[layout.idx_phi_prime]     = DeltaPhiPrimePrime(ppw->scalar_ctx.k, y, ppw);
+  if (lambda_class_ > 0.) {
+    RefuseResonance(ppw->scalar_ctx.k, y, ppw);
+  }
+}
+
+void ScalarTensorSpecies::RefuseResonance(double k,
+                                          const double* y,
+                                          const perturb_workspace* ppw) const {
+  /* Once oscillating, a phi is a cn function of conformal time with frequency
+     omega = 0.8472 sqrt(lambda) a A, and the fluctuations obey Lame's equation, whose band
+     3/2 < k^2/(lambda a^2 A^2) < sqrt(3) is unstable: they grow as exp(0.036 sqrt(lambda) a A tau)
+     (Greene, Kofman, Linde and Starobinsky, hep-ph/9705347). These equations reproduce the band
+     and that rate to 6%. Nothing in linear theory stops the growth: within the H0 World Cup's
+     priors the field's perturbation in the band comes to outweigh everything else in the metric
+     by up to 1e10 today, where the real field would long have fragmented into radiation at a
+     fraction of its energy density, about 1e-5 of the total today.
+
+     The growth is exponential in 10^(alpha/2), and how soon it shows depends on how strongly
+     the coupling seeds it (a background estimate of the growth, mu times the integral of
+     sqrt(lambda) a A, broke at 14.5 e-folds for EMG at sigma_i = 0.2 and was harmless at 17.7 for
+     sigma_i = 0.4), so the point is judged by what the resonance does: once the field's terms in
+     the 00 Einstein equation exceed a tenth of everything else's in a mode after z = 3, linear
+     theory no longer gives the late metric that the ISW effect and lensing read. Measured over the
+     calendar's priors (benchmarks/calendar_bugs/rnr/): low-l TT moves 2e-3 from its trend at a
+     share of 0.07, 1.5e-2 at 0.16 and 15% at 0.37, where cosmic variance there is 10-30%; the
+     share grows tenfold within 0.1 in alpha, and which mode of the k grid sits in the 7%-wide
+     band moves the edge by a few hundredths in alpha. */
+  constexpr double kCheckFromA        = 0.25;
+  constexpr double kMaxResonanceShare = 0.1;
+  const Coupling c                    = CouplingAt(y, ppw);
+  if (c.a < kCheckFromA) {
+    return;
+  }
+  const double* pvecback = ppw->pvecback.data();
+  const double phi       = pvecback[index_bg_phi_];
+  const double phi_prime = pvecback[index_bg_phi_prime_];
+  const double a2        = c.a * c.a;
+  const double delta_rho = (phi_prime * c.dphi_prime / a2 + dV(phi) * c.dphi) / 3.;
+  const double field     = 1.5 * a2 * delta_rho +
+                           0.5 * (3. * c.aH * c.df_prime + k * k * c.df + 3. * c.aH * c.aH * c.df);
+  const double rest      = 1.5 * a2 * (ppw->delta_rho - delta_rho);
+  class_test(fabs(field) > kMaxResonanceShare * fabs(rest),
+             "the quartic field's perturbation at k = %g/Mpc sources %.3g times the rest of the "
+             "00 Einstein equation at z = %.3g (more than %g): its parametric resonance has "
+             "grown it beyond linear perturbation theory (lambda_st too large for phi_ini_st, "
+             "or xi_st)",
+             k,
+             fabs(field / rest),
+             1. / c.a - 1.,
+             kMaxResonanceShare);
 }
 
 BaseSpecies::StressEnergyContribution ScalarTensorSpecies::StressEnergy(

@@ -904,6 +904,18 @@ class BaseSpecies {
   }
 
   /**
+   * The largest step in ln a with which the background table resolves this species at the state
+   * `pvecback`, or 0 if any step does. The table is uniform in ln a at back_integration_stepsize
+   * and every later module splines it; a field that oscillates faster than a few rows per period
+   * reaches the perturbations aliased (a quartic field at 6 rows per period put low-l TT 2% off,
+   * 38x off at 3). After solving, BackgroundModule re-solves at the smallest step any species
+   * asked for at any row, so a species that asks nothing leaves the table as it was.
+   */
+  virtual double BackgroundTableStep(const double* /*pvecback*/) const {
+    return 0.;
+  }
+
+  /**
    * Highest multipole index this species' hierarchy will address in this mode,
    * or 0 if it carries none.
    *

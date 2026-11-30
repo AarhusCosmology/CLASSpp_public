@@ -693,69 +693,103 @@ void BackgroundModule::background_solve_evolver() {
 
   bpaw.pvecback = pvecback.data();
 
-  /** - impose initial conditions with background_initial_conditions() */
-  background_initial_conditions(pvecback.data(), pvecback_integration.data());
+  /* Solves the background from its initial conditions to today and fills the tables at rows
+     uniform in ln a, `step` apart. */
+  auto solve = [&](double step) {
+    /** - impose initial conditions with background_initial_conditions() */
+    background_initial_conditions(pvecback.data(), pvecback_integration.data());
 
-  /** - Determine output vector */
-  double loga_ini   = log(pvecback_integration[index_bi_a_]);
-  double loga_final = 0.;
-  bt_size_          = (loga_final - loga_ini) / ppr->back_integration_stepsize;
-  std::vector<double> loga(bt_size_);
-  /* used_in_output is indexed by EQUATION, not by output row: the evolvers read
-     used_in_output[k] for k < neq when deciding which components of the dense
-     output to reconstruct. Size it by the equation count handed to the evolver
-     below (bi_size_ - 1), not by bt_size_ -- a species with a large integrated
-     background grid (e.g. a decaying-NCDM daughter momentum grid) makes neq
-     exceed bt_size_ and every component past bt_size_ then reads heap garbage,
-     silently dropping it from the interpolated table. Every background variable
-     is needed by the output, so all entries are 1. */
-  std::vector<int> used_in_output(bi_size_ - 1, 1);
-  for (int index_loga = 0; index_loga < bt_size_; index_loga++) {
-    loga[index_loga] = loga_ini + index_loga * (loga_final - loga_ini) / (bt_size_ - 1);
+    /** - Determine output vector */
+    double loga_ini   = log(pvecback_integration[index_bi_a_]);
+    double loga_final = 0.;
+    bt_size_          = (loga_final - loga_ini) / step;
+    std::vector<double> loga(bt_size_);
+    /* used_in_output is indexed by EQUATION, not by output row: the evolvers read
+       used_in_output[k] for k < neq when deciding which components of the dense
+       output to reconstruct. Size it by the equation count handed to the evolver
+       below (bi_size_ - 1), not by bt_size_ -- a species with a large integrated
+       background grid (e.g. a decaying-NCDM daughter momentum grid) makes neq
+       exceed bt_size_ and every component past bt_size_ then reads heap garbage,
+       silently dropping it from the interpolated table. Every background variable
+       is needed by the output, so all entries are 1. */
+    std::vector<int> used_in_output(bi_size_ - 1, 1);
+    for (int index_loga = 0; index_loga < bt_size_; index_loga++) {
+      loga[index_loga] = loga_ini + index_loga * (loga_final - loga_ini) / (bt_size_ - 1);
+    }
+    // -ffast-math robustness fix: preserve exact boundary values.
+    loga.front() = loga_ini;
+    loga.back()  = loga_final;
+
+    /** - Remember that we evolve tau at index_bi_a: */
+    pvecback_integration[index_bi_a_] = pvecback_integration[index_bi_tau_];
+
+    /** - allocate background tables */
+    tau_table_.resize(bt_size_);
+    z_table_.resize(bt_size_);
+    d2tau_dz2_table_.resize(bt_size_);
+    background_table_.resize(bt_size_ * bg_size_);
+    d2background_dtau2_table_.resize(bt_size_ * bg_size_);
+
+    /* The options are built alongside the evolver choice, and carry ONLY what the
+       chosen evolver honours -- setting anything else is now an error rather than
+       a silent ignore. That makes visible here what used to be buried in the
+       evolver implementations: the Jacobian diagonal matters to etd alone. */
+    auto derivs = [this, &bpaw](double x, double* y, double* dy) {
+      background_derivs_loga(x, y, dy, &bpaw);
+    };
+    auto derivs_diagonal = [this, &bpaw](double x, double* y, double* diag) {
+      background_derivs_diagonal_loga(x, y, diag, &bpaw);
+    };
+    auto add_line_to_bg_table = [this](double x, double* y, double* dy, int index_x) {
+      background_add_line_to_bg_table(x, y, dy, index_x);
+    };
+
+    EvolverOptions options;
+    options.rtol            = ppr->tol_background_integration;
+    options.x_sampling      = loga.data();
+    options.x_sampling_size = bt_size_;
+    options.used_in_output  = used_in_output.data();
+    options.output          = add_line_to_bg_table;
+
+    const EvolverDiagonal diagonal = derivs_diagonal;
+    const Evolver generic_evolver =
+        SelectEvolver(ppr->evolver_background, options, ppr->erk_controller_config(), &diagonal);
+
+    /* Size of vector to integrate is (bi_size_-1) rather than
+     * (bi_size_), since a is not integrated.
+     */
+    generic_evolver(derivs,
+                    loga_ini,
+                    loga_final,
+                    pvecback_integration.data(),
+                    bi_size_ - 1,
+                    options);
+  };
+
+  solve(ppr->back_integration_stepsize);
+
+  /* A species that the table at back_integration_stepsize does not resolve (a field oscillating
+     faster than the rows) asks for a smaller step at the rows where it needs one; the table is
+     then solved again, uniformly at the smallest step asked for anywhere. */
+  double table_step = ppr->back_integration_stepsize;
+  for (int i = 0; i < bt_size_; i++) {
+    const double* row = background_table_.data() + i * bg_size_;
+    for (const auto& [name, sp] : all_species_) {
+      const double step = sp->BackgroundTableStep(row);
+      if ((step > 0.) && (step < table_step)) {
+        table_step = step;
+      }
+    }
   }
-  // -ffast-math robustness fix: preserve exact boundary values.
-  loga.front() = loga_ini;
-  loga.back()  = loga_final;
-
-  /** - Remember that we evolve tau at index_bi_a: */
-  pvecback_integration[index_bi_a_] = pvecback_integration[index_bi_tau_];
-
-  /** - allocate background tables */
-  tau_table_.resize(bt_size_);
-  z_table_.resize(bt_size_);
-  d2tau_dz2_table_.resize(bt_size_);
-  background_table_.resize(bt_size_ * bg_size_);
-  d2background_dtau2_table_.resize(bt_size_ * bg_size_);
-
-  /* The options are built alongside the evolver choice, and carry ONLY what the
-     chosen evolver honours -- setting anything else is now an error rather than
-     a silent ignore. That makes visible here what used to be buried in the
-     evolver implementations: the Jacobian diagonal matters to etd alone. */
-  auto derivs = [this, &bpaw](double x, double* y, double* dy) {
-    background_derivs_loga(x, y, dy, &bpaw);
-  };
-  auto derivs_diagonal = [this, &bpaw](double x, double* y, double* diag) {
-    background_derivs_diagonal_loga(x, y, diag, &bpaw);
-  };
-  auto add_line_to_bg_table = [this](double x, double* y, double* dy, int index_x) {
-    background_add_line_to_bg_table(x, y, dy, index_x);
-  };
-
-  EvolverOptions options;
-  options.rtol            = ppr->tol_background_integration;
-  options.x_sampling      = loga.data();
-  options.x_sampling_size = bt_size_;
-  options.used_in_output  = used_in_output.data();
-  options.output          = add_line_to_bg_table;
-
-  const EvolverDiagonal diagonal = derivs_diagonal;
-  const Evolver generic_evolver =
-      SelectEvolver(ppr->evolver_background, options, ppr->erk_controller_config(), &diagonal);
-
-  /* Size of vector to integrate is (bi_size_-1) rather than
-   * (bi_size_), since a is not integrated.
-   */
-  generic_evolver(derivs, loga_ini, loga_final, pvecback_integration.data(), bi_size_ - 1, options);
+  if (table_step < ppr->back_integration_stepsize) {
+    if (pba->background_verbose > 0) {
+      printf(
+          " -> background table resolved at a step of %g in ln a (back_integration_stepsize %g)\n",
+          table_step,
+          ppr->back_integration_stepsize);
+    }
+    solve(table_step);
+  }
 
   /** - deduce age of the Universe */
   /* -> age in Gyears */

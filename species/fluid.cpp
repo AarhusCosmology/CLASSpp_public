@@ -104,17 +104,17 @@ void FluidSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
 
   const double w_fld          = ppw->pvecback[index_bg_w_fld_];
   const double dw_over_da_fld = ppw->pvecback[index_bg_dw_over_da_fld_];
-  const double w_prime_fld    = dw_over_da_fld * a_prime_over_a * a;
-  const double ca2            = w_fld - w_prime_fld / 3. / (1. + w_fld) / a_prime_over_a;
+  const double one_plus_w     = OnePlusW(a, w_fld);
+  const double ca2            = Ca2(a, a_prime_over_a, w_fld, dw_over_da_fld);
   const double cs2            = Cs2(k2, a);
 
-  dy[layout.idx_delta] = -(1. + w_fld) * (y[layout.idx_theta] + metric_continuity) -
+  dy[layout.idx_delta] = -one_plus_w * (y[layout.idx_theta] + metric_continuity) -
                          3. * (cs2 - w_fld) * a_prime_over_a * y[layout.idx_delta] -
-                         9. * (1. + w_fld) * (cs2 - ca2) * a_prime_over_a * a_prime_over_a *
+                         9. * one_plus_w * (cs2 - ca2) * a_prime_over_a * a_prime_over_a *
                              y[layout.idx_theta] / k2;
 
   dy[layout.idx_theta] = -(1. - 3. * cs2) * a_prime_over_a * y[layout.idx_theta] +
-                         cs2 * k2 / (1. + w_fld) * y[layout.idx_delta] + metric_euler;
+                         cs2 * k2 / one_plus_w * y[layout.idx_delta] + metric_euler;
 }
 
 void FluidSpecies::FillSources(const BaseSpecies::PerturbLayout& base,
@@ -260,12 +260,10 @@ BaseSpecies::StressEnergyContribution FluidSpecies::StressEnergy(
     double dw_over_da_fld;
     double integral_fld;
     ComputeWFld(a, &w_fld, &dw_over_da_fld, &integral_fld);
-    const double w_prime_fld = dw_over_da_fld * a_prime_over_a * a;
-
     const double rho                  = pvecback[index_bg_rho_fld_];
     const double delta_rho_fld        = rho * y[layout.idx_delta];
-    const double rho_plus_p_theta_fld = (1. + w_fld) * rho * y[layout.idx_theta];
-    const double ca2_fld              = w_fld - w_prime_fld / 3. / (1. + w_fld) / a_prime_over_a;
+    const double rho_plus_p_theta_fld = OnePlusW(a, w_fld) * rho * y[layout.idx_theta];
+    const double ca2_fld              = Ca2(a, a_prime_over_a, w_fld, dw_over_da_fld);
 
     se.delta_p = cs2 * delta_rho_fld +
                  (cs2 - ca2_fld) * (3. * a_prime_over_a * rho_plus_p_theta_fld / k2);

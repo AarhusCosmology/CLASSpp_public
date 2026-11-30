@@ -114,6 +114,18 @@ class FluidSpecies : public BaseSpecies {
     return cs2_fld_;
   }
 
+  /** 1 + w at a, and the adiabatic sound speed c_a^2 = w - w'/(3 aH (1 + w)), from the w and
+   *  dw/da the background holds. The true-fluid equations divide by 1 + w; an equation of
+   *  state that approaches -1 (AxionEDEFluid before a_c, where -1 + 1e-17 is -1) overrides
+   *  both with forms that do not cancel. */
+  virtual double OnePlusW(double /*a*/, double w_fld) const {
+    return 1. + w_fld;
+  }
+  virtual double Ca2(double a, double a_prime_over_a, double w_fld, double dw_over_da_fld) const {
+    const double w_prime_fld = dw_over_da_fld * a_prime_over_a * a;
+    return w_fld - w_prime_fld / 3. / (1. + w_fld) / a_prime_over_a;
+  }
+
   /** True iff w(a) reaches or crosses -1 between the infinite past and today, which
    *  would make the true-fluid delta/theta equations divide by 1+w. The base fluid
    *  answers with the historical endpoint test (w at a=0 and a=1, product of (1+w)

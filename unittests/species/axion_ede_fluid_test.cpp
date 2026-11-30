@@ -1,5 +1,6 @@
 #include "axion_ede_fluid.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -8,6 +9,8 @@
 #include <vector>
 
 #include "background.h"
+#include "cosmology.h"
+#include "nonlinear_module.h"
 #include "parser.h"
 #include "species_build_context.h"
 
@@ -28,6 +31,35 @@ static double QuadIntegral(const AxionEDEFluid& fld, double a) {
     s += f(la + i * h);
   }
   return s * h;
+}
+
+// The H0 advent calendar's point (the World Cup's AxiCLASS field: f_EDE = 0.05 at log10 z_c = 3.55,
+// Theta_i = 2.5) with modes to k = 10/Mpc, as halofit asks for: finite, and the limit of
+// w_fld_i -> -1 (it ran only off -1 before, and the two agree to 3e-5 in P_nl).
+static std::vector<double> LinearPk(const std::string& w_fld_i) {
+  FileContent fc;
+  fc.set("fluid_equation_of_state", "pheno_axion");
+  fc.set("n_pheno_axion", "3");
+  fc.set("fraction_fld_ac", "0.05");
+  fc.set("log10_axion_ac", "-3.55");
+  fc.set("Theta_initial_fld", "2.5");
+  fc.set("output", "mPk");
+  fc.set("P_k_max_1/Mpc", "10");
+  fc.set("input_verbose", "0");
+  fc.set("write warnings", "no");
+  fc.set("write parameters", "no");
+  if (!w_fld_i.empty()) {
+    fc.set("w_fld_i", w_fld_i);
+  }
+  Cosmology cosmo{fc};
+  const auto& nl = *cosmo.GetNonlinearModule();
+  std::vector<double> pk;
+  for (double k = 1e-3; k < 9.; k *= 1.3) {
+    double p = 0.;
+    nl.nonlinear_pk_at_k_and_z(pk_linear, k, 0., nl.index_pk_m_, &p, nullptr);
+    pk.push_back(p);
+  }
+  return pk;
 }
 
 int main() {
@@ -100,6 +132,25 @@ int main() {
     const double c = fld.Cs2(k2, a_test);
     assert(c >= prev - 1e-15 && c <= 1. + 1e-15);
     prev = c;
+  }
+
+  // ── 1 + w and c_a^2 before a_c, where -1 + (1 + w) rounds to -1: the fluid equations divide
+  //    by 1 + w, and c_a^2 = w - a w_a/(3(1 + w)) was 0/0 there (NaN for the modes that start
+  //    before a_c/6000, k >~ 3/Mpc at log10 a_c = -3.55). r = 3(w_f - w_i)/nu = 4.5.
+  {
+    const double a_early = a_c * 1e-5;
+    fld.ComputeWFld(a_early, &w, &dw, &integ);
+    assert(w == -1.);  // the cancellation the overrides avoid
+    const double one_plus_w = fld.OnePlusW(a_early, w);
+    assert(one_plus_w > 0.);
+    assert(std::fabs(one_plus_w / (1.5 * std::pow(a_early / a_c, 4.5)) - 1.) < 1e-12);
+    assert(std::fabs(fld.Ca2(a_early, 1., w, dw) - (w_i - 4.5 / 3.)) < 1e-12);
+    for (double a : {a_c, 10. * a_c, 0.1 * a_c}) {  // where 1 + w is resolved, as the base form
+      fld.ComputeWFld(a, &w, &dw, &integ);
+      assert(std::fabs(fld.OnePlusW(a, w) / fld.FluidSpecies::OnePlusW(a, w) - 1.) < 1e-12);
+      const double aH = 0.37;  // c_a^2 does not depend on it
+      assert(std::fabs(fld.Ca2(a, aH, w, dw) - fld.FluidSpecies::Ca2(a, aH, w, dw)) < 1e-10);
+    }
   }
 
   // ════ CreateAll wiring ════
@@ -340,6 +391,17 @@ int main() {
     assert(crosser.ReachesPhantomDivide());
   }
 
+  {
+    const auto at_minus_one = LinearPk("");
+    const auto off_by_1e8   = LinearPk("-0.99999999");
+    double worst            = 0.;
+    for (size_t i = 0; i < at_minus_one.size(); ++i) {
+      assert(std::isfinite(at_minus_one[i]) && at_minus_one[i] > 0.);
+      worst = std::max(worst, std::fabs(at_minus_one[i] / off_by_1e8[i] - 1.));
+    }
+    std::printf("pheno_axion at w_i = -1 to k = 10/Mpc: P(k) %.2g from w_i = -1 + 1e-8\n", worst);
+    assert(worst < 1e-4);
+  }
   std::printf("axion EDE fluid tests passed\n");
   return 0;
 }
