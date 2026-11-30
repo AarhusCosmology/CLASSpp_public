@@ -92,6 +92,13 @@ WzdrThermoTable::Values WzdrThermoTable::Integrate(int sigma, double x) {
   auto panel = [&](double lo, double hi) {
     const double mid  = 0.5 * (lo + hi);
     const double half = 0.5 * (hi - lo);
+    /* GCC 14.2 and 14.3 crash vectorizing this loop (internal compiler error in
+       vectorizable_simd_clone_call) under -ffast-math with glibc 2.28's vector math header, which
+       declares exp, but not expm1, as a SIMD function (RHEL/Rocky 8, -march=x86-64-v3); GCC 15.2
+       does not. The table takes ~4 ms either way. */
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ == 14
+#pragma GCC novector
+#endif
     for (size_t i = 0; i < kGLx.size(); ++i) {
       add(mid - half * kGLx[i], half * kGLw[i]);
       add(mid + half * kGLx[i], half * kGLw[i]);
