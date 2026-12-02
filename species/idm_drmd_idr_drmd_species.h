@@ -121,10 +121,14 @@ class IDM_DRMD_IDR_DRMD_Species : public CompositeSpecies {
     return false;
   }
 
-  /** The tight coupling of idm_drmd to idr_drmd, which holds while the interaction
-   *  rate Gint exceeds tca_trigger_G_over_aH times aH. It depends on the background
-   *  alone, not on k. */
-  enum Regime { kTightlyCoupled = 0, kDecoupled = 1 };
+  /** The tight coupling of idm_drmd to idr_drmd holds while the interaction rate Gint exceeds
+   *  tca_trigger_G_over_aH times aH (kTightlyCoupled). The exact equations then run in one regime
+   *  per decade of Gint/(aH), from kDecoupled down to kRestartFloorGOverAH, and in a last one
+   *  below it: each switch restarts the evolver with a fresh Jacobian while Gint dies as
+   *  exp(-(1 + z_stop)/(1 + z)) (see ApproximationRegimeAt). The regimes depend on the
+   *  background alone, not on k. */
+  enum Regime { kTightlyCoupled = 0, kDecoupled = 1 };  // kDecoupled: the first decoupled regime
+  static constexpr double kRestartFloorGOverAH = 1e-2;
   int ApproximationCount() const override {
     return 1;
   }
@@ -182,6 +186,7 @@ class IDM_DRMD_IDR_DRMD_Species : public CompositeSpecies {
   double delta_Neff_drmd_       = 0.;
   double z_stop_                = 0.;
   double tca_trigger_G_over_aH_ = 0.;
+  int restart_decades_          = 0;  // decades of Gint/(aH) from the trigger to the floor
 
   int index_tp_delta_idm_drmd_ = -1;  // #309 transfer-source slots (composite-owned)
   int index_tp_theta_idm_drmd_ = -1;

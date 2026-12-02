@@ -1,5 +1,6 @@
 #include "idm_drmd_idr_drmd_species.h"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -115,13 +116,19 @@ void IDM_DRMD_IDR_DRMD_Species::ApplyInitialConditions(const BaseSpecies::Pertur
           double csp2;
           double Gint;
           const auto* bgm = ctx.p_mod->GetBackgroundModule().get();
-          ComputeIdmDrmd(ctx.ppw->pvecback[bgm->index_bg_a_],
+          const double a  = ctx.ppw->pvecback[bgm->index_bg_a_];
+          ComputeIdmDrmd(a,
                          idm_drmd_->Rho(ctx.ppw->pvecback.data()) /
                              idr_drmd_->Rho(ctx.ppw->pvecback.data()),
                          &Rint,
                          &csp2,
                          &Gint);
-          y[idm_drm_lay.idx_theta] = Gint / (4. + Gint) *
+          /* Deep in radiation domination theta_idr grows as tau^3 and G = Gint/(aH) is constant,
+             so theta_idm' = -aH theta_idm + Gint (theta_idr - theta_idm) is solved by
+             theta_idm = G/(4 + G) theta_idr. G is the ratio of rates (Gint alone, a rate,
+             gave the wrong dimension). */
+          const double G           = Gint / (ctx.ppw->pvecback[bgm->index_bg_H_] * a);
+          y[idm_drm_lay.idx_theta] = G / (4. + G) *
                                      ((idr_drm_lay.idx_theta >= 0) ? y[idr_drm_lay.idx_theta] : 0.);
         }
       }
@@ -271,7 +278,10 @@ IDM_DRMD_IDR_DRMD_Species::IDM_DRMD_IDR_DRMD_Species(const background& pba,
     : CompositeSpecies("IDM_DRMD_IDR_DRMD", BaseSpecies::EnergyType::Other), pba_(pba),
       has_idm_drmd_(omega0_idm_drmd != 0.), has_idr_drmd_(omega0_idr_drmd != 0.),
       f_idm_drmd_(f_idm_drmd), G_over_aH_drmd_(G_over_aH_drmd), delta_Neff_drmd_(delta_Neff_drmd),
-      z_stop_(z_stop), tca_trigger_G_over_aH_(tca_trigger_G_over_aH) {
+      z_stop_(z_stop), tca_trigger_G_over_aH_(tca_trigger_G_over_aH),
+      restart_decades_(std::max(0,
+                                static_cast<int>(std::ceil(
+                                    std::log10(tca_trigger_G_over_aH / kRestartFloorGOverAH))))) {
   auto idm  = std::make_unique<IDM_DRMDSpecies>(pba, omega0_idm_drmd);
   auto idr  = std::make_unique<IDR_DRMDSpecies>(pba, omega0_idr_drmd);
   idm_drmd_ = idm.get();
@@ -285,13 +295,36 @@ IDM_DRMD_IDR_DRMD_Species::IDM_DRMD_IDR_DRMD_Species(const background& pba,
 int IDM_DRMD_IDR_DRMD_Species::ApproximationRegimeAt(int /*which*/,
                                                      double /*k*/,
                                                      const double* pvecback) const {
-  const double a          = pvecback[bgm_->index_bg_a_];
-  const double conformalH = pvecback[bgm_->index_bg_H_] * a;
+  const double a            = pvecback[bgm_->index_bg_a_];
+  const double conformalH   = pvecback[bgm_->index_bg_H_] * a;
+  const double rho_idm_drmd = idm_drmd_->Rho(pvecback);
+  const double rho_idr_drmd = idr_drmd_->Rho(pvecback);
+  /* Without one of the fluids there is no coupling (and R or Gint would be 0/0 or 0 x inf). */
+  if (rho_idm_drmd <= 0. || rho_idr_drmd <= 0.) {
+    return kDecoupled + restart_decades_;
+  }
   double Rint;
   double csp2;
   double Gint;
-  ComputeIdmDrmd(a, idm_drmd_->Rho(pvecback) / idr_drmd_->Rho(pvecback), &Rint, &csp2, &Gint);
-  return (Gint > conformalH * tca_trigger_G_over_aH_) ? kTightlyCoupled : kDecoupled;
+  ComputeIdmDrmd(a, rho_idm_drmd / rho_idr_drmd, &Rint, &csp2, &Gint);
+  const double G_over_aH = Gint / conformalH;
+  if (G_over_aH > tca_trigger_G_over_aH_) {
+    return kTightlyCoupled;
+  }
+  /* Below the trigger the exact equations run, and their stiffness, the rate (1 + R) Gint at
+     which the slip theta_idr - theta_idm relaxes, dies with Gint as exp(-a/a_stop). ndf15
+     recomputes its Jacobian only when Newton converges too slowly. A Jacobian that overstates the
+     damping of the slip makes the Newton corrections along it small enough to pass the
+     convergence test, and the error estimate, built from the same corrections, misses it too:
+     the slip then follows the predictor and grows until today (the H0 advent calendar's door 19:
+     TT x1e3 at l < 10 at tol_perturb_integration = 1e-4; class_public's 1e-5 passed). A new
+     regime per decade of Gint/(aH) restarts the evolver, so that its Jacobian never overstates
+     the coupling by much more than a factor 10. Gint/(aH) only decreases (Gint a^2 H falls as
+     exp(-a/a_stop), and a^2 H never decreases), as the regimes must. */
+  const int decade = (G_over_aH > 0.) ? static_cast<int>(std::floor(
+                                            std::log10(tca_trigger_G_over_aH_ / G_over_aH)))
+                                      : restart_decades_;
+  return kDecoupled + std::min(decade, restart_decades_);
 }
 
 void IDM_DRMD_IDR_DRMD_Species::CopyPerturbationsAcrossSwitch(
@@ -309,7 +342,7 @@ void IDM_DRMD_IDR_DRMD_Species::CopyPerturbationsAcrossSwitch(
     return;
   }
   if ((ApproximationRegimeBefore(ctx) != kTightlyCoupled) ||
-      (ApproximationRegime(ctx.ppw) != kDecoupled)) {
+      (ApproximationRegime(ctx.ppw) == kTightlyCoupled)) {
     return;
   }
   double Rint;
@@ -323,9 +356,16 @@ void IDM_DRMD_IDR_DRMD_Species::CopyPerturbationsAcrossSwitch(
   const double a_prime_over_a = ctx.pvecback[bgm_->index_bg_H_] * ctx.a;
   const double theta_idr      = old_y[idr_old.idx_theta];
   const double delta_idr      = old_y[idr_old.idx_delta];
-  /* The children carried delta and theta across; only theta_idm_drmd is matched. */
-  new_y[idm_new.idx_theta] =
-      theta_idr - 1. / (1. + Rint) * (ctx.k * ctx.k / 4. * delta_idr + a_prime_over_a * theta_idr);
+  /* The children carried delta and theta across; only theta_idm_drmd is matched, to the slip
+     at first order in 1/Gint. theta_idm' = -a'/a theta_idm + metric_euler + Gint (theta_idr -
+     theta_idm), with theta_idm' that of the coupled fluid, (k^2 delta_idr/4 - R a'/a theta)/(1 + R)
+     + metric_euler, gives theta_idr - theta_idm = (k^2 delta_idr/4 + a'/a theta)/((1 + R) Gint).
+     Without the 1/Gint, a rate, the slip had the wrong dimension: where tight coupling ends early
+     (z_stop 6e4, f_idm 0.9: Gint ~ 5e3/Mpc at the switch) the kick moved phiphi at L > 500 by 4%
+     against the exact equations, which this matching reproduces to 3e-5. */
+  new_y[idm_new.idx_theta] = theta_idr -
+                             (ctx.k * ctx.k / 4. * delta_idr + a_prime_over_a * theta_idr) /
+                                 ((1. + Rint) * Gint);
 }
 
 // ── Perturbation coupling terms ───────────────────────────────────────────────

@@ -481,8 +481,15 @@ struct precision {
   double idm_dr_tight_coupling_trigger_tau_c_over_tau_h =
       0.015; /**< when to switch off the dark-tight-coupling approximation, second condition (see normal tca for full definition) */
 
-  double idm_drmd_tight_coupling_trigger_G_over_aH =
-      100000; /**< when to switch off the dark-tight-coupling approximation in DRMD, should be larger than at least 100 (currently set to a very high number as the code runs perfectly fine without the approximation.) */
+  /**
+   * When to switch off the DRMD dark tight coupling: it holds while Gamma > this x aH. The
+   * approximation is of zeroth order (theta_idm = theta_idr, no slip), so it misses the damping a
+   * finite coupling gives the acoustic oscillations and must end while the coupling is very tight.
+   * Below it the exact equations run, with the evolver restarted at every decade of Gamma/(aH)
+   * (IDM_DRMD_IDR_DRMD_Species::ApproximationRegimeAt): without the restarts ndf15 kept the
+   * Jacobian of the switch while Gamma died away, and the slip grew without bound.
+   */
+  double idm_drmd_tight_coupling_trigger_G_over_aH = 100000;
   int l_max_g =
       12; /**< number of momenta in Boltzmann hierarchy for photon temperature (scalar), at least 4 */
   int l_max_pol_g =
