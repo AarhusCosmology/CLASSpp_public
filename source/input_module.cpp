@@ -15,6 +15,7 @@
 
 #include "background_module.h"
 #include "cosmology.h"
+#include "fzero_brent.h"
 #include "lensing_module.h"
 #include "nonfinite.h"
 #include "nonlinear_module.h"
@@ -3776,19 +3777,38 @@ ShootingResult InputModule::DoShooting(const InputModulePtr& input_module) {
     dxdF[i]   /= scale;
   }
 
-  // Solve (fzero_Newton handles n>=1 and writes the solution back into xguess).
+  // Solve, writing the solution back into xguess. One unknown (100*theta_s alone, or one
+  // species target) is bracketed and closed by Brent's method, which converges where the
+  // residual wiggles (a scalar-tensor field still oscillating today) and where Newton would
+  // bounce between the wiggles' slopes; several unknowns take Newton's method.
   fc.is_shooting = true;
   int fevals     = 0;
   auto residual  = [&w](double* x, int x_size, double* output) {
     ShootingResidual(x, x_size, output, &w);
   };
-  fzero_Newton(residual,
-               xguess.data(),
-               dxdF.data(),
-               static_cast<int>(w.targets.size()),
-               input_module->precision_.tol_shooting_deltax,
-               input_module->precision_.tol_shooting_deltaF,
-               &fevals);
+  if (w.targets.size() == 1) {
+    // ShootingResidual writes one residual per target: size the buffer by the targets, not by
+    // the branch's knowledge that there is one (the static analyser cannot follow that).
+    auto residual_1d = [&residual, &w](double x) {
+      std::vector<double> output(w.targets.size());
+      residual(&x, 1, output.data());
+      return output[0];
+    };
+    xguess[0] = fzero_Brent(residual_1d,
+                            xguess[0],
+                            dxdF[0],
+                            input_module->precision_.tol_shooting_deltaF,
+                            &fevals);
+  }
+  else {
+    fzero_Newton(residual,
+                 xguess.data(),
+                 dxdF.data(),
+                 static_cast<int>(w.targets.size()),
+                 input_module->precision_.tol_shooting_deltax,
+                 input_module->precision_.tol_shooting_deltaF,
+                 &fevals);
+  }
 
   std::vector<std::string> resolved(w.targets.size());
   for (size_t i = 0; i < w.targets.size(); ++i) {

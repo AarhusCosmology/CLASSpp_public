@@ -135,15 +135,17 @@ struct precision {
    */
   double ula_switch_m_over_H = 10.;
   /**
-   * Shooting (InputModule::DoShooting) stops once the summed |Newton step| in the unknowns
-   * falls below this. Each unknown is measured in units of its own seed's magnitude, so this
-   * is relative. class_public's name and default.
+   * Shooting for several unknowns (InputModule::DoShooting, Newton's method) stops once the
+   * summed |Newton step| in the unknowns falls below this. Each unknown is measured in units of
+   * its own seed's magnitude, so this is relative. One unknown (Brent's method, fzero_Brent)
+   * converges on tol_shooting_deltaF alone. class_public's name and default.
    */
   double tol_shooting_deltax = 1e-4;
   /**
-   * Shooting stops once the summed |residual| falls below this. Every residual is in the units
-   * the data see it in: Omega (fractions of the critical density) for densities and budget
-   * closures, and 100*theta_s itself. class_public's name and default.
+   * Shooting stops once the summed |residual| falls below this; for one unknown, only then.
+   * Every residual is in the units the data see it in: Omega (fractions of the critical
+   * density) for densities and budget closures, and 100*theta_s itself. class_public's name
+   * and default.
    */
   double tol_shooting_deltaF = 1e-6;
   /**

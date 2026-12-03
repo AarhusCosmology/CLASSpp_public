@@ -146,6 +146,7 @@ set(CLASS_TOOLS_FILES
   tools/evolver_etd.cpp
   tools/evolver_ndf15.cpp
   tools/evolver_options.cpp
+  tools/fzero_brent.cpp
   tools/nonfinite.cpp
   tools/hyperspherical.cpp
   tools/parser.cpp

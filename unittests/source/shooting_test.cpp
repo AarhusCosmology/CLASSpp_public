@@ -267,6 +267,33 @@ void dcdm_targets_in_both_spellings() {
   }
 }
 
+// Early modified gravity at a point of the H0 advent calendar's run (door 21), inputs rounded to
+// five digits: the potential's constant Omega_Lambda_st that closes the budget is -0.022, 0.02
+// from the guess, but the field still oscillates today and puts wiggles of +-0.01 on the
+// residual, with stretches of negative slope. Before: Newton bounced between them and gave up
+// after 20 trials ("Newton's method failed to converge"), so the point was refused.
+void scalar_tensor_wiggling_residual_closes_the_budget() {
+  FileContent fc = quiet();
+  fc.set("omega_b", "0.02491");
+  fc.set("omega_cdm", "0.09639");
+  fc.set("H0", "84.153");
+  fc.set("N_ur", "0.00441");
+  fc.set("nu1.type", "ncdm_standard");
+  fc.set("nu1.deg", "3");
+  fc.set("nu1.T", "0.71611");
+  fc.set("nu1.m", "0.0523");
+  fc.set("xi_st", "11.154");
+  fc.set("phi_ini_st", "0.11722");
+  fc.set("lambda_st", "3.363e-110");
+  fc.set("output", "");
+  Cosmology cosmology{fc};
+  const double excess = H_today_over_H0(cosmology) - 1.;
+  std::printf("  H(0)/H0 - 1 = %+.2e, %d evaluations\n",
+              excess,
+              cosmology.GetInputModule()->shooting_evaluations_);
+  expect(std::fabs(excess) < 1e-6, "std::fabs(excess) < 1e-6");
+}
+
 }  // namespace
 
 int main() {
@@ -285,6 +312,8 @@ int main() {
   run("initial mode, proxy", initial_mode_proxy_closes_the_budget);
   run("integrated representation refuses two grids", integrated_representation_refuses_two_grids);
   run("decaying CDM targets in both spellings", dcdm_targets_in_both_spellings);
+  run("scalar-tensor shoot through a wiggling residual",
+      scalar_tensor_wiggling_residual_closes_the_budget);
   std::printf(failures ? "shooting_test: %d FAILED\n" : "shooting_test: all passed\n", failures);
   return failures ? 1 : 0;
 }
