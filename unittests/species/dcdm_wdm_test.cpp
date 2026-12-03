@@ -36,11 +36,16 @@ static FileContent BaseFc() {
   return fc;
 }
 
+// dcdm_wdm's kinematics from the instance's epsilon or vkick key.
+static WdmDecayProductSpecies::Kinematics Kin(FileContent& fc) {
+  return WdmDecayProductSpecies::DcdmWdmKinematics(&fc, "ddm");
+}
+
 static bool Throws(FileContent& fc) {
   background pba{};
   pba.H0 = 2.2e-4;
   try {
-    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr);
+    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr, Kin(fc));
     return false;
   }
   catch (const std::invalid_argument&) {
@@ -55,7 +60,7 @@ static bool ThrowsComputation(FileContent& fc) {
   background pba{};
   pba.H0 = 2.2e-4;
   try {
-    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr);
+    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr, Kin(fc));
     return false;
   }
   catch (const std::runtime_error&) {
@@ -98,7 +103,7 @@ int main() {
   // ── Construction + grid ─────────────────────────────────────────────────────
   {
     FileContent fc = BaseFc();
-    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr);
+    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr, Kin(fc));
     assert(sp.q_size() == 96);
     // M = kQKick * eps / v with eps = sqrt(1 - v^2)
     const double v   = 0.1;
@@ -131,7 +136,7 @@ int main() {
       s2.h            = 0.80;
       background pba2{};
       pba2.H0 = 3.0e-4;
-      WdmDecayProductSpecies sp2(&fc2, "ddm", s2, &pba2, nullptr);
+      WdmDecayProductSpecies sp2(&fc2, "ddm", s2, &pba2, nullptr, Kin(fc2));
       assert(sp2.q_size() == sp.q_size());
       for (int i = 0; i < sp.q_size(); ++i) {
         assert(sp.q()[i] == sp2.q()[i]);
@@ -144,7 +149,7 @@ int main() {
     fc.set("ddm.Gamma", "100");
     fc.set("ddm.epsilon", "0.6");
     fc.set("ddm.Omega_ini", "0.05");
-    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr);
+    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr, Kin(fc));
     assert(std::fabs(sp.vkick() - 0.8) < 1e-14);
     assert(std::fabs(sp.M() - 10.0 * 0.6 / 0.8) < 1e-12);
     assert(sp.GetOmega0() == 0.);  // decay product reserves nothing itself
@@ -184,7 +189,7 @@ int main() {
   // ── Injection kernel: exact energy sum rule ────────────────────────────────
   {
     FileContent fc = BaseFc();
-    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr);
+    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr, Kin(fc));
     const int N = sp.q_size();
     std::vector<double> J(N);
     std::vector<double> dJ(N);
@@ -248,7 +253,7 @@ int main() {
   // physical requirement.)
   {
     FileContent fc = BaseFc();
-    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr);
+    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr, Kin(fc));
     const int N = sp.q_size();
     std::vector<double> J(N);
     for (int idx : {N / 4, N / 2, 3 * N / 4}) {
@@ -281,7 +286,7 @@ int main() {
   {
     FileContent fc = BaseFc();
     fc.set("ddm.Gamma", "100000");  // very fast: F(a=1) -> 1, top trimmed
-    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr);
+    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr, Kin(fc));
     const int N = sp.q_size();
     assert(sp.q().back() < 10.0 * (1. - 1e-6));  // q_hi trimmed below kQKick
     std::vector<double> J(N);
@@ -321,7 +326,7 @@ int main() {
   //    interior cutoffs (between centres at N/4, N/2, 3N/4) plus a=0.5. ─────
   {
     FileContent fc = BaseFc();
-    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr);
+    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr, Kin(fc));
     const int N = sp.q_size();
     std::vector<double> J(N);
     std::vector<double> dJ(N);
@@ -363,7 +368,7 @@ int main() {
   // ── Background plumbing: indices, ICs, ComputeMomenta via w_bg_ ────────────
   {
     FileContent fc = BaseFc();
-    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr);
+    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr, Kin(fc));
     const int N = sp.q_size();
 
     int index_bg = 0;

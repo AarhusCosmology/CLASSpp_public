@@ -88,6 +88,7 @@ set(CLASS_SPECIES_FILES
   species/dark_radiation_species.cpp
   species/dcdm.cpp
   species/dcdm_dr_species.cpp
+  species/dcdm_wdm_dr_species.cpp
   species/dcdm_wdm_species.cpp
   species/dncdm_dr_species.cpp
   species/dncdm_sector.cpp

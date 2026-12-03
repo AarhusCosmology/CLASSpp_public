@@ -21,6 +21,7 @@ int main() {
   assert(AxionNCDMSpecies::kTypeName == "ncdm_axion");
   assert(DNCDMSpecies::kTypeName == "ncdm_decay_dr");
   assert(DCDM_WDM_Species::kTypeName == "dcdm_wdm");
+  assert(DCDM_WDM_DR_Species::kTypeName == "dcdm_wdm_dr");
   assert(WdmDecayProductSpecies::kTypeName == "dcdm_wdm");  // daughter shares the sector type
   assert(DrPsdSpecies::kTypeName == "dr_psd");
   assert(NCDMInteractingSpecies::kTypeName == "ncdm_self_interacting");
@@ -54,6 +55,7 @@ int main() {
       "ncdm_axion",
       "ncdm_decay_dr",
       "dcdm_wdm",
+      "dcdm_wdm_dr",
       "dr_psd",
       "ncdm_self_interacting",
       "idm_dr_idr",

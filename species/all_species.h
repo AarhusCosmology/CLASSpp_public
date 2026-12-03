@@ -22,6 +22,7 @@
 #include "dark_radiation_species.h"
 #include "dcdm.h"
 #include "dcdm_dr_species.h"
+#include "dcdm_wdm_dr_species.h"
 #include "dcdm_wdm_species.h"
 #include "dncdm_dr_species.h"
 #include "dncdm_inv_species.h"
@@ -71,6 +72,7 @@ inline constexpr std::array kAllSpeciesFactories = {
     SpeciesFactoryEntry{AxionNCDMSpecies::kTypeName, &AxionNCDMSpecies::CreateAll},
     SpeciesFactoryEntry{DNCDMSpecies::kTypeName, &DNCDM_DR_Species::CreateAll},
     SpeciesFactoryEntry{DCDM_WDM_Species::kTypeName, &DCDM_WDM_Species::CreateAll},
+    SpeciesFactoryEntry{DCDM_WDM_DR_Species::kTypeName, &DCDM_WDM_DR_Species::CreateAll},
     SpeciesFactoryEntry{DrPsdSpecies::kTypeName, &DrPsdSpecies::CreateAll},
     SpeciesFactoryEntry{NCDMInteractingSpecies::kTypeName, &NCDMInteractingSpecies::CreateAll},
     SpeciesFactoryEntry{IDM_DR_IDR_Species::kTypeName, &IDM_DR_IDR_Species::CreateAll},

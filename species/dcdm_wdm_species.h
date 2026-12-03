@@ -1,5 +1,7 @@
 #pragma once
+#include <functional>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -97,7 +99,26 @@ class DCDM_WDM_Species : public CompositeSpecies {
                          double* dy,
                          const perturb_parameters_and_workspace& ppaw) const override;
 
- private:
+  /** Builds the daughter of instance `nm` (it reads the instance's keys). */
+  using DaughterFactory = std::function<std::unique_ptr<WdmDecayProductSpecies>()>;
+  /** Builds the composite around a daughter, with the reserved combined density
+   *  today and the parent's initial abundance (both Omega). */
+  using CompositeFactory =
+      std::function<std::unique_ptr<DCDM_WDM_Species>(std::unique_ptr<WdmDecayProductSpecies>,
+                                                      double omega0_combined,
+                                                      double Omega_ini_dcdm)>;
+
+  /** One instance of a dcdm_wdm-family type: reads its normalisation mode
+   *  (Omega_ini or Omega_dcdmwdm), sets up the shooting target and builds the
+   *  composite. Shared by dcdm_wdm and its subclasses (dcdm_wdm_dr). */
+  static std::unique_ptr<DCDM_WDM_Species> BuildInstance(const SpeciesBuildContext& ctx,
+                                                         const std::string& nm,
+                                                         const DaughterFactory& make_daughter,
+                                                         const CompositeFactory& make_composite);
+  /** Refuses the Newtonian gauge for `type` (the injection source and the gauge
+   *  transform of the injected distribution exist in synchronous gauge only). */
+  static void RequireSynchronousGauge(const SpeciesBuildContext& ctx, std::string_view type);
+
   DCDMSpecies* dcdm_           = nullptr;  // non-owning pointers into children_
   WdmDecayProductSpecies* wdm_ = nullptr;
   const background* pba_;
@@ -106,6 +127,7 @@ class DCDM_WDM_Species : public CompositeSpecies {
   ShootingTarget shooting_target_{};
   bool needs_shooting_ = false;
 
+ private:
   // Scratch for BackgroundDerivs (background integration is single-threaded).
   mutable std::vector<double> scratch_J_, scratch_dJ_;
 };

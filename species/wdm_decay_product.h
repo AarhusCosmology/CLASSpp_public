@@ -11,15 +11,22 @@
 class BackgroundModule;
 
 /**
- * Warm decay products of cold dark matter (arXiv:2606.14849).
+ * Warm decay products of cold dark matter.
  *
- * A DCDM parent decays χ → χ₁ + χ₂ into two identical daughters, each with
- * mass m_d = ε·m_χ/2 and kick velocity v = √(1−ε²)·c. All daughters are born
+ * Two composites own it. In dcdm_wdm (arXiv:2606.14849) a DCDM parent decays
+ * χ → χ₁ + χ₂ into two identical daughters, each with mass m_d = ε·m_χ/2 and
+ * kick velocity v = √(1−ε²)·c, and the daughters receive all of the decay energy.
+ * In dcdm_wdm_dr (arXiv:1410.0683, 2008.09615) one massive daughter shares the
+ * decay with dark radiation and receives 1 − ε of its energy, at v = ε/(1−ε)·c
+ * (there ε is the DR's share). The composite passes the kinematics (Kinematics
+ * below); for dcdm_wdm they come from the instance's epsilon or vkick key
+ * (DcdmWdmKinematics). All daughters are born
  * with the same physical momentum, so the comoving distribution f(q,τ) builds
  * up at the moving cutoff q_cut(τ) = a·kQKick. f and g ≡ ∂f/∂ln q are
  * integrated per momentum bin in the background ODE. Injection is a
  * conservative cell-integrated Gaussian (erf) energy deposit in ln q: the
- * energy-injection sum rule Σᵢ dqᵢ qᵢ² εᵢ Jᵢ · factor/a⁴ = aΓρ_dcdm holds
+ * energy-injection sum rule Σᵢ dqᵢ qᵢ² εᵢ Jᵢ · factor/a⁴ = s·aΓρ_dcdm (s the
+ * daughter's energy share) holds
  * exactly for every cutoff position, and the source is smooth in time (both
  * evolvers integrate it).
  *
@@ -61,11 +68,27 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
   static double FiducialCosmicTime(double a);             // t(a) [Mpc], radiation+matter
   static double FiducialScaleFactorAtTime(double t_mpc);  // inverse (monotone)
 
+  /** How a decay feeds the daughter: its velocity at birth, the share of the
+   *  parent's decay energy it receives, and the parent mass that survives as
+   *  daughter rest mass (summed over daughters; the shooting seed for fast decays
+   *  and the printout use it). */
+  struct Kinematics {
+    double vkick            = 0.;  ///< v/c at birth, in (0, 1]
+    double mass_over_energy = 0.;  ///< m_d/E_d at birth = √(1 − v²), given so no round trip
+    double energy_share     = 1.;  ///< share of aΓρ_dcdm injected into the daughter
+    double rest_mass_share  = 0.;  ///< Σ m_daughter / m_parent
+  };
+
+  /** dcdm_wdm's kinematics from the instance's `epsilon` (mass retention) or `vkick`
+   *  key: two identical daughters, energy share 1, rest-mass share ε. */
+  static Kinematics DcdmWdmKinematics(FileContent* pfc, const std::string& instance_name);
+
   WdmDecayProductSpecies(FileContent* pfc,
                          const std::string& instance_name,
                          const NcdmSettings& settings,
                          const background* pba,
-                         const BackgroundModule* bgm);
+                         const BackgroundModule* bgm,
+                         const Kinematics& kinematics);
 
   double Gamma() const {
     return Gamma_;
@@ -73,8 +96,15 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
   double vkick() const {
     return vkick_;
   }
+  /** The daughter's mass over its energy at birth, √(1 − v²): in dcdm_wdm, its ε. */
   double epsilon_retention() const {
     return eps_;
+  }
+  double energy_share() const {
+    return energy_share_;
+  }
+  double rest_mass_share() const {
+    return rest_mass_share_;
   }
   const std::vector<double>& dq() const {
     return dq_;
@@ -102,7 +132,8 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
   /**
    * Injection source Jᵢ = dfᵢ/dτ (and optionally dJᵢ/dln q) for the current
    * (a, ρ_dcdm). Conservative cell-integrated Gaussian (erf) energy deposit in
-   * u = ln q at u_cut = ln(a·kQKick): the kick's energy A = aΓρ_dcdm·a⁴/factor_
+   * u = ln q at u_cut = ln(a·kQKick): the kick's energy A = s·aΓρ_dcdm·a⁴/factor_
+   * (s = energy_share())
    * is split by GaussWeights over the cells (σ = SigmaAt(u_cut)), off-grid tails
    * clamped into the edge bins, so Σ Wᵢ = 1 identically and the exact sum rule
    * Σ dqᵢ qᵢ² εᵢ Jᵢ = A holds for every u_cut. dJ/dln q is the full derivative of
@@ -268,9 +299,11 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
 
   const background* pba_;
 
-  double Gamma_ = 0.;  // decay rate, CLASS units (Mpc^-1 after both conversions)
-  double vkick_ = 0.;  // kick velocity in units of c
-  double eps_   = 0.;  // total mass retention (m_d = eps*m_parent/2)
+  double Gamma_           = 0.;  // decay rate, CLASS units (Mpc^-1 after both conversions)
+  double vkick_           = 0.;  // kick velocity in units of c
+  double eps_             = 0.;  // m_d / E_d at birth = sqrt(1 - vkick^2)
+  double energy_share_    = 1.;  // share of a*Gamma*rho_dcdm injected here (Kinematics)
+  double rest_mass_share_ = 0.;  // sum of daughter masses / parent mass (Kinematics)
 
   int n_bins_        = 96;
   double q_edge_tol_ = 1e-3;  // decayed-fraction trimmed off each end (grid F-span);

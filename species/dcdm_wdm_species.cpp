@@ -99,9 +99,9 @@ void DCDM_WDM_Species::ComputeShootingGuess(const SpeciesBuildContext& /*ctx*/,
   else {
     // Combined mode: shoot Omega_ini; for slow decays combined-today ~ Omega_ini.
     // For fast decays (Gamma >> H0) the kinetic fraction has redshifted away and
-    // combined-today -> eps * Omega_ini, so seed accordingly.
+    // combined-today -> (daughters' rest mass share) * Omega_ini, so seed accordingly.
     const double gamma_over_H0 = wdm_->Gamma() / pba_->H0;
-    const double eps           = std::max(wdm_->epsilon_retention(), 1e-3);
+    const double eps           = std::max(wdm_->rest_mass_share(), 1e-3);
     const double seed          = (gamma_over_H0 > 1.) ? tv / eps : tv;
     guess.push_back(seed);
     dxdy.push_back(seed / std::max(tv, 1e-30));
@@ -110,9 +110,10 @@ void DCDM_WDM_Species::ComputeShootingGuess(const SpeciesBuildContext& /*ctx*/,
 
 double DCDM_WDM_Species::ComputeShootingResidual(const ShootingResidualContext& ctx,
                                                  const ShootingTarget& target) const {
-  const double* bg      = ctx.bg_today;
-  const double H0       = ctx.pba->H0;
-  const double combined = (dcdm_->Rho(bg) + wdm_->Rho(bg)) / (H0 * H0);
+  const double* bg = ctx.bg_today;
+  const double H0  = ctx.pba->H0;
+  // The whole sector: DCDM + daughter here, plus the DR in dcdm_wdm_dr.
+  const double combined = Rho(bg) / (H0 * H0);
   if (target.target_name == name() + ".Omega_dcdmwdm_fixedpoint") {
     // Initial mode: drive the reserved Omega_dcdmwdm (= GetOmega0()) to the
     // integrated combined density.
@@ -126,6 +127,73 @@ double DCDM_WDM_Species::ComputeShootingResidual(const ShootingResidualContext& 
 // Factory
 // ─────────────────────────────────────────────────────────────────────────────
 
+void DCDM_WDM_Species::RequireSynchronousGauge(const SpeciesBuildContext& ctx,
+                                               std::string_view type) {
+  // Mirror the Type3 guard: any gauge value starting with "new" (case-insensitive)
+  // is Newtonian.
+  if (auto gauge = ctx.pfc->get<std::string>("gauge")) {
+    std::string g = *gauge;
+    std::transform(g.begin(), g.end(), g.begin(), [](unsigned char c) { return std::tolower(c); });
+    class_test_severe(g.rfind("new", 0) == 0,
+                      "%.*s supports the synchronous gauge only",
+                      static_cast<int>(type.size()),
+                      type.data());
+  }
+}
+
+std::unique_ptr<DCDM_WDM_Species> DCDM_WDM_Species::BuildInstance(
+    const SpeciesBuildContext& ctx,
+    const std::string& nm,
+    const DaughterFactory& make_daughter,
+    const CompositeFactory& make_composite) {
+  auto wdm = make_daughter();
+
+  const bool has_initial  = wdm->Omega_ini_pending().has_value();
+  const bool has_combined = wdm->Omega_combined_pending().has_value();
+  const double Omega_ini  = wdm->Omega_ini_pending().value_or(0.);
+  double omega0_combined  = wdm->Omega_combined_pending().value_or(0.);
+
+  ShootingTarget target{};
+  bool needs_shooting    = false;
+  const bool in_shooting = ctx.pfc->is_shooting;
+  if (has_initial) {
+    // Mode (a): fixed-point shoot of the combined-today reserve. During a
+    // shooting iteration the shot value is already present (has_combined).
+    target         = {nm + ".Omega_dcdmwdm_fixedpoint",
+                      nm + ".Omega_dcdmwdm",
+                      has_combined ? omega0_combined : Omega_ini};
+    needs_shooting = true;
+    if (!has_combined) {
+      omega0_combined = Omega_ini;  // discovery-build seed for the reserve
+    }
+  }
+  else if (has_combined && !in_shooting) {
+    // Mode (b): shoot the parent's initial abundance to hit combined-today.
+    target         = {nm + ".Omega_dcdmwdm", nm + ".Omega_ini", omega0_combined};
+    needs_shooting = true;
+  }
+
+  // Mode (b) discovery build needs an Omega_ini seed for the DCDM child.
+  double Omega_ini_dcdm = Omega_ini;
+  if (!has_initial) {
+    std::vector<double> g;
+    std::vector<double> d;
+    auto tmp = make_composite(make_daughter(), omega0_combined, /*Omega_ini_dcdm=*/omega0_combined);
+    tmp->shooting_target_ = target;
+    tmp->needs_shooting_  = true;
+    tmp->ComputeShootingGuess(ctx, g, d);
+    Omega_ini_dcdm = g[0];
+  }
+
+  auto composite = make_composite(std::move(wdm), omega0_combined, Omega_ini_dcdm);
+  // Seed the reserve for the discovery build in mode (a): GetOmega0() falls
+  // back to the child sum (= omega0_combined via the DCDM child) until the
+  // shooter pins <inst>.Omega_dcdmwdm.
+  composite->shooting_target_ = target;
+  composite->needs_shooting_  = needs_shooting;
+  return composite;
+}
+
 std::vector<Named> DCDM_WDM_Species::CreateAll(const SpeciesBuildContext& ctx) {
   const auto instances = ctx.pfc->instances_with("type", std::string(kTypeName));
   std::vector<Named> result;
@@ -135,80 +203,31 @@ std::vector<Named> DCDM_WDM_Species::CreateAll(const SpeciesBuildContext& ctx) {
 
   // Synchronous gauge only (the l=1 injection source and the gauge transform of
   // the injected distribution are not implemented; the reference paper works in
-  // synchronous gauge). Mirror the Type3 guard: any gauge value starting with
-  // "new" (case-insensitive) is Newtonian.
-  if (auto gauge = ctx.pfc->get<std::string>("gauge")) {
-    std::string g = *gauge;
-    std::transform(g.begin(), g.end(), g.begin(), [](unsigned char c) { return std::tolower(c); });
-    class_test_severe(g.rfind("new", 0) == 0,
-                      "dcdm_wdm supports the synchronous gauge only (arXiv:2606.14849 "
-                      "implementation)");
-  }
+  // synchronous gauge).
+  RequireSynchronousGauge(ctx, kTypeName);
 
   result.reserve(instances.size());
   for (const auto& nm : instances) {
     (void) ctx.pfc->get<std::string>(nm + ".type");  // mark consumed
-
-    auto wdm =
-        std::make_unique<WdmDecayProductSpecies>(ctx.pfc, nm, *ctx.ncdm_settings, ctx.pba, ctx.bgm);
-
-    const bool has_initial  = wdm->Omega_ini_pending().has_value();
-    const bool has_combined = wdm->Omega_combined_pending().has_value();
-    const double Omega_ini  = wdm->Omega_ini_pending().value_or(0.);
-    double omega0_combined  = wdm->Omega_combined_pending().value_or(0.);
-
-    ShootingTarget target{};
-    bool needs_shooting    = false;
-    const bool in_shooting = ctx.pfc->is_shooting;
-    if (has_initial) {
-      // Mode (a): fixed-point shoot of the combined-today reserve. During a
-      // shooting iteration the shot value is already present (has_combined).
-      target         = {nm + ".Omega_dcdmwdm_fixedpoint",
-                        nm + ".Omega_dcdmwdm",
-                        has_combined ? omega0_combined : Omega_ini};
-      needs_shooting = true;
-      if (!has_combined) {
-        omega0_combined = Omega_ini;  // discovery-build seed for the reserve
-      }
-    }
-    else if (has_combined && !in_shooting) {
-      // Mode (b): shoot the parent's initial abundance to hit combined-today.
-      target         = {nm + ".Omega_dcdmwdm", nm + ".Omega_ini", omega0_combined};
-      needs_shooting = true;
-    }
-
-    // Mode (b) discovery build needs an Omega_ini seed for the DCDM child.
-    double Omega_ini_dcdm = Omega_ini;
-    if (!has_initial) {
-      std::vector<double> g;
-      std::vector<double> d;
-      auto tmp = std::make_unique<
-          DCDM_WDM_Species>(std::make_unique<WdmDecayProductSpecies>(ctx.pfc,
-                                                                     nm,
-                                                                     *ctx.ncdm_settings,
-                                                                     ctx.pba,
-                                                                     ctx.bgm),
-                            ctx.pba,
-                            ctx.bgm,
-                            omega0_combined,
-                            /*Omega_ini_dcdm=*/omega0_combined);
-      tmp->shooting_target_ = target;
-      tmp->needs_shooting_  = true;
-      tmp->ComputeShootingGuess(ctx, g, d);
-      Omega_ini_dcdm = g[0];
-    }
-
-    auto composite = std::make_unique<DCDM_WDM_Species>(std::move(wdm),
-                                                        ctx.pba,
-                                                        ctx.bgm,
-                                                        omega0_combined,
-                                                        Omega_ini_dcdm);
-    // Seed the reserve for the discovery build in mode (a): GetOmega0() falls
-    // back to the child sum (= omega0_combined via the DCDM child) until the
-    // shooter pins <inst>.Omega_dcdmwdm.
-    composite->shooting_target_ = target;
-    composite->needs_shooting_  = needs_shooting;
-    result.push_back({nm, std::move(composite)});
+    const auto kinematics = WdmDecayProductSpecies::DcdmWdmKinematics(ctx.pfc, nm);
+    auto make_daughter    = [&]() {
+      return std::make_unique<WdmDecayProductSpecies>(ctx.pfc,
+                                                      nm,
+                                                      *ctx.ncdm_settings,
+                                                      ctx.pba,
+                                                      ctx.bgm,
+                                                      kinematics);
+    };
+    auto make_composite = [&](std::unique_ptr<WdmDecayProductSpecies> wdm,
+                              double omega0_combined,
+                              double Omega_ini_dcdm) -> std::unique_ptr<DCDM_WDM_Species> {
+      return std::make_unique<DCDM_WDM_Species>(std::move(wdm),
+                                                ctx.pba,
+                                                ctx.bgm,
+                                                omega0_combined,
+                                                Omega_ini_dcdm);
+    };
+    result.push_back({nm, BuildInstance(ctx, nm, make_daughter, make_composite)});
   }
   return result;
 }

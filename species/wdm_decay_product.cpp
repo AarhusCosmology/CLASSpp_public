@@ -67,11 +67,45 @@ double WdmDecayProductSpecies::FiducialScaleFactorAtTime(double t_mpc) {
 // Constructor
 // ─────────────────────────────────────────────────────────────────────────────
 
+WdmDecayProductSpecies::Kinematics WdmDecayProductSpecies::DcdmWdmKinematics(
+    FileContent* pfc, const std::string& instance_name) {
+  SpeciesInput input(pfc, instance_name);
+  // Exactly one of epsilon (mass retention) or vkick (v/c).
+  auto eps_opt   = input.get<double>("epsilon");
+  auto vkick_opt = input.get<double>("vkick");
+  class_test_severe(eps_opt.has_value() == vkick_opt.has_value(),
+                    "species '%s': specify exactly one of epsilon, vkick",
+                    instance_name.c_str());
+  Kinematics kin;
+  double eps = 0.;
+  if (eps_opt) {
+    eps = *eps_opt;
+    class_test(eps < 0. || eps > 1. - 1e-9,
+               "species '%s': epsilon must be in [0, 1 - 1e-9]; for smaller kicks input vkick "
+               "directly",
+               instance_name.c_str());
+    kin.vkick = std::sqrt((1. - eps) * (1. + eps));
+  }
+  else {
+    kin.vkick = *vkick_opt;
+    class_test(kin.vkick < 1e-8 || kin.vkick > 1.,
+               "species '%s': vkick must be in [1e-8, 1] (in units of c); for vkick -> 0 the "
+               "model is plain CDM",
+               instance_name.c_str());
+    eps = std::sqrt((1. - kin.vkick) * (1. + kin.vkick));
+  }
+  kin.mass_over_energy = eps;  // E_d = m_parent/2 and m_d = eps*m_parent/2
+  kin.energy_share     = 1.;   // the two daughters carry the whole decay
+  kin.rest_mass_share  = eps;  // 2 m_d / m_parent
+  return kin;
+}
+
 WdmDecayProductSpecies::WdmDecayProductSpecies(FileContent* pfc,
                                                const std::string& instance_name,
                                                const NcdmSettings& settings,
                                                const background* pba,
-                                               const BackgroundModule* bgm)
+                                               const BackgroundModule* bgm,
+                                               const Kinematics& kinematics)
     : NCDMBaseSpecies(instance_name, EnergyType::Other, pfc, instance_name, settings, DeferInit{}),
       pba_(pba) {
   bgm_ = bgm;
@@ -91,7 +125,8 @@ WdmDecayProductSpecies::WdmDecayProductSpecies(FileContent* pfc,
                           "use_psd_file",
                           "psd_filename"}) {
     class_test_severe(input.get<std::string>(key).has_value(),
-                      "species '%s': parameter '%s' is not supported by dcdm_wdm",
+                      "species '%s': parameter '%s' is not supported by a decay daughter "
+                      "(types dcdm_wdm, dcdm_wdm_dr)",
                       instance_name.c_str(),
                       key);
   }
@@ -131,28 +166,11 @@ WdmDecayProductSpecies::WdmDecayProductSpecies(FileContent* pfc,
   }
   Gamma_ = Gamma_raw * (1.e3 / _c_);
 
-  // Kinematics: exactly one of epsilon (mass retention) or vkick (v/c).
-  auto eps_opt   = input.get<double>("epsilon");
-  auto vkick_opt = input.get<double>("vkick");
-  class_test_severe(eps_opt.has_value() == vkick_opt.has_value(),
-                    "species '%s': specify exactly one of epsilon, vkick",
-                    instance_name.c_str());
-  if (eps_opt) {
-    eps_ = *eps_opt;
-    class_test(eps_ < 0. || eps_ > 1. - 1e-9,
-               "species '%s': epsilon must be in [0, 1 - 1e-9]; for smaller kicks input vkick "
-               "directly",
-               instance_name.c_str());
-    vkick_ = std::sqrt((1. - eps_) * (1. + eps_));
-  }
-  else {
-    vkick_ = *vkick_opt;
-    class_test(vkick_ < 1e-8 || vkick_ > 1.,
-               "species '%s': vkick must be in [1e-8, 1] (in units of c); for vkick -> 0 the "
-               "model is plain CDM",
-               instance_name.c_str());
-    eps_ = std::sqrt((1. - vkick_) * (1. + vkick_));
-  }
+  // Kinematics from the owning composite (DcdmWdmKinematics for dcdm_wdm).
+  vkick_           = kinematics.vkick;
+  energy_share_    = kinematics.energy_share;
+  rest_mass_share_ = kinematics.rest_mass_share;
+  eps_             = kinematics.mass_over_energy;
   // p/m_d = v/sqrt(1-v^2) = v/eps  =>  M = m_d/T0 = kQKick * eps / v.
   M_ = kQKick * eps_ / vkick_;
 
@@ -363,7 +381,7 @@ void WdmDecayProductSpecies::FillInjection(double a,
   // smooth in time (both evolvers; tabulated injection columns stay
   // representable), Σ w = 1 identically (exact sum rule, edges clamped).
   const double a2    = a * a;
-  const double A     = a * Gamma_ * rho_dcdm * a2 * a2 / factor_;
+  const double A     = energy_share_ * a * Gamma_ * rho_dcdm * a2 * a2 / factor_;
   const double sigma = SigmaAt(u_cut);
   GaussWeights(u_cut, sigma, scratch_w_.data());
 
@@ -422,7 +440,7 @@ void WdmDecayProductSpecies::FillInjection(double a,
 
 void WdmDecayProductSpecies::PrintNeffInfo() const {
   printf(
-      " -> dcdm_wdm daughter '%s': %d momentum bins, vkick = %g c (epsilon = %g), "
+      " -> decay daughter '%s': %d momentum bins, vkick = %g c (m/E = %g), "
       "Gamma = %g Mpc^-1\n",
       name().c_str(),
       n_bins_,
@@ -434,10 +452,13 @@ void WdmDecayProductSpecies::PrintNeffInfo() const {
 void WdmDecayProductSpecies::PrintMassInfo() const {
   // The daughter mass in eV is not physical here (internal kQKick convention);
   // report the physical kinematics instead.
-  printf(" -> dcdm_wdm daughter '%s': m_d/m_parent = %g, vkick = %g c\n",
-         name().c_str(),
-         eps_ / 2.,
-         vkick_);
+  printf(
+      " -> decay daughter '%s': daughters' summed rest mass / parent mass = %g, vkick = %g c, "
+      "share of the decay energy %g\n",
+      name().c_str(),
+      rest_mass_share_,
+      vkick_,
+      energy_share_);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
