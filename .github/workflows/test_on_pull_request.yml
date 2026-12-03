@@ -10,8 +10,27 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# CLASSpp_public receives these files with master, but has no self-hosted runners, and anyone
+# can open a pull request there: every job runs only in CLASSpp.
 jobs:
+  # The version rule of docs/superpowers/specs/2026-12-03-continuous-releases-design.md: a pull
+  # request that changes shipped files raises project.version by one step. The checkout is
+  # GitHub's merge of the pull request into master, so HEAD^1 is master.
+  version_check:
+    if: github.repository == 'AarhusCosmology/CLASSpp'
+    runs-on: [self-hosted, linux, light]
+    steps:
+    - name: Checkout 🛎️
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 2
+    - name: Test the rule
+      run: python -m unittest discover -s .github/scripts -p 'test_*.py'
+    - name: Check the version
+      run: python .github/scripts/check_version.py pr
+
   nose_tests_lvl2:
+    if: github.repository == 'AarhusCosmology/CLASSpp'
     runs-on: [self-hosted, linux, heavy]
 
     steps:

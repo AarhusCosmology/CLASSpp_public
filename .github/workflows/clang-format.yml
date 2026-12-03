@@ -10,8 +10,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# CLASSpp_public receives these files with master, but has no self-hosted runners, and anyone
+# can open a pull request there: the job runs only in CLASSpp.
 jobs:
   format:
+    if: github.repository == 'AarhusCosmology/CLASSpp'
     runs-on: [self-hosted, linux, heavy]
 
     steps:

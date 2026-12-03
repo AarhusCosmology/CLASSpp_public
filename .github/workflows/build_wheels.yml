@@ -14,59 +14,60 @@ env:
   # and thermodynamics, which reads the bbn and hyrec data packaged with it.
   CIBW_TEST_COMMAND: python -c "import classy; c = classy.Class(); c.compute(); print(classy.__file__, c.h())"
 
-# Wheels run on GitHub-hosted runners, which cost minutes (Windows counts double,
-# macOS ten times). They are built when a push to master changes the version in
-# pyproject.toml, and by hand from the Actions tab.
+# Releases (docs/superpowers/specs/2026-12-03-continuous-releases-design.md): after the nightly
+# has passed a commit whose version is new, it tags that commit vX.Y.Z in both repositories.
+# In CLASSpp_public the tag starts this workflow, which builds on GitHub-hosted runners (free in
+# a public repository) and publishes to PyPI. Starting it there by hand on a tag does the same,
+# e.g. to finish a release whose run failed; started by hand on a branch, it only builds.
+# In CLASSpp it only builds, when started by hand from the Actions tab. Hosted runners cost
+# minutes there (Windows counts double, macOS ten times), and tags pushed there start nothing.
 on:
   push:
-    branches:
-      - master
-    paths:
-      - pyproject.toml
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  # pyproject.toml changes for other reasons too, so compare the version itself. A run
-  # by hand has no previous commit, and then the wheels are built. On the self-hosted
-  # runner, so the check costs no minutes.
-  version_changed:
-    runs-on: [self-hosted, linux, light]
+  # Decides whether this run publishes: only on a v* tag in CLASSpp_public. It refuses a tag
+  # that is not the version in pyproject.toml, since the wheels take their version from that
+  # file, not from the tag.
+  setup:
+    if: github.repository == 'AarhusCosmology/CLASSpp_public' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
     outputs:
-      changed: ${{ steps.compare.outputs.changed }}
+      publish: ${{ steps.decide.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: Compare the version with the one before the push
-        id: compare
-        env:
-          BEFORE: ${{ github.event.before }}
+      - name: Compare the tag with the version
+        id: decide
         run: |
-          version() {
-            git show "$1:pyproject.toml" \
-              | python -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["project"]["version"])'
-          }
-          new=$(version HEAD)
-          old=none
-          if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            old=$(version "$BEFORE")
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          echo "Version $version, ref $GITHUB_REF"
+          if [ "$GITHUB_REPOSITORY" != AarhusCosmology/CLASSpp_public ]; then
+            exit 0
           fi
-          echo "Version before: $old, now: $new"
-          if [ "$old" != "$new" ]; then
-            echo "changed=1" >> "$GITHUB_OUTPUT"
+          case "$GITHUB_REF" in
+            refs/tags/v*) ;;
+            *) exit 0 ;;
+          esac
+          if [ "$GITHUB_REF" != "refs/tags/v$version" ]; then
+            echo "::error::Tag ${GITHUB_REF#refs/tags/} is not v$version, the version in pyproject.toml"
+            exit 1
           fi
+          echo "publish=1" >> "$GITHUB_OUTPUT"
 
   build_wheels:
     name: Build wheels on ${{ matrix.os }}
-    needs: version_changed
-    if: needs.version_changed.outputs.changed
+    needs: setup
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # ubuntu-24.04-arm builds the Linux aarch64 wheels (manylinux and musllinux) natively.
+        # Free in CLASSpp_public; in CLASSpp, arm64 runners draw on the minutes like the others.
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
 
     steps:
       - uses: actions/checkout@v7
@@ -79,8 +80,7 @@ jobs:
 
   build_sdist:
     name: Build source distribution
-    needs: version_changed
-    if: needs.version_changed.outputs.changed
+    needs: setup
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -90,25 +90,31 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
+          name: cibw-sdist
           path: dist/*.tar.gz
 
-#  upload_pypi:
-#    needs: [build_wheels, build_sdist]
-#    runs-on: ubuntu-latest
-#    environment: pypi
-#    permissions:
-#      id-token: write
-#    if: github.event_name == 'release' && github.event.action == 'published'
-#    # or, alternatively, upload to PyPI on every tag starting with 'v' (remove on: release above to use this)
-#    # if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-#    steps:
-#      - uses: actions/download-artifact@v8
-#        with:
-#          # unpacks default artifact into dist/
-#          # if `name: artifact` is omitted, the action will create extra parent dir
-#          name: artifact
-#          path: dist
-#
-#      - uses: pypa/gh-action-pypi-publish@release/v1
-#        with:
-#          # To test: repository_url: https://test.pypi.org/legacy/
+  # Trusted Publishing: PyPI accepts a short-lived token from this job because the project's
+  # publisher names CLASSpp_public, this file and the environment pypi, which deploys only from
+  # v* tags. No PyPI token is stored anywhere. The attestations, on by default, record on PyPI
+  # which public commit and workflow built each file. skip-existing lets a rerun finish an
+  # upload that stopped halfway.
+  upload_pypi:
+    name: Publish to PyPI
+    needs: [setup, build_wheels, build_sdist]
+    if: needs.setup.outputs.publish == '1'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/classy-community
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: cibw-*
+          path: dist
+          merge-multiple: true
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true

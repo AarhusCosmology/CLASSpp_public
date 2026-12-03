@@ -20,8 +20,11 @@ env:
     -modernize-avoid-c-arrays,
     -cppcoreguidelines-use-enum-class
 
+# CLASSpp_public receives these files with master, but has no self-hosted runners, and anyone
+# can open a pull request there: the job runs only in CLASSpp.
 jobs:
   tidy:
+    if: github.repository == 'AarhusCosmology/CLASSpp'
     runs-on: [self-hosted, linux, heavy]
 
     steps:

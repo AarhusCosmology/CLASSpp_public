@@ -306,6 +306,14 @@ declaration (§6.1) and `const` (§7).
 
 These tools are part of the definition of correctness.
 
+**Versions.** A pull request that changes shipped files raises `project.version` in
+`pyproject.toml` by one step. The patch number is the default. The middle number is for a
+change users should know about before upgrading, such as a new model, changed defaults or
+results, or a changed interface. The first number is the year, so the first release of 2027 is
+27.0.0. `.github/scripts/check_version.py` enforces the rule on every pull request, and lists
+which files count as shipped. Every commit the nightly passes is then released under the
+version it carries (`docs/superpowers/specs/2026-12-03-continuous-releases-design.md`).
+
 ---
 
 # 13. For Automated Systems

@@ -6,7 +6,9 @@ build-backend = "scikit_build_core.build"
 name = "classy-community"
 # Single source of truth for the version. CMakeLists.txt derives the C++
 # _VERSION_ macro from this line, so the wheel metadata and the binary can't drift.
-version = "26.1.1"
+# A pull request that changes shipped files raises it by one step (STYLE.md §12,
+# .github/scripts/check_version.py), and the nightly releases each new version it passes.
+version = "26.1.2"
 authors = [
   { name="Thomas Tram", email="thomas.tram@phys.au.dk"},
 ]

@@ -13,8 +13,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# CLASSpp_public receives these files with master, but has no self-hosted runners, and anyone
+# can open a pull request there: every job runs only in CLASSpp.
 jobs:
   doxygen:
+    if: github.repository == 'AarhusCosmology/CLASSpp'
     runs-on: [self-hosted, linux, light]
 
     steps:
@@ -34,6 +37,7 @@ jobs:
         run: cd doc/input && doxygen doxyconf
 
   site:
+    if: github.repository == 'AarhusCosmology/CLASSpp'
     runs-on: [self-hosted, linux, light]
 
     steps:

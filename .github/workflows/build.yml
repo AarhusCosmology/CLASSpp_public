@@ -11,8 +11,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
+# CLASSpp_public receives these files with master, but has no self-hosted runners, and anyone
+# can open a pull request there: every job runs only in CLASSpp.
 jobs:
   build:
+    if: github.repository == 'AarhusCosmology/CLASSpp'
     runs-on: [self-hosted, linux, light]
 
     steps:
@@ -30,6 +33,7 @@ jobs:
       run: cd main_class && make test
 
   test_classy:
+    if: github.repository == 'AarhusCosmology/CLASSpp'
     runs-on:
       group: private
       labels: [self-hosted, light]
@@ -57,6 +61,7 @@ jobs:
 
 
   nose_tests_lvl1:
+    if: github.repository == 'AarhusCosmology/CLASSpp'
     runs-on: [self-hosted, linux, heavy]
 
     steps:

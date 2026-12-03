@@ -10,11 +10,14 @@ on:
 permissions:
   contents: read
 
+# CLASSpp_public receives these files with master, but has no self-hosted runners, and anyone
+# can open a pull request there: iftest runs only in CLASSpp, and every other job waits for it.
 jobs:
   # The public repository's master is the last commit that passed this workflow, since
   # conclude pushes exactly that commit. If master has not moved since, nothing runs.
   # Failing to read it leaves last_tested empty, and then everything runs.
   iftest:
+    if: github.repository == 'AarhusCosmology/CLASSpp'
     runs-on: [self-hosted, linux]
     outputs:
       should_run: ${{ steps.store_output.outputs.SHOULD_RUN }}
@@ -47,6 +50,45 @@ jobs:
       run: |
         cd main_class
         git push https://AarhusCosmology:"$TOKEN"@github.com/AarhusCosmology/CLASSpp_public "$GITHUB_SHA":refs/heads/master
+
+  # The release (docs/superpowers/specs/2026-12-03-continuous-releases-design.md): when the
+  # version of the commit just pushed to CLASSpp_public has no release yet, that commit is tagged
+  # vX.Y.Z in both repositories, and the tag starts build_wheels.yml in CLASSpp_public, which
+  # publishes to PyPI. The tag is pushed to both every time: a remote that already has it is
+  # unchanged, and one an earlier run failed to reach gets it now. A job of its own, so that a
+  # refused release does not hold back the documentation.
+  release:
+    runs-on: [self-hosted, linux, light]
+    needs: conclude
+    permissions:
+      contents: write
+    steps:
+    - name: Checkout tested commit 🛎️
+      uses: actions/checkout@v7
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+        fetch-depth: 0 # every tag, to see which versions are released
+    - name: Decide the tag
+      id: decide
+      run: python .github/scripts/check_version.py release "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+    - name: Tag and push
+      env:
+        TAG: ${{ steps.decide.outputs.tag }}
+        NEW: ${{ steps.decide.outputs.new }}
+        GH_TOKEN: ${{ github.token }}
+        TOKEN: ${{ secrets.REPO_ACCESS_TOKEN }}
+      run: |
+        if [ "$NEW" = 1 ]; then
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              tag -a "$TAG" -m "classy-community ${TAG#v}" "$GITHUB_SHA"
+          echo "Tagged $GITHUB_SHA as $TAG"
+        else
+          echo "$TAG is released already"
+        fi
+        git push https://x-access-token:"$GH_TOKEN"@github.com/AarhusCosmology/CLASSpp "refs/tags/$TAG"
+        git push https://AarhusCosmology:"$TOKEN"@github.com/AarhusCosmology/CLASSpp_public "refs/tags/$TAG"
 
   deploy_documentation:
     name: Deploy documentation
