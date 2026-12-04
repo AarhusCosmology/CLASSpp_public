@@ -1207,6 +1207,12 @@ void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
       else {
         delx[i] = -toljac * p[i + 1];
       }
+      // A residual exactly zero at the seed (or a zero Newton step in one unknown) gives a
+      // zero probe, which doubling below keeps zero, and a 0/0 Jacobian column. Probe on
+      // the scale the step criterion measures the unknown on instead.
+      if (delx[i] == 0.) {
+        delx[i] = tolx * std::max(std::fabs(x_inout[i]), 1.);
+      }
     }
     /** Compute the jacobian of F: */
     //printf("Jacobian computation: \n ======================== \n");

@@ -1666,6 +1666,24 @@ class TestReviewRegressions(TestClass):
         self.assertLess(math.hypot(coefficients[0], coefficients[1]),
                         0.2*delta_ns)
 
+    def _assert_peak_between_rows(self, derived, species, f_rows, background):
+        """species.f_peak, .a_peak and .z_peak are the maximum of the
+        interpolated background table (BackgroundModule::PeakEnergyFraction):
+        at or above the best row by at most the curvature times a step
+        squared, within one row of it in ln a, and a and z of one point."""
+        i_peak = np.argmax(f_rows)
+        ratio = derived[species + '.f_peak']/f_rows[i_peak]
+        self.assertGreaterEqual(ratio, 1. - 1e-12)
+        self.assertLess(ratio, 1. + 1e-3)
+        ln_a_row = -np.log1p(background['z'][i_peak])
+        neighbour = i_peak + 1 if i_peak == 0 else i_peak - 1  # inside the table
+        row_step = abs(np.log1p(background['z'][neighbour]) + ln_a_row)
+        self.assertLessEqual(abs(np.log(derived[species + '.a_peak']) - ln_a_row),
+                             row_step)
+        self.assertAlmostEqual(derived[species + '.a_peak']
+                               * (1. + derived[species + '.z_peak']), 1.,
+                               places=12)
+
     def test_pheno_axion_reports_its_peak_ede_fraction(self):
         """f_EDE at its peak is the headline derived parameter of a published
         EDE analysis (Poulin et al. 1811.04083), and the pheno-axion fluid's
@@ -1689,17 +1707,12 @@ class TestReviewRegressions(TestClass):
                  'Fluid.omega_axion']
         derived = self.cosmo.get_current_derived_parameters(names)
 
-        # f_peak/a_peak/z_peak are read off the same table the background
-        # columns are printed from, so they must agree with it row for row.
+        # f_peak/a_peak/z_peak are the maximum of the interpolated table the
+        # background columns are printed from: at or above its best row, by no
+        # more than the curvature times a step squared, and within a row of it.
         background = self.cosmo.get_background()
         f_ede = background['(.)rho_fld']/background['(.)rho_crit']
-        i_peak = np.argmax(f_ede)
-        self.assertAlmostEqual(derived['Fluid.f_peak']/f_ede[i_peak], 1.,
-                               places=12)
-        self.assertAlmostEqual(derived['Fluid.z_peak']/background['z'][i_peak],
-                               1., places=12)
-        self.assertAlmostEqual(derived['Fluid.a_peak']
-                               * (1. + background['z'][i_peak]), 1., places=12)
+        self._assert_peak_between_rows(derived, 'Fluid', f_ede, background)
 
         # The injection peaks just after the transition, a little above the
         # fraction the input fixes AT a_c (where w has only turned halfway).
@@ -1770,6 +1783,143 @@ class TestReviewRegressions(TestClass):
         self.assertAlmostEqual(derived['ScalarField.f_peak'], 0.05, places=4)
         self.assertLess(derived['ScalarField.z_peak'], 1e-3)
 
+    def test_peak_energy_fraction_moves_smoothly_between_table_rows(self):
+        """The peak is shot at (f_peak_scf, z_peak_scf), and Newton's method needs a
+        residual whose slope it can measure. The best table row moves in whole steps
+        of back_integration_stepsize (0.007 in ln a), so a peak read off the rows is a
+        staircase in the parameters: a finite-difference slope across it is zero or
+        huge. Here m is fixed by hand and steps through about four rows' worth of a_c
+        in eight steps of half a row each; every step must move the peak by about
+        the same amount. Spec: 2026-12-04-axion-field-peak-shooting-design.md."""
+        ln_a_peak = []
+        f_peak = []
+        for m in np.linspace(66., 70., 9):
+            cosmo = Class({'Omega_scf': 1e-9, 'scf_potential': 'axion',
+                           'n_axion': 3, 'Theta_initial_scf': 2.68,
+                           'f_axion': 0.186, 'scf_shooting_parameter': m})
+            try:
+                cosmo.compute(level=['background'])
+                derived = cosmo.get_current_derived_parameters(
+                    ['ScalarField.f_peak', 'ScalarField.a_peak'])
+            finally:
+                cosmo.struct_cleanup()
+                cosmo.empty()
+            ln_a_peak.append(np.log(derived['ScalarField.a_peak']))
+            f_peak.append(derived['ScalarField.f_peak'])
+
+        # A heavier field starts rolling earlier: every step moves the peak to
+        # smaller a, and by nearly the same amount (a_c ~ m^-1/2 in radiation).
+        steps = np.diff(ln_a_peak)
+        self.assertTrue(np.all(steps < 0.), msg=f"ln a_peak steps {steps}")
+        self.assertLess(np.abs(steps).max()/np.abs(steps).min(), 1.2,
+                        msg=f"ln a_peak steps {steps}")
+        # f_peak changes slowly with m at fixed f; its curvature across the scan
+        # must stay small next to its change, not jump where the best row does.
+        self.assertLess(np.abs(np.diff(f_peak, 2)).max(),
+                        0.2*np.abs(np.diff(f_peak)).max() + 1e-9,
+                        msg=f"f_peak {f_peak}")
+
+    def test_axion_field_takes_its_peak_and_closes_the_budget(self):
+        """AxiCLASS and the H0 World Cup (arXiv:2607.13283) parametrise the axion
+        field by its peak: f_EDE, the largest rho_scf/rho_crit, the redshift z_c
+        where it sits, and Theta_i. The field shoots m and f to hit them, and its
+        density today, which is only known once the background is solved, so the
+        budget closes: H today is H0. (AxiCLASS leaves that density out of the
+        budget; at this point H today would be 1.4e-7 above H0.) The point is the
+        World Cup's best fit with SH0ES. Spec:
+        docs/superpowers/specs/2026-12-04-axion-field-peak-shooting-design.md."""
+        f_ede, log10_a_c = 0.106754, -3.52111
+        scenario = {
+            'h': 0.717592, 'omega_b': 0.0226102, 'omega_cdm': 0.128975,
+            'scf_potential': 'axion', 'n_axion': 3,
+            'Theta_initial_scf': 2.68023,
+            'f_peak_scf': f_ede,
+            'log10_z_peak_scf': np.log10(10**-log10_a_c - 1.),
+        }
+        self.scenario = dict(scenario)
+        self.cosmo.set(dict(self.verbose, **scenario))
+        self.cosmo.compute(level=['background'])
+
+        derived = self.cosmo.get_current_derived_parameters(
+            ['ScalarField.f_peak', 'ScalarField.a_peak'])
+        # Newton may stop on its step (tol_shooting_deltax) before the residual sum
+        # is below tol_shooting_deltaF = 1e-6; measured residuals are <= 4e-7.
+        self.assertAlmostEqual(derived['ScalarField.f_peak'], f_ede, delta=5e-6)
+        self.assertAlmostEqual(np.log10(derived['ScalarField.a_peak']),
+                               log10_a_c, delta=5e-6)
+
+        background = self.cosmo.get_background()
+        H0 = self.cosmo.h()*100./299792.458
+        self.assertLess(abs(background['H [1/Mpc]'][-1]/H0 - 1.), 1e-9)
+        # The field is spent but not gone: some 1e-7 of critical today.
+        omega_today = background['(.)rho_scf'][-1]/background['(.)rho_crit'][-1]
+        self.assertGreater(omega_today, 1e-8)
+        self.assertLess(omega_today, 1e-5)
+
+    def test_axion_field_by_its_peak_refuses_what_it_shoots(self):
+        """With the peak given, m, f and the density today are the shoot's
+        unknowns, so giving any of them is a structural error (the sampler
+        aborts); a peak height outside (0, 1) is a value error (the sampler
+        rejects the point)."""
+        peak = {'scf_potential': 'axion', 'n_axion': 3, 'Theta_initial_scf': 2.7,
+                'f_peak_scf': 0.1, 'log10_z_peak_scf': 3.5}
+        structural = [
+            ({'Omega_scf': 1e-7}, 'Omega_scf'),
+            ({'Omega_scf': -1, 'Omega_Lambda': 0, 'Omega_fld': 0}, 'Omega_scf'),
+            ({'f_axion': 0.2}, 'f_axion'),
+            ({'m_axion': 60.}, 'm_axion'),
+            ({'scf_shooting_parameter': 65.}, 'cannot be given with'),
+            ({'z_peak_scf': 3000.}, 'exactly one of'),
+            ({'scf_potential': None}, 'axion'),
+            # The shoot's own unknowns: a <root>parameters.ini of a shooting run
+            # carries them, and a later edit of f_peak_scf would be ignored.
+            ({'scf_shooting_ln_m': 4.}, 'written by the shoot'),
+            ({'scf_shooting_ln_m': 4., 'scf_shooting_ln_f': -1.7,
+              'scf_shooting_Omega': 2e-7}, 'written by the shoot'),
+        ]
+        for extra, message in structural:
+            params = dict(peak, **extra)
+            params = {k: v for k, v in params.items() if v is not None}
+            with self.assertRaisesRegex(CosmoSevereError, message, msg=str(extra)):
+                Class(params).compute(level=['background'])
+        no_place = dict(peak)
+        del no_place['log10_z_peak_scf']
+        with self.assertRaisesRegex(CosmoSevereError, 'exactly one of'):
+            Class(no_place).compute(level=['background'])
+        for f_peak in (0., 1., -0.1):
+            with self.assertRaisesRegex(CosmoComputationError, 'f_peak_scf',
+                                        msg=str(f_peak)):
+                Class(dict(peak, f_peak_scf=f_peak)).compute(level=['background'])
+        # The peak must lie inside the background table: after a_ini, before today.
+        for place in ({'log10_z_peak_scf': 400.}, {'log10_z_peak_scf': 20.},
+                      {'log10_z_peak_scf': -np.inf}):
+            with self.assertRaisesRegex(CosmoComputationError, 'log10_z_peak_scf',
+                                        msg=str(place)):
+                Class(dict(peak, **place)).compute(level=['background'])
+        no_log = dict(peak)
+        del no_log['log10_z_peak_scf']
+        for z in (0., -0.5, 1e20):
+            with self.assertRaisesRegex(CosmoComputationError, 'z_peak_scf', msg=str(z)):
+                Class(dict(no_log, z_peak_scf=z)).compute(level=['background'])
+
+    def test_axion_field_instance_reads_its_peak_back_under_the_same_name(self):
+        """A dot-syntax field is registered under its own name, so the key that
+        places its peak and the derived parameter that reports it are one
+        name."""
+        cosmo = Class({'axion.type': 'scalar_field', 'axion.potential': 'axion',
+                       'axion.n': 3, 'axion.Theta_initial': 2.0,
+                       'axion.f_peak': 0.05, 'axion.z_peak': 5000.})
+        try:
+            cosmo.compute(level=['background'])
+            derived = cosmo.get_current_derived_parameters(
+                ['axion.f_peak', 'axion.z_peak'])
+        finally:
+            cosmo.struct_cleanup()
+            cosmo.empty()
+        self.assertAlmostEqual(derived['axion.f_peak'], 0.05, delta=5e-6)
+        self.assertAlmostEqual(np.log1p(derived['axion.z_peak']),
+                               np.log1p(5000.), delta=5e-6)
+
     def test_composite_species_reports_its_peak_fraction(self):
         """A composite registers background slots for its children and none for
         itself, so its density exists only through Rho(). Reading the table by
@@ -1791,14 +1941,8 @@ class TestReviewRegressions(TestClass):
         # The composite total is its children summed, which is what Rho() does.
         f_total = ((background['(.)rho_dcdm'] + background['(.)rho_dr'])
                    / background['(.)rho_crit'])
-        i_peak = np.argmax(f_total)
         self.assertGreater(derived['DCDM_DR.f_peak'], 0.)
-        self.assertAlmostEqual(derived['DCDM_DR.f_peak']/f_total[i_peak], 1.,
-                               places=12)
-        self.assertAlmostEqual(derived['DCDM_DR.z_peak']
-                               / background['z'][i_peak], 1., places=12)
-        self.assertAlmostEqual(derived['DCDM_DR.a_peak']
-                               * (1. + background['z'][i_peak]), 1., places=12)
+        self._assert_peak_between_rows(derived, 'DCDM_DR', f_total, background)
 
     def _nede_trigger(self, params):
         """Cold NEDE with f_NEDE = 0.1, H_* = 0.2 m_NEDE on top of params:

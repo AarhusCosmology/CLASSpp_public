@@ -45,6 +45,16 @@ class ScalarFieldSpecies : public BaseSpecies {
     std::string f_axion;
     std::string n_axion;
     std::string Theta_initial;
+    // The axion field by its peak (AxiCLASS, the H0 World Cup): the largest
+    // rho/rho_crit and where it sits. The shoot writes its unknowns, ln m, ln f and
+    // the density today, to keys of their own, so the user's keys read the same in
+    // every build.
+    std::string f_peak;
+    std::string z_peak;
+    std::string log10_z_peak;
+    std::string shooting_ln_m;
+    std::string shooting_ln_f;
+    std::string shooting_Omega;
 
     static InputKeys Legacy();
     static InputKeys Instance(const std::string& name);
@@ -159,6 +169,13 @@ class ScalarFieldSpecies : public BaseSpecies {
                                         const InputKeys& keys,
                                         double omega0_scf);
 
+  // The axion field by its peak: f_peak and z_peak (or log10_z_peak) in place of
+  // Omega and f. Shoots ln m, ln f and the field's density today, so that its peak
+  // sits where asked and the budget closes. Design:
+  // docs/superpowers/specs/2026-12-04-axion-field-peak-shooting-design.md
+  static std::vector<Named> CreateAxionFromPeak(const SpeciesBuildContext& ctx,
+                                                const InputKeys& keys);
+
   // Shared build body for both the standalone factory (beta = 0) and the Type3
   // composite (beta = scf_veta). Constructs the configured ScalarFieldSpecies with
   // its shooting state set; CreateAll wraps it with the scf_veta suppression guard.
@@ -233,8 +250,15 @@ class ScalarFieldSpecies : public BaseSpecies {
 
   ScalarFieldPotential potential_;
 
-  ShootingTarget shooting_target_{};  // unknown_param empty => no shooting target
-  bool needs_shooting_ = false;       // true iff the direct unknown was absent (we guessed)
+  std::vector<ShootingTarget> shooting_targets_;
+  bool needs_shooting_ = false;  // true iff the direct unknowns were absent (we guessed)
+  // The peak shoot: its unknowns' keys (which route a target to its residual, in every
+  // build), and its seeds and inverse slopes, in the units of the unknowns.
+  std::string peak_ln_m_key_;
+  std::string peak_ln_f_key_;
+  std::string peak_Omega_key_;
+  std::vector<double> peak_guess_;
+  std::vector<double> peak_dxdF_;
 
   const background& pba_;
   const BackgroundModule* bgm_ = nullptr;

@@ -41,7 +41,13 @@ ScalarFieldSpecies::InputKeys ScalarFieldSpecies::InputKeys::Legacy() {
           "m_axion",
           "f_axion",
           "n_axion",
-          "Theta_initial_scf"};
+          "Theta_initial_scf",
+          "f_peak_scf",
+          "z_peak_scf",
+          "log10_z_peak_scf",
+          "scf_shooting_ln_m",
+          "scf_shooting_ln_f",
+          "scf_shooting_Omega"};
 }
 
 ScalarFieldSpecies::InputKeys ScalarFieldSpecies::InputKeys::Instance(const std::string& name) {
@@ -57,7 +63,13 @@ ScalarFieldSpecies::InputKeys ScalarFieldSpecies::InputKeys::Instance(const std:
           p + "m",
           p + "f",
           p + "n",
-          p + "Theta_initial"};
+          p + "Theta_initial",
+          p + "f_peak",
+          p + "z_peak",
+          p + "log10_z_peak",
+          p + "shooting_ln_m",
+          p + "shooting_ln_f",
+          p + "shooting_Omega"};
 }
 
 double ScalarFieldSpecies::V_scf(double phi) const {
@@ -100,7 +112,10 @@ void ScalarFieldSpecies::SetBackgroundInitialConditions(const BackgroundICContex
                                                  phi_prime_ini_scf();
   }
   else {
-    printf("Not using attractor initial conditions\n");
+    // Printed for every build, and a shoot builds the field a dozen times: only on request.
+    if (pba_.background_verbose > 0) {
+      printf("Not using attractor initial conditions\n");
+    }
     /** - --> If no attractor initial conditions are assigned, gets the provided ones. */
     pvecback_integration[bi_phi_index()]       = phi_ini_scf();
     pvecback_integration[bi_phi_prime_index()] = phi_prime_ini_scf();
@@ -515,7 +530,7 @@ void ScalarFieldSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::Pertur
 
 std::vector<ShootingTarget> ScalarFieldSpecies::GetShootingTargets() const {
   if (needs_shooting_) {
-    return {shooting_target_};
+    return shooting_targets_;
   }
   return {};
 }
@@ -523,6 +538,12 @@ std::vector<ShootingTarget> ScalarFieldSpecies::GetShootingTargets() const {
 void ScalarFieldSpecies::ComputeShootingGuess(const SpeciesBuildContext& ctx,
                                               std::vector<double>& guess,
                                               std::vector<double>& dxdy) const {
+  // The peak shoot seeded its three unknowns when it was built (CreateAxionFromPeak).
+  if (!peak_guess_.empty()) {
+    guess.insert(guess.end(), peak_guess_.begin(), peak_guess_.end());
+    dxdy.insert(dxdy.end(), peak_dxdF_.begin(), peak_dxdF_.end());
+    return;
+  }
   // The guess is potential-specific, so it lives in the potential bundle. The
   // default bundle reproduces the historical lambda/Omega guess; the composite's
   // 1EXP bundle returns the frozen-field V0 guess (~3 H0^2 Omega).
@@ -534,12 +555,120 @@ void ScalarFieldSpecies::ComputeShootingGuess(const SpeciesBuildContext& ctx,
 
 double ScalarFieldSpecies::ComputeShootingResidual(const ShootingResidualContext& ctx,
                                                    const ShootingTarget& target) const {
+  const background& ba     = *ctx.pba;
+  const double Omega_today = Rho(ctx.bg_today) / (ba.H0 * ba.H0);
+  // The peak shoot (this build may have its unknowns already set, so the target is
+  // recognised by its unknown's key, which every build of the field knows). Each
+  // residual is in the units the data see it in: Omega for the peak's height and
+  // the closure, ln a for its place.
+  if (!peak_ln_m_key_.empty()) {
+    if (target.unknown_param == peak_Omega_key_) {
+      return Omega_today - Omega0_scf_;
+    }
+    const auto peak = bgm_->PeakOfEnergyFraction(*this);
+    class_test(!peak.has_value(), "scalar field '%s' has no density anywhere", name().c_str());
+    if (target.unknown_param == peak_ln_m_key_) {
+      return std::log(peak->a) - target.target_value;
+    }
+    if (target.unknown_param == peak_ln_f_key_) {
+      return peak->f - target.target_value;
+    }
+    throw std::logic_error("scalar field '" + name() + "' has no peak target for '" +
+                           target.unknown_param + "'");
+  }
   // Omega_scf is filled to close the budget; the requested value is target.target_value.
-  const background& ba = *ctx.pba;
-  return Rho(ctx.bg_today) / (ba.H0 * ba.H0) - target.target_value;
+  return Omega_today - target.target_value;
 }
 
 // ── Factory ───────────────────────────────────────────────────────────────────
+
+namespace {
+
+struct AxionShape {
+  double n     = 1.;
+  double theta = 0.;
+};
+
+// The keys the axion field takes however it is parametrised: the power n and the
+// initial angle, with frozen initial conditions.
+AxionShape ReadAxionShape(const SpeciesBuildContext& ctx,
+                          const ScalarFieldSpecies::InputKeys& keys) {
+  const char* pot      = keys.potential.c_str();
+  const auto theta_opt = ctx.pfc->get<double>(keys.Theta_initial);
+  const double n       = ctx.pfc->get_or(keys.n_axion, 1.);
+  class_test_severe(!theta_opt, "%s = axion requires '%s'", pot, keys.Theta_initial.c_str());
+  class_test(*theta_opt <= 0. || *theta_opt >= _PI_,
+             "%s = axion requires %s in (0, pi): phi_ini = Theta*f",
+             pot,
+             keys.Theta_initial.c_str());
+  class_test(n < 1., "%s must be >= 1 (V = m^2 f^2 (1-cos(phi/f))^n)", keys.n_axion.c_str());
+
+  // A (1-cos)^n potential has no exponential attractor: frozen ICs are forced.
+  class_test_severe(ctx.pfc->get_yes(keys.attractor_ic),
+                    "%s = yes is incompatible with %s = axion "
+                    "(frozen ICs phi = %s * f, phi' = 0 are set automatically)",
+                    keys.attractor_ic.c_str(),
+                    pot,
+                    keys.Theta_initial.c_str());
+  class_test_severe(ctx.pfc->get<std::vector<double>>(keys.parameters).has_value(),
+                    "%s is not used with %s = axion (explanatory.ini 8g lists its keys)",
+                    keys.parameters.c_str(),
+                    pot);
+  ctx.pfc->get<int>(keys.tuning_index);  // consume; the axion branch forces 0
+  return {n, *theta_opt};
+}
+
+// Seeds for the peak shoot, from the species built before the field (every one with a
+// density of known form; the closure, Lambda, is not built yet and does not matter at
+// the peak). The angle theta = phi/f obeys
+//   theta'' + 2aH theta' + a^2 m^2 n (1 - cos theta)^(n-1) sin theta = 0,
+// which f does not enter: m and Theta_i place the peak, and f sets its height through
+// rho ~ m^2 f^2. The field starts to roll once H has fallen to a few times its
+// effective mass at Theta_i, m_eff^2 = V'/phi = m^2 n (1 - cos)^(n-1) sin / Theta_i; at
+// the H0 World Cup's best fit (Theta_i 2.68, n 3, log10 a_c -3.52) the peak sits where
+// m_eff = 2.5 H. By the peak the field has rolled some way, and its density is taken as
+// V(0.8 Theta_i)/3 (AxiCLASS's seed takes the same 0.8). After the peak it oscillates
+// in a (1-cos)^n ~ phi^2n well and dilutes as a^(-6n/(n+1)).
+struct AxionPeakSeed {
+  double m           = 0.;  // 1/Mpc
+  double f           = 0.;  // reduced Planck masses
+  double Omega_today = 0.;
+  double q           = 2.;  // -dln H/dln a at the peak: ln a_peak ~ -ln m / q
+};
+
+AxionPeakSeed SeedAxionPeak(
+    const SpeciesBuildContext& ctx, double f_peak, double ln_a_peak, double n, double theta) {
+  if (ctx.all_species == nullptr) {
+    throw std::logic_error("the axion peak shoot needs the species collection");
+  }
+  const double H0 = ctx.pba->H0;
+  auto H2_others  = [&](double ln_a) {  // in units of H0^2
+    const double a = std::exp(ln_a);
+    double sum     = ctx.pba->Omega0_k / (a * a);
+    for (const auto& sp : *ctx.all_species) {
+      if (sp->energy_type() != BaseSpecies::EnergyType::Other) {
+        sum += sp->BackgroundDensityOverH0Sq(a, H0);
+      }
+    }
+    return sum;
+  };
+  constexpr double kMeffOverH = 2.5;
+  constexpr double kRolled    = 0.8;
+  const double H2_c           = H2_others(ln_a_peak);
+  const double ratio          = f_peak / (1. - f_peak);  // rho_scf / rho_others at the peak
+  const double m_eff_over_m   = std::sqrt(n * std::pow(1. - std::cos(theta), n - 1.) *
+                                          std::sin(theta) / theta);
+  AxionPeakSeed seed;
+  seed.m                 = kMeffOverH * H0 * std::sqrt(H2_c) / m_eff_over_m;
+  seed.f                 = std::sqrt(3. * ratio * H2_c) * H0 /
+                           (seed.m * std::pow(1. - std::cos(kRolled * theta), 0.5 * n));
+  seed.Omega_today       = ratio * H2_c * std::exp(6. * n / (n + 1.) * ln_a_peak);
+  constexpr double kDlnA = 1e-3;
+  seed.q = -0.25 * std::log(H2_others(ln_a_peak + kDlnA) / H2_others(ln_a_peak - kDlnA)) / kDlnA;
+  return seed;
+}
+
+}  // namespace
 
 std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx) {
   std::vector<Named> result;
@@ -558,7 +687,13 @@ std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx)
                         "'%s' is reserved for the scalar field configured by the legacy *_scf "
                         "keys; give the dot-syntax instance another name",
                         name.c_str());
-      const InputKeys keys    = InputKeys::Instance(name);
+      const InputKeys keys = InputKeys::Instance(name);
+      if (ctx.pfc->get<double>(keys.f_peak).has_value()) {
+        for (auto& e : CreateAxionFromPeak(ctx, keys)) {
+          result.push_back(std::move(e));
+        }
+        continue;
+      }
       const double omega0_scf = input.require<double>("Omega");
       class_test(omega0_scf < 0.,
                  "%s = %g: a dot-syntax scalar field cannot close the budget; give it "
@@ -590,6 +725,15 @@ std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx)
   // (iii) Otherwise (no override, Omega_scf absent or negative or zero) → no Scf species.
   //       (A negative Omega_scf in the input is the user's "scf is closure" signal,
   //       which is handled separately by ConstructSpecies via the override path.)
+  // The axion field by its peak refuses Omega_scf, so it never closes the budget: it is
+  // built in Pass 1 like any other species.
+  const InputKeys legacy = InputKeys::Legacy();
+  if (ctx.pfc->get<double>(legacy.f_peak).has_value()) {
+    for (auto& e : CreateAxionFromPeak(ctx, legacy)) {
+      result.push_back(std::move(e));
+    }
+    return result;
+  }
 
   double omega_scf_val   = 0.;
   auto omega_scf_opt     = ctx.pfc->get<double>("Omega_scf");
@@ -616,7 +760,7 @@ std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx)
     return result;
   }
 
-  for (auto& e : CreateConfigured(ctx, InputKeys::Legacy(), omega0_scf, shooting_allowed)) {
+  for (auto& e : CreateConfigured(ctx, legacy, omega0_scf, shooting_allowed)) {
     result.push_back(std::move(e));
   }
   return result;
@@ -710,8 +854,8 @@ std::vector<Named> ScalarFieldSpecies::CreateConfigured(const SpeciesBuildContex
     bool shooting_param_present = ctx.pfc->get<double>(keys.shooting_parameter).has_value();
 
     if (!shooting_param_present) {
-      species->shooting_target_ = {keys.Omega, keys.shooting_parameter, omega0_scf};
-      species->needs_shooting_  = true;
+      species->shooting_targets_ = {{keys.Omega, keys.shooting_parameter, omega0_scf}};
+      species->needs_shooting_   = true;
 
       std::vector<double> g;
       std::vector<double> d;
@@ -736,45 +880,19 @@ std::vector<Named> ScalarFieldSpecies::CreateAxion(const SpeciesBuildContext& ct
                                                    double omega0_scf) {
   std::vector<Named> result;
 
-  const auto f_opt     = ctx.pfc->get<double>(keys.f_axion);
-  const auto theta_opt = ctx.pfc->get<double>(keys.Theta_initial);
-  const double n       = ctx.pfc->get_or(keys.n_axion, 1.);
-  const char* pot      = keys.potential.c_str();
+  const auto f_opt = ctx.pfc->get<double>(keys.f_axion);
   class_test_severe(!f_opt,
-                    "%s = axion requires '%s' (decay constant, reduced-Planck units)",
-                    pot,
-                    keys.f_axion.c_str());
+                    "%s = axion requires '%s' (decay constant, reduced-Planck units), or the "
+                    "field's peak '%s'",
+                    keys.potential.c_str(),
+                    keys.f_axion.c_str(),
+                    keys.f_peak.c_str());
   class_test(*f_opt <= 0.,
              "%s = axion requires %s > 0 (decay constant, reduced-Planck units)",
-             pot,
+             keys.potential.c_str(),
              keys.f_axion.c_str());
-  class_test_severe(!theta_opt, "%s = axion requires '%s'", pot, keys.Theta_initial.c_str());
-  class_test(*theta_opt <= 0. || *theta_opt >= _PI_,
-             "%s = axion requires %s in (0, pi): phi_ini = Theta*f",
-             pot,
-             keys.Theta_initial.c_str());
-  class_test(n < 1., "%s must be >= 1 (V = m^2 f^2 (1-cos(phi/f))^n)", keys.n_axion.c_str());
-  const double f     = *f_opt;
-  const double theta = *theta_opt;
-
-  // A (1-cos)^n potential has no exponential attractor: frozen ICs are forced.
-  class_test_severe(ctx.pfc->get_yes(keys.attractor_ic),
-                    "%s = yes is incompatible with %s = axion "
-                    "(frozen ICs phi = %s * %s, phi' = 0 are set automatically)",
-                    keys.attractor_ic.c_str(),
-                    pot,
-                    keys.Theta_initial.c_str(),
-                    keys.f_axion.c_str());
-  class_test_severe(ctx.pfc->get<std::vector<double>>(keys.parameters).has_value(),
-                    "%s is not used with %s = axion; give %s, %s, %s, %s instead",
-                    keys.parameters.c_str(),
-                    pot,
-                    keys.m_axion.c_str(),
-                    keys.f_axion.c_str(),
-                    keys.n_axion.c_str(),
-                    keys.Theta_initial.c_str());
-  ctx.pfc->get<int>(keys.tuning_index);  // consume; the axion branch forces 0
-
+  const double f             = *f_opt;
+  const auto [n, theta]      = ReadAxionShape(ctx, keys);
   std::vector<double> params = {ctx.pfc->get_or(keys.m_axion, 0.), f, n, theta};
 
   // Resolved shooting value (written back by DoShooting) wins over any seed.
@@ -795,8 +913,8 @@ std::vector<Named> ScalarFieldSpecies::CreateAxion(const SpeciesBuildContext& ct
                                                       /*beta=*/0.,
                                                       keys.instance_name);
   if (!shooting_param_present) {
-    species->shooting_target_ = {keys.Omega, keys.shooting_parameter, omega0_scf};
-    species->needs_shooting_  = true;
+    species->shooting_targets_ = {{keys.Omega, keys.shooting_parameter, omega0_scf}};
+    species->needs_shooting_   = true;
     if (species->scf_parameters_[0] <= 0.) {
       std::vector<double> g;
       std::vector<double> d;
@@ -804,6 +922,98 @@ std::vector<Named> ScalarFieldSpecies::CreateAxion(const SpeciesBuildContext& ct
       species->scf_parameters_[0] = g[0];
     }
   }
+  std::string key = species->name();
+  result.push_back({std::move(key), std::move(species)});
+  return result;
+}
+
+std::vector<Named> ScalarFieldSpecies::CreateAxionFromPeak(const SpeciesBuildContext& ctx,
+                                                           const InputKeys& keys) {
+  const auto pot_opt = ctx.pfc->get<std::string>(keys.potential);
+  class_test_severe(!pot_opt || *pot_opt != "axion",
+                    "'%s' is the peak of the axion field: it needs %s = axion",
+                    keys.f_peak.c_str(),
+                    keys.potential.c_str());
+  for (const std::string* unknown :
+       {&keys.Omega, &keys.f_axion, &keys.m_axion, &keys.shooting_parameter}) {
+    class_test_severe(ctx.pfc->get<double>(*unknown).has_value(),
+                      "'%s' cannot be given with '%s': the field shoots it so that its peak "
+                      "sits where asked",
+                      unknown->c_str(),
+                      keys.f_peak.c_str());
+  }
+  const auto z_opt       = ctx.pfc->get<double>(keys.z_peak);
+  const auto log10_z_opt = ctx.pfc->get<double>(keys.log10_z_peak);
+  class_test_severe(z_opt.has_value() == log10_z_opt.has_value(),
+                    "'%s' needs exactly one of '%s' and '%s': where the peak sits",
+                    keys.f_peak.c_str(),
+                    keys.z_peak.c_str(),
+                    keys.log10_z_peak.c_str());
+  const double f_peak = *ctx.pfc->get<double>(keys.f_peak);
+  class_test(!(f_peak > 0. && f_peak < 1.),
+             "%s = %g must lie in (0, 1)",
+             keys.f_peak.c_str(),
+             f_peak);
+  const std::string& place_key = z_opt ? keys.z_peak : keys.log10_z_peak;
+  const double place           = z_opt ? *z_opt : *log10_z_opt;
+  const double ln_a_peak       = -std::log1p(z_opt ? *z_opt : std::pow(10., *log10_z_opt));
+  const double a_ini           = ctx.ppr->a_ini_over_a_today_default;
+  class_test(!(ln_a_peak < 0. && ln_a_peak > std::log(a_ini)),
+             "%s = %g puts the peak outside the background table, which runs from a = %g to "
+             "today",
+             place_key.c_str(),
+             place,
+             a_ini);
+  const auto [n, theta] = ReadAxionShape(ctx, keys);
+
+  // The unknowns: the solved ones in a shooting build and the final one, else seeds. Only
+  // DoShooting may give them. From the input (a <root>parameters.ini of a shooting run
+  // carries them) they would fix m, f and the density today, and an edited peak would go
+  // unseen, as 100*theta_s refuses h outside a shooting build.
+  const auto ln_m  = ctx.pfc->get<double>(keys.shooting_ln_m);
+  const auto ln_f  = ctx.pfc->get<double>(keys.shooting_ln_f);
+  const auto Omega = ctx.pfc->get<double>(keys.shooting_Omega);
+  class_test_severe((ln_m || ln_f || Omega) && !ctx.pfc->is_shooting,
+                    "'%s', '%s' and '%s' are written by the shoot of '%s': remove them from "
+                    "the input",
+                    keys.shooting_ln_m.c_str(),
+                    keys.shooting_ln_f.c_str(),
+                    keys.shooting_Omega.c_str(),
+                    keys.f_peak.c_str());
+  const bool solved = ln_m.has_value() && ln_f.has_value() && Omega.has_value();
+  AxionPeakSeed seed;
+  if (!solved) {
+    seed = SeedAxionPeak(ctx, f_peak, ln_a_peak, n, theta);
+  }
+  const double m           = ln_m ? std::exp(*ln_m) : seed.m;
+  const double f           = ln_f ? std::exp(*ln_f) : seed.f;
+  const double Omega_today = Omega ? *Omega : seed.Omega_today;
+
+  auto species = std::make_unique<ScalarFieldSpecies>(*ctx.pba,
+                                                      Omega_today,
+                                                      std::vector<double>{m, f, n, theta},
+                                                      /*scf_tuning_index=*/0,
+                                                      /*attractor_ic_scf=*/false,
+                                                      /*phi_ini_scf=*/theta * f,
+                                                      /*phi_prime_ini_scf=*/0.,
+                                                      AxionScalarFieldPotential(),
+                                                      /*beta=*/0.,
+                                                      keys.instance_name);
+  species->peak_ln_m_key_  = keys.shooting_ln_m;
+  species->peak_ln_f_key_  = keys.shooting_ln_f;
+  species->peak_Omega_key_ = keys.shooting_Omega;
+  if (!solved) {
+    // The peak's place is set by m, its height by f, the closure by the density today
+    // (Lambda does not reach back to the peak, so the system is block triangular).
+    // Inverse slopes: ln a_peak ~ -ln m / q; f_peak/(1 - f_peak) ~ f^2.
+    species->needs_shooting_   = true;
+    species->shooting_targets_ = {{place_key, keys.shooting_ln_m, ln_a_peak},
+                                  {keys.f_peak, keys.shooting_ln_f, f_peak},
+                                  {keys.Omega, keys.shooting_Omega, 0.}};
+    species->peak_guess_       = {std::log(m), std::log(f), Omega_today};
+    species->peak_dxdF_        = {-seed.q, 0.5 / (f_peak * (1. - f_peak)), -1.};
+  }
+  std::vector<Named> result;
   std::string key = species->name();
   result.push_back({std::move(key), std::move(species)});
   return result;
@@ -902,8 +1112,8 @@ std::vector<Named> ScalarFieldSpecies::CreateAllForComposite(const SpeciesBuildC
   if (shooting_allowed) {
     bool shooting_param_present = ctx.pfc->get<double>("scf_shooting_parameter").has_value();
     if (!shooting_param_present) {
-      field->shooting_target_ = {"Omega_scf", "scf_shooting_parameter", omega_scf_val};
-      field->needs_shooting_  = true;
+      field->shooting_targets_ = {{"Omega_scf", "scf_shooting_parameter", omega_scf_val}};
+      field->needs_shooting_   = true;
 
       std::vector<double> g;
       std::vector<double> d;

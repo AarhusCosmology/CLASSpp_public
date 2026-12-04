@@ -42,6 +42,15 @@ class BackgroundModule : public BaseModule {
   /** Every species that answers `name` through GetParam, as (instance key, value), in
    *  all_species_ order. A composite answers for its children. */
   std::vector<std::pair<std::string, double>> SpeciesAnswers(const std::string& name) const;
+  /** Where rho/rho_crit of one species is largest, and how large: f, and the scale
+   *  factor a. The maximum of the interpolated table, so it moves smoothly with the
+   *  parameters (see PeakEnergyFraction). std::nullopt if the species has no density
+   *  anywhere in the table. */
+  struct EnergyFractionPeak {
+    double f = 0.;
+    double a = 0.;
+  };
+  std::optional<EnergyFractionPeak> PeakOfEnergyFraction(const BaseSpecies& species) const;
   /** `field` of the species instance `instance` alone: its GetParam, else the peak of its
    *  energy fraction (f_peak, a_peak, z_peak). Severe if there is no such instance, or if
    *  it does not answer. `name` is the whole request, for the message. */

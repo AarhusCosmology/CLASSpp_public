@@ -151,37 +151,85 @@ std::optional<double> BackgroundModule::PeakEnergyFraction(const BaseSpecies& sp
   if (!want_f && !want_a && !want_z) {
     return std::nullopt;
   }
-  if (bt_size_ == 0) {
+  const auto peak = PeakOfEnergyFraction(species);
+  if (!peak.has_value()) {  // no density anywhere in the table: the location is undefined
+    if (want_f) {
+      return 0.;
+    }
+    return std::nullopt;
+  }
+  if (want_f) {
+    return peak->f;
+  }
+  if (want_a) {
+    return peak->a;
+  }
+  return 1. / peak->a - 1.;
+}
+
+std::optional<BackgroundModule::EnergyFractionPeak> BackgroundModule::PeakOfEnergyFraction(
+    const BaseSpecies& species) const {
+  // The best row of rho/rho_crit(a). The density comes from Rho(), not from
+  // bg_rho_index(): a composite registers background slots for its children and
+  // none for itself, so indexing the table directly would exclude exactly the
+  // species whose total is only defined by asking it.
+  int i_peak   = -1;
+  double f_row = 0.;
+  for (int index_loga = 0; index_loga < bt_size_; ++index_loga) {
+    const double* row = background_table_.data() + index_loga * bg_size_;
+    const double f    = species.Rho(row) / row[index_bg_rho_crit_];
+    if (f > f_row) {
+      f_row  = f;
+      i_peak = index_loga;
+    }
+  }
+  if (i_peak < 0) {
     return std::nullopt;
   }
 
-  // Maximum over the solved table rows of rho/rho_crit(a). The density comes
-  // from Rho(), not from bg_rho_index(): a composite registers background slots
-  // for its children and none for itself, so indexing the table directly would
-  // exclude exactly the species whose total is only defined by asking it.
-  // No sub-step interpolation: the table is dense in log(a)
-  // (back_integration_stepsize) and the peak is a smooth maximum, so the row
-  // value IS the peak to within the curvature times a step squared.
-  double f_peak = 0.;
-  double a_peak = 0.;
-  for (int index_loga = 0; index_loga < bt_size_; ++index_loga) {
-    const double* pvecback = background_table_.data() + index_loga * bg_size_;
-    const double f         = species.Rho(pvecback) / pvecback[index_bg_rho_crit_];
-    if (f > f_peak) {
-      f_peak = f;
-      a_peak = pvecback[index_bg_a_];
+  // The peak between the rows. The best row moves in whole steps of
+  // back_integration_stepsize as the parameters change, so a peak read off the
+  // rows is a staircase, and the axion field's shoot on f_peak_scf and
+  // z_peak_scf would see a slope of zero or infinity. The maximum of the
+  // interpolated fraction (background_at_tau: cubic splines in tau) on the rows
+  // either side of the best one moves continuously instead: when the best row
+  // hands over to its neighbour, the maximum lies between the two, inside both
+  // brackets. Golden-section search; 60 steps shrink the two-row bracket to
+  // 1e-12 of itself, and the fraction is flat at its maximum, so tau is found
+  // to about the square root of machine precision. A peak at the end of the
+  // table (a field still frozen today) stays at the end. Spec:
+  // docs/superpowers/specs/2026-12-04-axion-field-peak-shooting-design.md.
+  std::vector<double> pvecback(bg_size_);
+  int last_index = 0;
+  auto fraction  = [&](double tau) {
+    background_at_tau(tau, pba->long_info, pba->inter_normal, &last_index, pvecback.data());
+    return species.Rho(pvecback.data()) / pvecback[index_bg_rho_crit_];
+  };
+  const double golden = 0.5 * (std::sqrt(5.) - 1.);
+  double lo           = tau_table_[std::max(i_peak - 1, 0)];
+  double hi           = tau_table_[std::min(i_peak + 1, bt_size_ - 1)];
+  double x1           = hi - golden * (hi - lo);
+  double x2           = lo + golden * (hi - lo);
+  double f1           = fraction(x1);
+  double f2           = fraction(x2);
+  for (int step = 0; step < 60; ++step) {
+    if (f1 < f2) {
+      lo = x1;
+      x1 = x2;
+      f1 = f2;
+      x2 = lo + golden * (hi - lo);
+      f2 = fraction(x2);
+    }
+    else {
+      hi = x2;
+      x2 = x1;
+      f2 = f1;
+      x1 = hi - golden * (hi - lo);
+      f1 = fraction(x1);
     }
   }
-  if (want_f) {
-    return f_peak;
-  }
-  if (a_peak <= 0.) {  // no density anywhere in the table: the location is undefined
-    return std::nullopt;
-  }
-  if (want_a) {
-    return a_peak;
-  }
-  return 1. / a_peak - 1.;
+  const double f_peak = fraction(0.5 * (lo + hi));
+  return EnergyFractionPeak{f_peak, pvecback[index_bg_a_]};
 }
 
 /**

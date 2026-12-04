@@ -58,9 +58,26 @@ void test_propagates(const E& error) {
   assert(calls == 2);
 }
 
+// The first Jacobian probe is -dxdF * F0, the seed's own Newton step. A residual that is
+// exactly zero at the seed gave a zero probe, which doubling keeps zero, and the Jacobian
+// column 0/0. Here x0 starts on its root: F(x) = (x0 - 1, x1 - 2) from x = (1, 0).
+void test_residual_zero_at_the_seed() {
+  auto residual = [](double* x, int /*x_size*/, double* F) {
+    F[0] = x[0] - 1.;
+    F[1] = x[1] - 2.;
+  };
+  double x[2]          = {1., 0.};
+  const double dxdF[2] = {1., 1.};
+  int fevals           = 0;
+  fzero_Newton(residual, x, dxdF, 2, 1e-10, 1e-10, &fevals);
+  assert(std::fabs(x[0] - 1.) < 1e-8);
+  assert(std::fabs(x[1] - 2.) < 1e-8);
+}
+
 }  // namespace
 
 int main() {
+  test_residual_zero_at_the_seed();
   test_computation_error_is_retried();
   test_propagates(std::logic_error("invariant"));
   test_propagates(std::invalid_argument("structure"));
