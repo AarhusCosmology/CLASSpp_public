@@ -1,7 +1,6 @@
 #include "bbn_solver.h"
 
 #include <cmath>
-#include <cstdio>
 #include <memory>
 #include <vector>
 
@@ -26,6 +25,8 @@ constexpr int kIdxTime = 2;
 constexpr int kIdxNu = 3;
 constexpr int kIdxY  = 4;
 constexpr int kNeq   = kIdxY + kBbnNumNuclides;
+/** A history row: tau, then the state vector. */
+constexpr int kHistoryStride = 1 + kNeq;
 
 /** Standard-Model neutrino flavours, which share one temperature. */
 constexpr double kStandardNeutrinos = 3.0;
@@ -47,7 +48,7 @@ struct BbnWorkspace {
   double neff_extra       = 0.0;   /**< delta_neff: radiation beyond the three neutrinos */
   bool freeze_network     = false; /**< normalization pre-pass: expansion only, no reactions */
 
-  std::vector<double> history;        /**< flattened rows of (T9, t, and the abundances) */
+  std::vector<double> history;        /**< flattened rows of (tau, the state vector) */
   std::vector<double> trajectory_lna; /**< ln a at each sampled tau, from the pre-pass */
   std::vector<double> trajectory_rnu; /**< r_nu at the same points */
 };
@@ -207,13 +208,65 @@ void BbnOutput(double tau, double* y, int index, BbnWorkspace& ws) {
   if (ws.history.empty()) {
     return;
   }
-  const int stride = 2 + kBbnNumNuclides;
-  double* row      = &ws.history[static_cast<std::size_t>(index) * stride];
-  row[0]           = ws.T9_initial * std::exp(-tau);
-  row[1]           = y[kIdxTime];
-  for (int i = 0; i < kBbnNumNuclides; ++i) {
-    row[2 + i] = y[kIdxY + i];
+  double* row = &ws.history[static_cast<std::size_t>(index) * kHistoryStride];
+  row[0]      = tau;
+  for (int i = 0; i < kNeq; ++i) {
+    row[1 + i] = y[i];
   }
+}
+
+/** The history of the last pass as a table: the state vector in CLASS's units.
+ *
+ *  z comes from the scale factor. After T9_final (0.86 keV) the pairs are long gone, so
+ *  T_g a is constant from there to today and 1 + z = (T_final / T_cmb) a_final / a.
+ *
+ *  t is cosmic time. The state counts it from the start, where the universe is
+ *  radiation dominated, so the table adds t_initial = 1/(2H) there: 0.010 s at T9 = 100.
+ *  The muons, which the solve leaves out, make that start uncertain by an estimated
+ *  1e-4 s or less. 1/(2H) holds for radiation only: a rho_extra that is not radiation at
+ *  T9_initial and matters there shifts the whole column. Nothing in CLASS sets one. */
+OutputTable HistoryTable(BbnWorkspace& ws, const BbnInput& input) {
+  /* The Y_i titles, in kNuclides order. */
+  static constexpr const char* kAbundanceColumns[kBbnNumNuclides] =
+      {"Y_n", "Y_p", "Y_D", "Y_T", "Y_He3", "Y_He4", "Y_Li6", "Y_Li7", "Y_Be7"};
+
+  const int rows            = input.history_rows;
+  const double* last        = &ws.history[static_cast<std::size_t>(rows - 1) * kHistoryStride];
+  const double lna_final    = last[1 + kIdxLnA];
+  const double one_plus_z_f = input.T9_final * 1.0e9 / input.T_cmb;
+
+  /* dlna/dtau over dt/dtau is H. */
+  std::vector<double> y_first(ws.history.begin() + 1, ws.history.begin() + kHistoryStride);
+  std::vector<double> dy_first(kNeq);
+  BbnDerivs(ws.history[0], y_first.data(), dy_first.data(), ws);
+  const double t_initial = 0.5 * dy_first[kIdxTime] / dy_first[kIdxLnA];
+
+  OutputTable table("BBN");
+  table.ReserveRows(static_cast<std::size_t>(rows));
+  table.AddNote("Y_i = n_i / n_b, the number of nuclei of species i per baryon.");
+  table.AddNote("T_nu is the common temperature of the three Standard-Model neutrinos.");
+  table.AddNote(
+      "Abundances far below the evolver's absolute error floor (1e-15) are noise and can come\n"
+      "out slightly NEGATIVE: the solver does not resolve them, and does not need to. Every\n"
+      "abundance is comfortably positive by the time it matters: the smallest one reported\n"
+      "as a result, Li7+Be7, ends near 5e-10.");
+  for (int r = 0; r < rows; ++r) {
+    const double* row = &ws.history[static_cast<std::size_t>(r) * kHistoryStride];
+    const double* y   = row + 1;
+    const double T9   = ws.T9_initial * std::exp(-row[0]);
+    const double lna  = y[kIdxLnA];
+    table.Set("z", one_plus_z_f * std::exp(lna_final - lna) - 1.0);
+    table.Set("t [s]", t_initial + y[kIdxTime]);
+    table.Set("T_g [K]", T9 * 1.0e9);
+    /* T_nu = r_nu T_initial / a, with a = 1 at the start. */
+    table.Set("T_nu/T_g", y[kIdxNu] * ws.T9_initial / (std::exp(lna) * T9));
+    table.Set("eta", y[kIdxEta]);
+    for (int i = 0; i < kBbnNumNuclides; ++i) {
+      table.Set(kAbundanceColumns[i], y[kIdxY + i]);
+    }
+    table.EndRow();
+  }
+  return table;
 }
 
 /** Thermal number-density scale (m T / 2 pi hbar^2)^{3/2} in cm^-3, for the Saha
@@ -286,6 +339,24 @@ BbnPlasmaOptions PlasmaOptions(const BbnInput& input) {
   return options;
 }
 
+/** n points evenly spaced from 0 to tau_end, the last one exactly tau_end.
+ *
+ *  tau_end * i / (n - 1.0) can round one ULP past tau_end at i = n - 1, depending on the
+ *  build: without -ffast-math it does for 7 of 64 (T9_initial, T9_final) pairs at 400
+ *  points, while -ffast-math multiplies by the reciprocal and lands on or below it. ndf15
+ *  ends exactly on tau_end and writes a sample only once it has reached it, so a point past
+ *  the end was never written. The history then kept a zero last row, and the weak-rate
+ *  table a last node at the starting T_nu, which moved Y_p by more than 1e-8 at 455 nodes
+ *  (code review of #534; bbn_solver_test covers both in a build without -ffast-math). */
+std::vector<double> SampleGrid(double tau_end, int n) {
+  std::vector<double> tau(n);
+  for (int i = 0; i < n; ++i) {
+    tau[i] = tau_end * i / (n - 1.0);
+  }
+  tau.back() = tau_end;
+  return tau;
+}
+
 /** N_eff of rho_nu against the photons at the end of an integration. */
 double NeffStandard(const double* y, double T9_initial, double T9_final) {
   const double T_initial = MeVFromT9(T9_initial);
@@ -354,6 +425,10 @@ BbnResult SolveBbn(const BbnInput& input) {
   class_test_severe(input.weak_table_points != 0 && input.weak_table_points < 4,
                     "BBN weak_table_points must be 0 (exact integrals) or at least 4, got %d",
                     input.weak_table_points);
+  /* The first and the last row are the two ends of the integration. */
+  class_test_severe(input.history_rows < 2,
+                    "BBN history_rows must be at least 2, got %d",
+                    input.history_rows);
   /* Numeric physical inputs, so these reject the point rather than aborting --
      a sampler can reach them, unlike the configuration checks above. */
   class_test(!(input.omega_b > 0.), "BBN needs a positive omega_b, got %g", input.omega_b);
@@ -415,17 +490,15 @@ BbnResult SolveBbn(const BbnInput& input) {
   double eta_target         = 0.0;
 
   /* ndf15 dereferences the sampling vector unconditionally, so every call gets a
-     real one; where nothing is being recorded it is just the two endpoints, and
-     BbnOutput returns immediately because the buffers are empty.
+     real one. Without a weak table the pre-pass records nothing: its sampling is
+     just the two endpoints, and BbnOutput returns at once because the buffers are
+     empty.
  
      The pre-pass samples on the weak-rate table's grid instead, because the
      trajectory it records is exactly what the table needs. */
-  const bool tabulate_weak  = input.weak_table_points > 0;
-  const int prepass_samples = tabulate_weak ? input.weak_table_points : 2;
-  std::vector<double> prepass_tau(prepass_samples);
-  for (int i = 0; i < prepass_samples; ++i) {
-    prepass_tau[i] = tau_end * i / (prepass_samples - 1.0);
-  }
+  const bool tabulate_weak              = input.weak_table_points > 0;
+  const int prepass_samples             = tabulate_weak ? input.weak_table_points : 2;
+  const std::vector<double> prepass_tau = SampleGrid(tau_end, prepass_samples);
   if (tabulate_weak) {
     ws.trajectory_lna.assign(prepass_samples, 0.0);
     ws.trajectory_rnu.assign(prepass_samples, 1.0);
@@ -507,16 +580,13 @@ BbnResult SolveBbn(const BbnInput& input) {
                  n_gamma_today;
 
     ws.freeze_network = false;
-    ws.history.assign(input.history_file.empty()
-                          ? 0
-                          : static_cast<std::size_t>(input.history_rows) * (2 + kBbnNumNuclides),
-                      0.0);
+    /* Every pass records the history and the last one's is kept. ndf15 interpolates
+       to the samples instead of stepping to them, so the cost is not measurable
+       against a 3% noise (docs/superpowers/specs/2026-12-04-bbn-history-output-design.md). */
+    ws.history.assign(static_cast<std::size_t>(input.history_rows) * kHistoryStride, 0.0);
 
-    const int n_samples = ws.history.empty() ? 2 : input.history_rows;
-    std::vector<double> tau_samples(n_samples);
-    for (int i = 0; i < n_samples; ++i) {
-      tau_samples[i] = tau_end * i / (n_samples - 1.0);
-    }
+    const int n_samples                   = input.history_rows;
+    const std::vector<double> tau_samples = SampleGrid(tau_end, n_samples);
 
     const double eta_initial = eta_target / eta_growth;
     y.assign(kNeq, 0.0);
@@ -579,32 +649,7 @@ BbnResult SolveBbn(const BbnInput& input) {
   result.neff_standard = NeffStandard(y.data(), input.T9_initial, input.T9_final);
   result.time_final    = y[kIdxTime];
 
-  if (!input.history_file.empty()) {
-    FILE* file = fopen(input.history_file.c_str(), "w");
-    class_test(file == nullptr,
-               "could not open BBN history file '%s' for writing",
-               input.history_file.c_str());
-    fprintf(file, "# BBN abundance history. Y_i = n_i / n_b.\n");
-    fprintf(file,
-            "#\n"
-            "# Values far below the evolver's absolute error floor (1e-15) are noise and\n"
-            "# can come out slightly NEGATIVE -- the solver is not resolving them, and does\n"
-            "# not need to. Every abundance is comfortably positive by the time it matters:\n"
-            "# the smallest one reported as a result, Li7+Be7, ends near 5e-10.\n");
-    fprintf(file, "# %13s %15s", "T9", "t[s]");
-    for (const auto& nuclide : kNuclides) {
-      fprintf(file, " %15s", nuclide.name);
-    }
-    fprintf(file, "\n");
-    const int stride = 2 + kBbnNumNuclides;
-    for (int r = 0; r < input.history_rows; ++r) {
-      for (int c = 0; c < stride; ++c) {
-        fprintf(file, " %15.8e", ws.history[static_cast<std::size_t>(r) * stride + c]);
-      }
-      fprintf(file, "\n");
-    }
-    fclose(file);
-  }
+  result.history = HistoryTable(ws, input);
 
   return result;
 }

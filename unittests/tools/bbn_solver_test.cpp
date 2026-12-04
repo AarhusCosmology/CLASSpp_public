@@ -407,6 +407,15 @@ void test_weak_table_matches_exact_integrals() {
   assert(std::fabs(splined.DoverH / reference.DoverH - 1.0) < 1.0e-7);
   assert(std::fabs(splined.Li7overH / reference.Li7overH - 1.0) < 1.0e-5);
 
+  /* 455 nodes put the last one, tau_end * 454 / 454.0, one ULP past tau_end: ndf15
+     never reached it, and it kept the starting T_nu (code review of #534). */
+  BbnInput rounded          = BaseInput();
+  rounded.weak_table_points = 455;
+  const BbnResult r455      = SolveBbn(rounded);
+  assert(std::fabs(r455.Yp_mass - reference.Yp_mass) < 1.0e-8);
+  assert(std::fabs(r455.DoverH / reference.DoverH - 1.0) < 1.0e-7);
+  assert(std::fabs(r455.abundances[kNucN] / reference.abundances[kNucN] - 1.0) < 1.0e-3);
+
   /* A deliberately starved table must be measurably worse, or the bound above
      would be satisfied by any node count and would test nothing. */
   BbnInput starved          = BaseInput();
@@ -488,6 +497,124 @@ void test_input_guards() {
   assert(!rejects(exact));
 }
 
+/** The history: the table CLASS writes as bbn.dat and classy returns from get_bbn().
+ *
+ *  Its last row is the end state the result reports, so it is checked against the
+ *  result rather than against numbers of its own: D/H, Y_p, eta and N_eff must come
+ *  out of the table exactly as the solver computed them. Along the way, every row
+ *  must conserve baryon number, sum_i A_i Y_i = 1, which no column of the result
+ *  sees. */
+void test_history_table() {
+  const BbnInput in      = BaseInput();
+  const BbnResult r      = SolveBbn(in);
+  const OutputTable& h   = r.history;
+  const std::size_t rows = static_cast<std::size_t>(in.history_rows);
+  const std::size_t last = rows - 1;
+  const char* abundance[] =
+      {"Y_n", "Y_p", "Y_D", "Y_T", "Y_He3", "Y_He4", "Y_Li6", "Y_Li7", "Y_Be7"};
+
+  const std::vector<std::string> expected = {"z",
+                                             "t [s]",
+                                             "T_g [K]",
+                                             "T_nu/T_g",
+                                             "eta",
+                                             "Y_n",
+                                             "Y_p",
+                                             "Y_D",
+                                             "Y_T",
+                                             "Y_He3",
+                                             "Y_He4",
+                                             "Y_Li6",
+                                             "Y_Li7",
+                                             "Y_Be7"};
+  assert(h.names() == expected);
+  assert(h.rows() == rows);
+  assert(!h.notes().empty());
+
+  /* The two ends of the integration, and time order in between. */
+  const OutputColumn T = h.column("T_g [K]");
+  const OutputColumn t = h.column("t [s]");
+  const OutputColumn z = h.column("z");
+  assert(std::fabs(T[0] / (in.T9_initial * 1.0e9) - 1.0) < 1.0e-14);
+  assert(std::fabs(T[last] / (in.T9_final * 1.0e9) - 1.0) < 1.0e-14);
+  for (std::size_t i = 1; i < rows; ++i) {
+    assert(T[i] < T[i - 1] && t[i] > t[i - 1] && z[i] < z[i - 1]);
+  }
+  /* Cosmic time: 1/(2H) at the start, 0.74 s (MeV/T)^2 with g* = 10.75 (0.00997 s),
+     and 1.32 s (MeV/T)^2 at the end, once the pairs are gone. */
+  assert(t[0] > 0.0099 && t[0] < 0.0101);
+  assert(std::fabs((t[last] - t[0]) / r.time_final - 1.0) < 1.0e-12);
+  const double T_end_mev = MeVFromT9(in.T9_final);
+  assert(std::fabs(t[last] * T_end_mev * T_end_mev / 1.32 - 1.0) < 0.01);
+  /* After the pairs, T_g a is constant to today. */
+  assert(std::fabs((1.0 + z[last]) / (in.T9_final * 1.0e9 / in.T_cmb) - 1.0) < 1.0e-12);
+  /* Before them, T_g a grows by (11/4)^(1/3) and a bit (test_entropy_transfer). */
+  const double aT_growth = (1.0 + z[0]) / (1.0 + z[last]) * T[last] / T[0];
+  /* aT_ratio is the pre-pass's, without the network: the baryons' share of the
+     plasma moves it, measured -8.7e-9. */
+  assert(std::fabs(aT_growth / r.aT_ratio - 1.0) < 1.0e-7);
+
+  /* The neutrinos start in equilibrium and end as hot as N_eff says. */
+  const OutputColumn ratio = h.column("T_nu/T_g");
+  assert(std::fabs(ratio[0] - 1.0) < 1.0e-12);
+  const double neff_end = 3.0 * std::pow(11.0 / 4.0, 4.0 / 3.0) * std::pow(ratio[last], 4.0);
+  assert(std::fabs(neff_end / r.neff_standard - 1.0) < 1.0e-10);
+
+  /* eta falls while the pairs heat the photons, and ends on omega_b's value. */
+  const OutputColumn eta = h.column("eta");
+  assert(eta[0] > 2.5 * eta[last]);
+  assert(std::fabs(eta[last] / r.eta_final - 1.0) < 1.0e-6);
+
+  /* The last row is the reported abundances, and D/H follows from it. */
+  /* ndf15 interpolates the last sample to a hair from its final step: measured, only
+     Y_n moves, by 1.6e-14 of its 1e-16, which is below the absolute floor. */
+  for (int i = 0; i < kBbnNumNuclides; ++i) {
+    assert(std::fabs(h.column(abundance[i])[last] / r.abundances[i] - 1.0) < 1.0e-12);
+  }
+  assert(std::fabs(h.column("Y_D")[last] / h.column("Y_p")[last] / r.DoverH - 1.0) < 1.0e-12);
+
+  /* Baryon number, row by row. */
+  double worst = 0.0;
+  for (std::size_t row = 0; row < rows; ++row) {
+    double baryons = 0.0;
+    for (int i = 0; i < kBbnNumNuclides; ++i) {
+      baryons += kNuclides[i].A * h.column(abundance[i])[row];
+    }
+    worst = std::fmax(worst, std::fabs(baryons - 1.0));
+  }
+  /* Measured 7.7e-12, at rtol 1e-8. */
+  assert(worst < 1.0e-9);
+  std::printf("BBN history: %zu rows, sum A_i Y_i - 1 at worst %.2e\n", rows, worst);
+
+  /* The last row is the end point for every range, not only the default one. These
+     three put tau_end * 399 / 399.0 one ULP past tau_end, so ndf15 never wrote the
+     last row: it stayed zero, and z with it (code review of #534). */
+  for (const auto& [T9_start, T9_stop] :
+       {std::pair{100.0, 0.002}, std::pair{1000.0, 0.02}, std::pair{50.0, 0.03}}) {
+    BbnInput range         = BaseInput();
+    range.T9_initial       = T9_start;
+    range.T9_final         = T9_stop;
+    const BbnResult ranged = SolveBbn(range);
+    const OutputTable& hr  = ranged.history;
+    assert(std::fabs(hr.column("T_g [K]")[last] / (T9_stop * 1.0e9) - 1.0) < 1.0e-14);
+    assert(std::fabs(hr.column("Y_p")[last] / ranged.abundances[kNucP] - 1.0) < 1.0e-12);
+    assert(std::fabs(hr.column("eta")[last] / ranged.eta_final - 1.0) < 1.0e-6);
+    assert(std::fabs((1.0 + hr.column("z")[last]) / (T9_stop * 1.0e9 / range.T_cmb) - 1.0) <
+           1.0e-12);
+  }
+
+  /* A row count that cannot hold both ends is refused. */
+  BbnInput one_row     = BaseInput();
+  one_row.history_rows = 1;
+  bool refused         = false;
+  try {
+    SolveBbn(one_row);
+  }
+  catch (const std::exception&) {
+    refused = true;
+  }
+  assert(refused);
+}
 }  // namespace
 
 int main() {
@@ -503,6 +630,7 @@ int main() {
   test_rho_extra_seam();
   test_weak_table_matches_exact_integrals();
   test_input_guards();
+  test_history_table();
   std::printf("bbn solver tests passed\n");
   return 0;
 }

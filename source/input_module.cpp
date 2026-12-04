@@ -3014,6 +3014,16 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
     pop->write_thermodynamics = true;
   }
 
+  /** - (i.2.a) shall we write the history of the solved BBN network in a file? Only the
+        network has one: the sBBN table and a typed Y_He give the final Y_He alone. */
+
+  if (pfc->get_yes("write bbn")) {
+    pop->write_bbn = true;
+    class_test_severe(pth->YHe != _BBN_NETWORK_,
+                      "'write bbn' needs 'YHe = network': only the solved BBN network has a "
+                      "history, the sBBN interpolation table and a typed Y_He give Y_He alone.");
+  }
+
   /** - (i.3.) shall we write perturbation quantities in files? */
 
   std::vector<double> kOutputValues;
@@ -3232,7 +3242,6 @@ void precision::parse(const FileContent& fc) {
   read(fc, "evolver_histograms", evolver_histograms);
   read(fc, "bbn_T9_initial", bbn_T9_initial);
   read(fc, "bbn_T9_final", bbn_T9_final);
-  read(fc, "bbn_history_file", bbn_history_file);
 
   /* Thermodynamics */
   read(fc, "recfast_z_initial", recfast_z_initial);

@@ -33,6 +33,8 @@ class ThermodynamicsModule : public BaseModule {
   ~ThermodynamicsModule();
   /** The thermodynamics table (thermodynamics.dat). */
   OutputTable GetOutputTable() const;
+  /** The history of the solved BBN network (bbn.dat); refused unless `YHe = network`. */
+  OutputTable GetBbnOutputTable() const;
   /** The thermodynamics vector at redshift z; index it with index_th_*. */
   std::vector<double> GetThermodynamicsAtZ(double z) const;
   /** The named derived parameters this module answers (see DerivedParameterTable). */
@@ -63,6 +65,9 @@ class ThermodynamicsModule : public BaseModule {
   double Li6overH_      = 0.;
   double bbn_eta10_     = 0.;
   bool bbn_network_ran_ = false;
+  /** The network's history: z, t, T_g, T_nu/T_g, eta and the nine Y_i. Empty unless
+   *  bbn_network_ran_ (docs/superpowers/specs/2026-12-04-bbn-history-output-design.md). */
+  OutputTable bbn_history_{"BBN"};
   /**
    *@name - some flags needed for thermodynamics functions
    */

@@ -49,6 +49,7 @@ struct output {
 
   bool write_background     = false; /**< flag for outputing background evolution in file */
   bool write_thermodynamics = false; /**< flag for outputing thermodynamical evolution in file */
+  bool write_bbn = false; /**< flag for outputing the solved BBN network's history in file */
   bool write_perturbations =
       false; /**< flag for outputing perturbations of selected wavenumber(s) in file(s) */
   bool write_primordial =

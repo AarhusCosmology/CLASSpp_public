@@ -26,6 +26,7 @@ class OutputModule : public BaseModule {
   void output_vector_tk();
   void output_background();
   void output_thermodynamics();
+  void output_bbn();
   void output_perturbations();
   void output_primordial();
   /** A table as the .dat files have it: '#', the numbered column titles, then one line per

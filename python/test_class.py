@@ -1490,6 +1490,43 @@ class TestReviewRegressions(TestClass):
         # At the laboratory mass nothing changes, and the table is fine.
         self.assertAlmostEqual(derived(1.)['Neff'], 3.046, places=6)
 
+    def test_get_bbn_returns_the_network_history(self):
+        """get_bbn() is the history of the solved BBN network, like get_thermodynamics()
+        is the thermodynamics table: its last row is the end state the derived
+        parameters report. Only the network has one, so the sBBN table refuses it.
+        Spec: docs/superpowers/specs/2026-12-04-bbn-history-output-design.md."""
+        cosmo = Class({'YHe': 'network', 'omega_b': 0.0224})
+        try:
+            cosmo.compute(level=['thermodynamics'])
+            bbn = cosmo.get_bbn()
+            derived = cosmo.get_current_derived_parameters(['D_H', 'eta10', 'Neff'])
+        finally:
+            cosmo.struct_cleanup()
+            cosmo.empty()
+
+        self.assertEqual(list(bbn), ['z', 't [s]', 'T_g [K]', 'T_nu/T_g', 'eta', 'Y_n', 'Y_p',
+                                     'Y_D', 'Y_T', 'Y_He3', 'Y_He4', 'Y_Li6', 'Y_Li7', 'Y_Be7'])
+        self.assertEqual(len(bbn['z']), 400)
+        # Time order, from T = 1e11 K to 1e7 K.
+        self.assertTrue(np.all(np.diff(bbn['t [s]']) > 0))
+        self.assertAlmostEqual(bbn['T_g [K]'][0] / 1e11, 1., places=12)
+        self.assertAlmostEqual(bbn['T_g [K]'][-1] / 1e7, 1., places=12)
+        # The neutrinos decouple and are heated a little by the pairs.
+        self.assertAlmostEqual(bbn['T_nu/T_g'][0], 1., places=10)
+        self.assertGreater(bbn['T_nu/T_g'][-1], (4. / 11.)**(1. / 3.))
+        # The last row is the end state.
+        self.assertAlmostEqual(bbn['Y_D'][-1] / bbn['Y_p'][-1] / derived['D_H'], 1., places=10)
+        self.assertAlmostEqual(bbn['eta'][-1] * 1e10 / derived['eta10'], 1., places=5)
+
+        cosmo = Class({'omega_b': 0.0224})
+        try:
+            cosmo.compute(level=['thermodynamics'])
+            with self.assertRaises(CosmoSevereError):
+                cosmo.get_bbn()
+        finally:
+            cosmo.struct_cleanup()
+            cosmo.empty()
+
     def test_halofit_tail_accepts_non_analytic_primordial_table(self):
         """Halofit's extended sigma tail must not query non-analytic primordial
         tables above their computed k range."""
@@ -3059,11 +3096,12 @@ class TestLazyLifecycle(unittest.TestCase):
         # Cosmology, and a view would then read freed memory. get_perturbations() used
         # to return views.
         cosmo = Class({'output': 'tCl,mPk,dTk', 'k_output_values': '0.01', 'modes': 's,t',
-                       'r': 0.1})
+                       'r': 0.1, 'YHe': 'network'})
         try:
             tables = {
                 'background': lambda: cosmo.get_background()['H [1/Mpc]'],
                 'thermodynamics': lambda: cosmo.get_thermodynamics()['x_e'],
+                'bbn': lambda: cosmo.get_bbn()['Y_D'],
                 'primordial': lambda: cosmo.get_primordial()['P_scalar(k)'],
                 'transfer': lambda: cosmo.get_transfer()['d_cdm'],
                 'scalar perturbations':

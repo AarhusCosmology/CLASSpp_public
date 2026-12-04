@@ -247,12 +247,6 @@ struct precision {
   /** Temperature in 10^9 K at which the BBN network stops. */
   double bbn_T9_final = 0.01;
 
-  /**
-   * If non-empty, the solved BBN run writes its abundance history here, one row
-   * per sampled temperature. Diagnostic only; empty means no file.
-   */
-  std::string bbn_history_file;
-
   /*
    *  Thermodynamical quantities
    * */

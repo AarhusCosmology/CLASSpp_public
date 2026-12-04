@@ -51,7 +51,8 @@ void OutputModule::output_init() {
 
   if ((!ppt->has_cls) && (!ppt->has_pk_matter) && (!ppt->has_density_transfers) &&
       (!ppt->has_velocity_transfers) && (!ppt->has_vector_velocity_transfers) &&
-      (!pop->write_background) && (!pop->write_thermodynamics) && (!pop->write_primordial)) {
+      (!pop->write_background) && (!pop->write_thermodynamics) && (!pop->write_bbn) &&
+      (!pop->write_primordial)) {
     if (pop->output_verbose > 0) {
       printf("No output files requested. Output module skipped.\n");
     }
@@ -97,6 +98,12 @@ void OutputModule::output_init() {
 
   if (pop->write_thermodynamics) {
     output_thermodynamics();
+  }
+
+  /** - deal with the history of the solved BBN network */
+
+  if (pop->write_bbn) {
+    output_bbn();
   }
 
   /** - deal with perturbation quantities */
@@ -911,6 +918,28 @@ void OutputModule::output_thermodynamics() {
   output_print_table(thermofile, table);
 
   fclose(thermofile);
+}
+
+void OutputModule::output_bbn() {
+  const OutputTable table     = thermodynamics_module_->GetBbnOutputTable();
+  const std::string file_name = pop->root + "bbn.dat";
+  FILE* bbnfile;
+  class_open(bbnfile, file_name.c_str(), "w");
+
+  if (pop->write_header) {
+    fprintf(bbnfile, "# History of the solved BBN network ('YHe = network')\n");
+    for (const auto& note : table.notes()) {
+      std::istringstream lines(note);
+      std::string line;
+      while (std::getline(lines, line)) {
+        fprintf(bbnfile, "# %s\n", line.c_str());
+      }
+    }
+  }
+
+  output_print_table(bbnfile, table);
+
+  fclose(bbnfile);
 }
 
 void OutputModule::output_perturbations() {

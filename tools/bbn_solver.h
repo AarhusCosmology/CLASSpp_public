@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "bbn_nuclides.h"
+#include "output_table.h"
 
 struct BbnInput {
   double omega_b = 0.02242; /**< Omega_b h^2 */
@@ -67,11 +68,13 @@ struct BbnInput {
    *  whatever delta_neff asks for. Filled, it lets a decaying species or any
    *  other exotic component drive BBN directly, which a single delta_neff cannot
    *  express. Nothing in the prototype fills it; the interface exists so that it
-   *  does not have to be reopened later. */
+   *  does not have to be reopened later. The history's t starts at 1/(2H), so it
+   *  assumes that what rho_extra adds at T9_initial is radiation. */
   std::function<double(double a)> rho_extra;
 
-  /** If non-empty, write the abundance history here (one row per sampled T9). */
-  std::string history_file;
+  /** Rows of BbnResult::history, evenly spaced in ln T from T9_initial to T9_final.
+   *  ndf15 interpolates to them rather than stepping to them, so they cost little
+   *  (docs/superpowers/specs/2026-12-04-bbn-history-output-design.md). */
   int history_rows = 400;
 };
 
@@ -96,9 +99,14 @@ struct BbnResult {
   /** N_eff of the three Standard-Model neutrinos at the end, (8/7)(11/4)^(4/3)
    *  rho_nu/rho_gamma: 3 exactly when they decouple instantaneously. */
   double neff_standard = 0.0;
-  double time_final    = 0.0; /**< s */
+  double time_final    = 0.0; /**< s, counted from T9_initial (history's t is cosmic time) */
 
   std::vector<double> abundances; /**< final Y_i = n_i/n_b, indexed by BbnNuclideIndex */
+
+  /** The whole solve, history_rows rows in time order: z, t [s], T_g [K], T_nu/T_g,
+   *  eta and the nine Y_i = n_i/n_b. CLASS writes it as bbn.dat and classy returns it
+   *  from get_bbn() (docs/superpowers/specs/2026-12-04-bbn-history-output-design.md). */
+  OutputTable history{"BBN"};
 };
 
 /** Solve. Throws on a malformed rate file or a failed integration. */

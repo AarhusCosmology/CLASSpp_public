@@ -961,6 +961,20 @@ Returns
 -------
 thermodynamics : dictionary containing thermodynamics.)doc")
       .def(
+          "get_bbn",
+          [](PyCosmology& self) { return TableDict(self.thermo().GetBbnOutputTable()); },
+          R"doc(Return the history of the solved BBN network (by default from T = 1e11 K to 1e7 K).
+
+Needs 'YHe' set to 'network': the default sBBN interpolation table gives the
+final Y_He alone, and asking it for a history raises CosmoSevereError.
+
+Returns
+-------
+bbn : dictionary of arrays in time order: 'z', 't [s]' (cosmic time),
+        'T_g [K]', 'T_nu/T_g' (the three Standard-Model neutrinos against the
+        photons), 'eta' (n_b/n_gamma), and the abundances Y_i = n_i/n_b as 'Y_n',
+        'Y_p', 'Y_D', 'Y_T', 'Y_He3', 'Y_He4', 'Y_Li6', 'Y_Li7' and 'Y_Be7'.)doc")
+      .def(
           "get_primordial",
           [](PyCosmology& self) { return TableDict(self.primordial().GetOutputTable()); },
           R"doc(Return the primordial scalar and/or tensor spectrum depending on 'modes'.

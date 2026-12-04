@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <utility>
 
 #include "../species/fluid.h"
 #include "../species/idm_dr_idr_species.h"
@@ -1590,9 +1591,8 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn_network() {
   input.tolerance           = ppr->tol_bbn_integration;
   input.T9_initial          = ppr->bbn_T9_initial;
   input.T9_final            = ppr->bbn_T9_final;
-  input.history_file        = ppr->bbn_history_file;
 
-  const BbnResult result = SolveBbn(input);
+  BbnResult result = SolveBbn(input);
 
   /* Which helium convention CLASS's YHe means was left open by the design and
      settled by measurement: over the sBBN table's whole grid the mass fraction
@@ -1606,6 +1606,7 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn_network() {
   Li7overH_        = result.Li7overH;
   Li6overH_        = result.Li6overH;
   bbn_eta10_       = result.eta10;
+  bbn_history_     = std::move(result.history);
   bbn_network_ran_ = true;
 }
 
@@ -3862,6 +3863,14 @@ OutputTable ThermodynamicsModule::GetOutputTable() const {
     table.EndRow();
   }
   return table;
+}
+
+// The history, like the abundances, exists only where the network ran.
+OutputTable ThermodynamicsModule::GetBbnOutputTable() const {
+  class_test_severe(!bbn_network_ran_,
+                    "The BBN history is only computed by the solved BBN network. Set 'YHe' to "
+                    "'network' to obtain it; the sBBN interpolation table provides Y_He only.");
+  return bbn_history_;
 }
 
 namespace {
