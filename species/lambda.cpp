@@ -54,19 +54,20 @@ std::vector<Named> LambdaSpecies::CreateAll(const SpeciesBuildContext& ctx) {
   if (z_switch) {
     const double eta = ctx.pfc->get_or("eta_switch_lambda",
                                        SignSwitchingLambdaSpecies::kDefaultEta);
-    class_test_severe(*z_switch <= 0.,
-                      "z_switch_lambda = %g must be positive (Lambda > 0 today)",
-                      *z_switch);
-    class_test_severe(eta <= 0., "eta_switch_lambda = %g must be positive", eta);
-    /* rho + p != 0 around the switch: an unperturbed component there is a statement in one gauge only */
-    const auto gauge = ctx.pfc->get<std::string>("gauge");
-    class_test_severe(gauge && gauge->find("ew") != std::string::npos,
-                      "the sign-switching Lambda (z_switch_lambda) is unperturbed in synchronous "
-                      "gauge, as in the papers that define it: it is implemented for the "
-                      "synchronous gauge only");
-    result.push_back(
-        {"Lambda",
-         std::make_unique<SignSwitchingLambdaSpecies>(*ctx.pba, omega0_lambda, *z_switch, eta)});
+    /* range checks on values a sampler may vary: they reject the point (STYLE.md 8) */
+    class_test(*z_switch <= 0.,
+               "z_switch_lambda = %g must be positive (Lambda > 0 today)",
+               *z_switch);
+    class_test(eta <= 0., "eta_switch_lambda = %g must be positive", eta);
+    const double c_gamma_over_c = ctx.pfc->get_or("c_gamma_over_c_lambda",
+                                                  SignSwitchingLambdaSpecies::kDefaultCGammaOverC);
+    class_test(c_gamma_over_c <= 0., "c_gamma_over_c_lambda = %g must be positive", c_gamma_over_c);
+    result.push_back({"Lambda",
+                      std::make_unique<SignSwitchingLambdaSpecies>(*ctx.pba,
+                                                                   omega0_lambda,
+                                                                   *z_switch,
+                                                                   eta,
+                                                                   c_gamma_over_c)});
     return result;
   }
 

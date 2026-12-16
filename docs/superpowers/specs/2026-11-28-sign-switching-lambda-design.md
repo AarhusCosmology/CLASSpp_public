@@ -1,5 +1,12 @@
 # Sign-switching cosmological constant (Lambda_s CDM) (2026-11-28)
 
+**Status 2026-12-16:** the perturbations described here were not conserved and are replaced by those of the PPF
+closure; see `2026-12-16-sign-switching-lambda-ppf-design.md`. Wrong in this file: "Lambda_s has no perturbations",
+the late-ISW kick as "the boundary term a true step would need" (the potentials did not jump; the kick was the Einstein
+equations disagreeing), the synchronous-only restriction, and the C_l convergence numbers in eta. The matter growth
+was also 4.5% short of the background's D at z_t = 1.7, which nothing here checked. The background (density, pressure,
+closure, HMcode, H0 at fixed theta_s) stands.
+
 **Status 2026-11-28:** built on branch `species/sign-switching-lambda`. This is the first of seven PRs that add the
 models of the H0 World Cup (arXiv:2607.13283) missing from CLASS++. The other six are WZDR, a four-parameter
 recombination history, interacting dark matter and dark energy, thawing gravity, the NEDE trigger as fuzzy dark

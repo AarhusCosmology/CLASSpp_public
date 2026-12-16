@@ -455,19 +455,16 @@ struct perturb_workspace {
   double one_plus_w_m  = 1.0;
   double one_plus_w_cb = 1.0;
 
-  /* Module-owned PPF dark-energy closure. Written by FluidSpecies::ComputePpf
-     during stress-energy assembly (it depends on the totals of every other
-     species), then read back by the module totals and by the fluid's own
-     derivs/sources. PPF fluid is defined relative to the global stress-energy,
-     so this is genuine module-level coupling state, not fluid-private scratch.
-     (The S quantity of eq. 15 in 0808.3125 is a ComputePpf-internal temporary,
-     no longer stored here.) */
-  double delta_rho_fld = 0.0; /**< density perturbation of fluid, not so trivial in PPF scheme */
-  double delta_p_fld   = 0.0; /**< pressure perturbation of fluid, very non-trivial in PPF scheme */
-  double rho_plus_p_theta_fld =
-      0.0; /**< velocity divergence of fluid, not so trivial in PPF scheme */
-  double Gamma_prime_fld =
-      0.0; /**< Gamma_prime in PPF scheme (equivalent to eq. 14 in 0808.3125) */
+  /* Module-owned PPF closure. Written by PpfComponent::ComputePpf during
+     stress-energy assembly (it depends on the totals of every other species),
+     then read back by the module totals and by the component's own
+     derivs/sources. PPF is defined relative to the global stress-energy, so
+     this is genuine module-level coupling state, not component-private scratch.
+     (The S quantity of eq. 15 in 0808.3125 is a closure-internal temporary.) */
+  double delta_rho_ppf        = 0.0; /**< density perturbation of the PPF component */
+  double delta_p_ppf          = 0.0; /**< its pressure perturbation */
+  double rho_plus_p_theta_ppf = 0.0; /**< its (rho + p) theta */
+  double Gamma_prime_ppf      = 0.0; /**< Gamma' of the PPF scheme (eq. 14 in 0808.3125) */
 
   FILE* perturb_output_file = nullptr; /**< filepointer to output file*/
   int index_ikout           = -1; /**< index for output k value (when k_output_values is set) */

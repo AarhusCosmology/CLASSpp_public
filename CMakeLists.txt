@@ -98,6 +98,7 @@ set(CLASS_SPECIES_FILES
   species/dr_psd_species.cpp
   species/fluid.cpp
   species/axion_ede_fluid.cpp
+  species/ppf_component.cpp
   species/ppf_fluid.cpp
   species/greybody_ncdm_species.cpp
   species/axion_ncdm_species.cpp

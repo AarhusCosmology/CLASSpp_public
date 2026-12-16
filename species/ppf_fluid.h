@@ -1,14 +1,15 @@
 #pragma once
 
 #include "fluid.h"
+#include "ppf_component.h"
 
 /**
  * PPF (Parametrised Post-Friedmann) dark-energy fluid. Same background as
- * FluidSpecies; the perturbations use the Gamma closure (Hu 0808.3125) instead
- * of delta/theta. At most one PPF fluid may exist (PPF is defined relative to
- * the whole universe).
+ * FluidSpecies; the perturbations use the Gamma closure of PpfComponent instead
+ * of delta/theta. At most one species may be a PPF component (PPF is defined
+ * relative to the whole universe).
  */
-class PpfFluid : public FluidSpecies {
+class PpfFluid : public FluidSpecies, public PpfComponent {
  public:
   struct PerturbLayout : FluidSpecies::PerturbLayout {
     int idx_Gamma = -1;
@@ -59,7 +60,7 @@ class PpfFluid : public FluidSpecies {
                   double a_prime_over_a,
                   const precision* ppr,
                   const double* y,
-                  perturb_workspace* ppw) const;
+                  perturb_workspace* ppw) const override;
 
  private:
   double c_gamma_over_c_fld_ = 0.4;

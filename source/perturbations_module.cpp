@@ -22,7 +22,7 @@
 #include "../species/ncdm_species.h"
 #include "../species/photons.h"
 #include "../species/photons_optimal.h"
-#include "../species/ppf_fluid.h"
+#include "../species/ppf_component.h"
 #include "../species/scalar_field.h"
 #include "../species/ultra_relativistic.h"
 #include "asymptotic_extrapolation.h"
@@ -74,17 +74,20 @@ void PerturbationsModule::ResolveSpecies() {
 
   if (const auto* p = all_species_.find("Fluid")) {
     resolved_.fluid = static_cast<const FluidSpecies*>(p->get());
-    if (auto* f = dynamic_cast<PpfFluid*>(p->get())) {
-      resolved_.ppf_fluid = f;
-    }
   }
+  resolved_.ppf = FindPpfComponent(all_species_);
 
   /* A species that modifies gravity replaces GR's scalar Einstein equations in
      perturb_einstein. PPF closes those equations too, relative to GR. */
   resolved_.gravity = FindModifiedGravity(all_species_);
-  class_test_severe(resolved_.gravity && resolved_.ppf_fluid,
-                    "the PPF dark-energy fluid assumes General Relativity; it cannot be "
-                    "combined with a species that modifies gravity (set use_ppf = no)");
+  class_test_severe(resolved_.gravity && resolved_.ppf,
+                    "the perturbations of '%s' are those of the PPF closure, which assumes General "
+                    "Relativity: it cannot be combined with '%s', which modifies gravity",
+                    resolved_.ppf ? dynamic_cast<const BaseSpecies*>(resolved_.ppf)->name().c_str()
+                                  : "",
+                    resolved_.gravity
+                        ? dynamic_cast<const BaseSpecies*>(resolved_.gravity)->name().c_str()
+                        : "");
 }
 
 PerturbationsModule::~PerturbationsModule() = default;
@@ -621,7 +624,7 @@ void PerturbationsModule::perturb_init() {
                "assumption may break down, since at early times you have w_fld(a--->0) = %e >= 0",
                w_fld_ini);
 
-    if (!ppf_fluid()) {  // a non-PPF fluid is present (single-fluid: count && !ppf)
+    if (dynamic_cast<const PpfComponent*>(resolved_.fluid) == nullptr) {  // a non-PPF fluid
       class_test(resolved_.fluid->ReachesPhantomDivide(),
                  "w crosses -1 between the infinite past and today, and this would lead to "
                  "divergent perturbation equations for the fluid perturbations. Try to switch to "
@@ -5005,12 +5008,12 @@ void PerturbationsModule::perturb_total_stress_energy(int index_md,
       ppw->one_plus_w_cb = (total_cold.rho + total_cold.p) / total_cold.rho;
     }
 
-    if (auto* f = ppf_fluid()) {
-      f->ComputePpf(k, a, a_prime_over_a, ppr, y, ppw);
-      ppw->delta_rho        += ppw->delta_rho_fld;
-      ppw->rho_plus_p_theta += ppw->rho_plus_p_theta_fld;
-      ppw->delta_p          += ppw->delta_p_fld;
-      ppw->rho_plus_p_tot   += f->Rho(pb) + f->P(pb);
+    /* The PPF component's background rho + p is already in rho_plus_p_tot: its tally holds it. */
+    if (const auto* c = ppf()) {
+      c->ComputePpf(k, a, a_prime_over_a, ppr, y, ppw);
+      ppw->delta_rho        += ppw->delta_rho_ppf;
+      ppw->rho_plus_p_theta += ppw->rho_plus_p_theta_ppf;
+      ppw->delta_p          += ppw->delta_p_ppf;
     }
 
     if (has_source_delta_m_) {
@@ -5488,14 +5491,6 @@ void PerturbationsModule::perturb_sources(
     // dTk/mTk/k_output) pv->source_species is empty and this loop costs nothing.
     for (const auto& e : ppw->pv->source_species) {
       e.species->FillSources(*e.layout, y, dy, src_ctx);
-    }
-
-    /* total velocity  */
-    if (has_source_theta_tot_) {
-      _set_source_(index_tp_theta_tot_) = ppw->rho_plus_p_theta /
-                                              (pvecback[background_module_->index_bg_rho_tot_] +
-                                               pvecback[background_module_->index_bg_p_tot_]) +
-                                          theta_shift;  // N-body gauge correction
     }
 
     /* total matter velocity (gauge-invariant, defined as in arXiv:1307.1459) */
@@ -6078,7 +6073,7 @@ void PerturbationsModule::perturb_derivs(double tau,
        the active (non-no-op) species. Non-scalars retain lexicographic order;
        scalar fields run last so their Newtonian stress-energy evaluation sees
        the complete accumulated shear. Photons/baryons are ordinary entries; the
-       PPF fluid too (its dy[idx_Gamma] = Gamma_prime_fld is valid here because
+       PPF component too (its dy[idx_Gamma] = Gamma_prime_ppf is valid here because
        ComputePpf already ran in perturb_einstein() above). Order is otherwise
        free: each species reads scalar_ctx/y and writes only its own dy. */
     for (const auto& [species, layout] : pv->active_species) {

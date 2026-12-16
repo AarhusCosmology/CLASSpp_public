@@ -2,7 +2,13 @@
 // S(a) = tanh[eta (ln a - ln a_t)]: negative before z_t, positive after, and today's Omega_Lambda
 // at a = 1, so that the budget closes (H(z = 0) = H0). Its pressure is the one of the continuity
 // equation, p = -rho - (1/3) d rho/d ln a, and p_tot_prime carries its p' (the base class's PPrime
-// is 0). The Newtonian gauge is refused.
+// is 0).
+//
+// Its perturbations are those of the PPF closure, so that they conserve stress-energy too: TT and
+// EE of the Newtonian gauge must then equal the synchronous ones, to LambdaCDM's own floor.
+// (Unperturbed in the synchronous gauge, as before, it broke the perturbed continuity equation and
+// the Newtonian gauge had to be refused.) PPF is defined relative to the rest of the universe, so
+// a PPF fluid next to it is refused.
 //
 // A sharp switch (eta = 200, width 0.005 in ln a), run with the settings explanatory.ini gives for
 // it (background step 5e-4, tol_perturb_integration 1e-5), must not make TT and EE depend on the
@@ -11,7 +17,8 @@
 // steps over the pressure spike: halving perturb_sampling_stepsize then moved TT by 88%, against
 // LambdaCDM's own 9.5e-4.
 //
-// See docs/superpowers/specs/2026-11-28-sign-switching-lambda-design.md.
+// See docs/superpowers/specs/2026-11-28-sign-switching-lambda-design.md and
+// docs/superpowers/specs/2026-12-16-sign-switching-lambda-ppf-design.md.
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -77,8 +84,11 @@ struct Spectra {
 
 constexpr int kLmax = 2000;
 
-Spectra RunSpectra(bool switched, const std::string& sampling_step) {
+Spectra RunSpectra(bool switched,
+                   const std::string& sampling_step,
+                   const std::string& gauge = "synchronous") {
   FileContent fc;
+  fc.set("gauge", gauge);
   fc.set("h", std::to_string(kH));
   fc.set("omega_b", "0.02242");
   fc.set("omega_cdm", "0.11933");
@@ -130,6 +140,29 @@ void CheckSourceSamplingConverged() {
       ee_l);
   assert(tt_s < tt_l + 3e-4);
   assert(ee_s < ee_l + 3e-4);
+}
+
+/* The PPF perturbations conserve stress-energy, so the C_l do not depend on the gauge: TT and EE of
+   the Newtonian gauge against the synchronous one, max over l of |X_N/X_S - 1|, for the switch and for
+   LambdaCDM. Measured 7.2e-5 in TT and 1.0e-4 in EE for both: LambdaCDM's own floor. */
+void CheckGaugeIndependence() {
+  const Spectra s_sync = RunSpectra(true, "0.1");
+  const Spectra s_newt = RunSpectra(true, "0.1", "newtonian");
+  const Spectra l_sync = RunSpectra(false, "0.1");
+  const Spectra l_newt = RunSpectra(false, "0.1", "newtonian");
+  const double tt_s    = MaxChange(s_newt.tt, s_sync.tt, 2);
+  const double tt_l    = MaxChange(l_newt.tt, l_sync.tt, 2);
+  const double ee_s    = MaxChange(s_newt.ee, s_sync.ee, 2);
+  const double ee_l    = MaxChange(l_newt.ee, l_sync.ee, 2);
+  std::printf(
+      "eta = 200: Newtonian/synchronous - 1 in TT %.1e (LambdaCDM %.1e), in EE %.1e (LambdaCDM "
+      "%.1e)\n",
+      tt_s,
+      tt_l,
+      ee_s,
+      ee_l);
+  assert(tt_s < tt_l + 1e-4);
+  assert(ee_s < ee_l + 1e-4);
 }
 
 }  // namespace
@@ -217,18 +250,20 @@ int main() {
               cont_err_max / drho_max);
   assert(cont_err_max / drho_max < 1e-3);
 
-  /* a homogeneous component with rho + p != 0 is unperturbed in one gauge only: the synchronous one
-     of the papers */
+  /* PPF is defined relative to the rest of the universe: one PPF component at most */
   bool refused = false;
   try {
     FileContent fc;
     fc.set("z_switch_lambda", "2");
-    fc.set("gauge", "newtonian");
+    fc.set("Omega_fld", "0.1");
+    fc.set("use_ppf", "yes");
     fc.set("output", "mPk");
     Cosmology cosmo(fc);
+    cosmo.GetPerturbationsModule();  // the modules are built on demand
   }
   catch (const std::exception& e) {
-    refused = std::string(e.what()).find("synchronous") != std::string::npos;
+    refused = std::string(e.what()).find("both use the PPF closure, but at most one") !=
+              std::string::npos;
   }
   assert(refused);
 
@@ -243,6 +278,7 @@ int main() {
   assert(switched);
 
   CheckSourceSamplingConverged();
+  CheckGaugeIndependence();
 
   std::printf("sign-switching Lambda: OK\n");
   return 0;

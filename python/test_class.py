@@ -2171,6 +2171,145 @@ class TestReviewRegressions(TestClass):
         self.assertGreater(100.*switched['h'], 74.)
         self.assertAlmostEqual(switched['h']/(0.5*(lo + hi)), 1., delta=2e-5)
 
+    def _sign_switch_transfer_run(self, params):
+        cosmo = Class(dict(self._SIGN_SWITCH_BASE, **dict({'h': 0.6766, 'output': 'mTk', 'z_max_pk': 4.,
+                                                            'P_k_max_1/Mpc': 0.2}, **params)))
+        cosmo.compute()
+        return cosmo
+
+    def test_sign_switching_lambda_matter_follows_the_growth_factor(self):
+        """Inside the horizon the matter grows through the switch as the
+        background's growth factor D says: delta_cdm(k = 0.1/Mpc) from z = 3.7
+        to today at z_t = 1.7 is off D by LambdaCDM's own -1.9e-3, to 1e-5.
+        Unperturbed in the synchronous gauge, Lambda_s made h' (from the 00
+        constraint, ~ 1/aH) jump at the switch, and with it delta_cdm' = -h'/2:
+        the growth was 3.8% short."""
+        residual = {}
+        for name, params in (('lcdm', {}), ('switched', {'z_switch_lambda': 1.7})):
+            cosmo = self._sign_switch_transfer_run(params)
+            try:
+                t0, t1 = cosmo.get_transfer(3.7), cosmo.get_transfer(0.)
+                i = np.argmin(np.abs(t1['k (h/Mpc)']*cosmo.h() - 0.1))
+                D = cosmo.scale_independent_growth_factor
+                residual[name] = t1['d_cdm'][i]/t0['d_cdm'][i]/(D(0.)/D(3.7)) - 1.
+            finally:
+                cosmo.struct_cleanup()
+                cosmo.empty()
+        self.assertAlmostEqual(residual['switched'], residual['lcdm'], delta=1e-4)
+
+    def test_sign_switching_lambda_super_horizon_jump_is_the_separate_universe(self):
+        """A sharp switch makes the potentials jump. On super-horizon scales
+        the separate universe fixes the jump: Phi = -zeta (1 - X) with
+        X = (H/a) int_0^a da'/H, and zeta and the integral are continuous, so
+        across the switch dPhi/Phi = -(X_+ - X_-)/(1 - X_-). At z_t = 1.7 and
+        eta = 200 (h = 0.6766) that is -0.074 across +-5/eta, and phi at the
+        smallest k (7e-7/Mpc) follows it to 9e-4 of the jump (the PPF
+        perturbations comove with the rest on such scales). Before, phi did
+        not jump at all."""
+        z_t, eta = 1.7, 200.
+        cosmo = self._sign_switch_transfer_run({'z_switch_lambda': z_t, 'eta_switch_lambda': eta,
+                                                'back_integration_stepsize': 5e-4,
+                                                'tol_perturb_integration': 1e-5, 'k_min_tau0': 0.01,
+                                                'P_k_max_1/Mpc': 0.01})
+        try:
+            bg = cosmo.get_background()
+            order = np.argsort(1./(1. + bg['z']))
+            a, H = (1./(1. + bg['z']))[order], bg['H [1/Mpc]'][order]
+            int_da_over_H = np.concatenate([[a[0]/(3.*H[0])],
+                                            a[0]/(3.*H[0]) + np.cumsum(0.5*(1./H[1:] + 1./H[:-1])*np.diff(a))])
+            X = H/a*int_da_over_H
+            ln_a_t, width = -np.log1p(z_t), 5./eta
+            X_m, X_p = (np.interp(np.exp(ln_a_t + s*width), a, X) for s in (-1., 1.))
+            expected = -(X_p - X_m)/(1. - X_m)
+            phi = [cosmo.get_transfer(np.exp(-(ln_a_t + s*width)) - 1.) for s in (-1., 1.)]
+            i = np.argmin(phi[0]['k (h/Mpc)'])
+            measured = phi[1]['phi'][i]/phi[0]['phi'][i] - 1.
+        finally:
+            cosmo.struct_cleanup()
+            cosmo.empty()
+        self.assertLess(expected, -0.05)
+        self.assertAlmostEqual(measured, expected, delta=0.01*abs(expected))
+
+    _SIGN_SWITCH_SHARP = {'h': 0.6766, 'omega_b': 0.02242, 'omega_cdm': 0.11933, 'N_ur': 2.0328,
+                          'N_ncdm': 1, 'm_ncdm': 0.06, 'z_switch_lambda': 1.5}
+
+    def _sign_switch_spectrum(self, params, key):
+        cosmo = Class(dict(self._SIGN_SWITCH_SHARP, **params))
+        try:
+            cosmo.compute()
+            if key == 'pk':
+                return np.array([cosmo.pk_lin(k, 0.) for k in np.logspace(-3, 0, 60)])
+            return cosmo.raw_cl(2000)['tt'][2:]
+        finally:
+            cosmo.struct_cleanup()
+            cosmo.empty()
+
+    def test_ppf_stiff_regime_is_continuous_at_a_sharp_switch(self):
+        """Above c_gamma_k_H_square_max (X_max) the PPF closure takes Gamma's
+        quasi-static value, blended in continuously. It used to cut Gamma =
+        Gamma' = 0 there: at a sharp switch aH jumps, modes left the cut in the
+        middle of it, and Gamma' jumped. ndf15 then could not step over it (step
+        size underflow at eta = 200), and P(k) moved by 1.1e-3 between X_max =
+        1e3 and 1e4. Now ndf15 completes and agrees with rkdp45 to 1.2e-5 in TT,
+        and P(k) moves by 3e-6."""
+        sharp = {'eta_switch_lambda': 200., 'back_integration_stepsize': 5e-4,
+                 'tol_perturb_integration': 1e-5, 'output': 'tCl', 'l_max_scalars': 2000}
+        tt_ndf15 = self._sign_switch_spectrum(dict(sharp, evolver=1), 'tt')
+        tt_rkdp45 = self._sign_switch_spectrum(sharp, 'tt')
+        self.assertLess(np.max(np.abs(tt_ndf15/tt_rkdp45 - 1.)), 1e-4)
+        pk = {x: self._sign_switch_spectrum({'output': 'mPk', 'P_k_max_1/Mpc': 1.,
+                                             'c_gamma_k_H_square_max': x}, 'pk')
+              for x in (1e3, 1e4)}
+        self.assertLess(np.max(np.abs(pk[1e4]/pk[1e3] - 1.)), 3e-5)
+
+    def test_sign_switching_lambda_c_gamma_key(self):
+        """c_gamma_over_c_lambda sets the PPF transition scale of the
+        sign-switching Lambda: 0.8 instead of 0.4 lowers TT at l = 2 by 1.1% at
+        z_t = 1.7. The table form (Lambda.type = lambda, Lambda.c_gamma_over_c)
+        gives the same."""
+        base = {'h': 0.6766, 'omega_b': 0.02242, 'omega_cdm': 0.11933, 'N_ur': 3.044, 'output': 'tCl',
+                'l_max_scalars': 30}
+        def tt(params):
+            cosmo = Class(dict(base, **params))
+            try:
+                cosmo.compute()
+                return cosmo.raw_cl(30)['tt'][2:]
+            finally:
+                cosmo.struct_cleanup()
+                cosmo.empty()
+        default = tt({'z_switch_lambda': 1.7})
+        flat = tt({'z_switch_lambda': 1.7, 'c_gamma_over_c_lambda': 0.8})
+        table = tt({'Lambda.type': 'lambda', 'Lambda.z_switch': 1.7, 'Lambda.c_gamma_over_c': 0.8})
+        self.assertAlmostEqual(flat[0]/default[0] - 1., -1.07e-2, delta=2e-3)
+        self.assertLess(np.max(np.abs(table/flat - 1.)), 1e-12)
+        # range checks on values a sampler may vary reject the point (STYLE.md 8), they do not abort
+        # (the species is built when the input is read)
+        for bad in ({'c_gamma_over_c_lambda': 0.}, {'eta_switch_lambda': -1.}, {'z_switch_lambda': -1.}):
+            self.assertRaises(CosmoComputationError, Class, dict(base, **dict({'z_switch_lambda': 1.7}, **bad)))
+
+    def test_ppf_fluid_total_velocity_counts_the_fluid_once(self):
+        """t_tot = sum (rho + p) theta / sum (rho + p). The perturbation module
+        added the PPF fluid's rho + p to the denominator a second time: for
+        w = -0.9, t_tot at z = 0.5 was 6.5% below that of the same fluid
+        without PPF (cs2 = 1, which PPF follows on these scales), against
+        5.6e-5 of its maximum now."""
+        t_tot = {}
+        for ppf in ('yes', 'no'):
+            cosmo = Class({'h': 0.6766, 'omega_b': 0.02242, 'omega_cdm': 0.11933, 'N_ur': 3.044,
+                           'Omega_Lambda': 0., 'w0_fld': -0.9, 'wa_fld': 0., 'use_ppf': ppf,
+                           'output': 'mPk,vTk', 'z_pk': '0.5', 'P_k_max_1/Mpc': 1.})
+            try:
+                cosmo.compute()
+                tk = cosmo.get_transfer(0.5)
+                t_tot[ppf] = (tk['k (h/Mpc)'], tk['t_tot'])
+            finally:
+                cosmo.struct_cleanup()
+                cosmo.empty()
+        k, t_ppf = t_tot['yes']
+        t_cs2 = np.interp(k, *t_tot['no'])
+        m = (k > 2e-4) & (k < 0.5)
+        self.assertLess(np.max(np.abs(t_ppf[m] - t_cs2[m]))/np.max(np.abs(t_cs2[m])), 1e-3)
+
     def test_interacting_dark_matter_dark_energy_matches_friedmann(self):
         """Dark matter and a w = -0.999 fluid that exchange Q = xi H rho_ide
         (omega_idm_eff, xi_ide; the iDM-DE model of the H0 World Cup

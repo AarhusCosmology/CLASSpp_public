@@ -6,13 +6,13 @@
 #include "background.h"
 #include "background_module.h"
 #include "output_table.h"
+#include "perturbations_module.h"
 
-SignSwitchingLambdaSpecies::SignSwitchingLambdaSpecies(const background& pba,
-                                                       double omega0_lambda,
-                                                       double z_switch,
-                                                       double eta)
+SignSwitchingLambdaSpecies::SignSwitchingLambdaSpecies(
+    const background& pba, double omega0_lambda, double z_switch, double eta, double c_gamma_over_c)
     : LambdaSpecies(pba, omega0_lambda), z_switch_(z_switch), eta_(eta),
-      ln_a_switch_(-std::log1p(z_switch)), S_today_(std::tanh(eta * std::log1p(z_switch))) {}
+      c_gamma_over_c_(c_gamma_over_c), ln_a_switch_(-std::log1p(z_switch)),
+      S_today_(std::tanh(eta * std::log1p(z_switch))) {}
 
 void SignSwitchingLambdaSpecies::RegisterBackgroundIndices(int& index_bg) {
   LambdaSpecies::RegisterBackgroundIndices(index_bg);
@@ -57,6 +57,73 @@ double SignSwitchingLambdaSpecies::SourceSamplingRate(const double* pvecback) co
   const double a = pvecback[bgm_->index_bg_a_];
   return a * pvecback[bgm_->index_bg_H_] /
          std::max(std::fabs(std::log(a) - ln_a_switch_), 1. / eta_);
+}
+
+void SignSwitchingLambdaSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
+                                                             perturb_vector* /*pv*/,
+                                                             const precision* /*ppr*/,
+                                                             int& index_pt,
+                                                             const perturb_workspace* /*ppw*/,
+                                                             int /*gauge*/) {
+  auto& layout = static_cast<PerturbLayout&>(base);
+  class_define_index(layout.idx_Gamma, true, index_pt, 1);
+}
+
+void SignSwitchingLambdaSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
+                                               double /*tau*/,
+                                               const double* /*y*/,
+                                               double* dy,
+                                               const perturb_parameters_and_workspace& ppaw) const {
+  const auto& layout   = static_cast<const PerturbLayout&>(base);
+  dy[layout.idx_Gamma] = ppaw.ppw->Gamma_prime_ppf;
+}
+
+void SignSwitchingLambdaSpecies::CopyPerturbationsAcrossSwitch(
+    const BaseSpecies::PerturbLayout& old_base,
+    const BaseSpecies::PerturbLayout& new_base,
+    const double* old_y,
+    double* new_y,
+    const PerturbSwitchContext& /*ctx*/) const {
+  const auto& old_l = static_cast<const PerturbLayout&>(old_base);
+  const auto& new_l = static_cast<const PerturbLayout&>(new_base);
+  if (old_l.idx_Gamma >= 0 && new_l.idx_Gamma >= 0) {
+    new_y[new_l.idx_Gamma] = old_y[old_l.idx_Gamma];
+  }
+}
+
+void SignSwitchingLambdaSpecies::AddPerturbationOutput(OutputTable& row,
+                                                       const BaseSpecies::PerturbLayout& /*base*/,
+                                                       double /*tau*/,
+                                                       const double* /*y*/,
+                                                       const PerturbationsModule& /*mod*/,
+                                                       const perturb_workspace* ppw) const {
+  row.Set("delta_rho_lambda", ppw->delta_rho_ppf);
+  row.Set("rho_plus_p_theta_lambda", ppw->rho_plus_p_theta_ppf);
+  row.Set("delta_p_lambda", ppw->delta_p_ppf);
+}
+
+void SignSwitchingLambdaSpecies::ComputePpf(double k,
+                                            double a,
+                                            double a_prime_over_a,
+                                            const precision* ppr,
+                                            const double* y,
+                                            perturb_workspace* ppw) const {
+  const double* pvecback = ppw->pvecback.data();
+  const auto& layout     = static_cast<const PerturbLayout&>(
+      *ppw->pv->species_layouts[collection_index_]);
+  /* cs2 = 1: the transition scale of a quintessence-like component, as for the PPF fluid's
+     default */
+  Close({Rho(pvecback), P(pvecback), PPrime(a, pvecback[bgm_->index_bg_H_], nullptr, pvecback)},
+        y[layout.idx_Gamma],
+        1.,
+        c_gamma_over_c_,
+        k,
+        a,
+        a_prime_over_a,
+        ppr,
+        y,
+        *bgm_,
+        ppw);
 }
 
 std::optional<double> SignSwitchingLambdaSpecies::GetParam(const std::string& name) const {

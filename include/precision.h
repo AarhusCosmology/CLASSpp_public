@@ -548,10 +548,12 @@ struct precision {
   double tol_perturb_newtonian_k_over_a0H0 = 5.;
 
   /**
-   * cutoff relevant for controlling stiffness in the PPF scheme. It is
-   * neccessary for the Runge-Kutta evolver, but not for ndf15. However,
-   * the approximation is excellent for a cutoff value of 1000, so we
-   * leave it on for both evolvers. (CAMB uses a cutoff value of 30.)
+   * cutoff relevant for controlling stiffness in the PPF scheme, X_max for
+   * X = (c_Gamma k/aH)^2 cs2. It is necessary for explicit evolvers, not for
+   * ndf15, but kept for both. Above X_max the closure takes Gamma's
+   * quasi-static value S/(1 + X)^2, and between X_max/2 and X_max it blends
+   * continuously into it (PpfComponent::Close); results do not depend on it
+   * between 1e3 and 1e5 (P(k) to 4e-6). (CAMB uses a cutoff value of 30.)
    */
   double c_gamma_k_H_square_max = 1.0e3;
 
