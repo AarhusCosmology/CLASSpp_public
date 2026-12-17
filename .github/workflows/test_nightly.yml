@@ -129,14 +129,19 @@ jobs:
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v6
 
+      # A re-run keeps the artifacts of the earlier attempts in the run, and deploy-pages refuses
+      # a name it finds twice: each attempt deploys an artifact named after its own number.
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: doc/site/_build/html
 
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
 
   nose_tests_lvl3:
     runs-on: [self-hosted, linux, heavy]
