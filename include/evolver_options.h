@@ -31,6 +31,9 @@ using EvolverDerivs   = FunctionRef<void(double x, double* y, double* dy)>;
 using EvolverOutput   = FunctionRef<void(double x, double* y, double* dy, int index_x)>;
 using EvolverPrint    = FunctionRef<void(double x, double* y, double* dy)>;
 using EvolverDiagonal = FunctionRef<void(double x, double* y, double* diag)>;
+/** The dense Jacobian of derivs at (x, y), whose right-hand side is dy:
+ *  jac[i * y_size + j] = d dy_i / d y_j, row-major. */
+using EvolverJacobian = FunctionRef<void(double x, double* y, double* dy, double* jac)>;
 
 /** Step statistics, filled when a caller asks for them.
  *
@@ -80,6 +83,7 @@ enum class EvolverFeature {
   AbsTol,        /**< abstol (non-default) */
   Stats,         /**< stats */
   Histograms,    /**< histograms */
+  Jacobian,      /**< jacobian */
 };
 
 struct EvolverOptions {
@@ -126,6 +130,13 @@ struct EvolverOptions {
 
   /** Analytic Jacobian diagonal. Consumed by etd, which exponentiates it. */
   std::optional<EvolverDiagonal> derivs_diagonal;
+
+  /** The full analytic Jacobian. Consumed by radau5, which otherwise differences
+   *  derivs neq times per Jacobian (ndf15's numjac). For a system of a few hundred
+   *  equations whose right-hand side is an integral over all of them, that is most of
+   *  the cost: in FortEPiaNO's low-reheating run 27,600 of 28,900 right-hand sides were
+   *  for Jacobians (fortepiano-opt report, 17 December 2026). */
+  std::optional<EvolverJacobian> jacobian;
 
   /** Maximum BDF order for ndf15. 0 means the evolver's own default (5).
    *  Spelled 0-means-default rather than defaulting to 5 so that "the caller

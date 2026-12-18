@@ -85,6 +85,7 @@ void EvolverOptionsCheck(const EvolverOptions& options,
   reject(EvolverFeature::ErkController, options.erk.has_value(), "erk");
   reject(EvolverFeature::Stats, options.stats != nullptr, "stats");
   reject(EvolverFeature::Histograms, options.histograms != nullptr, "histograms");
+  reject(EvolverFeature::Jacobian, options.jacobian.has_value(), "jacobian");
 
   /* Order is used to index five-element coefficient arrays. */
   if (Honours(honoured, EvolverFeature::MaxOrder)) {
