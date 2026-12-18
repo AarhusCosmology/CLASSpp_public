@@ -468,7 +468,7 @@ void evolver_ndf15(EvolverDerivs derivs,
           }
           else {
             eqvec(rhs, del, neq);
-            lubksb(jac.LU.data(), neq, jac.luidx.data(), del);
+            jac.lu.Solve(del + 1);
           }
 
           counters.linear_solves += 1;
@@ -795,7 +795,7 @@ void evolver_ndf15(EvolverDerivs derivs,
 /**********************************************************************/
 /* Here are some small routines used in evolver_ndf15:                */
 /* "interp_from_dif", "eqvec", "adjust_stepsize", "calc_C",           */
-/* "new_linearisation", "relevant_indices", "ludcmp", "lubksb".       */
+/* "new_linearisation", "relevant_indices".                           */
 /**********************************************************************/
 
 void eqvec(const double* datavec, double* emptyvec, int n) {
@@ -977,7 +977,6 @@ void adjust_stepsize(double** dif, double abshdivabshlast, int neq, int k) {
 }
 
 void new_linearisation(struct jacobian* jac, double hinvGak, int neq) {
-  double luparity;
   double* Ax;
   int i;
   int j;
@@ -1025,113 +1024,19 @@ void new_linearisation(struct jacobian* jac, double hinvGak, int neq) {
     }
   }
   else {
-    /* Normal calculation: */
+    /* Normal calculation: 1 - hinvGak J, factorised densely (dense_lu.h). */
     for (i = 1; i <= neq; i++) {
       for (j = 1; j <= neq; j++) {
-        jac->LU[i][j] = -hinvGak * jac->dfdy[i][j];
+        jac->lu(i - 1, j - 1) = -hinvGak * jac->dfdy[i][j];
         if (i == j) {
-          jac->LU[i][j] += 1.0;
+          jac->lu(i - 1, j - 1) += 1.0;
         }
       }
     }
-    /*Dense LU decomposition: */
-    class_test(!ludcmp(jac->LU.data(), neq, jac->luidx.data(), &luparity, jac->LUw.data()),
-               "Failure in ludcmp. Possibly singular matrix!");
+    class_test(!jac->lu.Factorise(),
+               "ndf15: the iteration matrix 1 - h J is singular (hinvGak = %g)",
+               hinvGak);
   }
-}
-
-/** Helper functions */
-void lubksb(double** a, int n, const int* indx, double b[]) {
-  int i;
-  int ii = 0;
-  int ip;
-  double sum;
-  for (i = 1; i <= n; i++) {
-    ip    = indx[i];
-    sum   = b[ip];
-    b[ip] = b[i];
-    if (ii) {
-      for (int j = ii; j <= i - 1; j++) {
-        sum -= a[i][j] * b[j];
-      }
-    }
-    else if (sum != 0.) {
-      ii = i;
-    }
-    b[i] = sum;
-  }
-  for (i = n; i >= 1; i--) {
-    sum = b[i];
-    for (int j = i + 1; j <= n; j++) {
-      sum -= a[i][j] * b[j];
-    }
-    b[i] = sum / a[i][i];
-  }
-}
-
-bool ludcmp(double** a, int n, int* indx, double* d, double* vv) {
-  int i;
-  int imax = 0;
-  int j;
-  int k;
-  double big;
-  double dum;
-  double sum;
-  double temp;
-  *d = 1.0;
-  for (i = 1; i <= n; i++) {
-    big = 0.0;
-    for (j = 1; j <= n; j++) {
-      if ((temp = fabs(a[i][j])) > big) {
-        big = temp;
-      }
-    }
-    if (big == 0.0) {
-      return false;
-    }
-    vv[i] = 1.0 / big;
-  }
-  for (j = 1; j <= n; j++) {
-    for (i = 1; i < j; i++) {
-      sum = a[i][j];
-      for (k = 1; k < i; k++) {
-        sum -= a[i][k] * a[k][j];
-      }
-      a[i][j] = sum;
-    }
-    big = 0.0;
-    for (i = j; i <= n; i++) {
-      sum = a[i][j];
-      for (k = 1; k < j; k++) {
-        sum -= a[i][k] * a[k][j];
-      }
-      a[i][j] = sum;
-      if ((dum = vv[i] * fabs(sum)) >= big) {
-        big  = dum;
-        imax = i;
-      }
-    }
-    if (j != imax) {
-      for (k = 1; k <= n; k++) {
-        dum        = a[imax][k];
-        a[imax][k] = a[j][k];
-        a[j][k]    = dum;
-      }
-      *d       = -(*d);
-      vv[imax] = vv[j];
-    }
-    indx[j] = imax;
-    if (a[j][j] == 0.0) {
-      a[j][j] = TINY;
-    }
-    if (j != n) {
-      dum = 1.0 / (a[j][j]);
-      for (i = j + 1; i <= n; i++) {
-        a[i][j] *= dum;
-      }
-    }
-  }
-  return true;
 }
 
 void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
@@ -1146,44 +1051,22 @@ void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
      Stop if the root converges in either summed absolute
      variable increments tolx or summed absolute function values tolf.*/
   int i;
-  int* indx;
   int ntrial = 20;
   double errx;
   double errf;
-  double d;
-  double* F0;
-  double* Fdel;
-  double** Fjac;
-  double* p;
-  double* lu_work;
   bool has_converged = false;
   double toljac      = 1e-1;
-  double* delx;
 
-  /** All arrays are indexed as [0, n-1] with the exception of p, indx,
-      lu_work and Fjac, since they are passed to ludcmp and lubksb. */
-  std::vector<int> indx_vec(x_size + 1);
-  std::vector<double> p_vec(x_size + 1);
-  std::vector<double> lu_work_vec(x_size + 1);
-  std::vector<double> Fjac_data(x_size * x_size + 1);
-  std::vector<double*> Fjac_ptrs(x_size + 1);
-  Fjac_ptrs[0] = nullptr;
-  Fjac_ptrs[1] = Fjac_data.data();
-  for (i = 2; i <= x_size; i++) {
-    Fjac_ptrs[i] = Fjac_ptrs[i - 1] + x_size;
-  }
-
+  /* All arrays are indexed from 0. The Jacobian is factorised by dense_lu.h. */
+  DenseLu<double> Fjac(x_size);
+  std::vector<double> p_vec(x_size);
   std::vector<double> F0_vec(x_size);
   std::vector<double> delx_vec(x_size);
   std::vector<double> Fdel_vec(x_size);
-
-  indx    = indx_vec.data();
-  p       = p_vec.data();
-  lu_work = lu_work_vec.data();
-  Fjac    = Fjac_ptrs.data();
-  F0      = F0_vec.data();
-  delx    = delx_vec.data();
-  Fdel    = Fdel_vec.data();
+  double* p    = p_vec.data();
+  double* F0   = F0_vec.data();
+  double* delx = delx_vec.data();
+  double* Fdel = Fdel_vec.data();
 
   for (int k = 1; k <= ntrial; k++) {
     //printf("x = [%f, %f], delx = [%e, %e]\n", x_inout[0],x_inout[1],delx[0],delx[1]);
@@ -1205,7 +1088,7 @@ void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
         delx[i] = -dxdF[i] * F0[i];
       }
       else {
-        delx[i] = -toljac * p[i + 1];
+        delx[i] = -toljac * p[i];
       }
       // A residual exactly zero at the seed (or a zero Newton step in one unknown) gives a
       // zero probe, which doubling below keeps zero, and a 0/0 Jacobian column. Probe on
@@ -1259,22 +1142,24 @@ void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
         throw(std::runtime_error("Jacobian computation in Newtons method failed during shooting"));
       }
       //printf("F = [%f, %f]\n",Fdel[0],Fdel[1]);
-      for (int j = 1; j <= x_size; j++) {
-        Fjac[j][i] = (Fdel[j - 1] - F0[j - 1]) / delx[i - 1];
+      for (int j = 0; j < x_size; j++) {
+        Fjac(j, i - 1) = (Fdel[j] - F0[j]) / delx[i - 1];
       }
       x_inout[i - 1] -= delx[i - 1];
     }
     //printf(" ======================== \n");
 
-    for (i = 1; i <= x_size; i++) {
-      p[i] = -F0[i - 1];  //Right-hand side of linear equations.
+    for (i = 0; i < x_size; i++) {
+      p[i] = -F0[i];  // the Newton step solves J p = -F
     }
-    ludcmp(Fjac, x_size, indx, &d, lu_work);  //Solve linear equations using LU decomposition.
-    lubksb(Fjac, x_size, indx, p);
-    errx = 0.0;                      //Check root convergence.
-    for (i = 1; i <= x_size; i++) {  //Update solution.
-      errx           += fabs(p[i]);
-      x_inout[i - 1] += p[i];
+    class_test(!Fjac.Factorise(),
+               "Newton's method: the Jacobian of the shooting is singular, so the step is "
+               "undefined. Try another initial guess.");
+    Fjac.Solve(p);
+    errx = 0.0;                     // Check root convergence.
+    for (i = 0; i < x_size; i++) {  // Update solution.
+      errx       += fabs(p[i]);
+      x_inout[i] += p[i];
     }
     if (errx <= tolx) {
       has_converged = true;
@@ -1738,17 +1623,8 @@ void initialize_jacobian(struct jacobian* jac, int neq) {
     jac->dfdy[i] = jac->dfdy[i - 1] + neq; /* Set row pointers... */
   }
 
-  jac->LU_data_vec.assign(neq * neq + 1, 0.0);
-  jac->LU.resize(neq + 1);
-  jac->LU[0] = nullptr;
-  jac->LU[1] = jac->LU_data_vec.data();
-  for (i = 2; i <= neq; i++) {
-    jac->LU[i] = jac->LU[i - 1] + neq; /* Set row pointers... */
-  }
-
-  jac->LUw.resize(neq + 1);
+  jac->lu.Resize(neq);
   jac->jacvec.resize(neq + 1);
-  jac->luidx.resize(neq + 1);
 
   /*Setup memory for the sparse method, if used: */
   if (jac->use_sparse) {

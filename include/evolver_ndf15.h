@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 
+#include "dense_lu.h"
 #include "evolver_options.h"
 #include "sparse.h"
 #define TINY 1e-50
@@ -14,9 +15,7 @@ struct jacobian {
   /*Stuff for normal method: */
   std::vector<double*> dfdy;  /* row pointers into dfdy_data_vec */
   std::vector<double> jacvec; /*Stores experience gained from subsequent calls */
-  std::vector<double*> LU;    /* row pointers into LU_data_vec */
-  std::vector<double> LUw;
-  std::vector<int> luidx;
+  DenseLu<double> lu;         /* 1 - hinvGak J and its factors, dense method */
   /*Sparse stuff:*/
   int use_sparse               = 0;
   int sparse_stuff_initialized = 0;
@@ -37,9 +36,8 @@ struct jacobian {
   std::vector<int> Cp; /* Stores the column pointers of the spJ+spJ' sparsity pattern. */
   std::vector<int> Ci; /* Stores the row indices of the  spJ+spJ' sparsity pattern. */
 
-  /* Contiguous flat backing for the 2D row-pointer arrays above */
+  /* Contiguous flat backing for the row pointers of dfdy */
   std::vector<double> dfdy_data_vec;
-  std::vector<double> LU_data_vec;
 };
 
 struct numjac_workspace {
@@ -83,8 +81,6 @@ void interp_from_dif(double tinterp,
 void new_linearisation(struct jacobian* jac, double hinvGak, int neq);
 void adjust_stepsize(double** dif, double abshdivabshlast, int neq, int k);
 void eqvec(const double* datavec, double* emptyvec, int n);
-void lubksb(double** a, int n, const int* indx, double b[]);
-bool ludcmp(double** a, int n, int* indx, double* d, double* vv);
 void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
                   double* x_inout,
                   const double* dxdF,
