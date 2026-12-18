@@ -38,7 +38,8 @@ Run Integrate(Derivs& derivs,
               const std::vector<double>& samples,
               const std::optional<EvolverJacobian>& jacobian = std::nullopt,
               bool ndf15                                     = false,
-              double abstol                                  = kEvolverDefaultAbsTol) {
+              double abstol                                  = kEvolverDefaultAbsTol,
+              int exact_every                                = 0) {
   Run run;
   const int neq = static_cast<int>(y.size());
   std::vector<int> used(neq, 1);
@@ -61,6 +62,9 @@ Run Integrate(Derivs& derivs,
   options.stats           = &run.stats;
   options.jacobian        = jacobian;
   options.abstol          = abstol;
+  if (exact_every > 0) {
+    options.exact_sample_every = exact_every;
+  }
   if (ndf15) {
     evolver_ndf15(f, x_ini, x_end, y.data(), neq, options);
   }
@@ -158,6 +162,54 @@ void test_dense_output() {
               run.stats.exact_points);
   assert(worst_y < 100.0 * rtol);
   assert(worst_dy < 1.0e4 * rtol);
+}
+
+/** exact_sample_every = 4: the samples at positions 4, 8, ... (counted from 1) are the ends
+ *  of steps, where the output derivative is the right-hand side itself, and the samples
+ *  between them are interpolated within at most four intervals. A decaying exponential at a
+ *  loose tolerance takes steps over many samples, whose interpolation then falls far behind
+ *  the steps' own accuracy. */
+void test_exact_samples() {
+  auto derivs = [](double /*x*/, double* y, double* dy) { dy[0] = -y[0]; };
+  std::vector<double> samples;
+  for (int k = 1; k <= 400; ++k) {
+    samples.push_back(10.0 * k / 400.0);
+  }
+  const double rtol = 1.0e-5;
+  const Run free    = Integrate(derivs, {1.0}, 0.0, 10.0, rtol, samples);
+  const Run every4  = Integrate(derivs,
+                                {1.0},
+                                0.0,
+                                10.0,
+                                rtol,
+                                samples,
+                                std::nullopt,
+                                false,
+                                kEvolverDefaultAbsTol,
+                                4);
+  assert(every4.x_out.size() == samples.size());
+  const auto worst = [&](const Run& run) {
+    double w = 0.0;
+    for (std::size_t k = 0; k < run.x_out.size(); ++k) {
+      w = std::max(w, std::fabs(run.y_out[k] / std::exp(-run.x_out[k]) - 1.0));
+    }
+    return w;
+  };
+  for (std::size_t k = 0; k < samples.size(); ++k) {
+    assert(every4.x_out[k] == samples[k]);
+    if ((k + 1) % 4 == 0) {
+      assert(every4.dy_out[k] == -every4.y_out[k]); /* the end of a step */
+    }
+  }
+  std::printf("exact samples: %lld steps for %lld, error %.2e for %.2e, %lld exact points\n",
+              every4.stats.steps_accepted,
+              free.stats.steps_accepted,
+              worst(every4),
+              worst(free),
+              every4.stats.exact_points);
+  assert(every4.stats.exact_points == 100);
+  assert(free.stats.steps_accepted < 100);
+  assert(worst(every4) < 0.1 * worst(free));
 }
 
 /* ---- Robertson's chemistry: stiff, non-linear, with a conserved sum ---------------- */
@@ -297,6 +349,11 @@ void test_options() {
   EvolverOptions with_jac = base();
   with_jac.jacobian       = jac;
   assert(Throws([&] { evolver_ndf15(f, 0.0, 1.0, &y, 1, with_jac); }));
+  EvolverOptions with_exact     = base();
+  with_exact.exact_sample_every = 2;
+  assert(Throws([&] { evolver_ndf15(f, 0.0, 1.0, &y, 1, with_exact); }));
+  with_exact.exact_sample_every = -1;
+  assert(Throws([&] { evolver_radau5(f, 0.0, 1.0, &y, 1, with_exact); }));
   y = 1.0;
   evolver_radau5(f, 0.0, 1.0, &y, 1, with_jac);
   assert(std::fabs(y - std::exp(-1.0)) < 1.0e-5);
@@ -317,6 +374,7 @@ void test_nonfinite_stops() {
 int main() {
   test_linear_against_exact();
   test_dense_output();
+  test_exact_samples();
   test_robertson();
   test_van_der_pol();
   test_options();

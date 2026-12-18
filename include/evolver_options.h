@@ -84,6 +84,7 @@ enum class EvolverFeature {
   Stats,         /**< stats */
   Histograms,    /**< histograms */
   Jacobian,      /**< jacobian */
+  ExactSamples,  /**< exact_sample_every */
 };
 
 struct EvolverOptions {
@@ -137,6 +138,15 @@ struct EvolverOptions {
    *  the cost: in FortEPiaNO's low-reheating run 27,600 of 28,900 right-hand sides were
    *  for Jacobians (fortepiano-opt report, 17 December 2026). */
   std::optional<EvolverJacobian> jacobian;
+
+  /** m > 0: no step passes an x_sampling point whose position in the grid (counted from 1)
+   *  is a multiple of m, so that these points are the ends of steps and the others are
+   *  interpolated within at most m sampling intervals. Consumed by radau5. Its dense output
+   *  is the cubic through the stages, of order 3, which the error control, acting on the
+   *  step's order-5 end values, does not cover: where a step spans many samples the
+   *  interpolated ones can be off by more than the tolerance (fortepiano-opt's lopt_out_steps,
+   *  by Steen Hannestad, 18 December 2026). 0: the steps follow the error control alone. */
+  int exact_sample_every = 0;
 
   /** Maximum BDF order for ndf15. 0 means the evolver's own default (5).
    *  Spelled 0-means-default rather than defaulting to 5 so that "the caller

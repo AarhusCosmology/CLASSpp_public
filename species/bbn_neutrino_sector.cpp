@@ -65,12 +65,15 @@ double SplineAt(const std::vector<double>& x,
    returns to the one before. So the last kRemembered solves are kept. */
 struct StageKey {
   double reheating = 0.0, rtol = 0.0, x_start = 0.0, T_cmb = 0.0, y_max = 0.0;
-  double dm31 = 0.0; /* the ordering's mixing, by its one splitting that differs in sign */
-  int momenta = 0;
+  double dm31         = 0.0; /* the ordering's mixing, by its one splitting that differs in sign */
+  int momenta         = 0;
+  int exact_samples   = 0;
+  double kernel_reuse = 0.0;
   std::vector<double> other; /* R at fixed scale factors across the stage */
   bool operator==(const StageKey& o) const {
     return reheating == o.reheating && rtol == o.rtol && x_start == o.x_start && T_cmb == o.T_cmb &&
-           y_max == o.y_max && dm31 == o.dm31 && momenta == o.momenta && other == o.other;
+           y_max == o.y_max && dm31 == o.dm31 && momenta == o.momenta &&
+           exact_samples == o.exact_samples && kernel_reuse == o.kernel_reuse && other == o.other;
   }
 };
 
@@ -299,15 +302,17 @@ std::vector<Named> BbnNeutrinoSector::CreateAll(const SpeciesBuildContext& ctx) 
 
   NeutrinoMatricesInput input;
   SetNeutrinoMixing(data->ordering, &input);
-  input.momenta       = pr.bbn_density_matrix_momenta;
-  input.y_max         = pr.bbn_density_matrix_y_max;
-  input.rtol          = pr.tol_bbn_density_matrix;
-  input.reheating_mev = reheating;
-  input.threads       = static_cast<int>(ba.number_of_threads);
-  input.x_start       = pr.bbn_density_matrix_x_start > 0. ? pr.bbn_density_matrix_x_start
-                                                           : (reheating > 0. ? 0.001 : 0.01);
-  input.T_cmb         = ba.T_cmb;
-  data->reheating_mev = reheating;
+  input.momenta            = pr.bbn_density_matrix_momenta;
+  input.y_max              = pr.bbn_density_matrix_y_max;
+  input.rtol               = pr.tol_bbn_density_matrix;
+  input.reheating_mev      = reheating;
+  input.threads            = static_cast<int>(ba.number_of_threads);
+  input.x_start            = pr.bbn_density_matrix_x_start > 0. ? pr.bbn_density_matrix_x_start
+                                                                : (reheating > 0. ? 0.001 : 0.01);
+  input.T_cmb              = ba.T_cmb;
+  input.exact_sample_every = pr.bbn_density_matrix_exact_samples;
+  input.kernel_reuse       = pr.bbn_density_matrix_kernel_reuse;
+  data->reheating_mev      = reheating;
   /* The scale factors at which the other radiation is probed: from before the stage starts
      after a reheating (T ~ 2 GeV) to after it ends (20 keV). */
   const std::array<double, 6> probes = {1.0e-13, 1.0e-12, 1.0e-11, 1.0e-10, 1.0e-9, 1.0e-8};
@@ -339,6 +344,8 @@ std::vector<Named> BbnNeutrinoSector::CreateAll(const SpeciesBuildContext& ctx) 
                input.y_max,
                input.dm31,
                input.momenta,
+               input.exact_sample_every,
+               input.kernel_reuse,
                {}};
   bool any_other = false;
   for (double a : probes) {

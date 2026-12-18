@@ -75,6 +75,26 @@ struct NeutrinoMatricesInput {
   /** radau5 gets the analytic Jacobian (false: it differences derivs with numjac). */
   bool analytic_jacobian = true;
 
+  /** m > 0: every m-th sample of each leg is the end of a radau5 step, and the others are
+   *  interpolated within at most m sample intervals (EvolverOptions::exact_sample_every;
+   *  fortepiano-opt's lopt_out_steps, by Steen Hannestad). 0: the steps follow the error control
+   *  alone. In fortepiano-opt the interpolated samples of z were up to 6e-6 off at rtol 1e-5, and 4
+   *  brought them to 2e-7 for 2 to 6% more time. Here they are 1.4e-7 and 6.3e-7 off for x > 10 at
+   *  T_RH = 3 and 1 MeV without it (radau5 measures the error in the max norm and takes about 2.4
+   *  times the steps), and 4 halves that for 54% more time [measured 2026-12-18, 50 momenta,
+   *  against rtol 1e-7 with every sample a step end]. 1 makes every sample a step end, for
+   *  references. */
+  int exact_sample_every = 0;
+
+  /** r > 0: the nu-e kernels are reused at a fixed x (fortepiano-opt's lopt_kern_reuse, by Steen
+   *  Hannestad, whose project value 1e-5 this is). For each of the last eight x the kernels of two
+   *  values of z are kept; a z equal to a kept one gets its kernels, and a z within r (relative) of
+   *  both, and no further from either than twice their distance, gets the straight line through
+   *  them, if the electrons' thermal mass lies on the same line to 1e-9. Newton's iterations, the
+   *  step's end and the Jacobian's difference in z are all at one x with values of z that differ
+   *  very little. 0: the kernels are calculated for each new (x, z). */
+  double kernel_reuse = 1.0e-5;
+
   /** Worker threads for the kernels, the right-hand side and the Jacobian (CLASS's
    *  number_of_threads). The work is split without reductions across threads, so the result
    *  does not depend on the number. */
@@ -114,6 +134,11 @@ struct NeutrinoMatricesResult {
   double z_end            = 0.0; /**< a T_gamma at the end */
   double z_other          = 0.0; /**< the z_end that placed other_radiation in the last solve */
   int solves              = 0;   /**< solves of the matrices: 2 if z_end_guess missed */
+  /** The nu-e kernels of the last solve: calculated, taken as kept, and from a straight line
+   *  (NeutrinoMatricesInput::kernel_reuse). */
+  long long kernels_calculated = 0;
+  long long kernels_kept       = 0;
+  long long kernels_line       = 0;
 };
 
 NeutrinoMatricesResult SolveNeutrinoMatrices(const NeutrinoMatricesInput& input);

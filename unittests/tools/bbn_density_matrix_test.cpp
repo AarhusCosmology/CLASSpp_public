@@ -122,6 +122,37 @@ void test_nunu_against_fortepiano() {
   assert(std::fabs(ZAt(res.stage, 35.0) / 1.399007323 - 1.0) < 1.0e-7);
 }
 
+/** The nu-e kernels reused at a fixed x (kernel_reuse, fortepiano-opt's lopt_kern_reuse) against
+ *  calculated for every z: the production settings, a reheating at 3 MeV, 12 momenta. Part of
+ *  the kernels come from the straight line between two kept sets, and the final N_eff and z
+ *  stay within 1e-6, a tenth of the tolerance. The solver then takes a slightly different
+ *  sequence of steps: here the two N_eff differ by 1.7e-7, and each is 3.5e-6 from a run at
+ *  rtol 1e-8 [measured 2026-12-18]. */
+void test_kernel_reuse() {
+  NeutrinoMatricesInput in;
+  in.momenta                              = 12;
+  in.reheating_mev                        = 3.0;
+  in.x_start                              = 0.001;
+  in.kernel_reuse                         = 0.0;
+  const NeutrinoMatricesResult calculated = SolveNeutrinoMatrices(in);
+  in.kernel_reuse                         = 1.0e-5;
+  const NeutrinoMatricesResult reused     = SolveNeutrinoMatrices(in);
+  std::printf(
+      "kernel reuse: %lld calculated, %lld kept, %lld on the line, against %lld; "
+      "N_eff %.9f against %.9f\n",
+      reused.kernels_calculated,
+      reused.kernels_kept,
+      reused.kernels_line,
+      calculated.kernels_calculated,
+      reused.neff,
+      calculated.neff);
+  assert(calculated.kernels_kept == 0 && calculated.kernels_line == 0);
+  assert(reused.kernels_line > 0);
+  assert(reused.kernels_calculated < calculated.kernels_calculated);
+  assert(std::fabs(reused.neff - calculated.neff) < 1.0e-6);
+  assert(std::fabs(ZAt(reused.stage, 35.0) / ZAt(calculated.stage, 35.0) - 1.0) < 1.0e-6);
+}
+
 /** Everything: also the QED corrections to order e^3 (FortEPiaNO's defaults, without the log
  *  term), 12 momenta. FortEPiaNO: N_eff = 3.044934, z = 1.397910407 (run m4_std_n12). With 30
  *  momenta 3.044032 both, and at T_RH = 3 MeV 2.146234 here against 2.146238. */
@@ -244,6 +275,7 @@ int main() {
   test_low_reheating_against_fortepiano();
   test_nunu_against_fortepiano();
   test_full_physics_against_fortepiano();
+  test_kernel_reuse();
   test_annihilation_quadrature_against_fortepiano_opt();
   test_neutrino_masses();
   test_jacobian();

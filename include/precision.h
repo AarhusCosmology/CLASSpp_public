@@ -271,6 +271,21 @@ struct precision {
    *  photons above bbn_T9_initial by then. */
   double bbn_density_matrix_x_start = 0.;
 
+  /** m > 0: every m-th sample of the density matrices' stage is the end of a radau5 step
+   *  (fortepiano-opt's lopt_out_steps; tools/bbn_density_matrix.h). 0, the default: steps by
+   *  the error control alone, whose interpolated samples of z are within 1.4e-7 and 6.3e-7
+   *  for x > 10 at T_RH = 3 and 1 MeV; 4 halves that for 54% more time, and 1 makes every
+   *  sample a step end, for references [measured 2026-12-18]. The final values are step
+   *  values either way. */
+  int bbn_density_matrix_exact_samples = 0;
+
+  /** The density matrices' nu-e kernels at a fixed x are reused for values of z within this
+   *  relative distance, through the straight line between two calculated sets
+   *  (tools/bbn_density_matrix.h; fortepiano-opt's lopt_kern_reuse, whose project value this
+   *  is: a third of the kernels and 12 to 13% of its run time saved, its final values moved
+   *  by at most 3e-9). 0: the kernels are calculated for each new z. */
+  double bbn_density_matrix_kernel_reuse = 1.e-5;
+
   /*
    *  Thermodynamical quantities
    * */

@@ -257,7 +257,7 @@ struct Kinematics {
 /** The ten kernels on neutrino-momentum pairs at one (x, z): the kinematics summed over the
  *  electron momentum with the electron distributions. [i1][partner]. */
 struct Kernels {
-  double x = -1.0, z = -1.0;
+  double x = -1.0, z = -1.0, m2 = -1.0;
   std::vector<double> sc_a_gain, sc_a_loss, sc_b_gain, sc_b_loss;
   std::vector<double> ll_gain, ll_loss, rr_gain, rr_loss, lr_gain, lr_loss;
 };
@@ -679,6 +679,12 @@ class Solver {
 
   /** The end of the stage: each flavour's and each mass eigenstate's spectrum, from the
    *  diagonal of rho and of U^+ rho U, and each eigenstate's N_eff. */
+  void KernelCounts(NeutrinoMatricesResult* r) const {
+    r->kernels_calculated = kernels_calculated_;
+    r->kernels_kept       = kernels_kept_;
+    r->kernels_line       = kernels_line_;
+  }
+
   void FinalSpectra(const double* state, NeutrinoMatricesResult* r) {
     Unpack(state);
     const double z      = state[iz_];
@@ -952,6 +958,119 @@ class Solver {
     if (kernels_.x == x && kernels_.z == z) {
       return;
     }
+    if (in_.kernel_reuse > 0.0 && ReuseKernels(x, z, m2)) {
+      return;
+    }
+    CalculateKernels(x, z, m2);
+    kernels_calculated_ += 1;
+    if (in_.kernel_reuse > 0.0) {
+      KeepKernels();
+    }
+  }
+
+  /** The kernels at (x, z) from those kept at x (NeutrinoMatricesInput::kernel_reuse): a kept
+   *  set of the same z, or the straight line through the two kept sets. At a fixed x the
+   *  kernels are functions of z alone, m2 being one of x and z. The straight line is not taken
+   *  beyond twice the distance of the two sets from either of them: the calculated kernels
+   *  carry rounding errors of about 1e-8 in the rows of the lowest momenta, from cancellations
+   *  in the kinematics, which a longer extrapolation amplifies (fortepiano-opt, 18 December
+   *  2026: its 1 MeV runs then took more Newton iterations and steps). */
+  bool ReuseKernels(double x, double z, double m2) {
+    constexpr double kMaxRatio  = 2.0;
+    constexpr double kMassLine  = 1.0e-9;
+    kernel_clock_              += 1;
+    KernelSlot* slot            = nullptr;
+    for (auto& s : kernel_slots_) {
+      if (s.count > 0 && s.x == x) {
+        slot = &s;
+      }
+    }
+    if (slot == nullptr) {
+      return false;
+    }
+    slot->last_use = kernel_clock_;
+    for (int p = 0; p < slot->count; ++p) {
+      if (slot->sets[p].z == z && slot->sets[p].m2 == m2) {
+        kernels_       = slot->sets[p];
+        kernels_kept_ += 1;
+        return true;
+      }
+    }
+    if (slot->count < 2) {
+      return false;
+    }
+    const Kernels& a  = slot->sets[0];
+    const Kernels& b  = slot->sets[1];
+    const double base = b.z - a.z;
+    const double far  = std::max(std::fabs(z - a.z), std::fabs(z - b.z));
+    if (base == 0.0 || far > in_.kernel_reuse * std::fabs(z) || far > kMaxRatio * std::fabs(base)) {
+      return false;
+    }
+    const double t = (z - a.z) / base;
+    if (std::fabs(m2 - (a.m2 + t * (b.m2 - a.m2))) > kMassLine * (x * x + std::fabs(m2 - x * x))) {
+      return false;
+    }
+    const auto line =
+        [t](const std::vector<double>& u, const std::vector<double>& v, std::vector<double>* out) {
+          out->resize(u.size());
+          for (std::size_t p = 0; p < u.size(); ++p) {
+            (*out)[p] = u[p] + t * (v[p] - u[p]);
+          }
+        };
+    line(a.sc_a_gain, b.sc_a_gain, &kernels_.sc_a_gain);
+    line(a.sc_a_loss, b.sc_a_loss, &kernels_.sc_a_loss);
+    line(a.sc_b_gain, b.sc_b_gain, &kernels_.sc_b_gain);
+    line(a.sc_b_loss, b.sc_b_loss, &kernels_.sc_b_loss);
+    line(a.ll_gain, b.ll_gain, &kernels_.ll_gain);
+    line(a.ll_loss, b.ll_loss, &kernels_.ll_loss);
+    line(a.rr_gain, b.rr_gain, &kernels_.rr_gain);
+    line(a.rr_loss, b.rr_loss, &kernels_.rr_loss);
+    line(a.lr_gain, b.lr_gain, &kernels_.lr_gain);
+    line(a.lr_loss, b.lr_loss, &kernels_.lr_loss);
+    kernels_.x     = x;
+    kernels_.z     = z;
+    kernels_.m2    = m2;
+    kernels_line_ += 1;
+    return true;
+  }
+
+  /** Keeps the kernels just calculated: in the slot of their x, replacing the kept set whose
+   *  z is further away, or in a new slot for the x used least recently. */
+  void KeepKernels() {
+    KernelSlot* slot = nullptr;
+    for (auto& s : kernel_slots_) {
+      if (s.count > 0 && s.x == kernels_.x) {
+        slot = &s;
+      }
+    }
+    if (slot == nullptr) {
+      slot = kernel_slots_.data();
+      for (auto& s : kernel_slots_) {
+        if (s.count == 0) {
+          slot = &s;
+          break;
+        }
+        if (s.last_use < slot->last_use) {
+          slot = &s;
+        }
+      }
+      slot->x        = kernels_.x;
+      slot->count    = 0;
+      slot->last_use = kernel_clock_;
+    }
+    if (slot->count < 2) {
+      slot->sets[slot->count]  = kernels_;
+      slot->count             += 1;
+      return;
+    }
+    const double z = kernels_.z;
+    const int p    = std::fabs(z - slot->sets[0].z) > std::fabs(z - slot->sets[1].z) ? 0 : 1;
+    slot->sets[p]  = kernels_;
+  }
+
+  /** The kernels at (x, z), with m2 = x^2 + delta m_e^2: the kinematics summed over the
+   *  electron momentum with the electron distributions. */
+  void CalculateKernels(double x, double z, double m2) {
     const Kinematics& k  = KinematicsAt(x, m2);
     const std::size_t n2 = static_cast<std::size_t>(n_) * n_;
     for (auto* v : {&kernels_.sc_a_gain,
@@ -1025,8 +1144,9 @@ class Solver {
         kernels_.lr_loss[p]   = lrl;
       }
     });
-    kernels_.x = x;
-    kernels_.z = z;
+    kernels_.x  = x;
+    kernels_.z  = z;
+    kernels_.m2 = m2;
   }
 
   /** The unnormalised nu-e collision term I^u of node i1 (FortEPiaNO's notes, I_sc + I_ann),
@@ -1501,6 +1621,18 @@ class Solver {
   std::array<Kinematics, 4> kinematics_;
   int next_kinematics_ = 0;
   Kernels kernels_;
+  /** Kernels kept for reuse at a fixed x (NeutrinoMatricesInput::kernel_reuse). */
+  struct KernelSlot {
+    double x           = -1.0;
+    int count          = 0;
+    long long last_use = 0;
+    std::array<Kernels, 2> sets;
+  };
+  std::array<KernelSlot, 8> kernel_slots_;
+  long long kernel_clock_       = 0;
+  long long kernels_calculated_ = 0;
+  long long kernels_kept_       = 0;
+  long long kernels_line_       = 0;
 };
 
 }  // namespace
@@ -1602,12 +1734,13 @@ NeutrinoMatricesResult SolveOnce(const NeutrinoMatricesInput& input, double z_ot
     }
     grid.back() = x_to;
     EvolverOptions options;
-    options.rtol            = input.rtol;
-    options.abstol          = 1.0; /* every variable is O(1): errors are absolute below 1 */
-    options.x_sampling      = grid.data() + 1;
-    options.x_sampling_size = n - 1;
-    options.used_in_output  = used.data();
-    options.output          = output;
+    options.rtol               = input.rtol;
+    options.abstol             = 1.0; /* every variable is O(1): errors are absolute below 1 */
+    options.x_sampling         = grid.data() + 1;
+    options.x_sampling_size    = n - 1;
+    options.used_in_output     = used.data();
+    options.output             = output;
+    options.exact_sample_every = input.exact_sample_every;
     EvolverStats stats;
     options.stats = &stats;
     if (input.analytic_jacobian) {
@@ -1628,6 +1761,7 @@ NeutrinoMatricesResult SolveOnce(const NeutrinoMatricesInput& input, double z_ot
   result.neff = solver.Neff(state.data());
   result.y    = solver.Nodes();
   solver.FinalSpectra(state.data(), &result);
+  solver.KernelCounts(&result);
   result.z_other = z_other;
   result.solves  = 1;
 

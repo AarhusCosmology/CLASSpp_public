@@ -117,7 +117,10 @@ void evolver_radau5(EvolverDerivs derivs,
   EvolverOptionsCheck(options,
                       "evolver_radau5",
                       x_ini,
-                      {EvolverFeature::Jacobian, EvolverFeature::Stats, EvolverFeature::AbsTol});
+                      {EvolverFeature::Jacobian,
+                       EvolverFeature::Stats,
+                       EvolverFeature::AbsTol,
+                       EvolverFeature::ExactSamples});
 
   const int neq                 = y_size;
   const auto n                  = static_cast<std::size_t>(neq);
@@ -129,6 +132,7 @@ void evolver_radau5(EvolverDerivs derivs,
   const EvolverOutput output    = options.output.value();
   const auto& print_variables   = options.print_variables;
   const auto& analytic          = options.jacobian;
+  const int exact_every         = options.exact_sample_every;
   const double newton_tolerance = rtol *
                                   std::max(100.0 * DBL_EPSILON, std::min(0.03, std::sqrt(rtol)));
 
@@ -257,8 +261,18 @@ void evolver_radau5(EvolverDerivs derivs,
                "cannot advance",
                h,
                x);
-    if (1.1 * absh >= x_end - x) {
-      h    = x_end - x;
+    /* The step ends at x_end, or with exact_sample_every at the next sample whose position
+       is a multiple of it, when it would pass it or come within 10% of it. A step that still
+       has this length when it is accepted lands on the target exactly. */
+    double x_target = x_end;
+    if (exact_every > 0) {
+      const int stop = index + (exact_every - 1 - index % exact_every);
+      if (stop < x_size && x_sampling[stop] > x && x_sampling[stop] < x_end) {
+        x_target = x_sampling[stop];
+      }
+    }
+    if (1.1 * absh >= x_target - x) {
+      h    = x_target - x;
       absh = std::fabs(h);
       factorise(h, x);
     }
@@ -428,11 +442,12 @@ void evolver_radau5(EvolverDerivs derivs,
     counters.steps_accepted += 1;
     first_step               = false;
     last_rejected            = false;
-    derivs(x + h, y_new.data(), f_new.data());
+    const double x_new       = h == x_target - x ? x_target : x + h;
+    derivs(x_new, y_new.data(), f_new.data());
     counters.derivs_evaluations += 1;
 
-    for (; index < x_size && x_sampling[index] <= x + h; ++index) {
-      if (x_sampling[index] == x + h) {
+    for (; index < x_size && x_sampling[index] <= x_new; ++index) {
+      if (x_sampling[index] == x_new) {
         output(x_sampling[index], y_new.data(), f_new.data(), index);
         counters.exact_points += 1;
         continue;
@@ -451,13 +466,13 @@ void evolver_radau5(EvolverDerivs derivs,
       counters.dense_points += 1;
     }
 
-    y_last            = y0;
-    Z_last            = Z;
-    h_last            = h;
-    x                += h;
-    y0                = y_new;
-    f0                = f_new;
-    jacobian_current  = false;
+    y_last           = y0;
+    Z_last           = Z;
+    h_last           = h;
+    x                = x_new;
+    y0               = y_new;
+    f0               = f_new;
+    jacobian_current = false;
     if (print_variables.has_value()) {
       (*print_variables)(x, y0.data(), f0.data());
     }

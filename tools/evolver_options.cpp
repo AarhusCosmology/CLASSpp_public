@@ -86,6 +86,11 @@ void EvolverOptionsCheck(const EvolverOptions& options,
   reject(EvolverFeature::Stats, options.stats != nullptr, "stats");
   reject(EvolverFeature::Histograms, options.histograms != nullptr, "histograms");
   reject(EvolverFeature::Jacobian, options.jacobian.has_value(), "jacobian");
+  reject(EvolverFeature::ExactSamples, options.exact_sample_every != 0, "exact_sample_every");
+  class_test_severe(options.exact_sample_every < 0,
+                    "%s: exact_sample_every must be 0 (off) or positive, got %d",
+                    evolver_name,
+                    options.exact_sample_every);
 
   /* Order is used to index five-element coefficient arrays. */
   if (Honours(honoured, EvolverFeature::MaxOrder)) {

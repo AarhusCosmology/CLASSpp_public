@@ -3299,6 +3299,8 @@ void precision::parse(const FileContent& fc) {
   read(fc, "bbn_density_matrix_y_max", bbn_density_matrix_y_max);
   read(fc, "tol_bbn_density_matrix", tol_bbn_density_matrix);
   read(fc, "bbn_density_matrix_x_start", bbn_density_matrix_x_start);
+  read(fc, "bbn_density_matrix_exact_samples", bbn_density_matrix_exact_samples);
+  read(fc, "bbn_density_matrix_kernel_reuse", bbn_density_matrix_kernel_reuse);
 
   /* Thermodynamics */
   read(fc, "recfast_z_initial", recfast_z_initial);
