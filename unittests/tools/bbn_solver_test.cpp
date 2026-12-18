@@ -24,6 +24,7 @@
 
 #include "bbn_plasma.h"
 #include "bbn_rates.h"
+#include "bbn_stage.h"
 
 namespace {
 
@@ -383,45 +384,152 @@ void test_rho_extra_seam() {
   assert(std::fabs(via_seam.Yp_mass - via_delta.Yp_mass) < 1.0e-6);
 }
 
-/** The splined weak rates must not change the answer.
+/** The stage's sampling must not change the answer.
  *
- *  They are ~87% of a right-hand-side evaluation, so tabulating them is where
- *  nearly all of the runtime went; the whole saving is worthless if it moves the
- *  result. The reference path (weak_table_points = 0) evaluates the phase-space
- *  integrals directly at every step and is kept precisely so this comparison can
- *  be made rather than assumed.
+ *  `weak_table_points` is the number of samples the momentum-averaged decoupling hands
+ *  the network: the splines of its thermal history and the weak-rate table are both
+ *  built on them. Until 2026-12-17 the network also had an exact path, evaluating the
+ *  phase-space integrals at every step (weak_table_points = 0), and the table moved
+ *  Y_p by 1.8e-10 against it at 512 nodes [measured 2026-09-06]. With the network on a
+ *  stage there is no T_nu between samples to evaluate them at, so the reference is
+ *  now four times the default sampling.
  *
- *  MEASURED 2026-09-06: at the default 512 nodes the table shifts Y_p by 1.8e-10
- *  and D/H by 2.1e-9, while running 11x faster. Beyond ~512 nodes the difference
- *  stops falling because it is then the evolver's own rtol noise, not the
- *  interpolation. */
-void test_weak_table_matches_exact_integrals() {
-  BbnInput exact            = BaseInput();
-  exact.weak_table_points   = 0;
-  const BbnResult reference = SolveBbn(exact);
+ *  455 is kept from the code review of #534: tau_end * 454 / 454.0 rounds one ULP
+ *  past tau_end, and the last sample was then never written. */
+void test_stage_sampling_is_converged() {
+  BbnInput dense            = BaseInput();
+  dense.weak_table_points   = 2048;
+  const BbnResult reference = SolveBbn(dense);
 
-  BbnInput tabulated      = BaseInput();
-  const BbnResult splined = SolveBbn(tabulated);
+  for (int points : {512, 455}) {
+    BbnInput in          = BaseInput();
+    in.weak_table_points = points;
+    const BbnResult r    = SolveBbn(in);
+    assert(std::fabs(r.Yp_mass - reference.Yp_mass) < 1.0e-8);
+    assert(std::fabs(r.DoverH / reference.DoverH - 1.0) < 1.0e-7);
+    assert(std::fabs(r.Li7overH / reference.Li7overH - 1.0) < 1.0e-5);
+  }
 
-  assert(std::fabs(splined.Yp_mass - reference.Yp_mass) < 1.0e-8);
-  assert(std::fabs(splined.DoverH / reference.DoverH - 1.0) < 1.0e-7);
-  assert(std::fabs(splined.Li7overH / reference.Li7overH - 1.0) < 1.0e-5);
-
-  /* 455 nodes put the last one, tau_end * 454 / 454.0, one ULP past tau_end: ndf15
-     never reached it, and it kept the starting T_nu (code review of #534). */
-  BbnInput rounded          = BaseInput();
-  rounded.weak_table_points = 455;
-  const BbnResult r455      = SolveBbn(rounded);
-  assert(std::fabs(r455.Yp_mass - reference.Yp_mass) < 1.0e-8);
-  assert(std::fabs(r455.DoverH / reference.DoverH - 1.0) < 1.0e-7);
-  assert(std::fabs(r455.abundances[kNucN] / reference.abundances[kNucN] - 1.0) < 1.0e-3);
-
-  /* A deliberately starved table must be measurably worse, or the bound above
-     would be satisfied by any node count and would test nothing. */
+  /* A deliberately starved stage must be measurably worse, or the bound above
+     would be satisfied by any sampling and would test nothing. */
   BbnInput starved          = BaseInput();
   starved.weak_table_points = 8;
   const BbnResult coarse    = SolveBbn(starved);
   assert(std::fabs(coarse.Yp_mass - reference.Yp_mass) > 1.0e-8);
+}
+
+/** The network runs on a stage: SolveBbn(input) is the momentum-averaged decoupling
+ *  handed to it, and nothing else
+ *  (docs/superpowers/specs/2026-12-17-bbn-neutrino-stage-design.md). */
+void test_default_is_the_averaged_stage() {
+  const BbnInput in      = BaseInput();
+  const BbnResult direct = SolveBbn(in);
+  const BbnResult staged = SolveBbn(in, BbnNeutrinoStage(SolveNeutrinoDecoupling(in).stage));
+  assert(staged.Yp_mass == direct.Yp_mass);
+  assert(staged.DoverH == direct.DoverH);
+  assert(staged.neff_standard == direct.neff_standard);
+}
+
+/** The electron-neutrino spectrum reaches the n <-> p rates, and only them.
+ *
+ *  Fewer electron neutrinos at the same expansion rate slow the n <-> p conversion,
+ *  so it freezes out earlier, with more neutrons and more helium. That is the half of
+ *  low-temperature reheating that no temperature can describe (scoping note of
+ *  2026-12-17, section 2). */
+void test_spectrum_reaches_the_network() {
+  const BbnInput in             = BaseInput();
+  const BbnStageSamples samples = SolveNeutrinoDecoupling(in).stage;
+  const BbnResult thermal       = SolveBbn(in, BbnNeutrinoStage(samples));
+
+  BbnStageSamples fewer = samples;
+  for (double& f : fewer.f_nue) {
+    f *= 0.9;
+  }
+  const BbnResult depleted = SolveBbn(in, BbnNeutrinoStage(fewer));
+  assert(depleted.Yp_mass > thermal.Yp_mass + 1.0e-3);
+  /* The energy density is the stage's own, not recomputed from the spectrum. */
+  assert(depleted.neff_standard == thermal.neff_standard);
+}
+
+/** The stage's energy density is what sets H. Adding one free-streaming species to
+ *  it must do what delta_neff = 1 does in the decoupling, up to the small response
+ *  of the decoupling itself to the faster expansion. */
+void test_stage_density_sets_the_expansion() {
+  const BbnInput in             = BaseInput();
+  const BbnStageSamples samples = SolveNeutrinoDecoupling(in).stage;
+  const BbnResult plain         = SolveBbn(in, BbnNeutrinoStage(samples));
+
+  BbnStageSamples heavier = samples;
+  for (double& rho : heavier.rho_rad) {
+    rho += BbnPlasma::RhoNeutrino(1.0, 1.0); /* comoving: T a = 1 */
+  }
+  const BbnResult added = SolveBbn(in, BbnNeutrinoStage(heavier));
+
+  BbnInput counted          = in;
+  counted.delta_neff        = 1.0;
+  const BbnResult via_delta = SolveBbn(counted);
+
+  assert(added.Yp_mass > plain.Yp_mass + 0.01);
+  assert(std::fabs(added.Yp_mass - via_delta.Yp_mass) < 1.0e-5);
+}
+
+/** A stage must cover the network. It must start at or above T9_initial, and it may
+ *  end before T9_final only once the pairs are gone, after which free streaming
+ *  continues it exactly. */
+void test_stage_must_cover_the_network() {
+  const BbnInput in             = BaseInput();
+  const BbnStageSamples samples = SolveNeutrinoDecoupling(in).stage;
+  const BbnResult full          = SolveBbn(in, BbnNeutrinoStage(samples));
+
+  const auto until = [&samples](double T_mev) {
+    BbnStageSamples cut = samples;
+    std::size_t keep    = 0;
+    while (keep < cut.ln_a.size() && cut.z[keep] / std::exp(cut.ln_a[keep]) >= T_mev) {
+      ++keep;
+    }
+    const std::size_t n_y = cut.y.size();
+    cut.ln_a.resize(keep);
+    cut.z.resize(keep);
+    cut.rho_rad.resize(keep);
+    cut.rho_nu.resize(keep);
+    cut.w.resize(keep);
+    cut.f_nue.resize(keep * n_y);
+    return cut;
+  };
+  const auto rejects = [&in](const BbnStageSamples& s) {
+    try {
+      SolveBbn(in, BbnNeutrinoStage(s));
+    }
+    catch (const std::exception&) {
+      return true;
+    }
+    return false;
+  };
+
+  /* Ended at m_e/T = 24, after the pairs: continued by free streaming. MEASURED
+     2026-12-17: Y_p moves by 5e-11, ln D/H by 2.2e-8 and N_eff by 2.2e-8. N_eff moves
+     as much (3.7e-8) when the cut is at m_e/T = 80, where nothing heats the neutrinos
+     any more, so that is the decoupling's dense output at an interior sample, good to
+     its rtol of 1e-8, against the end point, which ndf15 steps onto. */
+  const BbnResult continued = SolveBbn(in, BbnNeutrinoStage(until(kElectronMassMeV / 24.0)));
+  assert(std::fabs(continued.Yp_mass - full.Yp_mass) < 1.0e-8);
+  assert(std::fabs(continued.DoverH / full.DoverH - 1.0) < 1.0e-7);
+  assert(std::fabs(continued.neff_standard - full.neff_standard) < 1.0e-7);
+
+  /* Ended at m_e/T = 5, with the pairs still annihilating: refused. */
+  assert(rejects(until(kElectronMassMeV / 5.0)));
+
+  /* Started below T9_initial: refused. */
+  BbnStageSamples late   = samples;
+  const std::size_t drop = 10;
+  const std::size_t n_y  = late.y.size();
+  late.ln_a.erase(late.ln_a.begin(), late.ln_a.begin() + drop);
+  late.z.erase(late.z.begin(), late.z.begin() + drop);
+  late.rho_rad.erase(late.rho_rad.begin(), late.rho_rad.begin() + drop);
+  late.rho_nu.erase(late.rho_nu.begin(), late.rho_nu.begin() + drop);
+  late.w.erase(late.w.begin(), late.w.begin() + drop);
+  late.f_nue.erase(late.f_nue.begin(), late.f_nue.begin() + drop * n_y);
+  assert(rejects(late));
 }
 
 /** Malformed inputs must fail rather than return an abundance.
@@ -464,7 +572,9 @@ void test_input_guards() {
   bad_tol.tolerance = 0.0;
   assert(rejects(bad_tol));
 
-  for (int bad_points : {1, 2, 3, -8}) {
+  /* 0 once meant the exact integrals at every step; with the network on a stage the
+     samples are what the network has, so too few of them is refused. */
+  for (int bad_points : {0, 1, 2, 3, -8}) {
     BbnInput in          = BaseInput();
     in.weak_table_points = bad_points;
     assert(rejects(in));
@@ -490,11 +600,6 @@ void test_input_guards() {
     decoupling_rejects = true;
   }
   assert(decoupling_rejects);
-
-  /* 0 means "no table, exact integrals" and must remain legal. */
-  BbnInput exact          = BaseInput();
-  exact.weak_table_points = 0;
-  assert(!rejects(exact));
 }
 
 /** The history: the table CLASS writes as bbn.dat and classy returns from get_bbn().
@@ -628,7 +733,11 @@ int main() {
   test_endpoint_independence();
   test_neutron_lifetime_sensitivity();
   test_rho_extra_seam();
-  test_weak_table_matches_exact_integrals();
+  test_stage_sampling_is_converged();
+  test_default_is_the_averaged_stage();
+  test_spectrum_reaches_the_network();
+  test_stage_density_sets_the_expansion();
+  test_stage_must_cover_the_network();
   test_input_guards();
   test_history_table();
   std::printf("bbn solver tests passed\n");

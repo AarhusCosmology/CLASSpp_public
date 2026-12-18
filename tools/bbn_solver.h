@@ -1,16 +1,24 @@
 #pragma once
 
-/** @file bbn_solver.h Coupled stiff solve for the primordial light-element abundances.
+/** @file bbn_solver.h Primordial light-element abundances from a solved nuclear network.
  *
- *  Design: docs/superpowers/specs/2026-09-06-bbn-nuclear-network-design.md section 3;
- *  the electron mass, the neutrino decoupling and the QED plasma are
- *  docs/superpowers/specs/2026-11-28-electron-mass-bbn-design.md
+ *  Design: docs/superpowers/specs/2026-09-06-bbn-nuclear-network-design.md for the
+ *  network; docs/superpowers/specs/2026-11-28-electron-mass-bbn-design.md for the
+ *  electron mass, the neutrino decoupling and the QED plasma; and
+ *  docs/superpowers/specs/2026-12-17-bbn-neutrino-stage-design.md for the split into
+ *  a neutrino stage and a network that runs on it.
  *
- *  One coupled system, as Kawano/PArthENoPE/AlterBBN do, rather than a plasma
- *  stage splined into a network stage. Thirteen equations: the scale factor, the
- *  baryon-to-photon ratio, time, the neutrino temperature, and nine abundances,
- *  with the photon temperature as the INDEPENDENT variable (it is monotonic, and
- *  it makes the integration range exactly known instead of estimated).
+ *  Two solves. The first, SolveNeutrinoDecoupling, follows the photon-pair plasma
+ *  and the heated neutrinos without baryons, with the photon temperature as the
+ *  independent variable, and hands over a neutrino stage (bbn_stage.h): the thermal
+ *  history and the electron-neutrino spectrum in ln a. The second runs the nine
+ *  abundances and the time on a stage, in ln a: the stage gives T_gamma and the
+ *  energy density, the baryons are added to H, and eta follows from a T_gamma
+ *  exactly. Any code that produces a stage can drive the network the same way.
+ *
+ *  The 2026-09-06 design solved everything as one coupled system, so that the
+ *  nuclear back-heating of the plasma was structural. It measured that term at
+ *  2.9e-10 in Y_p and 4.2e-9 in D/H, and the split gives it up.
  *
  *  This is a cosmology-free library: it takes numbers, not a CLASS module, so
  *  bbn_solver_test can drive it without constructing a Cosmology.
@@ -21,6 +29,7 @@
 #include <vector>
 
 #include "bbn_nuclides.h"
+#include "bbn_stage.h"
 #include "output_table.h"
 
 struct BbnInput {
@@ -53,23 +62,24 @@ struct BbnInput {
 
   std::string rates_file; /**< path to the REACLIB data file; required */
 
-  /** Nodes for the splined weak-rate table, or 0 to evaluate the phase-space
-   *  integrals directly at every step.
-   *
-   *  The integrals are ~87% of a right-hand-side evaluation, so tabulating them
-   *  is where nearly all of the runtime goes. 0 is the reference path, kept so
-   *  that bbn_weak_test and bbn_solver_test can measure what the table costs in
-   *  accuracy rather than assume it is free. */
+  /** Samples of the decoupling's stage, evenly spaced in ln T_gamma. The network's
+   *  splines of the thermal history and its weak-rate table are built on them. At
+   *  least 4; bbn_solver_test measures what 512 costs against 2048. */
   int weak_table_points = 512;
 
-  /** Optional extra energy density in MeV^4 as a function of the scale factor.
+  /** Momenta of the decoupling stage's spectrum, on a grid quadratic in the index up
+   *  to y = a p = 60 (bbn_stage_test: 81 such points reproduce a heated Fermi-Dirac
+   *  spectrum to 2.5e-9). */
+  int stage_momenta = 101;
+
+  /** Optional extra energy density in MeV^4 as a function of the scale factor,
+   *  normalised to a = 1 at T9_initial.
    *
-   *  The seam of spec section 8. Left null, the expansion is Standard-Model plus
-   *  whatever delta_neff asks for. Filled, it lets a decaying species or any
-   *  other exotic component drive BBN directly, which a single delta_neff cannot
-   *  express. Nothing in the prototype fills it; the interface exists so that it
-   *  does not have to be reopened later. The history's t starts at 1/(2H), so it
-   *  assumes that what rho_extra adds at T9_initial is radiation. */
+   *  The seam of section 8 of the network spec. It acts in the decoupling, whose H it
+   *  joins, and so reaches the network through the stage. Left null, the expansion is
+   *  Standard-Model plus whatever delta_neff asks for. Nothing in CLASS fills it. The
+   *  history's t starts at 1/(2H), so it assumes that what rho_extra adds at
+   *  T9_initial is radiation. */
   std::function<double(double a)> rho_extra;
 
   /** Rows of BbnResult::history, evenly spaced in ln T from T9_initial to T9_final.
@@ -104,13 +114,25 @@ struct BbnResult {
   std::vector<double> abundances; /**< final Y_i = n_i/n_b, indexed by BbnNuclideIndex */
 
   /** The whole solve, history_rows rows in time order: z, t [s], T_g [K], T_nu/T_g,
-   *  eta and the nine Y_i = n_i/n_b. CLASS writes it as bbn.dat and classy returns it
+   *  eta and the nine Y_i = n_i/n_b. T_nu is the temperature of a thermal spectrum
+   *  with the stage's neutrino energy density. CLASS writes it as bbn.dat and classy returns it
    *  from get_bbn() (docs/superpowers/specs/2026-12-04-bbn-history-output-design.md). */
   OutputTable history{"BBN"};
 };
 
-/** Solve. Throws on a malformed rate file or a failed integration. */
+/** The network on the momentum-averaged decoupling: SolveBbn(input, the stage of
+ *  SolveNeutrinoDecoupling(input)). Throws on a malformed rate file or a failed
+ *  integration. */
 BbnResult SolveBbn(const BbnInput& input);
+
+/** The network on a given stage. Of `input` it uses the baryon density, tau_n, T_cmb,
+ *  the electron mass (in the weak rates), the temperature range, the tolerance, the
+ *  rate file and the history rows; the rest made the stage, and is the stage's.
+ *
+ *  The stage must start at or above T9_initial. It may end before T9_final, and is
+ *  then continued by free streaming, but only once the pairs are gone
+ *  (m_e/T_gamma >= 20 at its last sample); otherwise the solve is refused. */
+BbnResult SolveBbn(const BbnInput& input, const BbnNeutrinoStage& stage);
 
 /** The neutrino decoupling alone: the plasma and the neutrinos from T9_initial to
  *  T9_final, without baryons or reactions, so no reaction-rate file is needed.
@@ -118,5 +140,8 @@ BbnResult SolveBbn(const BbnInput& input);
 struct BbnDecoupling {
   double neff_standard = 0.0; /**< as in BbnResult */
   double aT_ratio      = 0.0; /**< as in BbnResult */
+  /** weak_table_points samples, thermal neutrinos at the heated T_nu: what SolveBbn
+   *  runs the network on. */
+  BbnStageSamples stage;
 };
 BbnDecoupling SolveNeutrinoDecoupling(const BbnInput& input);

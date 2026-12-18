@@ -96,27 +96,57 @@ BbnWeakRates::BbnWeakRates(double tau_n_seconds, double electron_mass_ratio, int
   norm_                       = r2 * r2 * electron_mass_ratio / (tau_n_ * decay_integral);
 }
 
+namespace {
+/** How many decay lengths of each channel's exponential the integrals keep. Each
+ *  channel is integrated in the variable that makes its decay have unit scale, so
+ *  one fixed Gauss-Legendre rule serves all of them across the whole temperature
+ *  range. */
+constexpr double kTail = 60.0;
+}  // namespace
+
 void BbnWeakRates::Rates(double T_gamma_mev,
                          double T_nu_mev,
                          double* lambda_np,
                          double* lambda_pn) const {
-  /* Inverse temperatures in units of the electron mass. */
-  const double z    = m_e_ / T_gamma_mev;
   const double z_nu = m_e_ / T_nu_mev;
-  const double q    = q_; /* Q in units of THIS electron mass */
+  Channels(
+      T_gamma_mev,
+      [z_nu](double w) { return Occupation(w * z_nu); },
+      kTail / z_nu,
+      lambda_np,
+      lambda_pn);
+}
+
+void BbnWeakRates::Rates(double T_gamma_mev,
+                         const NeutrinoOccupation& f_nue,
+                         double tail_mev,
+                         double* lambda_np,
+                         double* lambda_pn) const {
+  const double m_e = m_e_;
+  Channels(
+      T_gamma_mev,
+      [&f_nue, m_e](double w) { return f_nue(w * m_e); },
+      kTail * tail_mev / m_e,
+      lambda_np,
+      lambda_pn);
+}
+
+template <typename NuOccupation>
+void BbnWeakRates::Channels(double T_gamma_mev,
+                            const NuOccupation& f_nu,
+                            double nu_span,
+                            double* lambda_np,
+                            double* lambda_pn) const {
+  /* Inverse photon temperature in units of the electron mass. */
+  const double z = m_e_ / T_gamma_mev;
+  const double q = q_; /* Q in units of THIS electron mass */
 
   /* Occupations. f_e is evaluated at the electron/positron energy in T_gamma;
-     f_nu at the neutrino energy in T_nu. Keeping these as two separate lambdas
-     makes it impossible to accidentally pass one temperature for the other. */
-  const auto f_e  = [z](double eps) { return Occupation(eps * z); };
-  const auto f_nu = [z_nu](double w) { return Occupation(w * z_nu); };
+     f_nu, the caller's, at the neutrino energy. Keeping these as two separate
+     functions makes it impossible to read one at the other's energy. */
+  const auto f_e = [z](double eps) { return Occupation(eps * z); };
 
-  /* Each channel is integrated in the variable that makes its exponential decay
-     have unit scale, so one fixed Gauss-Legendre rule serves all of them across
-     the whole temperature range. `kTail` is how many decay lengths to keep. */
-  constexpr double kTail = 60.0;
-  const double nu_span   = kTail / z_nu;
-  const double e_span    = kTail / z;
+  const double e_span = kTail / z;
 
   /* ---- n -> p ------------------------------------------------------------ */
 
@@ -166,29 +196,58 @@ void BbnWeakRates::Rates(double T_gamma_mev,
   *lambda_pn = norm_ * (j1 + j2 + j3);
 }
 
-BbnWeakTable::BbnWeakTable(const BbnWeakRates& exact,
-                           const std::vector<double>& tau,
-                           const std::vector<double>& T_gamma,
-                           const std::vector<double>& T_nu) {
-  class_test_severe(tau.size() < 4 || tau.size() != T_gamma.size() || tau.size() != T_nu.size(),
-                    "BBN weak-rate table needs at least 4 matching trajectory samples, got "
-                    "%zu/%zu/%zu",
-                    tau.size(),
+namespace {
+std::vector<double> ThermalRates(const BbnWeakRates& exact,
+                                 const std::vector<double>& T_gamma,
+                                 const std::vector<double>& T_nu,
+                                 bool n_to_p) {
+  class_test_severe(T_gamma.size() != T_nu.size(),
+                    "BBN weak-rate table: %zu photon and %zu neutrino temperatures",
                     T_gamma.size(),
                     T_nu.size());
-
-  n_         = static_cast<int>(tau.size());
-  tau_first_ = tau.front();
-  tau_step_  = (tau.back() - tau.front()) / (n_ - 1);
-  class_test_severe(!(tau_step_ > 0.), "BBN weak-rate table needs an increasing tau grid");
-
-  ln_rates_.resize(static_cast<std::size_t>(n_) * 2);
-  ln_second_.resize(ln_rates_.size());
-
-  for (int i = 0; i < n_; ++i) {
+  std::vector<double> rates(T_gamma.size());
+  for (std::size_t i = 0; i < T_gamma.size(); ++i) {
     double np = 0.;
     double pn = 0.;
     exact.Rates(T_gamma[i], T_nu[i], &np, &pn);
+    rates[i] = n_to_p ? np : pn;
+  }
+  return rates;
+}
+}  // namespace
+
+BbnWeakTable::BbnWeakTable(const BbnWeakRates& exact,
+                           const std::vector<double>& x,
+                           const std::vector<double>& T_gamma,
+                           const std::vector<double>& T_nu)
+    : BbnWeakTable(x,
+                   ThermalRates(exact, T_gamma, T_nu, true),
+                   ThermalRates(exact, T_gamma, T_nu, false)) {}
+
+BbnWeakTable::BbnWeakTable(const std::vector<double>& x,
+                           const std::vector<double>& lambda_np,
+                           const std::vector<double>& lambda_pn)
+    : x_(x) {
+  const std::size_t n = x_.size();
+  class_test_severe(n < 4 || lambda_np.size() != n || lambda_pn.size() != n,
+                    "BBN weak-rate table needs at least 4 matching nodes, got %zu/%zu/%zu",
+                    n,
+                    lambda_np.size(),
+                    lambda_pn.size());
+  for (std::size_t i = 1; i < n; ++i) {
+    class_test_severe(!(x_[i] > x_[i - 1]),
+                      "BBN weak-rate table needs a strictly increasing grid, but node %zu is "
+                      "at %.17g after %.17g",
+                      i,
+                      x_[i],
+                      x_[i - 1]);
+  }
+
+  ln_rates_.resize(2 * n);
+  ln_second_.resize(ln_rates_.size());
+  for (std::size_t i = 0; i < n; ++i) {
+    const double np = lambda_np[i];
+    const double pn = lambda_pn[i];
     /* Clamped rather than guarded with an if: log(0) is -inf, and these
        translation units are built with -ffinite-math-only, where materialising
        an infinity is undefined rather than merely large. */
@@ -196,32 +255,25 @@ BbnWeakTable::BbnWeakTable(const BbnWeakRates& exact,
     ln_rates_[2 * i + 1] = pn > 0. ? std::max(std::log(pn), kLogFloor) : kLogFloor;
   }
 
-  array_spline_table_lines(tau.data(),
-                           n_,
+  array_spline_table_lines(x_.data(),
+                           static_cast<int>(n),
                            ln_rates_.data(),
                            2,
                            ln_second_.data(),
                            _SPLINE_EST_DERIV_);
 }
 
-void BbnWeakTable::Rates(double tau, double* lambda_np, double* lambda_pn) const {
-  /* The grid is uniform by construction, so the bracketing interval is an index
-     computation rather than a search -- which is most of why this is faster than
-     evaluating the integrals. */
-  double position = (tau - tau_first_) / tau_step_;
-  if (position < 0.) {
-    position = 0.;
-  }
-  else if (position > n_ - 1) {
-    position = n_ - 1;
-  }
+void BbnWeakTable::Rates(double x, double* lambda_np, double* lambda_pn) const {
+  const int n    = static_cast<int>(x_.size());
+  const double v = std::clamp(x, x_.front(), x_.back());
+  /* The bracketing interval, by bisection: the grid need not be uniform. */
+  int lo = static_cast<int>(std::upper_bound(x_.begin(), x_.end(), v) - x_.begin()) - 1;
+  lo     = std::clamp(lo, 0, n - 2);
 
-  int lo = static_cast<int>(position);
-  lo     = std::min(lo, n_ - 2);
-
-  const double b  = position - lo;
+  const double h  = x_[lo + 1] - x_[lo];
+  const double b  = (v - x_[lo]) / h;
   const double a  = 1.0 - b;
-  const double h2 = tau_step_ * tau_step_ / 6.0;
+  const double h2 = h * h / 6.0;
   const double ca = (a * a * a - a) * h2;
   const double cb = (b * b * b - b) * h2;
 

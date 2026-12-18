@@ -200,6 +200,47 @@ void test_weak_table_reproduces_the_integrals() {
   assert(Close(a, c, 1.0e-12) && Close(b, d, 1.0e-12));
 }
 
+/** The table on a non-uniform grid, which is what a stage sampled by another code
+ *  gives (FortEPiaNO samples in ln x, the decoupling in ln T_gamma). The grid here
+ *  stretches by a factor 20 from one end to the other; the check is again between the
+ *  nodes, against the integrals. */
+void test_weak_table_on_a_non_uniform_grid() {
+  const BbnWeakRates exact(kTauN);
+  const double T9_initial = 100.0;
+  const double tau_end    = std::log(T9_initial / 0.01);
+  const int nodes         = 512;
+
+  const auto T_nu_of = [](double tau, double T) {
+    const double x = 1.0 / (1.0 + std::exp((tau - 4.5) * 2.0));
+    return T * (x + (1.0 - x) / 1.40102);
+  };
+  std::vector<double> tau(nodes);
+  std::vector<double> np(nodes);
+  std::vector<double> pn(nodes);
+  for (int i = 0; i < nodes; ++i) {
+    const double u = i / (nodes - 1.0);
+    tau[i]         = tau_end * (0.05 * u + 0.95 * u * u * u);
+    const double T = MeVFromT9(T9_initial * std::exp(-tau[i]));
+    exact.Rates(T, T_nu_of(tau[i], T), &np[i], &pn[i]);
+  }
+  tau.back() = tau_end;
+  const BbnWeakTable table(tau, np, pn);
+
+  double worst = 0.0;
+  for (int i = 0; i + 1 < nodes; ++i) {
+    const double mid = 0.5 * (tau[i] + tau[i + 1]);
+    const double T   = MeVFromT9(T9_initial * std::exp(-mid));
+    double enp       = 0.0;
+    double epn       = 0.0;
+    double tnp       = 0.0;
+    double tpn       = 0.0;
+    exact.Rates(T, T_nu_of(mid, T), &enp, &epn);
+    table.Rates(mid, &tnp, &tpn);
+    worst = std::max(worst, std::fabs(tnp / enp - 1.0));
+  }
+  assert(worst < 1.0e-6);
+}
+
 /** A varying electron mass (the H0 World Cup's varying-m_e model).
  *
  *  Detailed balance must survive it exactly, since Q = m_n - m_p is untouched. The
@@ -283,6 +324,73 @@ void test_construction_guards() {
   assert(np > 0.0 && pn > 0.0);
 }
 
+/** The rates for a neutrino spectrum given as an occupation in energy, which is how
+ *  a momentum-resolved neutrino stage hands it over
+ *  (docs/superpowers/specs/2026-12-17-bbn-neutrino-stage-design.md).
+ *
+ *  A Fermi-Dirac occupation passed that way must give the temperature path's rates
+ *  to rounding: the same quadrature, the same energies. What this catches is a unit
+ *  slip at the seam -- the integrals run in units of m_e, the occupation takes MeV --
+ *  or an occupation read at the electron's energy instead of the neutrino's. */
+void test_occupation_matches_temperature_path() {
+  for (double ratio : {1.0, 0.9}) {
+    const BbnWeakRates weak(kTauN, ratio);
+    for (double T9 : {100.0, 10.0, 3.0, 1.0, 0.3}) {
+      const double T = MeVFromT9(T9);
+      for (double T_nu : {T, T / 1.40102}) {
+        double np = 0.0;
+        double pn = 0.0;
+        weak.Rates(T, T_nu, &np, &pn);
+
+        double onp = 0.0;
+        double opn = 0.0;
+        weak.Rates(
+            T,
+            [T_nu](double energy_mev) { return 1.0 / (std::exp(energy_mev / T_nu) + 1.0); },
+            T_nu,
+            &onp,
+            &opn);
+        assert(Close(onp, np, 1.0e-12));
+        assert(Close(opn, pn, 1.0e-12));
+      }
+    }
+  }
+}
+
+/** A distorted spectrum must be integrated as accurately as a thermal one. The
+ *  distortion adds neutrinos above the mean energy and removes them below, as heating
+ *  by the pairs does, with a kink-free shape that the 256-node rule has to resolve
+ *  in every channel it enters. */
+void test_distorted_spectrum_is_converged() {
+  const BbnWeakRates coarse(kTauN, 1.0, 256);
+  const BbnWeakRates fine(kTauN, 1.0, 2048);
+  for (double T9 : {100.0, 10.0, 3.0, 1.0, 0.3}) {
+    const double T    = MeVFromT9(T9);
+    const double T_nu = T / 1.2;
+    const auto f      = [T_nu](double energy_mev) {
+      const double x = energy_mev / T_nu;
+      return (1.0 + 0.05 * (x - 3.0)) / (std::exp(x) + 1.0);
+    };
+    double cn = 0.0;
+    double cp = 0.0;
+    double fn = 0.0;
+    double fp = 0.0;
+    coarse.Rates(T, f, T_nu, &cn, &cp);
+    fine.Rates(T, f, T_nu, &fn, &fp);
+    assert(Close(cn, fn, 1.0e-7));
+    assert(Close(cp, fp, 1.0e-7));
+
+    /* And the distortion must reach the rates: it is not a no-op at the seam. p -> n
+       is the direction to watch. It needs a neutrino or a hot electron at every
+       temperature and moves by 2-50% here [M], while n -> p turns into the free decay
+       below T9 ~ 1, where the occupation hardly matters (6e-6 at T9 = 0.3). */
+    double tn = 0.0;
+    double tp = 0.0;
+    coarse.Rates(T, T_nu, &tn, &tp);
+    assert(!Close(cp, tp, 1.0e-2));
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -293,8 +401,11 @@ int main() {
   test_rate_scale_at_freeze_out();
   test_quadrature_is_converged();
   test_weak_table_reproduces_the_integrals();
+  test_weak_table_on_a_non_uniform_grid();
   test_construction_guards();
   test_varying_electron_mass();
+  test_occupation_matches_temperature_path();
+  test_distorted_spectrum_is_converged();
   std::printf("bbn weak-rate tests passed\n");
   return 0;
 }

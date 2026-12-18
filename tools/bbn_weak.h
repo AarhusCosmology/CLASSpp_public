@@ -23,9 +23,14 @@
  *  radiative corrections, and any neutrino chemical potential.
  */
 
+#include <functional>
 #include <vector>
 
 class BbnWeakTable;
+
+/** The electron-neutrino occupation as a function of the neutrino energy in MeV,
+ *  for neutrinos and antineutrinos alike (no chemical potential). */
+using NeutrinoOccupation = std::function<double(double energy_mev)>;
 
 class BbnWeakRates {
  public:
@@ -54,6 +59,21 @@ class BbnWeakRates {
    *  @param T_nu_mev     neutrino temperature */
   void Rates(double T_gamma_mev, double T_nu_mev, double* lambda_np, double* lambda_pn) const;
 
+  /** The same rates for any electron-neutrino spectrum, given as its occupation.
+   *  This is how a momentum-resolved neutrino stage enters
+   *  (docs/superpowers/specs/2026-12-17-bbn-neutrino-stage-design.md). The
+   *  integrals and the quadrature are those of the temperature path.
+   *
+   *  @param tail_mev  the temperature of the spectrum's exponential tail. The two
+   *                   channels integrated over the neutrino energy run to 60 times
+   *                   it, as they run to 60 T_nu for a thermal spectrum; passing T_nu
+   *                   with a Fermi-Dirac occupation reproduces that path exactly. */
+  void Rates(double T_gamma_mev,
+             const NeutrinoOccupation& f_nue,
+             double tail_mev,
+             double* lambda_np,
+             double* lambda_pn) const;
+
  private:
   double tau_n_;
   double m_e_;            /**< electron mass during BBN, MeV */
@@ -61,6 +81,16 @@ class BbnWeakRates {
   double norm_;           /**< K r^5, s^-1: 1 / (tau_n * vacuum phase-space integral), rescaled */
   std::vector<double> x_; /**< Gauss-Legendre abscissae on [0,1] */
   std::vector<double> w_; /**< Gauss-Legendre weights on [0,1] */
+
+  /** The six channel integrals, with the neutrino occupation f_nu(w) of the energy w
+   *  in units of THIS electron mass, out to `nu_span` (also in m_e) for the two
+   *  channels integrated over the neutrino energy. */
+  template <typename Occupation>
+  void Channels(double T_gamma_mev,
+                const Occupation& f_nu,
+                double nu_span,
+                double* lambda_np,
+                double* lambda_pn) const;
 
   /** Integrate f over [a,b] with the stored rule. */
   template <typename F>
@@ -73,19 +103,21 @@ class BbnWeakRates {
   }
 };
 
-/** The same rates, splined along a known temperature trajectory.
+/** The same rates, splined along a known thermal history.
  *
  *  These integrals are ~87% of a right-hand-side evaluation (measured), and the
- *  network solve calls them tens of thousands of times at temperatures it has
- *  already been told. Precomputing them is the single largest saving available.
+ *  network solve calls them tens of thousands of times at points of a history it
+ *  has already been handed. Precomputing them is the single largest saving available.
  *
- *  The trajectory is the point. The rates depend on BOTH temperatures, and T_nu
- *  is a state variable, so they are not a function of T_gamma alone in general.
- *  Along the actual solution they are, because T_nu/T_gamma is fixed by entropy
- *  conservation in the plasma -- which the eta normalization pre-pass already
- *  computes, for free, before the network solve begins. The residual error is the
- *  difference between the pre-pass trajectory and the real one, which is the
- *  ~1e-6 baryon contribution to H; bbn_weak_test measures what that costs.
+ *  The history is the point. The rates depend on the photon temperature AND on the
+ *  neutrino spectrum, so they are not a function of T_gamma alone in general. Along
+ *  the network's history they are a function of its clock: the network runs on a
+ *  neutrino stage (bbn_stage.h) that fixes both, and the table is built at the stage's
+ *  own samples (docs/superpowers/specs/2026-12-17-bbn-neutrino-stage-design.md).
+ *
+ *  The grid only has to increase strictly. A stage computed by another code is
+ *  sampled as that code likes, and resampling it would mean interpolating the
+ *  spectrum in time.
  *
  *  ln(lambda) is what gets splined, not lambda: lambda_pn falls through seventy
  *  decades over the integration, and no polynomial interpolates that. Values
@@ -95,28 +127,35 @@ class BbnWeakRates {
  */
 class BbnWeakTable {
  public:
-  /** @param exact    rates to sample
-   *  @param tau      UNIFORM ascending grid of the solver's integration coordinate
-   *  @param T_gamma  photon temperature at each tau, MeV
-   *  @param T_nu     neutrino temperature at each tau, MeV */
+  /** @param x          strictly increasing grid of the solver's clock
+   *  @param lambda_np  n -> p at each node, s^-1
+   *  @param lambda_pn  p -> n at each node, s^-1 */
+  BbnWeakTable(const std::vector<double>& x,
+               const std::vector<double>& lambda_np,
+               const std::vector<double>& lambda_pn);
+
+  /** The rates of thermal neutrinos at T_nu along a trajectory, for the tests.
+   *
+   *  @param exact    rates to sample
+   *  @param x        strictly increasing grid
+   *  @param T_gamma  photon temperature at each node, MeV
+   *  @param T_nu     neutrino temperature at each node, MeV */
   BbnWeakTable(const BbnWeakRates& exact,
-               const std::vector<double>& tau,
+               const std::vector<double>& x,
                const std::vector<double>& T_gamma,
                const std::vector<double>& T_nu);
 
   /** Interpolated rates, s^-1. Outside the tabulated range the endpoints are
-   *  held: the evolver can ask marginally past tau_end on its final step, and
+   *  held: the evolver can ask marginally past the end on its final step, and
    *  every rate is flat there anyway. */
-  void Rates(double tau, double* lambda_np, double* lambda_pn) const;
+  void Rates(double x, double* lambda_np, double* lambda_pn) const;
 
  private:
   /** ln of the smallest representable rate worth carrying. exp() of this is
    *  ~1e-300, so it is zero for every purpose in the network. */
   static constexpr double kLogFloor = -690.0;
 
-  double tau_first_ = 0.;
-  double tau_step_  = 0.;
-  int n_            = 0;
+  std::vector<double> x_;
   std::vector<double> ln_rates_;  /**< interleaved [ln_np, ln_pn] per node */
   std::vector<double> ln_second_; /**< spline second derivatives, same layout */
 };

@@ -1330,6 +1330,34 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                     "give YHe a value.",
                     pth->varconst_me);
 
+  /* The neutrino stage the network runs on: the momentum-averaged decoupling, or a
+     FortEPiaNO run (docs/superpowers/specs/2026-12-17-bbn-neutrino-stage-design.md).
+     Structural throughout, so severe: none of these is a value a sampler varies. */
+  const bool stage_chosen = pfc->get<std::string>("bbn_neutrinos").has_value();
+  pfc->read_choice("bbn_neutrinos",
+                   pth->bbn_neutrinos,
+                   {{"averaged", BbnNeutrinos::averaged},
+                    {"fortepiano", BbnNeutrinos::fortepiano}});
+  if (auto folder = pfc->get<std::string>("bbn_fortepiano_output")) {
+    pth->bbn_fortepiano_output = *folder;
+  }
+  const bool fortepiano = pth->bbn_neutrinos == BbnNeutrinos::fortepiano;
+  class_test_severe(pth->YHe != _BBN_NETWORK_ &&
+                        (stage_chosen || !pth->bbn_fortepiano_output.empty()),
+                    "'bbn_neutrinos' and 'bbn_fortepiano_output' choose the neutrinos of the "
+                    "solved BBN network, and need 'YHe = network'.");
+  class_test_severe(fortepiano && pth->bbn_fortepiano_output.empty(),
+                    "'bbn_neutrinos = fortepiano' needs 'bbn_fortepiano_output', the folder of "
+                    "a FortEPiaNO run with save_BBN = T.");
+  class_test_severe(!fortepiano && !pth->bbn_fortepiano_output.empty(),
+                    "'bbn_fortepiano_output' is read only with 'bbn_neutrinos = fortepiano'.");
+  /* The run was made at the laboratory electron mass, and the stage cannot follow
+     another: every m_e but exactly 1 is wrong with it, so stop at the first point. */
+  class_test_severe(fortepiano && ElectronMassDuringBbn() != 1.,
+                    "varying_me = %g holds through BBN, but a FortEPiaNO stage was computed at "
+                    "the laboratory electron mass.",
+                    pth->varconst_me);
+
   /** - recombination parameters */
   if (auto recombination = pfc->get<std::string>("recombination")) {
     if ((recombination->find("HYREC") != std::string::npos) ||

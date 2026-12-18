@@ -13,6 +13,7 @@
 #include "../species/idm_dr_idr_species.h"
 #include "../species/idm_drmd_idr_drmd_species.h"
 #include "background_module.h"
+#include "bbn_fortepiano.h"
 #include "bbn_solver.h"
 #include "evolver_erk.h"
 #include "evolver_options.h"
@@ -1572,9 +1573,10 @@ double ThermodynamicsModule::thermodynamics_delta_neff_at_bbn() {
  * selected by `YHe = network`. Unlike the table it also yields D/H, He3/H and
  * Li7/H, and it responds to the neutron lifetime and the electron mass.
  *
- * Design: docs/superpowers/specs/2026-09-06-bbn-nuclear-network-design.md, and
+ * Design: docs/superpowers/specs/2026-09-06-bbn-nuclear-network-design.md,
  * docs/superpowers/specs/2026-11-28-electron-mass-bbn-design.md for m_e and the
- * neutrino decoupling
+ * neutrino decoupling, and docs/superpowers/specs/2026-12-17-bbn-neutrino-stage-design.md
+ * for the neutrino stage it runs on ('bbn_neutrinos')
  */
 void ThermodynamicsModule::thermodynamics_helium_from_bbn_network() {
   BbnInput input;
@@ -1592,7 +1594,21 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn_network() {
   input.T9_initial          = ppr->bbn_T9_initial;
   input.T9_final            = ppr->bbn_T9_final;
 
-  BbnResult result = SolveBbn(input);
+  BbnResult result;
+  if (pth->bbn_neutrinos == BbnNeutrinos::fortepiano) {
+    /* The stage fixes the radiation content: extra radiation would have to be in the
+       run that made it. Structural, as the electron mass in the input module: any
+       value but zero is wrong with this stage. */
+    class_test_severe(std::fabs(input.delta_neff) > 1.0e-3,
+                      "the background has Delta N_eff = %g at BBN, beyond the three neutrinos "
+                      "of the FortEPiaNO stage in '%s', which fixes the radiation content",
+                      input.delta_neff,
+                      pth->bbn_fortepiano_output.c_str());
+    result = SolveBbn(input, BbnNeutrinoStage(ReadFortepianoBbnOutput(pth->bbn_fortepiano_output)));
+  }
+  else {
+    result = SolveBbn(input);
+  }
 
   /* Which helium convention CLASS's YHe means was left open by the design and
      settled by measurement: over the sBBN table's whole grid the mass fraction

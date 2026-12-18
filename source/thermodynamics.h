@@ -3,6 +3,7 @@
 #ifndef __THERMODYNAMICS__
 #define __THERMODYNAMICS__
 
+#include <string>
 #include <vector>
 
 #include "background.h"
@@ -61,6 +62,13 @@ enum reionization_z_or_tau {
    stays the table and no existing run changes. */
 #define _BBN_NETWORK_ (-2)
 
+/** The neutrino stage that `YHe = network` runs on
+ *  (docs/superpowers/specs/2026-12-17-bbn-neutrino-stage-design.md). */
+enum class BbnNeutrinos {
+  averaged,  /**< the momentum-averaged decoupling, solved for each run */
+  fortepiano /**< a FortEPiaNO run's save_BBN output, read from a folder */
+};
+
 /**
  * Input parameters for the thermodynamics calculation.
  *
@@ -79,6 +87,11 @@ struct thermo {
 
   /** Free neutron lifetime in seconds, PDG 2022. Used only by `YHe = network`. */
   double tau_n = 878.4;
+
+  /** The neutrino stage of `YHe = network`, and for BbnNeutrinos::fortepiano the
+   *  folder that holds it. */
+  BbnNeutrinos bbn_neutrinos = BbnNeutrinos::averaged;
+  std::string bbn_fortepiano_output;
 
   enum recombination_algorithm recombination = recfast; /**< recombination code */
 
