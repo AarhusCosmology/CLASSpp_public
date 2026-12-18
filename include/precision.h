@@ -247,6 +247,22 @@ struct precision {
   /** Temperature in 10^9 K at which the BBN network stops. */
   double bbn_T9_final = 0.01;
 
+  /** Momenta of the neutrino density matrices of 'bbn_neutrinos = density_matrix': the
+   *  Gauss-Laguerre nodes below y = 20 (tools/bbn_density_matrix.h). N_eff converges as 1/N^2;
+   *  with 60 it is 0.0026 from its limit at T_RH = 3 MeV and 0.0010 at 5 MeV, and the neutron
+   *  fraction at the onset of nucleosynthesis is within 1e-4 (fortepiano-opt's report of
+   *  17 December 2026, which proposes 60). */
+  int bbn_density_matrix_momenta = 60;
+
+  /** Relative tolerance of the density matrices' radau5 integration. At 1e-5 its N_eff is
+   *  within 1e-5 of the converged one (fortepiano-opt's Radau, same equations). */
+  double tol_bbn_density_matrix = 1.e-5;
+
+  /** m_e a where the density matrices start; 0 chooses 0.01 (51 MeV) in a standard history
+   *  and 0.001 after a low reheating, FortEPiaNO's examples. A reheating must have heated the
+   *  photons above bbn_T9_initial by then. */
+  double bbn_density_matrix_x_start = 0.;
+
   /*
    *  Thermodynamical quantities
    * */

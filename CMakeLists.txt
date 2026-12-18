@@ -133,6 +133,8 @@ set(CLASS_SPECIES_FILES
 set(CLASS_TOOLS_FILES
   tools/arrays.cpp
   tools/asymptotic_extrapolation.cpp
+  tools/bbn_density_matrix.cpp
+  tools/bbn_dolgov.cpp
   tools/bbn_fortepiano.cpp
   tools/bbn_neutrino.cpp
   tools/bbn_plasma.cpp

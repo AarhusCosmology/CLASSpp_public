@@ -13,6 +13,7 @@
 #include "../species/idm_dr_idr_species.h"
 #include "../species/idm_drmd_idr_drmd_species.h"
 #include "background_module.h"
+#include "bbn_density_matrix.h"
 #include "bbn_fortepiano.h"
 #include "bbn_solver.h"
 #include "evolver_erk.h"
@@ -1605,6 +1606,29 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn_network() {
                       input.delta_neff,
                       pth->bbn_fortepiano_output.c_str());
     result = SolveBbn(input, BbnNeutrinoStage(ReadFortepianoBbnOutput(pth->bbn_fortepiano_output)));
+  }
+  else if (pth->bbn_neutrinos == BbnNeutrinos::density_matrix) {
+    /* As with FortEPiaNO's stage: the three neutrinos are all the radiation there is. */
+    class_test_severe(std::fabs(input.delta_neff) > 1.0e-3,
+                      "the background has Delta N_eff = %g at BBN, beyond the three neutrinos "
+                      "of the density matrices, which fix the radiation content",
+                      input.delta_neff);
+    NeutrinoMatricesInput matrices;
+    matrices.momenta       = ppr->bbn_density_matrix_momenta;
+    matrices.rtol          = ppr->tol_bbn_density_matrix;
+    matrices.reheating_mev = pth->bbn_reheating_temperature;
+    matrices.threads       = static_cast<int>(pba->number_of_threads);
+    matrices.x_start       = ppr->bbn_density_matrix_x_start > 0.
+                                 ? ppr->bbn_density_matrix_x_start
+                                 : (pth->bbn_reheating_temperature > 0. ? 0.001 : 0.01);
+    const NeutrinoMatricesResult neutrinos = SolveNeutrinoMatrices(matrices);
+    if (pth->thermodynamics_verbose > 0) {
+      printf(" -> neutrino density matrices: N_eff = %.5f at m_e/T = %.1f (T_RH = %g MeV)\n",
+             neutrinos.neff,
+             neutrinos.me_over_t_end,
+             pth->bbn_reheating_temperature);
+    }
+    result = SolveBbn(input, BbnNeutrinoStage(neutrinos.stage));
   }
   else {
     result = SolveBbn(input);

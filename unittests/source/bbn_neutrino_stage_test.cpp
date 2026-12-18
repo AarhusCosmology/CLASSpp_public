@@ -1,7 +1,9 @@
 // 'bbn_neutrinos' picks the neutrino stage that 'YHe = network' runs on: the
 // momentum-averaged decoupling ('averaged', the default) or a FortEPiaNO run's save_BBN
-// output ('fortepiano', with 'bbn_fortepiano_output' naming its folder)
-// (docs/superpowers/specs/2026-12-17-bbn-neutrino-stage-design.md).
+// output ('fortepiano', with 'bbn_fortepiano_output' naming its folder), or the density
+// matrices solved by CLASS ('density_matrix', after a low reheating with
+// 'bbn_reheating_temperature') (docs/superpowers/specs/2026-12-17-bbn-neutrino-stage-design.md,
+// 2026-12-18-density-matrix-stage-design.md).
 //
 // The averaged stage, written in FortEPiaNO's format, must give CLASS the default Y_He
 // and D/H. A FortEPiaNO stage fixes the radiation content and the electron mass, so a
@@ -94,6 +96,33 @@ int main() {
     fc.set("varying_fundamental_constants", "instantaneous");
     fc.set("varying_me", "1.05");
   })));
+
+  /* 'density_matrix': the 3x3 density matrices solved by CLASS (12 momenta here, for speed).
+     In a standard history Y_He is the averaged stage's to the distortions' few 1e-5; after a
+     reheating at 3 MeV the electron neutrinos are too few, n/p freezes out early, and Y_He
+     rises by about 0.008 (0.2530 with 60 momenta). */
+  FileContent matrices = Input();
+  matrices.set("bbn_neutrinos", "density_matrix");
+  matrices.set("bbn_density_matrix_momenta", "12");
+  Cosmology solved{matrices};
+  const auto standard = solved.GetThermodynamicsModule();
+  assert(std::fabs(standard->YHe_ - ref->YHe_) < 3.0e-4);
+  FileContent reheated = matrices;
+  reheated.set("bbn_reheating_temperature", "3");
+  Cosmology low{reheated};
+  const auto after = low.GetThermodynamicsModule();
+  assert(after->YHe_ > ref->YHe_ + 5.0e-3);
+  assert(after->DoverH_ < ref->DoverH_);
+  /* T_RH belongs to it alone, and must be positive; it too fixes the radiation. */
+  FileContent stray = Input();
+  stray.set("bbn_reheating_temperature", "3");
+  assert(Refused(stray));
+  FileContent negative = reheated;
+  negative.set("bbn_reheating_temperature", "-1");
+  assert(Refused(negative));
+  FileContent extra = matrices;
+  extra.set("N_ur", "4.046");
+  assert(Refused(extra));
 
   std::filesystem::remove_all(dir);
   return 0;

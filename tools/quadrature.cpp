@@ -740,40 +740,26 @@ void gk_adapt(std::unique_ptr<qss_node>& node,
     */
 }
 
+/** Gauss-Laguerre nodes and weights for int_0^inf x^alpha e^-x f(x) dx, smallest node first;
+ *  with totalweight the weights include e^x, so that they integrate f itself against x^alpha.
+ *
+ *  Newton's method on L_N from the initial guesses of Numerical Recipes' gaulag, with the
+ *  NORMALISED recurrence j L_j = (2j - 1 + alpha - x) L_{j-1} - (j - 1 + alpha) L_{j-2}. The
+ *  monic one this used before grows like N! and overflowed a double for N above about 100:
+ *  the weights were wrong at N = 121 and everything was at N = 170, while the density
+ *  matrices of bbn_density_matrix.h need N ~ 450 for 60 nodes below y = 20
+ *  (docs/superpowers/specs/2026-12-18-density-matrix-stage-design.md). For the small N of the
+ *  ncdm quadratures the two agree to rounding. b and c are kept for the interface and hold
+ *  the monic recurrence coefficients as before. */
 void compute_Laguerre(
     double* x, double* w, int N, double alpha, double* b, double* c, bool totalweight) {
-  int i;
-  int j;
-  int iter;
-  int maxiter = 10;
-  double x0   = 0.;
-  double r1;
-  double r2;
-  double ratio;
-  double d;
-  double logprod;
-  double logcc;
-  double p0;
-  double p1 = 0.0;
-  double p2;
-  double dp0;
-  double dp1;
-  double dp2 = 0.0;
-  double eps = 1e-14;
-  /* Initialise recursion coefficients: */
-  for (i = 0; i < N; i++) {
+  for (int i = 0; i < N; i++) {
     b[i] = alpha + 2.0 * i + 1.0;
     c[i] = i * (alpha + i);
   }
-  logprod = 0.0;
-  for (i = 1; i < N; i++) {
-    logprod += log(c[i]);
-  }
-  logcc = lgamma(alpha + 1) + logprod;
-
-  /* Loop over roots: */
-  for (i = 0; i < N; i++) {
-    /* Estimate root: */
+  const double log_gamma_ratio = lgamma(alpha + N) - lgamma(static_cast<double>(N));
+  double x0                    = 0.;
+  for (int i = 0; i < N; i++) {
     if (i == 0) {
       x0 = (1.0 + alpha) * (3.0 + 0.92 * alpha) / (1.0 + 2.4 * N + 1.8 * alpha);
     }
@@ -781,43 +767,43 @@ void compute_Laguerre(
       x0 += (15.0 + 6.25 * alpha) / (1.0 + 0.9 * alpha + 2.5 * N);
     }
     else {
-      r1     = (1.0 + 2.55 * (i - 1)) / (1.9 * (i - 1));
-      r2     = 1.26 * (i - 1) * alpha / (1.0 + 3.5 * (i - 1));
-      ratio  = (r1 + r2) / (1.0 + 0.3 * alpha);
-      x0    += ratio * (x0 - x[i - 2]);
+      const double r1     = (1.0 + 2.55 * (i - 1)) / (1.9 * (i - 1));
+      const double r2     = 1.26 * (i - 1) * alpha / (1.0 + 3.5 * (i - 1));
+      const double ratio  = (r1 + r2) / (1.0 + 0.3 * alpha);
+      x0                 += ratio * (x0 - x[i - 2]);
     }
-    /* Refine root using Newtons method: */
-    for (iter = 1; iter <= maxiter; iter++) {
-      /* We need to find p2=L_N(x0), dp2=L'_N(x0) and
-	 p1 = L_(N-1)(x0): */
-      p1  = 1.0;
-      dp1 = 0.0;
-      p2  = x0 - alpha - 1.0;
-      dp2 = 1.0;
-      for (j = 1; j < N; j++) {
-        p0  = p1;
-        dp0 = dp1;
-        p1  = p2;
-        dp1 = dp2;
-        p2  = (x0 - b[j]) * p1 - c[j] * p0;
-        dp2 = (x0 - b[j]) * dp1 + p1 - c[j] * dp0;
+    double p1        = 1.0; /* L_N(x0) after the loop, times e^-log_scale */
+    double p2        = 0.0; /* L_(N-1)(x0), the same */
+    double pp        = 1.0; /* L'_N(x0), the same */
+    double log_scale = 0.0;
+    for (int iter = 0; iter < 100; iter++) {
+      p1        = 1.0;
+      p2        = 0.0;
+      log_scale = 0.0;
+      for (int j = 1; j <= N; j++) {
+        const double p3 = p2;
+        p2              = p1;
+        p1              = ((2 * j - 1 + alpha - x0) * p2 - (j - 1 + alpha) * p3) / j;
+        /* Far out L_j grows like e^(x/2) and would overflow: carry a scale. */
+        if (fabs(p1) > 1e150) {
+          p1        *= 1e-150;
+          p2        *= 1e-150;
+          log_scale += 150.0 * log(10.0);
+        }
       }
-      /* New guess at root: */
-      d   = p2 / dp2;
-      x0 -= d;
-      if (fabs(d) <= eps * (fabs(x0) + 1.0)) {
+      pp              = (N * p1 - (N + alpha) * p2) / x0;
+      const double d  = p1 / pp;
+      x0             -= d;
+      if (fabs(d) <= 1e-15 * (fabs(x0) + 1.0)) {
         break;
       }
     }
-    /* Okay, write root and weight: */
     x[i] = x0;
-
-    if (totalweight) {
-      w[i] = exp(x0 + logcc - log(dp2 * p1));
-    }
-    else {
-      w[i] = exp(logcc - log(dp2 * p1));
-    }
+    /* w = -Gamma(alpha + N) / (Gamma(N) N L'_N L_(N-1)), in logarithms: far out the two
+       factors under- or overflow separately. */
+    const double log_w = log_gamma_ratio - log(static_cast<double>(N)) - log(fabs(pp)) -
+                         log(fabs(p2)) - 2.0 * log_scale + (totalweight ? x0 : 0.0);
+    w[i]               = exp(log_w);
   }
 }
 

@@ -1337,7 +1337,8 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   pfc->read_choice("bbn_neutrinos",
                    pth->bbn_neutrinos,
                    {{"averaged", BbnNeutrinos::averaged},
-                    {"fortepiano", BbnNeutrinos::fortepiano}});
+                    {"fortepiano", BbnNeutrinos::fortepiano},
+                    {"density_matrix", BbnNeutrinos::density_matrix}});
   if (auto folder = pfc->get<std::string>("bbn_fortepiano_output")) {
     pth->bbn_fortepiano_output = *folder;
   }
@@ -1356,6 +1357,27 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   class_test_severe(fortepiano && ElectronMassDuringBbn() != 1.,
                     "varying_me = %g holds through BBN, but a FortEPiaNO stage was computed at "
                     "the laboratory electron mass.",
+                    pth->varconst_me);
+
+  /* The density matrices (docs/superpowers/specs/2026-12-18-density-matrix-stage-design.md),
+     after a standard hot big bang or a low reheating at T_RH. They are computed at the
+     laboratory electron mass, like FortEPiaNO. T_RH is a value a sampler varies, so a
+     negative one rejects the point rather than stopping the run. */
+  const bool density_matrix  = pth->bbn_neutrinos == BbnNeutrinos::density_matrix;
+  const bool reheating_given = pfc->get<double>("bbn_reheating_temperature").has_value();
+  if (reheating_given) {
+    pth->bbn_reheating_temperature = *pfc->get<double>("bbn_reheating_temperature");
+  }
+  class_test_severe(reheating_given && !density_matrix,
+                    "'bbn_reheating_temperature' is read only with 'bbn_neutrinos = "
+                    "density_matrix'.");
+  class_test(!(pth->bbn_reheating_temperature >= 0.),
+             "'bbn_reheating_temperature' is T_RH in MeV and must be positive, or 0 for no "
+             "reheating; got %g",
+             pth->bbn_reheating_temperature);
+  class_test_severe(density_matrix && ElectronMassDuringBbn() != 1.,
+                    "varying_me = %g holds through BBN, but the density matrices are computed "
+                    "at the laboratory electron mass.",
                     pth->varconst_me);
 
   /** - recombination parameters */
@@ -3270,6 +3292,9 @@ void precision::parse(const FileContent& fc) {
   read(fc, "evolver_histograms", evolver_histograms);
   read(fc, "bbn_T9_initial", bbn_T9_initial);
   read(fc, "bbn_T9_final", bbn_T9_final);
+  read(fc, "bbn_density_matrix_momenta", bbn_density_matrix_momenta);
+  read(fc, "tol_bbn_density_matrix", tol_bbn_density_matrix);
+  read(fc, "bbn_density_matrix_x_start", bbn_density_matrix_x_start);
 
   /* Thermodynamics */
   read(fc, "recfast_z_initial", recfast_z_initial);

@@ -65,8 +65,9 @@ enum reionization_z_or_tau {
 /** The neutrino stage that `YHe = network` runs on
  *  (docs/superpowers/specs/2026-12-17-bbn-neutrino-stage-design.md). */
 enum class BbnNeutrinos {
-  averaged,  /**< the momentum-averaged decoupling, solved for each run */
-  fortepiano /**< a FortEPiaNO run's save_BBN output, read from a folder */
+  averaged,      /**< the momentum-averaged decoupling, solved for each run */
+  fortepiano,    /**< a FortEPiaNO run's save_BBN output, read from a folder */
+  density_matrix /**< the 3x3 neutrino density matrices, solved for each run */
 };
 
 /**
@@ -92,6 +93,9 @@ struct thermo {
    *  folder that holds it. */
   BbnNeutrinos bbn_neutrinos = BbnNeutrinos::averaged;
   std::string bbn_fortepiano_output;
+  /** T_RH in MeV of BbnNeutrinos::density_matrix: the scalar of FortEPiaNO's low-reheating
+   *  model decays at Gamma = 3 H(T_RH). 0: a standard hot big bang. */
+  double bbn_reheating_temperature = 0.;
 
   enum recombination_algorithm recombination = recfast; /**< recombination code */
 
