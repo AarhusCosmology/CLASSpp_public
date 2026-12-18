@@ -5,11 +5,12 @@ it. The compiled core (`_core`) holds the C++ Cosmology and offers one method pe
 everything else in this package is plain Python.
 """
 from ._errors import CosmoError, CosmoSevereError, CosmoComputationError
+from ._table import Table
 from ._core import __version__, PyCosmology
 from ._bessel import (hyperspherical_bessel_direct, hyperspherical_bessel_interpolate,
                     hyperspherical_bessel_wkb)
 from ._class import Class
 
-__all__ = ['Class', 'PyCosmology', 'CosmoError', 'CosmoSevereError', 'CosmoComputationError', '__version__',
+__all__ = ['Class', 'PyCosmology', 'Table', 'CosmoError', 'CosmoSevereError', 'CosmoComputationError', '__version__',
            'hyperspherical_bessel_direct', 'hyperspherical_bessel_interpolate',
            'hyperspherical_bessel_wkb']

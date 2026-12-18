@@ -248,11 +248,19 @@ struct precision {
   double bbn_T9_final = 0.01;
 
   /** Momenta of the neutrino density matrices of 'bbn_neutrinos = density_matrix': the
-   *  Gauss-Laguerre nodes below y = 20 (tools/bbn_density_matrix.h). N_eff converges as 1/N^2;
-   *  with 60 it is 0.0026 from its limit at T_RH = 3 MeV and 0.0010 at 5 MeV, and the neutron
-   *  fraction at the onset of nucleosynthesis is within 1e-4 (fortepiano-opt's report of
-   *  17 December 2026, which proposes 60). */
-  int bbn_density_matrix_momenta = 60;
+   *  Gauss-Laguerre nodes below bbn_density_matrix_y_max (tools/bbn_density_matrix.h). With
+   *  the annihilation terms' own electron quadrature N_eff converges as 0.9/N^2 (fortepiano-opt,
+   *  18 December 2026). 50 below y = 30, the default, are within 1.1e-5, 1.8e-4, 2.7e-4 and
+   *  2e-5 of 74 below 30 at T_RH = 1, 2, 3 MeV and without a reheating [measured 2026-12-18],
+   *  in the time 60 below 20 took; the neutron fraction then converges to about 1e-5. */
+  int bbn_density_matrix_momenta = 50;
+
+  /** The comoving momentum y = a p up to which the density matrices' nodes go. After a low
+   *  reheating the photons' comoving temperature a T is larger (2.7 at the end for T_RH = 1 MeV,
+   *  against 1.4 without), and with 20, FortEPiaNO's default, N_eff was 1.2% low at 1 MeV
+   *  (0.238869 against 0.241829), 0.11% at 2 MeV and 0.01% at 3 MeV [measured 2026-12-18, as
+   *  fortepiano-opt's report]. 30 holds for all T_RH, so that the grid does not change with it. */
+  double bbn_density_matrix_y_max = 30.;
 
   /** Relative tolerance of the density matrices' radau5 integration. At 1e-5 its N_eff is
    *  within 1e-5 of the converged one (fortepiano-opt's Radau, same equations). */

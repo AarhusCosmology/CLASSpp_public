@@ -919,6 +919,17 @@ void InputModule::ReadContext() {
   background* pba  = &background_;    /* for cosmological background */
   perturbs* ppt    = &perturbations_; /* for source functions */
 
+  /** - the neutrino stage of the BBN network, read before the species: with the density
+        matrices the three Standard-Model neutrinos are their own species
+        (species/bbn_neutrino_sector.h), and N_ur defaults to 0 beside them. The checks that
+        need YHe are in ReadDerived. */
+  pfc->read_choice("bbn_neutrinos",
+                   thermodynamics_.bbn_neutrinos,
+                   {{"averaged", BbnNeutrinos::averaged},
+                    {"fortepiano", BbnNeutrinos::fortepiano},
+                    {"density_matrix", BbnNeutrinos::density_matrix}});
+  pba->bbn_neutrino_sector = thermodynamics_.bbn_neutrinos == BbnNeutrinos::density_matrix;
+
   int input_verbose = 0;
 
   /** - if entries passed in file_content structure, carefully read
@@ -1334,11 +1345,6 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
      FortEPiaNO run (docs/superpowers/specs/2026-12-17-bbn-neutrino-stage-design.md).
      Structural throughout, so severe: none of these is a value a sampler varies. */
   const bool stage_chosen = pfc->get<std::string>("bbn_neutrinos").has_value();
-  pfc->read_choice("bbn_neutrinos",
-                   pth->bbn_neutrinos,
-                   {{"averaged", BbnNeutrinos::averaged},
-                    {"fortepiano", BbnNeutrinos::fortepiano},
-                    {"density_matrix", BbnNeutrinos::density_matrix}});
   if (auto folder = pfc->get<std::string>("bbn_fortepiano_output")) {
     pth->bbn_fortepiano_output = *folder;
   }
@@ -1360,21 +1366,10 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                     pth->varconst_me);
 
   /* The density matrices (docs/superpowers/specs/2026-12-18-density-matrix-stage-design.md),
-     after a standard hot big bang or a low reheating at T_RH. They are computed at the
-     laboratory electron mass, like FortEPiaNO. T_RH is a value a sampler varies, so a
-     negative one rejects the point rather than stopping the run. */
-  const bool density_matrix  = pth->bbn_neutrinos == BbnNeutrinos::density_matrix;
-  const bool reheating_given = pfc->get<double>("bbn_reheating_temperature").has_value();
-  if (reheating_given) {
-    pth->bbn_reheating_temperature = *pfc->get<double>("bbn_reheating_temperature");
-  }
-  class_test_severe(reheating_given && !density_matrix,
-                    "'bbn_reheating_temperature' is read only with 'bbn_neutrinos = "
-                    "density_matrix'.");
-  class_test(!(pth->bbn_reheating_temperature >= 0.),
-             "'bbn_reheating_temperature' is T_RH in MeV and must be positive, or 0 for no "
-             "reheating; got %g",
-             pth->bbn_reheating_temperature);
+     after a standard hot big bang or a low reheating at T_RH, are computed at the laboratory
+     electron mass, like FortEPiaNO. Their keys (T_RH, the masses) are the sector's
+     (species/bbn_neutrino_sector.h), which solves them. */
+  const bool density_matrix = pth->bbn_neutrinos == BbnNeutrinos::density_matrix;
   class_test_severe(density_matrix && ElectronMassDuringBbn() != 1.,
                     "varying_me = %g holds through BBN, but the density matrices are computed "
                     "at the laboratory electron mass.",
@@ -3074,6 +3069,14 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                       "history, the sBBN interpolation table and a typed Y_He give Y_He alone.");
   }
 
+  /** - (i.2.b) the density-matrix neutrinos' history and final spectra */
+
+  if (pfc->get_yes("write bbn_neutrinos")) {
+    pop->write_bbn_neutrinos = true;
+    class_test_severe(pth->bbn_neutrinos != BbnNeutrinos::density_matrix,
+                      "'write bbn_neutrinos' needs 'bbn_neutrinos = density_matrix'.");
+  }
+
   /** - (i.3.) shall we write perturbation quantities in files? */
 
   std::vector<double> kOutputValues;
@@ -3293,6 +3296,7 @@ void precision::parse(const FileContent& fc) {
   read(fc, "bbn_T9_initial", bbn_T9_initial);
   read(fc, "bbn_T9_final", bbn_T9_final);
   read(fc, "bbn_density_matrix_momenta", bbn_density_matrix_momenta);
+  read(fc, "bbn_density_matrix_y_max", bbn_density_matrix_y_max);
   read(fc, "tol_bbn_density_matrix", tol_bbn_density_matrix);
   read(fc, "bbn_density_matrix_x_start", bbn_density_matrix_x_start);
 

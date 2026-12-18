@@ -35,6 +35,10 @@ class ThermodynamicsModule : public BaseModule {
   OutputTable GetOutputTable() const;
   /** The history of the solved BBN network (bbn.dat); refused unless `YHe = network`. */
   OutputTable GetBbnOutputTable() const;
+  /** The density-matrix neutrinos ('bbn_neutrinos = density_matrix'): their history, one row
+   *  per sample of the stage, and their spectra at its end, one row per momentum. */
+  OutputTable GetBbnNeutrinosOutputTable() const;
+  OutputTable GetBbnNeutrinoSpectraOutputTable() const;
   /** The thermodynamics vector at redshift z; index it with index_th_*. */
   std::vector<double> GetThermodynamicsAtZ(double z) const;
   /** The named derived parameters this module answers (see DerivedParameterTable). */
@@ -58,8 +62,11 @@ class ThermodynamicsModule : public BaseModule {
    *  He3 includes tritium and Li7 includes Be7, both of which decay to them long
    *  after BBN. Left at zero when YHe comes from the interpolation table or is
    *  fixed by hand, since neither can produce them -- `bbn_network_ran_` says
-   *  which. They are the derived parameters D_H, He3_H, Li7_H and Li6_H. */
+   *  which. They are the derived parameters D_H, He3_H, Li7_H and Li6_H; Yp_nucleon_ is
+   *  helium's nucleon-number fraction 4 n_He4 / n_b, the convention the observed primordial Y_p
+   *  is quoted in (YHe_ is the mass fraction), derived parameter Yp_nucleon. */
   double DoverH_        = 0.;
+  double Yp_nucleon_    = 0.;
   double He3overH_      = 0.;
   double Li7overH_      = 0.;
   double Li6overH_      = 0.;

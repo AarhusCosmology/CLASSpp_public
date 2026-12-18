@@ -113,6 +113,7 @@ set(CLASS_SPECIES_FILES
   species/ncdm_family.cpp
   species/ncdm_interacting_species.cpp
   species/ncdm_species.cpp
+  species/bbn_neutrino_sector.cpp
   species/nede_species.cpp
   species/photons.cpp
   species/photons_optimal.cpp

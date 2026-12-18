@@ -5,16 +5,21 @@
  *  30 momenta, Radau at 1e-6) with the same physics switched on: neutrino-electron
  *  collisions for all entries, oscillations and matter potentials, with and without the
  *  neutrino-neutrino collisions, and with the QED corrections. Measured 2026-12-18 with harness
- *  benchmarks/low_reheating (runs m2_std and m2_lr3). z must agree to 1e-7, ten times
+ *  benchmarks/low_reheating (runs m2_std and m2_lr3). Those runs have the electron momentum
+ *  of the annihilation terms on the nodes and the mixing of the example files, which
+ *  Fortepiano() sets; one test is against fortepiano-opt's own electron quadrature
+ *  (lopt_ann_quad = 8), published in its LOCAL_OPT.md. z must agree to 1e-7, ten times
  *  below the solver's tolerance: -ffast-math reorders the LU's sums differently in each
  *  build, which moves z by about 1e-8 (7.5e-9 at T_RH = 3 MeV, measured 2026-12-18). */
 
 #include "bbn_density_matrix.h"
 
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <exception>
 #include <string>
 #include <vector>
 
@@ -22,6 +27,19 @@
 #include "bbn_solver.h"
 
 namespace {
+
+/** The settings of the FortEPiaNO runs the first tests compare with: the electron momentum of
+ *  the annihilation terms on the nodes, and the mixing of FortEPiaNO's example files. */
+NeutrinoMatricesInput Fortepiano() {
+  NeutrinoMatricesInput in;
+  in.annihilation_points = 0;
+  in.sin2_theta12        = 0.307;
+  in.sin2_theta13        = 0.0218;
+  in.sin2_theta23        = 0.545;
+  in.dm21                = 7.53e-5;
+  in.dm31                = 2.5283e-3;
+  return in;
+}
 
 /** z at x = m_e a, from the stage's samples: FortEPiaNO's references are at x = 35, and a
  *  run continues past it until the pairs are gone. */
@@ -57,7 +75,7 @@ void test_momentum_grid() {
 }
 
 void test_standard_against_fortepiano() {
-  NeutrinoMatricesInput in;
+  NeutrinoMatricesInput in         = Fortepiano();
   in.rtol                          = 1.0e-6;
   in.nunu                          = false;
   in.qed                           = false;
@@ -70,7 +88,7 @@ void test_standard_against_fortepiano() {
 }
 
 void test_low_reheating_against_fortepiano() {
-  NeutrinoMatricesInput in;
+  NeutrinoMatricesInput in         = Fortepiano();
   in.rtol                          = 1.0e-6;
   in.reheating_mev                 = 3.0;
   in.nunu                          = false;
@@ -92,7 +110,7 @@ void test_low_reheating_against_fortepiano() {
  *  z = 1.399007323 (run m3_std_n12). With 30 momenta the two agree to 1e-6 as well
  *  (3.034749 both; at T_RH = 3 MeV 2.140262 / 2.140263), in 27 s here. */
 void test_nunu_against_fortepiano() {
-  NeutrinoMatricesInput in;
+  NeutrinoMatricesInput in         = Fortepiano();
   in.rtol                          = 1.0e-6;
   in.momenta                       = 12;
   in.qed                           = false;
@@ -108,7 +126,7 @@ void test_nunu_against_fortepiano() {
  *  term), 12 momenta. FortEPiaNO: N_eff = 3.044934, z = 1.397910407 (run m4_std_n12). With 30
  *  momenta 3.044032 both, and at T_RH = 3 MeV 2.146234 here against 2.146238. */
 void test_full_physics_against_fortepiano() {
-  NeutrinoMatricesInput in;
+  NeutrinoMatricesInput in         = Fortepiano();
   in.rtol                          = 1.0e-6;
   in.momenta                       = 12;
   const NeutrinoMatricesResult res = SolveNeutrinoMatrices(in);
@@ -117,6 +135,69 @@ void test_full_physics_against_fortepiano() {
               ZAt(res.stage, 35.0));
   assert(std::fabs(res.neff - 3.044934) < 3.0e-6);
   assert(std::fabs(ZAt(res.stage, 35.0) / 1.397910407 - 1.0) < 1.0e-7);
+}
+
+/** The electron quadrature of the annihilation terms against fortepiano-opt's (lopt_ann_quad =
+ *  8, its LOCAL_OPT.md of 18 Dec 2026): T_RH = 3 MeV, all terms, Radau at 1e-5, 20 momenta,
+ *  the example files' mixing. fortepiano-opt: N_eff = 2.137579; 30 / 40 / 60 momenta 2.136611 /
+ *  2.136235 / 2.135934, here 2.136608 / 2.136233 / 2.135931 (measured 2026-12-18), the 3e-6
+ *  of the original's thermal mass in the electron pressure (its notes). On the nodes 2.146237
+ *  at 30 momenta. */
+void test_annihilation_quadrature_against_fortepiano_opt() {
+  NeutrinoMatricesInput in         = Fortepiano();
+  in.annihilation_points           = 8;
+  in.momenta                       = 20;
+  in.reheating_mev                 = 3.0;
+  in.x_start                       = 0.001;
+  const NeutrinoMatricesResult res = SolveNeutrinoMatrices(in);
+  std::printf(
+      "electron quadrature, T_RH = 3 MeV, 20 momenta: N_eff %.7f (fortepiano-opt "
+      "2.137579)\n",
+      res.neff);
+  assert(std::fabs(res.neff - 2.137579) < 1.0e-5);
+}
+
+/** The masses from their sum and the splittings: the sum and the splittings hold above the
+ *  ordering's smallest sum, which is the lightest massless; below it the smallest sum's masses
+ *  scale down, continuously. */
+void test_neutrino_masses() {
+  for (NeutrinoOrdering ordering : {NeutrinoOrdering::normal, NeutrinoOrdering::inverted}) {
+    NeutrinoMatricesInput in;
+    SetNeutrinoMixing(ordering, &in);
+    const double minimum = MinimalNeutrinoMassSum(in.dm21, in.dm31);
+    const int lightest   = ordering == NeutrinoOrdering::normal ? 0 : 2;
+    for (double sum : {minimum, 0.07, 0.12, 0.3}) {
+      if (sum < minimum) {
+        continue;
+      }
+      const std::array<double, 3> m = NeutrinoMasses(sum, in.dm21, in.dm31);
+      assert(std::fabs(m[0] + m[1] + m[2] - sum) < 1.0e-13);
+      assert(std::fabs(m[1] * m[1] - m[0] * m[0] - in.dm21) < 1.0e-12);
+      assert(std::fabs(m[2] * m[2] - m[0] * m[0] - in.dm31) < 1.0e-12);
+      assert(m[lightest] <= m[0] && m[lightest] <= m[1] && m[lightest] <= m[2]);
+    }
+    const std::array<double, 3> at_minimum = NeutrinoMasses(minimum, in.dm21, in.dm31);
+    assert(at_minimum[lightest] < 1.0e-12);
+    const std::array<double, 3> half       = NeutrinoMasses(0.5 * minimum, in.dm21, in.dm31);
+    const std::array<double, 3> just_above = NeutrinoMasses(minimum * (1 + 1e-9), in.dm21, in.dm31);
+    for (int i = 0; i < 3; ++i) {
+      assert(std::fabs(half[i] - 0.5 * at_minimum[i]) < 1.0e-15);
+      assert(std::fabs(just_above[i] - at_minimum[i]) < 1.0e-5);
+    }
+    const std::array<double, 3> zero = NeutrinoMasses(0.0, in.dm21, in.dm31);
+    assert(zero[0] == 0.0 && zero[1] == 0.0 && zero[2] == 0.0);
+    std::printf("%s ordering: smallest sum %.6f eV\n",
+                ordering == NeutrinoOrdering::normal ? "normal" : "inverted",
+                minimum);
+  }
+  bool refused = false;
+  try {
+    NeutrinoMasses(-0.01, 7.5e-5, 2.5e-3);
+  }
+  catch (const std::exception&) {
+    refused = true;
+  }
+  assert(refused);
 }
 
 /** The analytic Jacobian against central differences, at states reached in a standard and a
@@ -163,6 +244,8 @@ int main() {
   test_low_reheating_against_fortepiano();
   test_nunu_against_fortepiano();
   test_full_physics_against_fortepiano();
+  test_annihilation_quadrature_against_fortepiano_opt();
+  test_neutrino_masses();
   test_jacobian();
   test_network_after_a_reheating_at_1_mev();
   std::printf("bbn density matrix tests passed\n");

@@ -491,8 +491,10 @@ std::vector<Named> UltraRelativisticSpecies::CreateAll(const SpeciesBuildContext
   const double omega0_g = ctx.pba->Omega0_g;
 
   if (n_specified == 0) {
-    // Default: standard 3.046 massless neutrinos.
-    omega0_ur = 3.046 * 7. / 8. * pow(4. / 11., 4. / 3.) * omega0_g;
+    // Default: standard 3.046 massless neutrinos, unless the density-matrix sector provides
+    // the Standard-Model neutrinos (species/bbn_neutrino_sector.h).
+    omega0_ur = ctx.pba->bbn_neutrino_sector ? 0.
+                                             : 3.046 * 7. / 8. * pow(4. / 11., 4. / 3.) * omega0_g;
   }
   else if (flag_nur) {
     omega0_ur = n_ur * 7. / 8. * pow(4. / 11., 4. / 3.) * omega0_g;

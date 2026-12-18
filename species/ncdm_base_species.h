@@ -424,11 +424,16 @@ class NCDMBaseSpecies : public BaseSpecies {
   static void DistributionFunction(DistributionParams* p, double q, double* f0);
   static void TestFunction(double q, double* test);
 
+ protected:
+  /* The quadrature from the instance's keys; a DeferInit subclass may give its own defaults
+     before BuildQuadratureAndMass (BbnNeutrinoEigenstate). */
   int quadrature_strategy_ = 0;
   int input_q_size_        = 5;
   int input_q_size_bg_     = 5;
-  double qmax_             = 15.;
-  bool got_file_           = false;
+
+ private:
+  double qmax_   = 15.;
+  bool got_file_ = false;
   std::string psd_file_;
 
   double rho_nu_rel_ = 0.;

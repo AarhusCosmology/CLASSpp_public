@@ -105,6 +105,9 @@ void OutputModule::output_init() {
   if (pop->write_bbn) {
     output_bbn();
   }
+  if (pop->write_bbn_neutrinos) {
+    output_bbn_neutrinos();
+  }
 
   /** - deal with perturbation quantities */
 
@@ -940,6 +943,24 @@ void OutputModule::output_bbn() {
   output_print_table(bbnfile, table);
 
   fclose(bbnfile);
+}
+
+void OutputModule::output_bbn_neutrinos() {
+  const std::pair<OutputTable, const char*> tables[] =
+      {{thermodynamics_module_->GetBbnNeutrinosOutputTable(), "bbn_neutrinos.dat"},
+       {thermodynamics_module_->GetBbnNeutrinoSpectraOutputTable(), "bbn_neutrino_spectra.dat"}};
+  for (const auto& [table, name] : tables) {
+    const std::string file_name = pop->root + name;
+    FILE* file;
+    class_open(file, file_name.c_str(), "w");
+    if (pop->write_header) {
+      for (const auto& note : table.notes()) {
+        fprintf(file, "# %s\n", note.c_str());
+      }
+    }
+    output_print_table(file, table);
+    fclose(file);
+  }
 }
 
 void OutputModule::output_perturbations() {

@@ -23,6 +23,8 @@
  *  for all entries of rho, vacuum oscillations and the matter potentials, the scalar, and the
  *  finite-temperature QED corrections to order e^3 (without FortEPiaNO's optional log term). */
 
+#include <array>
+#include <functional>
 #include <vector>
 
 #include "bbn_stage.h"
@@ -36,19 +38,31 @@ struct NeutrinoMatricesInput {
   int samples    = 500;  /**< stage samples, log-spaced in x */
   double rtol    = 1.0e-5;
 
-  /** Vacuum mixing, as FortEPiaNO's explanatory.ini: sin^2 of the angles, and the mass
-   *  splittings in eV^2. No CP phase. */
+  /** Vacuum mixing: sin^2 of the angles, and the mass splittings in eV^2. The best fit of
+   *  NuFIT 6.1 (2025, www.nu-fit.org; Esteban et al., JHEP 12 (2024) 216, arXiv:2410.05380),
+   *  normal ordering, with SK atmospheric data, as the low-reheating project's fortepiano-opt
+   *  input (ini/low_reheating_project.ini). FortEPiaNO's example files have 0.307, 0.0218,
+   *  0.545, 7.53e-5 and 2.5283e-3; at T_RH = 3 MeV the change moves N_eff by 4e-4. No CP
+   *  phase: it acts in the mu-tau block, where all interactions are equal, so that it changes
+   *  neither N_eff, the nu_e spectrum nor the mass-basis diagonal (Froustey, Pitrou & Volpe,
+   *  arXiv:2008.01074, appendix F). */
   bool oscillations     = true;
-  double sin2_theta12   = 0.307;
-  double sin2_theta13   = 0.0218;
-  double sin2_theta23   = 0.545;
-  double dm21           = 7.53e-5;
-  double dm31           = 2.5283e-3;
+  double sin2_theta12   = 0.3088;
+  double sin2_theta13   = 0.02248;
+  double sin2_theta23   = 0.470;
+  double dm21           = 7.537e-5;
+  double dm31           = 2.511e-3;
   bool matter_potential = true;
 
   /** Neutrino-electron collisions for the diagonal and for the off-diagonal entries. */
   bool nue_diagonal    = true;
   bool nue_offdiagonal = true;
+  /** Gauss-Legendre points on each of the (at most three) smooth pieces of the electron
+   *  integral of nu nubar <-> e+ e- (fortepiano-opt's lopt_ann_quad, whose 8 this is: 5 give
+   *  the same N_eff to 1e-6). 0: the electron momentum on the neutrino nodes, as FortEPiaNO,
+   *  where the integral's end between two nodes and its kinks leave an error of 9.3/N^2 in
+   *  N_eff at T_RH = 3 MeV, against 0.9/N^2 with this rule. */
+  int annihilation_points = 8;
   /** Neutrino-neutrino scattering and pair processes with the full density matrices, for all
    *  entries (FortEPiaNO's FULL_F_NU, fortepiano-opt's lopt_nunu_full). */
   bool nunu = true;
@@ -69,6 +83,17 @@ struct NeutrinoMatricesInput {
   /** T_RH in MeV: the scalar decays at Gamma = 3 H(T_RH) ~ (T_RH/0.7 MeV)^2 s^-1, as in
    *  FortEPiaNO's low-reheating model. 0: no scalar, and the plasma starts in equilibrium. */
   double reheating_mev = 0.0;
+
+  /** The radiation of other species, which joins the expansion rate: R(a) = a^4 rho(a) /
+   *  rho_gamma,0 with CLASS's a (1 today), constant for radiation (N_eff of it times
+   *  (7/8)(4/11)^{4/3}). Empty: none. It is placed with the photons' final comoving
+   *  temperature z_end (SolveNeutrinoMatrices). Refused after a reheating: how much of it
+   *  there was during the reheating depends on where it comes from, which R today does not
+   *  say. */
+  std::function<double(double a)> other_radiation;
+  double T_cmb = 2.7255; /**< K, with z_end the map from the stage's a to CLASS's */
+  /** The z_end that places other_radiation; 0: the standard history's. */
+  double z_end_guess = 0.0;
 };
 
 struct NeutrinoMatricesResult {
@@ -77,9 +102,42 @@ struct NeutrinoMatricesResult {
   double me_over_t_end = 0.0; /**< m_e/T_gamma = x/z where it ended: at least 25 */
   std::vector<double> y;      /**< the momentum nodes */
   EvolverStats stats;
+
+  /** At the end of the stage: rho_aa for the flavours e, mu, tau, and the diagonal of
+   *  U^+ rho U for the mass eigenstates 1, 2, 3, at the nodes y; each eigenstate's N_eff,
+   *  (8/7)(11/4)^{4/3} rho_i / rho_gamma; and the largest |(U^+ rho U)_ij| over the larger
+   *  diagonal entry at a node, which free streaming leaves as it is. */
+  std::array<std::vector<double>, 3> f_flavour;
+  std::array<std::vector<double>, 3> f_mass;
+  std::array<double, 3> neff_mass{};
+  double mass_offdiagonal = 0.0;
+  double z_end            = 0.0; /**< a T_gamma at the end */
+  double z_other          = 0.0; /**< the z_end that placed other_radiation in the last solve */
+  int solves              = 0;   /**< solves of the matrices: 2 if z_end_guess missed */
 };
 
 NeutrinoMatricesResult SolveNeutrinoMatrices(const NeutrinoMatricesInput& input);
+
+/** The mass ordering: which mass eigenstate is the lightest, and the mixing that goes with it. */
+enum class NeutrinoOrdering { normal, inverted };
+
+/** NuFIT's best fit for the ordering, with SK atmospheric data, into in's mixing. Normal: NuFIT
+ *  6.1, the defaults above. Inverted: NuFIT 6.0 (Esteban et al., JHEP 12 (2024) 216, table 1):
+ *  sin^2 theta_12 = 0.308, sin^2 theta_13 = 0.02231, sin^2 theta_23 = 0.550, Delta m^2_21 =
+ *  7.49e-5 eV^2 and Delta m^2_32 = -2.484e-3 eV^2, so Delta m^2_31 = -2.409e-3 eV^2 (NuFIT 6.1's
+ *  inverted-ordering table could not be read when this was written). */
+void SetNeutrinoMixing(NeutrinoOrdering ordering, NeutrinoMatricesInput* in);
+
+/** The smallest sum of the three masses (eV) that the splittings dm21 and dm31 (eV^2) allow:
+ *  the lightest massless. dm31 > 0 is the normal ordering (m1 lightest), dm31 < 0 the inverted
+ *  one (m3 lightest). */
+double MinimalNeutrinoMassSum(double dm21, double dm31);
+
+/** The masses m1, m2, m3 (eV) of the mass eigenstates whose sum is `sum` (eV), with the
+ *  splittings dm21 and dm31 (eV^2; the ordering by the sign of dm31). Below the smallest sum
+ *  the splittings cannot hold, and the smallest sum's masses are scaled down by sum / minimum,
+ *  so that the masses go on continuously to zero at sum = 0. */
+std::array<double, 3> NeutrinoMasses(double sum, double dm21, double dm31);
 
 /** For testing: integrate to x, then compare the analytic Jacobian there with central
  *  differences. Returns the largest |analytic - differenced| over all entries, each relative

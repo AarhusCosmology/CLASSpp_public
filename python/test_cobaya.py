@@ -166,3 +166,31 @@ def test_dotted_input_parameter_reaches_class(model):
         _, derived = _evaluate(model, m_nu)
         omega_nu = derived["Omega_nu"] * (derived["H0"] / 100.0) ** 2
         assert omega_nu == pytest.approx(m_nu / 93.14, rel=0.02)
+
+
+def test_bbn_likelihood_compares_the_network_with_the_measurements():
+    """classy.bbn_likelihood.BBN through Cobaya: it requests D_H and Yp_nucleon, which reach it
+    from the network ('YHe: network'), and is the Gaussian its docstring states. Then both
+    switches off refuse to load."""
+    from cobaya.log import LoggedError
+
+    params = {"omega_b": {"prior": {"min": 0.015, "max": 0.03}, "ref": 0.02237},
+              "omega_cdm": 0.12, "H0": 67.4, "A_s": 2.1e-9, "n_s": 0.965, "tau_reio": 0.054,
+              "D_H": None, "Yp_nucleon": None, "YHe": None}
+    model = get_model({"likelihood": {"classy.bbn_likelihood.BBN": None},
+                       "theory": {"classy": {"extra_args": {"YHe": "network"}}},
+                       "params": params})
+    for omega_b in (0.02237, 0.0215):
+        result = model.logposterior({"omega_b": omega_b})
+        derived = dict(zip(model.parameterization.derived_params(), result.derived))
+        # Y_p as 4 n_He/n_b is the mass fraction plus about 0.6%
+        assert 1.004 < derived["Yp_nucleon"] / derived["YHe"] < 1.007
+        chi2 = ((derived["D_H"] - 25.08e-6) ** 2 / (0.29e-6 ** 2 + (0.03 * 25.08e-6) ** 2)
+                + (derived["Yp_nucleon"] - 0.245) ** 2 / (0.003 ** 2 + 5e-4 ** 2))
+        assert result.loglikes[0] == pytest.approx(-0.5 * chi2, rel=1e-12)
+
+    with pytest.raises(LoggedError):
+        get_model({"likelihood": {"classy.bbn_likelihood.BBN": {"use_deuterium": False,
+                                                                "use_helium": False}},
+                   "theory": {"classy": {"extra_args": {"YHe": "network"}}},
+                   "params": params})

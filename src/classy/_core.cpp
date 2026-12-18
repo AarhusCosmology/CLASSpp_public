@@ -49,6 +49,7 @@ using IntVector = nb::ndarray<const int, nb::ndim<1>, nb::c_contig, nb::device::
 // Set when the module is imported, and kept for the life of the interpreter.
 PyObject* severe_error      = nullptr;  // <pkg>._errors.CosmoSevereError
 PyObject* computation_error = nullptr;  // <pkg>._errors.CosmoComputationError
+PyObject* table_type        = nullptr;  // <pkg>._table.Table
 std::string data_dir;                   // <pkg>/data: bbn/, hyrec/, the default class_dir
 
 // The C++ errors as classy's exceptions, for every function here, the Bessel functions
@@ -85,12 +86,18 @@ nb::object Ells(int lmax) {
   return ToArray(std::move(ell));
 }
 
-// An output table as a dict of arrays, in column order. The table moves into a capsule and
-// every column is a view of it: nothing is copied.
-nb::dict TableDict(OutputTable&& table) {
+// An output table as a Table (_table.py): a dict of arrays, in column order, with the table's
+// notes in .notes. The table moves into a capsule and every column is a view of it: nothing is
+// copied.
+nb::object TableDict(OutputTable&& table) {
   auto* owned = new OutputTable(std::move(table));
   nb::capsule owner(owned, [](void* p) noexcept { delete static_cast<OutputTable*>(p); });
-  nb::dict out;
+  nb::object out = nb::borrow(table_type)();
+  nb::list notes;
+  for (const std::string& note : owned->notes()) {
+    notes.append(nb::str(note.c_str()));
+  }
+  out.attr("notes") = nb::tuple(notes);
   for (size_t index = 0; index < owned->names().size(); ++index) {
     const OutputColumn column = owned->column(index);
     const nb::str name(owned->names()[index].c_str());
@@ -270,7 +277,7 @@ class PyCosmology {
           ("output_format is 'class' or 'camb', not '" + output_format + "'").c_str());
     }
     if (!pt().has_density_transfers && !pt().has_velocity_transfers) {
-      return nb::dict();
+      return nb::borrow(table_type)();
     }
     const file_format format          = output_format == "camb" ? file_format::camb_format
                                                                 : file_format::class_format;
@@ -414,6 +421,10 @@ NB_MODULE(_core, m) {  // NOLINT(cppcoreguidelines-pro-type-cstyle-cast): nanobi
   m.attr("CosmoError")       = errors.attr("CosmoError");
   m.attr("CosmoSevereError") = errors.attr("CosmoSevereError");
   m.attr("CosmoComputationError") = errors.attr("CosmoComputationError");
+  // The tables' type is plain Python too (_table.py): a dict with the table's notes.
+  nb::module_ tables = nb::module_::import_((package + "._table").c_str());
+  table_type         = nb::object(tables.attr("Table")).release().ptr();
+  m.attr("Table")    = tables.attr("Table");
   // The package's data (bbn/, hyrec/), next to its __init__.py and to this module.
   nb::object path = nb::module_::import_("os").attr("path");
   nb::object init = nb::module_::import_("sys").attr("modules")[package.c_str()].attr("__file__");
@@ -974,6 +985,28 @@ bbn : dictionary of arrays in time order: 'z', 't [s]' (cosmic time),
         'T_g [K]', 'T_nu/T_g' (the three Standard-Model neutrinos against the
         photons), 'eta' (n_b/n_gamma), and the abundances Y_i = n_i/n_b as 'Y_n',
         'Y_p', 'Y_D', 'Y_T', 'Y_He3', 'Y_He4', 'Y_Li6', 'Y_Li7' and 'Y_Be7'.)doc")
+      .def(
+          "get_bbn_neutrinos",
+          [](PyCosmology& self) { return TableDict(self.thermo().GetBbnNeutrinosOutputTable()); },
+          R"doc(Return the history of the neutrino density matrices ('bbn_neutrinos =
+density_matrix'), one row per sample of the stage, from the photons' hottest on.
+
+Returns
+-------
+neutrinos : dictionary of arrays: 'z', 'T_g [MeV]', 'a T_g' and 'a T_nu' (FortEPiaNO's z
+        and w), and 'rho_nu/rho_g' (the three flavours against the photons).)doc")
+      .def(
+          "get_bbn_neutrino_spectra",
+          [](PyCosmology& self) {
+            return TableDict(self.thermo().GetBbnNeutrinoSpectraOutputTable());
+          },
+          R"doc(Return the occupation numbers of the neutrinos at the end of the density
+matrices ('bbn_neutrinos = density_matrix'), one row per momentum node.
+
+Returns
+-------
+spectra : dictionary of arrays: 'y' (a p in the stage's normalisation), 'f_e', 'f_mu', 'f_tau'
+        (the flavour-basis diagonal) and 'f_1', 'f_2', 'f_3' (the mass eigenstates).)doc")
       .def(
           "get_primordial",
           [](PyCosmology& self) { return TableDict(self.primordial().GetOutputTable()); },

@@ -93,9 +93,6 @@ struct thermo {
    *  folder that holds it. */
   BbnNeutrinos bbn_neutrinos = BbnNeutrinos::averaged;
   std::string bbn_fortepiano_output;
-  /** T_RH in MeV of BbnNeutrinos::density_matrix: the scalar of FortEPiaNO's low-reheating
-   *  model decays at Gamma = 3 H(T_RH). 0: a standard hot big bang. */
-  double bbn_reheating_temperature = 0.;
 
   enum recombination_algorithm recombination = recfast; /**< recombination code */
 

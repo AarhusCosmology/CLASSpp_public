@@ -165,7 +165,9 @@ stage it gives the same to all digits printed [M].
 **w differs by 5e-4** (0.99865 / 0.99917 standard, 1.18839 / 1.18891 at 3 MeV), where N_eff, z and f agree. It
 follows the same equation, with relativistic electrons, and the electron term at FortEPiaNO's smallest x/z
 (3e-4) is negligible. The cause is not found [?]. w only sets the temperature that the stage stores spectra
-against, where 5e-4 does not matter.
+against, where 5e-4 does not matter. *Found by fortepiano-opt on 18 December [P, its LOCAL_OPT.md]: the original
+code took the electron terms of the w equation at x/z = 3.2e-4, not at 0, so that its w rose by 1.5e-5 per unit
+of x; this stage was right, and fortepiano-opt now agrees.*
 
 ## A scan in T_RH (2026-12-18, 02:45)
 
@@ -211,3 +213,54 @@ The network sees the stage and the CMB does not.
   should reproduce the stage's late rho_nu / rho_gamma to the stage's accuracy.
 * **Mixing parameters as keys**, once Delta m^2 matters to the background (the masses).
 
+
+## fortepiano-opt's changes of 18 December, ported (PR #543, 18 December, afternoon)
+
+Thomas asked for fortepiano-opt's later optimisations in this stage. Its branch `local-opt` moved from 291b5a6 to
+79fbe31 [P, its LOCAL_OPT.md and commits]. What each change means here, measured with 50 momenta up to y = 30 on
+one thread unless stated [M]:
+
+* **The electron quadrature of the annihilation terms (its `lopt_ann_quad`, ported).** The 1/N^2 error of the
+  collision terms was all in the electron integral of nu nubar <-> e+ e-, summed on the neutrino nodes: the
+  integral ends between two nodes (where y4 = 0) and has two kinks. It now has its own Gauss-Legendre rule on each
+  of its at most three smooth pieces (`AnnihilationOnPieces`, `NeutrinoMatricesInput::annihilation_points`,
+  default 8; 0 keeps the nodes, for the comparisons with FortEPiaNO in the unit test). Against fortepiano-opt's
+  published runs (T_RH = 3 MeV, y_max 20, the example files' mixing): 20 / 30 / 40 / 60 momenta give 2.137577 /
+  2.136608 / 2.136233 / 2.135931, against 2.137579 / 2.136611 / 2.136235 / 2.135934; on the nodes 2.146235 and
+  2.137936 (30, 60) against 2.146237 and 2.137939. The constant 2-3e-6 is the original's thermal mass in the
+  electron pressure (its notes). 5, 8 and 16 points agree to 2e-6. It is slightly faster than the nodes (83
+  against 98 s with 60 momenta).
+* **The upper end of the grid.** After a low reheating the photons' comoving temperature is larger (z_end = 2.67
+  at 1 MeV, 3.04 at 0.7 MeV), and y_max = 20 was 1.2% low in N_eff at 1 MeV (0.238869 with 60 momenta, against
+  0.241829 with 50 up to 30). New precision parameter `bbn_density_matrix_y_max`, default 30 for every T_RH, so
+  that the grid does not jump with it.
+* **The number of momenta.** 50 up to 30 are within 1.1e-5, 1.8e-4, 2.7e-4 and 2e-5 of 74 up to 30 at T_RH = 1,
+  2, 3 MeV and without a reheating, and take what 60 up to 20 took (about 70 s on one thread, 15 s on 8 through
+  classy). Default `bbn_density_matrix_momenta` 50 (was 60). Against the old default the error falls everywhere:
+  at 3 MeV from 2.6e-3 to about 5e-4, at 1 MeV from 1.2% to 5e-5.
+* **Mixing parameters**: NuFIT 6.1 (normal ordering, with SK atmospheric data), as the project's fortepiano-opt
+  input, in place of FortEPiaNO's example files. N_eff +4.1e-4 at 3 MeV (2.136779 against 2.136370), as
+  fortepiano-opt reports. No CP phase: in this setting it acts in the mu-tau block only (its notes).
+* **The w equation (nothing to port).** The original's w was wrong by 5e-4 (above); this stage's was right.
+* **The mass basis (nothing to port).** The original's mass-eigenstate files summed the flavour diagonal with a
+  transposed matrix; this stage builds U^+ rho U from the full matrix. Its spread of the eigenstates' energy
+  densities about their mean is fortepiano-opt's corrected one: +7.3%, +0.8%, -8.1% at 3 MeV and +47.5%, +1.1%,
+  -48.6% at 1 MeV, here and there.
+* **The end of the run (nothing to port).** fortepiano-opt stops at x = 35, which below about 2.5 MeV leaves
+  entropy in the electrons (N_eff 1.6e-4 too high at 1 MeV); this stage runs until m_e/T = 25-30. At 1 MeV it
+  gives 0.241829, fortepiano-opt's value with x_fin = 100.
+* **The definition of T_RH (kept).** Gamma = (T_RH/0.7 MeV)^2 per second is FortEPiaNO's rounded relation; with
+  Gamma = 3 H(T_RH) and g* = 10.75 the T_RH it means is 1.00225 times the input [P]. Kept, so that T_RH means
+  what it means in FortEPiaNO; a paper should say so.
+
+Across T_RH with the new defaults [M]: N_eff 0.091384 (0.7 MeV), 0.241829 (1, old mixing), 0.656385 (1.5),
+2.136779 (3), 2.903039 (5), 3.042629 (10) and 3.043913 without a reheating (fortepiano-opt: 3.043912).
+
+**A finding on the way.** Twelve momenta up to 30 stall in radau5 at x = 2.7e-3 after a reheating (14 and more
+run; so do 12 with the numerical Jacobian, or up to 20). The nu-nu terms take the diagonal at y4 = y1 + y2 - y3
+linearly in ln(1/f - 1), as fortepiano-opt does, which for small f is f_k^(1-t) f_(k+1)^t: its derivative grows
+as f_k^(-t) when f_k -> 0. In the cold start f/f_eq is 1e-16 to 1e-19, so the right-hand side bends on the scale
+of the state itself; the analytic Jacobian is its true derivative there (central differences approach it as their
+step falls below the state), and radau5's Newton iteration then loses its footing on too sparse a grid. The unit
+test's Jacobian check starts at x = 0.05 for the same reason: before, its differences cannot resolve the state.
+The defaults run at every T_RH tried (0.7 to 10 MeV); the 12-momentum tests keep y_max at 20 [M].

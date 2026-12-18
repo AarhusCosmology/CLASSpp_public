@@ -97,13 +97,15 @@ int main() {
     fc.set("varying_me", "1.05");
   })));
 
-  /* 'density_matrix': the 3x3 density matrices solved by CLASS (12 momenta here, for speed).
+  /* 'density_matrix': the 3x3 density matrices solved by CLASS (12 momenta here, for speed,
+     below y = 20: twelve nodes up to 30 are too sparse for the cold start after a reheating).
      In a standard history Y_He is the averaged stage's to the distortions' few 1e-5; after a
      reheating at 3 MeV the electron neutrinos are too few, n/p freezes out early, and Y_He
      rises by about 0.008 (0.2530 with 60 momenta). */
   FileContent matrices = Input();
   matrices.set("bbn_neutrinos", "density_matrix");
   matrices.set("bbn_density_matrix_momenta", "12");
+  matrices.set("bbn_density_matrix_y_max", "20");
   Cosmology solved{matrices};
   const auto standard = solved.GetThermodynamicsModule();
   assert(std::fabs(standard->YHe_ - ref->YHe_) < 3.0e-4);
@@ -113,16 +115,14 @@ int main() {
   const auto after = low.GetThermodynamicsModule();
   assert(after->YHe_ > ref->YHe_ + 5.0e-3);
   assert(after->DoverH_ < ref->DoverH_);
-  /* T_RH belongs to it alone, and must be positive; it too fixes the radiation. */
+  /* T_RH belongs to it alone, and must be positive. Radiation beside the density matrices
+     joins their expansion (unittests/species/bbn_neutrino_sector_test.cpp). */
   FileContent stray = Input();
   stray.set("bbn_reheating_temperature", "3");
   assert(Refused(stray));
   FileContent negative = reheated;
   negative.set("bbn_reheating_temperature", "-1");
   assert(Refused(negative));
-  FileContent extra = matrices;
-  extra.set("N_ur", "4.046");
-  assert(Refused(extra));
 
   std::filesystem::remove_all(dir);
   return 0;

@@ -9,6 +9,7 @@
 #include <fstream>
 #include <utility>
 
+#include "../species/bbn_neutrino_sector.h"
 #include "../species/fluid.h"
 #include "../species/idm_dr_idr_species.h"
 #include "../species/idm_drmd_idr_drmd_species.h"
@@ -1608,27 +1609,40 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn_network() {
     result = SolveBbn(input, BbnNeutrinoStage(ReadFortepianoBbnOutput(pth->bbn_fortepiano_output)));
   }
   else if (pth->bbn_neutrinos == BbnNeutrinos::density_matrix) {
-    /* As with FortEPiaNO's stage: the three neutrinos are all the radiation there is. */
-    class_test_severe(std::fabs(input.delta_neff) > 1.0e-3,
-                      "the background has Delta N_eff = %g at BBN, beyond the three neutrinos "
-                      "of the density matrices, which fix the radiation content",
-                      input.delta_neff);
-    NeutrinoMatricesInput matrices;
-    matrices.momenta       = ppr->bbn_density_matrix_momenta;
-    matrices.rtol          = ppr->tol_bbn_density_matrix;
-    matrices.reheating_mev = pth->bbn_reheating_temperature;
-    matrices.threads       = static_cast<int>(pba->number_of_threads);
-    matrices.x_start       = ppr->bbn_density_matrix_x_start > 0.
-                                 ? ppr->bbn_density_matrix_x_start
-                                 : (pth->bbn_reheating_temperature > 0. ? 0.001 : 0.01);
-    const NeutrinoMatricesResult neutrinos = SolveNeutrinoMatrices(matrices);
+    /* The neutrino sector solved the matrices, with the other species' radiation in their
+       expansion, and that radiation is in the stage's rho_rad (species/bbn_neutrino_sector.h).
+       So the background at BBN must hold the three neutrinos and that radiation, nothing more:
+       anything else (a species built after the sector) was not in the stage's expansion.
+       Structural, so severe. */
+    const BbnNeutrinoSectorData* sector = BbnNeutrinoSector::Find(all_species_);
+    class_test_severe(sector == nullptr,
+                      "'bbn_neutrinos = density_matrix' without its neutrino species (internal)");
+    /* The neutrinos as the background has them, through their own quadrature: this check is
+       for radiation the stage left out, not for how well a quadrature integrates them. */
+    const double neutrinos = BbnNeutrinoSector::BackgroundNeff(all_species_);
+    const double missed    = input.delta_neff + 3.046 - neutrinos - sector->other_radiation_neff;
+    class_test_severe(std::fabs(missed) > 1.0e-3,
+                      "the background has N_eff = %g at BBN, but the density matrices' neutrinos "
+                      "(%g) and the other radiation in their expansion (%g) account for %g of "
+                      "it: a species that is radiation then was not in the stage's expansion",
+                      input.delta_neff + 3.046,
+                      neutrinos,
+                      sector->other_radiation_neff,
+                      neutrinos + sector->other_radiation_neff);
+    input.delta_neff = 0.;
     if (pth->thermodynamics_verbose > 0) {
-      printf(" -> neutrino density matrices: N_eff = %.5f at m_e/T = %.1f (T_RH = %g MeV)\n",
-             neutrinos.neff,
-             neutrinos.me_over_t_end,
-             pth->bbn_reheating_temperature);
+      printf(
+          " -> neutrino density matrices: N_eff = %.5f (%.5f, %.5f, %.5f in the mass "
+          "eigenstates) at m_e/T = %.1f, T_RH = %g MeV, other radiation N_eff = %.4f\n",
+          sector->NeffTotal(),
+          sector->Neff(0),
+          sector->Neff(1),
+          sector->Neff(2),
+          sector->stage->me_over_t_end,
+          sector->reheating_mev,
+          sector->other_radiation_neff);
     }
-    result = SolveBbn(input, BbnNeutrinoStage(neutrinos.stage));
+    result = SolveBbn(input, BbnNeutrinoStage(sector->stage->stage));
   }
   else {
     result = SolveBbn(input);
@@ -1642,6 +1656,7 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn_network() {
      _not4_ = m_He/m_H, a mass ratio. See spec section 6.1. */
   YHe_             = result.Yp_mass;
   DoverH_          = result.DoverH;
+  Yp_nucleon_      = result.Yp_nucleon;
   He3overH_        = result.He3overH;
   Li7overH_        = result.Li7overH;
   Li6overH_        = result.Li6overH;
@@ -3905,6 +3920,80 @@ OutputTable ThermodynamicsModule::GetOutputTable() const {
   return table;
 }
 
+namespace {
+// The density-matrix neutrinos exist only with 'bbn_neutrinos = density_matrix'.
+const BbnNeutrinoSectorData& BbnNeutrinoSectorOrStop(const SpeciesCollection& species,
+                                                     const char* what) {
+  const BbnNeutrinoSectorData* sector = BbnNeutrinoSector::Find(species);
+  class_test_severe(sector == nullptr,
+                    "%s exists only for the neutrino density matrices: set 'bbn_neutrinos' to "
+                    "'density_matrix' (with 'YHe = network').",
+                    what);
+  return *sector;
+}
+}  // namespace
+
+OutputTable ThermodynamicsModule::GetBbnNeutrinosOutputTable() const {
+  const BbnNeutrinoSectorData& sector = BbnNeutrinoSectorOrStop(all_species_, "The neutrino stage");
+  const NeutrinoMatricesResult& r     = *sector.stage;
+  const BbnStageSamples& s            = r.stage;
+  /* The stage's a is in MeV^-1; CLASS's is a_stage T_cmb / z_end. */
+  const double T_cmb_mev = pba->T_cmb * 8.617333262e-11;
+  OutputTable table("BBN neutrinos");
+  table.ReserveRows(s.ln_a.size());
+  table.AddNote(
+      "The neutrino density matrices through decoupling (bbn_neutrinos = density_matrix), from "
+      "the photons' hottest sample on. 'a T_g' and 'a T_nu' are FortEPiaNO's z and w: a is the "
+      "stage's, so that a neutrino that decoupled early and was never heated has a T_nu = 1.");
+  for (std::size_t i = 0; i < s.ln_a.size(); ++i) {
+    const double a     = std::exp(s.ln_a[i]);
+    const double z4    = std::pow(s.z[i], 4);
+    const double a_cls = a * T_cmb_mev / r.z_end;
+    table.Set("z", 1. / a_cls - 1.);
+    table.Set("T_g [MeV]", s.z[i] / a);
+    table.Set("a T_g", s.z[i]);
+    table.Set("a T_nu", s.w[i]);
+    table.Set("rho_nu/rho_g", s.rho_nu[i] / (_PI_ * _PI_ / 15. * z4));
+    table.EndRow();
+  }
+  return table;
+}
+
+OutputTable ThermodynamicsModule::GetBbnNeutrinoSpectraOutputTable() const {
+  const BbnNeutrinoSectorData& sector = BbnNeutrinoSectorOrStop(all_species_,
+                                                                "The neutrino spectra");
+  const NeutrinoMatricesResult& r     = *sector.stage;
+  OutputTable table("BBN neutrino spectra");
+  table.ReserveRows(r.y.size());
+  char note[256];
+  std::snprintf(note,
+                sizeof(note),
+                "Occupation numbers at the end of the neutrino density matrices (m_e/T = %.1f), "
+                "against y = a p, with p today = y T_cmb / %.9f.",
+                r.me_over_t_end,
+                r.z_end);
+  table.AddNote(note);
+  std::snprintf(note,
+                sizeof(note),
+                "N_eff of the mass eigenstates 1, 2, 3: %.6f, %.6f, %.6f (the flavours mix; the "
+                "eigenstates free-stream).",
+                r.neff_mass[0],
+                r.neff_mass[1],
+                r.neff_mass[2]);
+  table.AddNote(note);
+  for (std::size_t m = 0; m < r.y.size(); ++m) {
+    table.Set("y", r.y[m]);
+    table.Set("f_e", r.f_flavour[0][m]);
+    table.Set("f_mu", r.f_flavour[1][m]);
+    table.Set("f_tau", r.f_flavour[2][m]);
+    table.Set("f_1", r.f_mass[0][m]);
+    table.Set("f_2", r.f_mass[1][m]);
+    table.Set("f_3", r.f_mass[2][m]);
+    table.EndRow();
+  }
+  return table;
+}
+
 // The history, like the abundances, exists only where the network ran.
 OutputTable ThermodynamicsModule::GetBbnOutputTable() const {
   class_test_severe(!bbn_network_ran_,
@@ -3965,10 +4054,16 @@ const DerivedParameterTable<ThermodynamicsModule>& ThermodynamicsModule::Derived
        }},
       {"YHe", [](const M& m) { return m.YHe_; }},
       {"D_H", [](const M& m) { return BbnNetworkAbundance(m, "D_H", m.DoverH_); }},
+      {"Yp_nucleon",
+       [](const M& m) { return BbnNetworkAbundance(m, "Yp_nucleon", m.Yp_nucleon_); }},
       {"He3_H", [](const M& m) { return BbnNetworkAbundance(m, "He3_H", m.He3overH_); }},
       {"Li7_H", [](const M& m) { return BbnNetworkAbundance(m, "Li7_H", m.Li7overH_); }},
       {"Li6_H", [](const M& m) { return BbnNetworkAbundance(m, "Li6_H", m.Li6overH_); }},
       {"eta10", [](const M& m) { return BbnNetworkAbundance(m, "eta10", m.bbn_eta10_); }},
+      {"Neff_bbn_stage",
+       [](const M& m) {
+         return BbnNeutrinoSectorOrStop(m.all_species_, "Neff_bbn_stage").NeffTotal();
+       }},
       {"n_e", [](const M& m) { return m.n_e_; }},
   };
   return table;

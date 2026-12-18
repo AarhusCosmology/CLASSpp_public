@@ -98,6 +98,11 @@ struct background {
    *  docs/superpowers/specs/2026-11-28-electron-mass-bbn-design.md */
   double delta_neff_electron_mass = 0.;
 
+  /** The three Standard-Model neutrinos are the density matrices' ('bbn_neutrinos =
+   *  density_matrix'): species/bbn_neutrino_sector.h builds them, and N_ur defaults to 0, so
+   *  that a given N_ur is radiation beside them. Set from the input before the species. */
+  bool bbn_neutrino_sector = false;
+
   /** @name - related parameters */
 
   //@{

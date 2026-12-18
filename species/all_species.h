@@ -18,6 +18,7 @@
 #include "axion_ncdm_species.h"
 #include "baryons.h"
 #include "base_species.h"
+#include "bbn_neutrino_sector.h"
 #include "cdm.h"
 #include "dark_radiation_species.h"
 #include "dcdm.h"
@@ -86,6 +87,9 @@ inline constexpr std::array kAllSpeciesFactories = {
     // Before NEDE, which then asks it for a density it cannot give and refuses to run.
     SpeciesFactoryEntry{ScalarTensorSpecies::kTypeName, &ScalarTensorSpecies::CreateAll},
     SpeciesFactoryEntry{ThawingGravitySpecies::kTypeName, &ThawingGravitySpecies::CreateAll},
+    // After every species with a closed-form density, whose radiation joins the neutrino
+    // density matrices' expansion; before the two below, which see the neutrinos' density.
+    SpeciesFactoryEntry{BbnNeutrinoSector::kTypeName, &BbnNeutrinoSector::CreateAll},
     // After every species with a closed-form density, from which it solves its background.
     SpeciesFactoryEntry{UltraLightAxionSpecies::kTypeName, &UltraLightAxionSpecies::CreateAll},
     // Last: it locates its transition from the densities of the species built before it.

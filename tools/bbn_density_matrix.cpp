@@ -30,12 +30,22 @@ constexpr double kPlanckMass = 1.220890e28;
 constexpr double kSin2W      = 0.23121;
 constexpr double kSecond     = 1.519e15; /* 1 s in eV^-1 */
 constexpr double kAlpha      = 1.0 / 137.035999084;
-constexpr double kGLe        = kSin2W + 0.5;
-constexpr double kGLmt       = kSin2W - 0.5;
-constexpr double kGR         = kSin2W;
-const double kCollision      = kGF * kGF / (8.0 * kPi * kPi * kPi) * kMe * kMe * kMe;
-const double kOverall        = kPlanckMass / std::sqrt(8.0 * kPi / 3.0);
-const double kLepton         = -2.0 * std::sqrt(2.0) * kGF * std::pow(kMe, 6) / (kMW * kMW);
+constexpr double kKelvinInEv = 8.617333262e-5; /* k_B in eV/K (CODATA 2018), for T_cmb */
+/* The z_end that placed the other species' radiation may leave H wrong by this much, relative,
+   at the end of the stage; beyond it the stage is solved again with its own z_end. 1e-4 of H
+   moves the neutrinos' production, which goes at most as 1/H, by 1e-4. */
+constexpr double kOtherRadiationTolerance = 1.0e-4;
+/* The photons' final comoving temperature a T_gamma of the standard history with the QED
+   corrections, which places other radiation in one solve: other radiation moves it only through
+   the decoupling, by less than the tolerance above leaves room for (measured: see
+   SolveNeutrinoMatrices). */
+constexpr double kStandardZEnd = 1.39797;
+constexpr double kGLe          = kSin2W + 0.5;
+constexpr double kGLmt         = kSin2W - 0.5;
+constexpr double kGR           = kSin2W;
+const double kCollision        = kGF * kGF / (8.0 * kPi * kPi * kPi) * kMe * kMe * kMe;
+const double kOverall          = kPlanckMass / std::sqrt(8.0 * kPi / 3.0);
+const double kLepton           = -2.0 * std::sqrt(2.0) * kGF * std::pow(kMe, 6) / (kMW * kMW);
 
 /* The state: per momentum node nine reals, rho_aa / f_eq for a = e, mu, tau, and the real and
    imaginary parts of rho_emu, rho_etau, rho_mutau over f_eq, with f_eq = 1/(e^y + 1); then
@@ -88,6 +98,14 @@ void AddScaled(Mat3* r, double s, const Mat3& p) {
     r->a[k] += s * p.a[k];
   }
 }
+Mat3 Identity3() {
+  Mat3 r;
+  for (int k = 0; k < 3; ++k) {
+    r(k, k) = 1.0;
+  }
+  return r;
+}
+
 Mat3 Adjoint(const Mat3& p) {
   Mat3 r;
   for (int i = 0; i < 3; ++i) {
@@ -224,14 +242,15 @@ Qed QedAt(double x, double z, const Plasma& p) {
 }
 
 /** The kinematic part of the neutrino-electron collision integrals at one x: for each
- *  (y1, neutrino partner, electron) triple, the Pi functions with the quadrature weights and
+ *  (y1, neutrino partner, electron point), the Pi functions with the quadrature weights and
  *  the phase-space factor y_e/E_e, and the two electron energies. Zero where the process is
  *  forbidden. Electron distributions enter later, at each z. */
 struct Kinematics {
   double x = -1.0, m2 = -1.0; /* m2 = x^2 + delta m_e^2 */
-  /* scattering nu(y1) e(y2) -> nu(y3) e(y4): [i1][i3][i2] */
+  /* scattering nu(y1) e(y2) -> nu(y3) e(y4), the electron y2 on the nodes: [i1][i3][i2] */
   std::vector<double> sc_pi2, sc_pi1, sc_e2, sc_e4;
-  /* annihilation nu(y1) nu(y2) -> e(y3) e(y4): [i1][i2][i3] */
+  /* annihilation nu(y1) nu(y2) -> e(y3) e(y4): [i1][i2][point], the electron's points those
+     of its own quadrature (NeutrinoMatricesInput::annihilation_points) or the nodes */
   std::vector<double> an_pi2_14, an_pi2_13, an_pi1, an_e3, an_e4;
 };
 
@@ -286,6 +305,21 @@ class Solver {
     }
     if (in.nunu) {
       BuildNunuKinematics();
+    }
+    /* The electron quadrature of the annihilation terms: Gauss-Legendre on [0, 1], for each of
+       at most three pieces; without it the electron momentum is on the nodes. */
+    if (in.annihilation_points > 0) {
+      std::vector<double> mu(in.annihilation_points);
+      std::vector<double> weight(in.annihilation_points);
+      quadrature_gauss_legendre(mu.data(), weight.data(), in.annihilation_points, 1.0e-15);
+      for (int g = 0; g < in.annihilation_points; ++g) {
+        an_t_.push_back(0.5 * (mu[g] + 1.0));
+        an_w_.push_back(0.5 * weight[g]);
+      }
+      an_slots_ = 3 * in.annihilation_points;
+    }
+    else {
+      an_slots_ = n_;
     }
     threads_ = std::max(1, in.threads);
     if (threads_ > 1) {
@@ -350,7 +384,7 @@ class Solver {
     if (reheating_) {
       rho_phi = x * std::exp(state[iphi_]);
     }
-    const double rho_tot = rho_photon + rho_e + rho_nu + rho_phi;
+    const double rho_tot = rho_photon + rho_e + rho_nu + rho_phi + OtherRho(x);
     const double norm    = kOverall / std::sqrt(rho_tot);
     norm_                = norm;
     rho_tot_             = rho_tot;
@@ -599,7 +633,7 @@ class Solver {
       rho_nu += w3_[m] * (rho_[m](0, 0).real() + rho_[m](1, 1).real() + rho_[m](2, 2).real());
     }
     rho_nu         /= kPi * kPi;
-    double rho_rad  = kPi * kPi / 15.0 * z4 + pl.rho * z4 + qed.drho + rho_nu;
+    double rho_rad  = kPi * kPi / 15.0 * z4 + pl.rho * z4 + qed.drho + rho_nu + OtherRho(x);
     if (reheating_) {
       rho_rad += x * std::exp(state[iphi_]);
     }
@@ -623,6 +657,57 @@ class Solver {
     rho_nu /= kPi * kPi;
     return std::pow(11.0 / 4.0, 4.0 / 3.0) * 8.0 / 7.0 * rho_nu /
            (kPi * kPi / 15.0 * std::pow(z, 4));
+  }
+
+  /** The other species' radiation joins the expansion, placed with the photons' final
+   *  comoving temperature z_end (an estimate: see SolveNeutrinoMatrices). */
+  void SetOtherRadiationScale(double z_end) {
+    z_other_ = z_end;
+  }
+
+  /** a^4 rho of the other species at x, in the stage's comoving units: CLASS's a is
+   *  a_stage T_cmb / z_end, and R(a) = a^4 rho / rho_gamma,0 there, while the photons'
+   *  comoving density today is (pi^2/15) z_end^4. */
+  double OtherRho(double x) const {
+    if (!in_.other_radiation || !(z_other_ > 0.0)) {
+      return 0.0;
+    }
+    const double a_class = x / kMe * in_.T_cmb * kKelvinInEv / z_other_;
+    const double z2      = z_other_ * z_other_;
+    return kPi * kPi / 15.0 * z2 * z2 * in_.other_radiation(a_class);
+  }
+
+  /** The end of the stage: each flavour's and each mass eigenstate's spectrum, from the
+   *  diagonal of rho and of U^+ rho U, and each eigenstate's N_eff. */
+  void FinalSpectra(const double* state, NeutrinoMatricesResult* r) {
+    Unpack(state);
+    const double z      = state[iz_];
+    const double z4     = z * z * z * z;
+    const double scale  = std::pow(11.0 / 4.0, 4.0 / 3.0) * 8.0 / 7.0 / (kPi * kPi) /
+                          (kPi * kPi / 15.0 * z4);
+    const Mat3 u_dagger = Adjoint(mixing_);
+    r->mass_offdiagonal = 0.0;
+    for (int i = 0; i < 3; ++i) {
+      r->f_flavour[i].assign(n_, 0.0);
+      r->f_mass[i].assign(n_, 0.0);
+      r->neff_mass[i] = 0.0;
+    }
+    for (int m = 0; m < n_; ++m) {
+      const Mat3 rho_mass = u_dagger * rho_[m] * mixing_;
+      double diagonal     = 0.0;
+      for (int i = 0; i < 3; ++i) {
+        r->f_flavour[i][m]  = rho_[m](i, i).real();
+        r->f_mass[i][m]     = rho_mass(i, i).real();
+        r->neff_mass[i]    += scale * w3_[m] * rho_mass(i, i).real();
+        diagonal            = std::max(diagonal, std::fabs(rho_mass(i, i).real()));
+      }
+      for (int i = 0; i < 3; ++i) {
+        for (int j = i + 1; j < 3; ++j) {
+          r->mass_offdiagonal = std::max(r->mass_offdiagonal, std::abs(rho_mass(i, j)) / diagonal);
+        }
+      }
+    }
+    r->z_end = z;
   }
 
  private:
@@ -650,6 +735,7 @@ class Solver {
     masses(1, 1) = in_.dm21;
     masses(2, 2) = in_.dm31;
     mass_matrix_ = u * masses * Adjoint(u);
+    mixing_      = u;
   }
 
   double InitialZ() const {
@@ -715,11 +801,12 @@ class Solver {
     k.sc_pi1.assign(n3, 0.0);
     k.sc_e2.assign(n3, 0.0);
     k.sc_e4.assign(n3, 0.0);
-    k.an_pi2_14.assign(n3, 0.0);
-    k.an_pi2_13.assign(n3, 0.0);
-    k.an_pi1.assign(n3, 0.0);
-    k.an_e3.assign(n3, 0.0);
-    k.an_e4.assign(n3, 0.0);
+    const std::size_t na = static_cast<std::size_t>(n_) * n_ * an_slots_;
+    k.an_pi2_14.assign(na, 0.0);
+    k.an_pi2_13.assign(na, 0.0);
+    k.an_pi1.assign(na, 0.0);
+    k.an_e3.assign(na, 0.0);
+    k.an_e4.assign(na, 0.0);
     const double x2 = m2;
     ParallelFor(n_, [&](int i1) {
       const double y1 = y_[i1];
@@ -747,34 +834,118 @@ class Solver {
               }
             }
           }
-          /* annihilation: neutrino partner y2 = y_j, electron y3 = y_e */
-          {
-            const double y2 = y_[j];
+          /* annihilation on the nodes: neutrino partner y2 = y_j, electron y3 = y_e */
+          if (an_t_.empty()) {
             const double y3 = y_[e];
             const double e3 = std::sqrt(x2 + y3 * y3);
-            const double e4 = y1 + y2 - e3;
-            if (e4 * e4 >= x2 && e4 > 0.0) {
-              const double y4 = std::sqrt(e4 * e4 - x2);
-              if (!(y1 > y2 + y3 + y4 || y2 > y1 + y3 + y4 || y3 > y1 + y2 + y4 ||
-                    y4 > y1 + y2 + y3)) {
-                double p14 = 0.0;
-                double p13 = 0.0;
-                DolgovPi2Annihilation(y1, y2, y3, y4, e3, e4, &p14, &p13);
-                const double weight = w0_[j] * w0_[e] * y3 / e3;
-                k.an_pi2_14[idx]    = weight * p14;
-                k.an_pi2_13[idx]    = weight * p13;
-                k.an_pi1[idx]       = weight * x2 * DolgovPi1Annihilation(y1, y2, y3, y4);
-                k.an_e3[idx]        = e3;
-                k.an_e4[idx]        = e4;
-              }
-            }
+            AddAnnihilation(&k,
+                            (static_cast<std::size_t>(i1) * n_ + j) * an_slots_ + e,
+                            x2,
+                            y1,
+                            y_[j],
+                            y3,
+                            e3,
+                            y1 + y_[j] - e3,
+                            w0_[j] * w0_[e] * y3 / e3);
           }
+        }
+        if (!an_t_.empty()) {
+          AnnihilationOnPieces(&k, (static_cast<std::size_t>(i1) * n_ + j) * an_slots_, x2, y1, j);
         }
       }
     });
     k.x  = x;
     k.m2 = m2;
     return k;
+  }
+
+  /** One electron point of annihilation nu(y1) nu(y2) -> e(y3) e(y4) at slot idx, with the
+   *  quadrature weight (the partner's included) and the phase-space factor in weight. */
+  static void AddAnnihilation(Kinematics* k,
+                              std::size_t idx,
+                              double x2,
+                              double y1,
+                              double y2,
+                              double y3,
+                              double e3,
+                              double e4,
+                              double weight) {
+    if (!(e4 * e4 >= x2 && e4 > 0.0)) {
+      return;
+    }
+    const double y4 = std::sqrt(e4 * e4 - x2);
+    if (y1 > y2 + y3 + y4 || y2 > y1 + y3 + y4 || y3 > y1 + y2 + y4 || y4 > y1 + y2 + y3) {
+      return;
+    }
+    double p14 = 0.0;
+    double p13 = 0.0;
+    DolgovPi2Annihilation(y1, y2, y3, y4, e3, e4, &p14, &p13);
+    k->an_pi2_14[idx] = weight * p14;
+    k->an_pi2_13[idx] = weight * p13;
+    k->an_pi1[idx]    = weight * x2 * DolgovPi1Annihilation(y1, y2, y3, y4);
+    k->an_e3[idx]     = e3;
+    k->an_e4[idx]     = e4;
+  }
+
+  /** The electron integral of annihilation nu(y1) nu(y_j) -> e(y3) e(y4) with its own
+   *  Gauss-Legendre rule on each smooth piece (fortepiano-opt's lopt_ann_quad, 18 Dec 2026).
+   *  On the neutrino nodes the integral ends between two nodes (where y4 = 0) and has two
+   *  kinks, which gave the collision terms their 1/N^2 error (9.3/N^2 in N_eff at T_RH = 3 MeV,
+   *  0.9/N^2 with this rule). With S = y1 + y2, D = |y1 - y2| and sig = S sqrt(1 - m^2/(y1 y2)),
+   *  the reaction needs y3 + y4 >= D and the kinematic functions have kinks where |y3 - y4| =
+   *  D; both happen at y3 = q1, q2 = |sig -+ D|/2. If sig >= D all of 0 < y3 < y3max is allowed,
+   *  with kinks at q1 and q2, and the piece above q2 is integrated over y4 from 0 to q1 (dE3 =
+   *  dE4), where it is regular at its end; otherwise only q1 < y3 < q2 is. Nothing for
+   *  y1 y2 <= m^2. Slots from base: an_t_.size() per piece. */
+  void AnnihilationOnPieces(Kinematics* k, std::size_t base, double x2, double y1, int j) const {
+    const double y2 = y_[j];
+    if (!(y1 * y2 > x2)) {
+      return;
+    }
+    const double S   = y1 + y2;
+    const double D   = std::fabs(y1 - y2);
+    const double sig = S * std::sqrt(1.0 - x2 / (y1 * y2));
+    const double q1  = 0.5 * std::fabs(sig - D);
+    const double q2  = 0.5 * (sig + D);
+    struct Piece {
+      double lo, hi;
+      bool over_y4;
+    };
+    std::array<Piece, 3> pieces{};
+    int count = 0;
+    if (sig >= D) {
+      pieces = {Piece{0.0, q1, false}, Piece{q1, q2, false}, Piece{0.0, q1, true}};
+      count  = 3;
+    }
+    else {
+      pieces[0] = Piece{q1, q2, false};
+      count     = 1;
+    }
+    const auto points = static_cast<int>(an_t_.size());
+    for (int p = 0; p < count; ++p) {
+      const double width = pieces[p].hi - pieces[p].lo;
+      if (width <= 1.0e-14 * S) {
+        continue;
+      }
+      for (int g = 0; g < points; ++g) {
+        const std::size_t idx = base + static_cast<std::size_t>(p) * points + g;
+        const double q        = pieces[p].lo + width * an_t_[g];
+        const double weight   = w0_[j] * width * an_w_[g];
+        if (pieces[p].over_y4) {
+          /* q is y4: E3 = S - E4, and y3 dy3/E3 = y4 dy4/E4 */
+          const double e4 = std::sqrt(q * q + x2);
+          const double e3 = S - e4;
+          if (!(e3 > 0.0 && e3 * e3 >= x2)) {
+            continue;
+          }
+          AddAnnihilation(k, idx, x2, y1, y2, std::sqrt(e3 * e3 - x2), e3, e4, weight * q / e4);
+        }
+        else {
+          const double e3 = std::sqrt(q * q + x2);
+          AddAnnihilation(k, idx, x2, y1, y2, q, e3, S - e3, weight * q / e3);
+        }
+      }
+    }
   }
 
   void UpdateKernels(double x, double z, double m2) {
@@ -826,8 +997,11 @@ class Solver {
             sbg               += k.sc_pi1[idx] * gain;
             sbl               += k.sc_pi1[idx] * loss;
           }
+        }
+        for (int e = 0; e < an_slots_; ++e) {
+          const std::size_t idx = p * an_slots_ + e;
           if (k.an_e3[idx] > 0.0) {
-            const double f3    = f_electron[e]; /* E3 likewise */
+            const double f3    = FermiDirac(k.an_e3[idx] / z);
             const double f4    = FermiDirac(k.an_e4[idx] / z);
             const double gain  = f3 * f4;
             const double loss  = (1.0 - f3) * (1.0 - f4);
@@ -1312,11 +1486,17 @@ class Solver {
   std::vector<double> g_;
   std::vector<int> g_ok_;
   std::vector<double> y_, w3_, w0_, feq_;
+  /* the annihilation terms' electron rule on [0, 1] (empty: on the nodes), and the electron
+     points per neutrino pair */
+  std::vector<double> an_t_, an_w_;
+  int an_slots_ = 0;
   int n_ = 0, neq_ = 0, iz_ = 0, iw_ = 0, iphi_ = 0;
   bool reheating_ = false;
   double gamma_   = 0.0;
   double j4_zero_ = PlasmaAt(0.0).j4;
   Mat3 mass_matrix_;
+  Mat3 mixing_    = Identity3(); /**< U, flavour = U mass; the identity without oscillations */
+  double z_other_ = 0.0;         /**< z_end that places the other species' radiation */
   std::vector<Mat3> rho_;
   std::array<Kinematics, 4> kinematics_;
   int next_kinematics_ = 0;
@@ -1379,11 +1559,15 @@ void NeutrinoMomentumGrid(int n_nodes,
   }
 }
 
-NeutrinoMatricesResult SolveNeutrinoMatrices(const NeutrinoMatricesInput& input) {
+namespace {
+
+/** One solve, with the other species' radiation placed by z_other (unused without it). */
+NeutrinoMatricesResult SolveOnce(const NeutrinoMatricesInput& input, double z_other) {
   class_test_severe(input.samples < 4, "the density-matrix stage needs at least 4 samples");
   class_test_severe(!(input.x_end > input.x_start && input.x_start > 0.0),
                     "the density-matrix stage needs 0 < x_start < x_end");
   Solver solver(input);
+  solver.SetOtherRadiationScale(z_other);
   const int neq = solver.Size();
   std::vector<double> state(neq);
   solver.Initial(state.data());
@@ -1443,6 +1627,9 @@ NeutrinoMatricesResult SolveNeutrinoMatrices(const NeutrinoMatricesInput& input)
              kPairsGone);
   result.neff = solver.Neff(state.data());
   result.y    = solver.Nodes();
+  solver.FinalSpectra(state.data(), &result);
+  result.z_other = z_other;
+  result.solves  = 1;
 
   /* The stage from the photons' hottest sample on. */
   std::size_t first = 0;
@@ -1461,6 +1648,124 @@ NeutrinoMatricesResult SolveNeutrinoMatrices(const NeutrinoMatricesInput& input)
   s.rho_nu.assign(all.rho_nu.begin() + first, all.rho_nu.end());
   s.f_nue.assign(all.f_nue.begin() + static_cast<std::ptrdiff_t>(first * n_y), all.f_nue.end());
   return result;
+}
+
+/* a^4 rho of the other species, in the stage's comoving units, at the stage's ln a (MeV^-1)
+   with the photons' final comoving temperature z_end. */
+double OtherRhoAt(const NeutrinoMatricesInput& input, double ln_a_mev, double z_end) {
+  const double a_class = std::exp(ln_a_mev) * input.T_cmb * kKelvinInEv * 1.0e-6 / z_end;
+  return kPi * kPi / 15.0 * std::pow(z_end, 4) * input.other_radiation(a_class);
+}
+
+}  // namespace
+
+/* Without other radiation, one solve. With it, the radiation is placed by the photons' final
+   comoving temperature z_end: CLASS gives it relative to today's photons. In the standard history
+   z_end hardly depends on it, so one solve with the standard z_end (or z_end_guess) places it,
+   and a second solve with the first one's own z_end follows only if the first left H wrong by
+   more than kOtherRadiationTolerance. The samples' rho_rad finally carry the radiation at the
+   final z_end exactly, so that the network's H is the background's.
+
+   After a reheating it is refused: the scalar heats the photons and not the other radiation, so
+   the amount during the reheating that a given amount today means depends on where the
+   radiation comes from (there before the scalar decayed, or made by its decay, ...), which R(a)
+   today does not say (docs/superpowers/specs/2026-12-18-bbn-neutrinos-to-background-design.md). */
+NeutrinoMatricesResult SolveNeutrinoMatrices(const NeutrinoMatricesInput& input) {
+  if (!input.other_radiation) {
+    return SolveOnce(input, 0.0);
+  }
+  class_test_severe(input.reheating_mev > 0.0,
+                    "the density-matrix stage: radiation of other species after a reheating "
+                    "(T_RH = %g MeV) is not supported, since its amount during the reheating "
+                    "depends on where it comes from",
+                    input.reheating_mev);
+  /* The H error a z_end estimate leaves: the other radiation's share of rho at the end of the
+     stage (its largest), times the relative error of (z_end/z)^4, halved for H. */
+  const auto h_error = [&input](const NeutrinoMatricesResult& r, double z_used) {
+    const double ln_a  = r.stage.ln_a.back();
+    const double other = OtherRhoAt(input, ln_a, r.z_end);
+    const double share = other / r.stage.rho_rad.back();
+    return 0.5 * share * std::fabs(std::pow(r.z_end / z_used, 4) - 1.0);
+  };
+  double z                      = input.z_end_guess > 0.0 ? input.z_end_guess : kStandardZEnd;
+  NeutrinoMatricesResult result = SolveOnce(input, z);
+  int solves                    = 1;
+  if (h_error(result, z) > kOtherRadiationTolerance) {
+    z      = result.z_end;
+    result = SolveOnce(input, z);
+    ++solves;
+  }
+  class_test(h_error(result, z) > kOtherRadiationTolerance,
+             "the density-matrix stage: the photons' final temperature, which places the other "
+             "species' radiation, did not settle in two solves (H off by %g)",
+             h_error(result, z));
+  /* The network's expansion: the other radiation at the final z_end exactly. */
+  for (std::size_t i = 0; i < result.stage.ln_a.size(); ++i) {
+    const double ln_a        = result.stage.ln_a[i];
+    result.stage.rho_rad[i] += OtherRhoAt(input, ln_a, result.z_end) - OtherRhoAt(input, ln_a, z);
+  }
+  result.solves = solves;
+  return result;
+}
+
+void SetNeutrinoMixing(NeutrinoOrdering ordering, NeutrinoMatricesInput* in) {
+  const NeutrinoMatricesInput nufit61;
+  if (ordering == NeutrinoOrdering::normal) {
+    in->sin2_theta12 = nufit61.sin2_theta12;
+    in->sin2_theta13 = nufit61.sin2_theta13;
+    in->sin2_theta23 = nufit61.sin2_theta23;
+    in->dm21         = nufit61.dm21;
+    in->dm31         = nufit61.dm31;
+    return;
+  }
+  in->sin2_theta12 = 0.308;
+  in->sin2_theta13 = 0.02231;
+  in->sin2_theta23 = 0.550;
+  in->dm21         = 7.49e-5;
+  in->dm31         = -2.484e-3 + 7.49e-5;
+}
+
+namespace {
+
+/** The masses with the lightest at m: m1 = m in the normal ordering, m3 = m in the inverted. */
+std::array<double, 3> MassesWithLightest(double m, double dm21, double dm31) {
+  if (dm31 > 0.0) {
+    return {m, std::sqrt(m * m + dm21), std::sqrt(m * m + dm31)};
+  }
+  const double m1 = std::sqrt(m * m - dm31);
+  return {m1, std::sqrt(m1 * m1 + dm21), m};
+}
+
+}  // namespace
+
+double MinimalNeutrinoMassSum(double dm21, double dm31) {
+  const std::array<double, 3> m = MassesWithLightest(0.0, dm21, dm31);
+  return m[0] + m[1] + m[2];
+}
+
+std::array<double, 3> NeutrinoMasses(double sum, double dm21, double dm31) {
+  class_test(!(sum >= 0.0), "the sum of the neutrino masses is %g eV; it cannot be negative", sum);
+  class_test_severe(!(dm21 > 0.0 && dm31 != 0.0),
+                    "the neutrino mass splittings are dm21 = %g and dm31 = %g eV^2",
+                    dm21,
+                    dm31);
+  const double minimum = MinimalNeutrinoMassSum(dm21, dm31);
+  if (sum <= minimum) {
+    std::array<double, 3> m = MassesWithLightest(0.0, dm21, dm31);
+    for (double& v : m) {
+      v *= sum / minimum;
+    }
+    return m;
+  }
+  /* The sum grows monotonically with the lightest mass, which lies between 0 and sum / 3. */
+  double low  = 0.0;
+  double high = sum / 3.0;
+  for (int i = 0; i < 200 && high - low > 1.0e-15 * sum; ++i) {
+    const double mid                        = 0.5 * (low + high);
+    const std::array<double, 3> m           = MassesWithLightest(mid, dm21, dm31);
+    (m[0] + m[1] + m[2] < sum ? low : high) = mid;
+  }
+  return MassesWithLightest(0.5 * (low + high), dm21, dm31);
 }
 
 double NeutrinoMatricesJacobianError(const NeutrinoMatricesInput& input, double x) {

@@ -82,7 +82,7 @@ import tempfile
 import unittest
 
 from classy import Class
-from classy import CosmoSevereError
+from classy import CosmoSevereError, Table
 from classy import CosmoComputationError
 from math import log10
 from matplotlib.offsetbox import AnchoredText
@@ -1523,6 +1523,64 @@ class TestReviewRegressions(TestClass):
             cosmo.compute(level=['thermodynamics'])
             with self.assertRaises(CosmoSevereError):
                 cosmo.get_bbn()
+        finally:
+            cosmo.struct_cleanup()
+            cosmo.empty()
+
+    def test_bbn_neutrinos_are_the_background_neutrinos(self):
+        """With 'bbn_neutrinos = density_matrix' the density matrices' neutrinos are the
+        background's: Neff_bbn_stage is theirs and the background's Neff, get_bbn_neutrinos()
+        ends at that N_eff, and get_bbn_neutrino_spectra() gives their final spectra in the
+        flavour and mass bases. After a reheating radiation beside them (N_ur) is refused.
+        Without the density matrices both getters refuse. 12 momenta, for speed.
+        Spec: docs/superpowers/specs/2026-12-18-bbn-neutrinos-to-background-design.md."""
+        settings = {'YHe': 'network', 'bbn_neutrinos': 'density_matrix',
+                    'bbn_density_matrix_momenta': 12, 'bbn_density_matrix_y_max': 20,
+                    'bbn_reheating_temperature': 3}
+        with self.assertRaises(CosmoSevereError):
+            Class(dict(settings, N_ur=0.3)).compute(level=['thermodynamics'])
+
+        cosmo = Class(settings)
+        try:
+            cosmo.compute(level=['thermodynamics'])
+            history = cosmo.get_bbn_neutrinos()
+            spectra = cosmo.get_bbn_neutrino_spectra()
+            derived = cosmo.get_current_derived_parameters(['Neff_bbn_stage', 'Neff'])
+        finally:
+            cosmo.struct_cleanup()
+            cosmo.empty()
+
+        self.assertEqual(list(history), ['z', 'T_g [MeV]', 'a T_g', 'a T_nu', 'rho_nu/rho_g'])
+        self.assertEqual(list(spectra), ['y', 'f_e', 'f_mu', 'f_tau', 'f_1', 'f_2', 'f_3'])
+        self.assertEqual(len(spectra['y']), 12)
+        # Both are Tables: dicts of columns with the notes of CLASS's output files. The spectra's
+        # first note gives z_end, the history's last a T_g, which maps y to today's momentum.
+        self.assertIsInstance(spectra, Table)
+        self.assertIsInstance(history, dict)
+        self.assertEqual(len(history.notes), 1)
+        self.assertEqual(len(spectra.notes), 2)
+        self.assertIn(f"{history['a T_g'][-1]:.9f}", spectra.notes[0])
+        # After a reheating at 3 MeV the neutrinos fall well short of 3.044.
+        self.assertGreater(derived['Neff_bbn_stage'], 1.9)
+        self.assertLess(derived['Neff_bbn_stage'], 2.4)
+        # The background integrates the two massive eigenstates (the default, smallest normal-
+        # ordering sum) with their fixed 6-node rule: 7e-5 here, on a 12-momentum spectrum.
+        self.assertAlmostEqual(derived['Neff'], derived['Neff_bbn_stage'], delta=2e-4)
+        self.assertAlmostEqual(history['rho_nu/rho_g'][-1] * 8. / 7. * (11. / 4.)**(4. / 3.)
+                               / derived['Neff_bbn_stage'], 1., places=10)
+        self.assertTrue(np.all(np.diff(history['z']) < 0))
+        # The flavours and the mass eigenstates hold the same neutrinos.
+        flavours = spectra['f_e'] + spectra['f_mu'] + spectra['f_tau']
+        masses = spectra['f_1'] + spectra['f_2'] + spectra['f_3']
+        np.testing.assert_allclose(flavours, masses, rtol=1e-10)
+
+        cosmo = Class({'YHe': 'network'})
+        try:
+            cosmo.compute(level=['thermodynamics'])
+            with self.assertRaises(CosmoSevereError):
+                cosmo.get_bbn_neutrinos()
+            with self.assertRaises(CosmoSevereError):
+                cosmo.get_bbn_neutrino_spectra()
         finally:
             cosmo.struct_cleanup()
             cosmo.empty()
