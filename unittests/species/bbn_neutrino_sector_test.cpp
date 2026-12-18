@@ -180,6 +180,15 @@ int main() {
   assert(inverted_sector->stage.get() != sector->stage.get());
   assert(std::fabs(inverted_sector->mass_sum - 0.09892) < 1.0e-4);
 
+  /* The last three solves are kept: an MCMC that rejects a proposed T_RH returns to the one
+     before. The normal ordering's stage was followed by those of N_ur = 0.5 and the inverted
+     ordering, so it is still kept, as the same result object. */
+  FileContent normal_input = Input();
+  Cosmology normal_again{normal_input};
+  assert(
+      BbnNeutrinoSector::Find(normal_again.GetThermodynamicsModule()->all_species_)->stage.get() ==
+      sector->stage.get());
+
   /* Refused: a negative mass sum, an unknown ordering; an eigenstate's temperature, degeneracy
      or mass set through its instance; keys of an eigenstate that is not built; a species beside
      the neutrinos whose density is not known before the background is solved. */

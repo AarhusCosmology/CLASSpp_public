@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <exception>
 #include <mutex>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "../species/photons.h"
 #include "../species/species_collection.h"
@@ -59,7 +61,8 @@ double SplineAt(const std::vector<double>& x,
 }
 
 /* The stage depends on its inputs and on the other species' radiation; a shooting rebuilds
-   the species at every step with the same of both. So the last solve is remembered. */
+   the species at every step with the same of both, and an MCMC that rejects a proposed T_RH
+   returns to the one before. So the last kRemembered solves are kept. */
 struct StageKey {
   double reheating = 0.0, rtol = 0.0, x_start = 0.0, T_cmb = 0.0, y_max = 0.0;
   double dm31 = 0.0; /* the ordering's mixing, by its one splitting that differs in sign */
@@ -71,18 +74,29 @@ struct StageKey {
   }
 };
 
+constexpr std::size_t kRemembered = 3;
+
 std::shared_ptr<const NeutrinoMatricesResult> SolveRemembered(const NeutrinoMatricesInput& input,
                                                               const StageKey& key) {
+  struct Solve {
+    StageKey key;
+    std::shared_ptr<const NeutrinoMatricesResult> result;
+  };
   static std::mutex mutex;
-  static StageKey last_key;
-  static std::shared_ptr<const NeutrinoMatricesResult> last;
+  static std::vector<Solve> remembered; /* the most recently used first */
   const std::scoped_lock lock(mutex);
-  if (last && last_key == key) {
-    return last;
+  for (std::size_t i = 0; i < remembered.size(); ++i) {
+    if (remembered[i].key == key) {
+      std::rotate(remembered.begin(), remembered.begin() + i, remembered.begin() + i + 1);
+      return remembered.front().result;
+    }
   }
-  last     = std::make_shared<const NeutrinoMatricesResult>(SolveNeutrinoMatrices(input));
-  last_key = key;
-  return last;
+  auto result = std::make_shared<const NeutrinoMatricesResult>(SolveNeutrinoMatrices(input));
+  remembered.insert(remembered.begin(), Solve{key, result});
+  if (remembered.size() > kRemembered) {
+    remembered.pop_back();
+  }
+  return result;
 }
 
 }  // namespace

@@ -85,7 +85,10 @@ sector provides the Standard-Model neutrinos. A given N_ur is other radiation, b
 
 **Where the matrices are solved: in the sector's factory**, during ConstructSpecies, behind a memo keyed on
 everything the stage depends on (T_RH, momenta, tolerance, x_start, the mixing parameters, and the extra
-radiation below). A shooting rebuilds the species at every step and solves the matrices once.
+radiation below). A shooting rebuilds the species at every step and solves the matrices once. The memo keeps
+the last three solves (18 December, Thomas): an MCMC with T_RH in its own block returns to the previous T_RH
+after a rejected proposal, which a one-solve memo re-solved (14.6 s at 50 momenta on 8 threads, against 0.05 s
+for a run that reuses the stage, measured through Cobaya).
 
 **Other species' radiation enters the stage's expansion.** The sector's factory runs after every species with a
 closed-form density and before the ultra-light axion and NEDE, which then see the sector's density through its
