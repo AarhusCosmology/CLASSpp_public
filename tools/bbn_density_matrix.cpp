@@ -1852,20 +1852,20 @@ NeutrinoMatricesResult SolveNeutrinoMatrices(const NeutrinoMatricesInput& input)
 }
 
 void SetNeutrinoMixing(NeutrinoOrdering ordering, NeutrinoMatricesInput* in) {
-  const NeutrinoMatricesInput nufit61;
+  const NeutrinoMatricesInput nufit70;
   if (ordering == NeutrinoOrdering::normal) {
-    in->sin2_theta12 = nufit61.sin2_theta12;
-    in->sin2_theta13 = nufit61.sin2_theta13;
-    in->sin2_theta23 = nufit61.sin2_theta23;
-    in->dm21         = nufit61.dm21;
-    in->dm31         = nufit61.dm31;
+    in->sin2_theta12 = nufit70.sin2_theta12;
+    in->sin2_theta13 = nufit70.sin2_theta13;
+    in->sin2_theta23 = nufit70.sin2_theta23;
+    in->dm21         = nufit70.dm21;
+    in->dm31         = nufit70.dm31;
     return;
   }
-  in->sin2_theta12 = 0.308;
-  in->sin2_theta13 = 0.02231;
-  in->sin2_theta23 = 0.550;
-  in->dm21         = 7.49e-5;
-  in->dm31         = -2.484e-3 + 7.49e-5;
+  in->sin2_theta12 = 0.3034;
+  in->sin2_theta13 = 0.02244;
+  in->sin2_theta23 = 0.548;
+  in->dm21         = 7.437e-5;
+  in->dm31         = -2.505e-3 + 7.437e-5;
 }
 
 namespace {

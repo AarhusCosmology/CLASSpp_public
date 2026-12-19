@@ -372,6 +372,12 @@ breaks that assumption; the project's runs use the physical prior.
   Delta m^2_32 = -2.484e-3 eV^2), since nu-fit.org's 6.1 table could not be read from here [?: replace with
   6.1's when read]. The ordering is part of the stage's memo key; the sum is not, so varying it reuses the
   stage.
+  **2026-12-19 (26.7.4): both orderings take NuFIT 7.0** (Esteban et al., arXiv:2612.27390, table 2, the
+  variant "with ATM-tables": Super-Kamiokande, IceCube 2024 and ORCA, the successor of "with SK atmospheric
+  data"). Normal: sin^2 theta_12 = 0.3038, sin^2 theta_13 = 0.02237, sin^2 theta_23 = 0.480, Delta m^2_21 =
+  7.449e-5, Delta m^2_31 = 2.506e-3 eV^2. Inverted: 0.3034, 0.02244, 0.548, 7.437e-5, Delta m^2_32 =
+  -2.505e-3 eV^2. The smallest sums become 0.058691 eV (0, 8.63, 50.06 meV) and 0.099351 eV (49.30, 50.05,
+  0 meV). NuFIT 6.1's inverted-ordering table, read meanwhile over plain http, was never used.
 * `NeutrinoMasses(sum, dm21, dm31)`: above the smallest sum the lightest mass (m1 for the normal ordering, m3
   for the inverted) is found by bisection so that the masses add up to the sum and keep both splittings
   [M, to 1e-13]; at the smallest sum the lightest is massless (0.0588 eV normal: 0, 8.68, 50.11 meV; 0.0989 eV

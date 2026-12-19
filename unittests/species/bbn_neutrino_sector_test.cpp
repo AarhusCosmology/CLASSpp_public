@@ -162,7 +162,7 @@ int main() {
   })));
 
   /* The inverted ordering: its own mixing, so its own stage, and eigenstate 3 is the massless
-     one at its smallest sum (0.0989 eV). */
+     one at its smallest sum (0.0994 eV with NuFIT 7.0's splittings). */
   FileContent inverted_input = With(Input(), [](FileContent& fc) {
     fc.set("bbn_neutrino_ordering", "inverted");
   });
@@ -178,7 +178,7 @@ int main() {
   assert(inverted_species.find("BbnNu3") == nullptr);
   assert(inverted_species.find("BbnNu1") != nullptr && inverted_species.find("BbnNu2") != nullptr);
   assert(inverted_sector->stage.get() != sector->stage.get());
-  assert(std::fabs(inverted_sector->mass_sum - 0.09892) < 1.0e-4);
+  assert(std::fabs(inverted_sector->mass_sum - 0.09935) < 1.0e-4);
 
   /* The last three solves are kept: an MCMC that rejects a proposed T_RH returns to the one
      before. The normal ordering's stage was followed by those of N_ur = 0.5 and the inverted

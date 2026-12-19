@@ -39,19 +39,21 @@ struct NeutrinoMatricesInput {
   double rtol    = 1.0e-5;
 
   /** Vacuum mixing: sin^2 of the angles, and the mass splittings in eV^2. The best fit of
-   *  NuFIT 6.1 (2025, www.nu-fit.org; Esteban et al., JHEP 12 (2024) 216, arXiv:2410.05380),
-   *  normal ordering, with SK atmospheric data, as the low-reheating project's fortepiano-opt
-   *  input (ini/low_reheating_project.ini). FortEPiaNO's example files have 0.307, 0.0218,
-   *  0.545, 7.53e-5 and 2.5283e-3; at T_RH = 3 MeV the change moves N_eff by 4e-4. No CP
+   *  NuFIT 7.0 (Esteban et al., arXiv:2612.27390, table 2, "with ATM-tables": Super-Kamiokande,
+   *  IceCube and ORCA atmospheric data), normal ordering. Until 26.7.4 it was NuFIT 6.1's with
+   *  SK atmospheric data (0.3088, 0.02248, 0.470, 7.537e-5, 2.511e-3), the input of the
+   *  low-reheating project's fortepiano-opt (ini/low_reheating_project.ini). FortEPiaNO's
+   *  example files have 0.307, 0.0218, 0.545, 7.53e-5 and 2.5283e-3; at T_RH = 3 MeV the change
+   *  from those to NuFIT 6.1 moved N_eff by 4e-4. No CP
    *  phase: it acts in the mu-tau block, where all interactions are equal, so that it changes
    *  neither N_eff, the nu_e spectrum nor the mass-basis diagonal (Froustey, Pitrou & Volpe,
    *  arXiv:2008.01074, appendix F). */
   bool oscillations     = true;
-  double sin2_theta12   = 0.3088;
-  double sin2_theta13   = 0.02248;
-  double sin2_theta23   = 0.470;
-  double dm21           = 7.537e-5;
-  double dm31           = 2.511e-3;
+  double sin2_theta12   = 0.3038;
+  double sin2_theta13   = 0.02237;
+  double sin2_theta23   = 0.480;
+  double dm21           = 7.449e-5;
+  double dm31           = 2.506e-3;
   bool matter_potential = true;
 
   /** Neutrino-electron collisions for the diagonal and for the off-diagonal entries. */
@@ -147,11 +149,11 @@ NeutrinoMatricesResult SolveNeutrinoMatrices(const NeutrinoMatricesInput& input)
 /** The mass ordering: which mass eigenstate is the lightest, and the mixing that goes with it. */
 enum class NeutrinoOrdering { normal, inverted };
 
-/** NuFIT's best fit for the ordering, with SK atmospheric data, into in's mixing. Normal: NuFIT
- *  6.1, the defaults above. Inverted: NuFIT 6.0 (Esteban et al., JHEP 12 (2024) 216, table 1):
- *  sin^2 theta_12 = 0.308, sin^2 theta_13 = 0.02231, sin^2 theta_23 = 0.550, Delta m^2_21 =
- *  7.49e-5 eV^2 and Delta m^2_32 = -2.484e-3 eV^2, so Delta m^2_31 = -2.409e-3 eV^2 (NuFIT 6.1's
- *  inverted-ordering table could not be read when this was written). */
+/** NuFIT 7.0's best fit for the ordering with ATM-tables (arXiv:2612.27390, table 2), into in's
+ *  mixing. Normal: the defaults above. Inverted: sin^2 theta_12 = 0.3034, sin^2 theta_13 =
+ *  0.02244, sin^2 theta_23 = 0.548, Delta m^2_21 = 7.437e-5 eV^2 and Delta m^2_32 = -2.505e-3
+ *  eV^2, so Delta m^2_31 = -2.43063e-3 eV^2. Until 26.7.4 the inverted ordering had NuFIT 6.0's
+ *  with SK atmospheric data (0.308, 0.02231, 0.550, 7.49e-5, -2.484e-3). */
 void SetNeutrinoMixing(NeutrinoOrdering ordering, NeutrinoMatricesInput* in);
 
 /** The smallest sum of the three masses (eV) that the splittings dm21 and dm31 (eV^2) allow:
