@@ -53,6 +53,14 @@ constexpr int kNewtonMaxIterations = 10;
 /* Jacobian reuse: Hairer and Wanner's THET, at the value they advise when a Jacobian
    is expensive. */
 constexpr double kReuseJacobianRate = 0.1;
+/* The step is kept, and with it the factorisation, while the proposed step is between 1 and
+   1.2 times the current one: Hairer and Wanner's QUOT1 and QUOT2. Up to 2 times, as before
+   2026-12-19, a step cut short (to land on x_end, or at the start of a leg) stayed short
+   wherever the error allowed growth by less than a factor 2: 28 steps of 1.9e-7 after the
+   leg ending at x = 35 of the density matrices (T_RH = 1.5 MeV), and 526 steps instead of
+   420 in Robertson's problem. */
+constexpr double kKeepStepMin = 1.0;
+constexpr double kKeepStepMax = 1.2;
 
 /** The collocation polynomial through the stages: y(x0 + s h) = y0 + sum_k P_k(s) Z_k,
  *  with P_k(c_j) = delta_jk and P_k(0) = 0. Beyond s = 1 it extrapolates, which is how
@@ -120,7 +128,8 @@ void evolver_radau5(EvolverDerivs derivs,
                       {EvolverFeature::Jacobian,
                        EvolverFeature::Stats,
                        EvolverFeature::AbsTol,
-                       EvolverFeature::ExactSamples});
+                       EvolverFeature::ExactSamples,
+                       EvolverFeature::ErrorNorm});
 
   const int neq                 = y_size;
   const auto n                  = static_cast<std::size_t>(neq);
@@ -203,14 +212,20 @@ void evolver_radau5(EvolverDerivs derivs,
                x,
                h);
   };
-  /* Error weights: ndf15's, max(|y_old|, |y_new|, abstol). */
-  const auto weighted_max = [&](const double* e, const double* a, const double* b) {
-    double largest = 0.0;
+  /* Error weights: ndf15's, max(|y_old|, |y_new|, abstol); the norm of the weighted errors
+     the largest, or their root mean square (EvolverOptions::error_norm). */
+  const bool rms_norm   = options.error_norm.value_or(EvolverErrorNorm::max_norm) ==
+                          EvolverErrorNorm::rms_norm;
+  const auto error_norm = [&](const double* e, const double* a, const double* b) {
+    double largest     = 0.0;
+    double sum_squares = 0.0;
     for (std::size_t i = 0; i < n; ++i) {
-      const double weight = std::max({std::fabs(a[i]), std::fabs(b[i]), abstol});
-      largest             = std::max(largest, std::fabs(e[i]) / weight);
+      const double weight    = std::max({std::fabs(a[i]), std::fabs(b[i]), abstol});
+      const double weighted  = std::fabs(e[i]) / weight;
+      largest                = std::max(largest, weighted);
+      sum_squares           += weighted * weighted;
     }
-    return largest;
+    return rms_norm ? std::sqrt(sum_squares / static_cast<double>(n)) : largest;
   };
 
   /* Forward only, as EvolverOptionsCheck requires of every evolver. */
@@ -236,7 +251,7 @@ void evolver_radau5(EvolverDerivs derivs,
       dy_tmp[i] = Jf + (f_tmp[i] - f0[i]) / dx;
     }
     const double rh = 1.25 *
-                      std::sqrt(0.5 * weighted_max(dy_tmp.data(), y0.data(), y0.data()) / rtol);
+                      std::sqrt(0.5 * error_norm(dy_tmp.data(), y0.data(), y0.data()) / rtol);
     if (absh * rh > 1.0) {
       absh = 1.0 / rh;
     }
@@ -403,7 +418,7 @@ void evolver_radau5(EvolverDerivs derivs,
       }
       lu_real.Solve(err.data());
       counters.linear_solves += 1;
-      norm_err                = weighted_max(err.data(), y0.data(), y_new.data());
+      norm_err                = error_norm(err.data(), y0.data(), y_new.data());
       if (norm_err >= rtol && (first_step || last_rejected)) {
         /* Hairer and Wanner's second estimate: the first is a linearised bound, and is
            optimistic exactly where a step has just failed. */
@@ -417,7 +432,7 @@ void evolver_radau5(EvolverDerivs derivs,
         }
         lu_real.Solve(err.data());
         counters.linear_solves += 1;
-        norm_err                = weighted_max(err.data(), y0.data(), y_new.data());
+        norm_err                = error_norm(err.data(), y0.data(), y_new.data());
       }
       const double safety = 0.9 * (2.0 * kNewtonMaxIterations + 1.0) /
                             (2.0 * kNewtonMaxIterations + iterations_used);
@@ -483,7 +498,7 @@ void evolver_radau5(EvolverDerivs derivs,
        so that the factorisation, which carries h, still holds. */
     const double ratio        = absh_new / absh;
     const bool reuse_jacobian = iterations_used == 1 || rate_used < kReuseJacobianRate;
-    bool reuse_step           = reuse_jacobian && ratio >= 0.99 && ratio <= 2.0;
+    bool reuse_step           = reuse_jacobian && ratio >= kKeepStepMin && ratio <= kKeepStepMax;
     if (!reuse_jacobian) {
       refresh_jacobian(x);
       jacobian_current = true;

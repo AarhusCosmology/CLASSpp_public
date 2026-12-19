@@ -1746,6 +1746,15 @@ NeutrinoMatricesResult SolveOnce(const NeutrinoMatricesInput& input, double z_ot
     if (input.analytic_jacobian) {
       options.jacobian = jacobian;
     }
+    /* The RMS norm, as fortepiano-opt's Radau. With the inverted ordering the MSW resonance
+       of Delta m^2_31 < 0 sweeps the momenta from the lowest (at T_gamma ~ 8 MeV) to the
+       highest (~1 MeV), and after a reheating below about 2 MeV the neutrinos are still being
+       made then, mostly as nu_e, so that the flavour coherences of the momenta at resonance
+       oscillate with a large amplitude. In the max norm the one most oscillating component
+       set the step: at T_RH = 1 MeV, 9494 steps against 233 with the normal ordering. In the
+       RMS norm 609, with N_eff and Y_p unchanged to 1e-7 and D/H to 2e-6 [measured
+       2026-12-19]. */
+    options.error_norm = EvolverErrorNorm::rms_norm;
     evolver_radau5(derivs, x_from, x_to, state.data(), neq, options);
     result.stats.Add(stats);
     result.me_over_t_end = x_to / all.z.back();

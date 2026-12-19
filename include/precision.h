@@ -262,8 +262,11 @@ struct precision {
    *  fortepiano-opt's report]. 30 holds for all T_RH, so that the grid does not change with it. */
   double bbn_density_matrix_y_max = 30.;
 
-  /** Relative tolerance of the density matrices' radau5 integration. At 1e-5 its N_eff is
-   *  within 1e-5 of the converged one (fortepiano-opt's Radau, same equations). */
+  /** Relative tolerance of the density matrices' radau5 integration, whose error is measured
+   *  in the RMS norm. At 1e-5, N_eff, Y_p and D/H are within 8e-7, 1e-7 and 1.5e-6
+   *  (relative) of a run at 1e-7, without a reheating and at T_RH = 3, 1.5 and 1 MeV, with
+   *  either ordering [measured 2026-12-19; for 1 MeV and the inverted ordering against the
+   *  max norm at 1e-5]. */
   double tol_bbn_density_matrix = 1.e-5;
 
   /** m_e a where the density matrices start; 0 chooses 0.01 (51 MeV) in a standard history
@@ -273,10 +276,11 @@ struct precision {
 
   /** m > 0: every m-th sample of the density matrices' stage is the end of a radau5 step
    *  (fortepiano-opt's lopt_out_steps; tools/bbn_density_matrix.h). 0, the default: steps by
-   *  the error control alone, whose interpolated samples of z are within 1.4e-7 and 6.3e-7
-   *  for x > 10 at T_RH = 3 and 1 MeV; 4 halves that for 54% more time, and 1 makes every
-   *  sample a step end, for references [measured 2026-12-18]. The final values are step
-   *  values either way. */
+   *  the error control alone, whose interpolated samples of z are within 1.1e-6 and 4.1e-6
+   *  for x > 10 at T_RH = 3 and 1 MeV, which moves Y_p by less than 1e-7 and D/H by less
+   *  than 4e-7 (relative); 4 brings them to 2.3e-7 and 2.8e-7 for 20 to 28% more time, and
+   *  1 makes every sample a step end, for references [measured 2026-12-19]. The final values
+   *  are step values either way. */
   int bbn_density_matrix_exact_samples = 0;
 
   /** The density matrices' nu-e kernels at a fixed x are reused for values of z within this

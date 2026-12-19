@@ -85,6 +85,14 @@ enum class EvolverFeature {
   Histograms,    /**< histograms */
   Jacobian,      /**< jacobian */
   ExactSamples,  /**< exact_sample_every */
+  ErrorNorm,     /**< error_norm */
+};
+
+/** How the weighted local errors of the components are combined into the one number that
+ *  the step control compares with rtol (EvolverOptions::error_norm). */
+enum class EvolverErrorNorm {
+  max_norm, /**< the largest, as in ndf15 (MATLAB's ode15s) */
+  rms_norm  /**< the root mean square, as in Hairer and Wanner's RADAU5 and SciPy's Radau */
 };
 
 struct EvolverOptions {
@@ -147,6 +155,16 @@ struct EvolverOptions {
    *  interpolated ones can be off by more than the tolerance (fortepiano-opt's lopt_out_steps,
    *  by Steen Hannestad, 18 December 2026). 0: the steps follow the error control alone. */
   int exact_sample_every = 0;
+
+  /** The norm of the weighted local error. Consumed by radau5; unset, it is max_norm. In
+   *  rms_norm the error of a few components may exceed rtol by up to sqrt(y_size), which suits
+   *  a large system whose results are sums over many components while a few of them oscillate:
+   *  in the max norm those few set the step. In the neutrino density matrices after a reheating
+   *  to 1 MeV, with the inverted ordering, an MSW resonance made the flavour coherences of a
+   *  few momenta oscillate, and radau5 took 9494 steps in the max norm and 609 in the RMS norm,
+   *  for the same N_eff to 1e-7 (2026-12-19). The explicit Runge-Kutta evolvers take their norm
+   *  from erk (ErkControllerConfig::norm). */
+  std::optional<EvolverErrorNorm> error_norm;
 
   /** Maximum BDF order for ndf15. 0 means the evolver's own default (5).
    *  Spelled 0-means-default rather than defaulting to 5 so that "the caller

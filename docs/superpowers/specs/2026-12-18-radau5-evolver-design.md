@@ -5,6 +5,9 @@ step towards BBN after a low reheating. Thomas Tram asked for it the evening bef
 built, so the decisions below are the builder's, each with its reason. Evidence tags: [M] measured here, [C]
 the code says so, [P] stated elsewhere and not re-measured.
 
+**Status 2026-12-19:** decisions 4 and 9 changed by branch `evolver/radau5-rms-norm` (Thomas Tram asked for
+both): the norm of the error is an option, and the step is kept only up to 1.2 times its length.
+
 ## Why
 
 The third step is our own 3x3 density-matrix code for the neutrinos. It is a stiff system of about 540
@@ -43,6 +46,12 @@ changed: the options are an EvolverOptions struct (#417) and the callbacks are F
 4. **ndf15's error weights, max(|y_old|, |y_new|, abstol).** That is what EvolverOptions::abstol means for
    every evolver. The August port used abstol/rtol as the floor, which is Hairer and Wanner's
    atol + rtol |y|.
+   **The norm of the weighted errors is an option since 2026-12-19** (EvolverOptions::error_norm,
+   EvolverFeature::ErrorNorm): unset, the largest, as ndf15; rms_norm, the root mean square, as Hairer and
+   Wanner's RADAU5 and fortepiano-opt. With the inverted ordering, after a reheating to 1 MeV, an MSW resonance
+   makes the flavour coherences of a few momenta oscillate. In the max norm those few set the step: 9494
+   steps against 233 with the normal ordering, and 609 in the RMS norm, for the same N_eff and Y_p to 1e-7
+   [M]. The density matrices use rms_norm. The first step's estimate uses the same norm.
 5. **Forward only.** EvolverOptionsCheck requires an output grid that reaches x_ini from below, so no CLASS++
    evolver integrates backwards. The direction logic of the port was dead code and is gone.
 6. **Dense output passes the derivative of the collocation polynomial.** The August port passed f at the start
@@ -52,6 +61,12 @@ changed: the options are an EvolverOptions struct (#417) and the callbacks are F
    against a step that no longer moves x.
 8. **Not selectable through evolver_type.** Nothing in CLASS asks for it by name yet. Adding it to
    SelectEvolver would make it reachable from the perturbations, where it has not been tested.
+9. **The step is kept, with its factorisation, while the proposed one is 1 to 1.2 times as long**
+   (Hairer and Wanner's QUOT1 and QUOT2; fortepiano-opt keeps it below 1.2). Until 2026-12-19 the band was
+   0.99 to 2, and a step cut short, to land on x_end or at the start of a leg, stayed short wherever the error
+   allowed less than doubling: 28 steps of 1.9e-7 after the density matrices' leg ending at x = 35, and 526
+   steps instead of 420 in Robertson's problem [M]. More factorisations, fewer right-hand sides: 12% fewer
+   in the density matrices at T_RH = 1.5 MeV.
 
 ## Constants
 

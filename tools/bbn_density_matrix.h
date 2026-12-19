@@ -79,9 +79,10 @@ struct NeutrinoMatricesInput {
    *  interpolated within at most m sample intervals (EvolverOptions::exact_sample_every;
    *  fortepiano-opt's lopt_out_steps, by Steen Hannestad). 0: the steps follow the error control
    *  alone. In fortepiano-opt the interpolated samples of z were up to 6e-6 off at rtol 1e-5, and 4
-   *  brought them to 2e-7 for 2 to 6% more time. Here they are 1.4e-7 and 6.3e-7 off for x > 10 at
-   *  T_RH = 3 and 1 MeV without it (radau5 measures the error in the max norm and takes about 2.4
-   *  times the steps), and 4 halves that for 54% more time [measured 2026-12-18, 50 momenta,
+   *  brought them to 2e-7 for 2 to 6% more time. Here, with radau5's error in the RMS norm as in
+   *  fortepiano-opt, they are 1.1e-6 and 4.1e-6 off for x > 10 at T_RH = 3 and 1 MeV without it,
+   *  and 4 brings them to 2.3e-7 and 2.8e-7 for 20 to 28% more time; Y_p and D/H move by less
+   *  than 1e-7 and 4e-7 (relative) either way [measured 2026-12-19, 50 momenta, normal ordering,
    *  against rtol 1e-7 with every sample a step end]. 1 makes every sample a step end, for
    *  references. */
   int exact_sample_every = 0;

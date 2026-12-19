@@ -34,11 +34,17 @@
  *  negligible next to the right-hand side; the spec says when LAPACK would come back.
  *
  *  ERROR WEIGHTS are ndf15's: a component is measured against max(|y_old|, |y_new|,
- *  abstol), and the step is accepted when the largest weighted error is below rtol.
+ *  abstol), and the step is accepted when the largest weighted error is below rtol, or with
+ *  EvolverOptions::error_norm = rms_norm their root mean square, as in Hairer and Wanner's
+ *  RADAU5. The same norm gives the first step.
  *
- *  Honours the jacobian, stats and abstol fields of EvolverOptions, besides what every
- *  evolver honours. A right-hand side that turns non-finite inside a step makes Newton fail and
- *  the step shrink; one that stays non-finite stops the run at the step-size floor. */
+ *  THE STEP is kept, with its factorisation, while the proposed one is between 1 and 1.2
+ *  times as long (Hairer and Wanner's QUOT1, QUOT2).
+ *
+ *  Honours the jacobian, stats, abstol, exact_sample_every and error_norm fields of
+ *  EvolverOptions, besides what every evolver honours. A right-hand side that turns
+ *  non-finite inside a step makes Newton fail and the step shrink; one that stays non-finite
+ *  stops the run at the step-size floor. */
 
 #include "evolver_options.h"
 
