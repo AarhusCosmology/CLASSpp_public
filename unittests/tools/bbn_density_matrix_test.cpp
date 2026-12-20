@@ -126,8 +126,8 @@ void test_nunu_against_fortepiano() {
  *  calculated for every z: the production settings, a reheating at 3 MeV, 12 momenta. Part of
  *  the kernels come from the straight line between two kept sets, and the final N_eff and z
  *  stay within 1e-6, a tenth of the tolerance. The solver then takes a slightly different
- *  sequence of steps: here the two N_eff differ by 1.7e-7, and each is 3.5e-6 from a run at
- *  rtol 1e-8 [measured 2026-12-18]. */
+ *  sequence of steps: here the two N_eff differ by 7e-9, and each is about 1e-8 from a run at
+ *  rtol 1e-8 [measured 2026-12-20]. */
 void test_kernel_reuse() {
   NeutrinoMatricesInput in;
   in.momenta                              = 12;
@@ -248,6 +248,25 @@ void test_jacobian() {
   }
 }
 
+/** Just after the start of a low reheating the plasma is cold in comoving units (z ~ 0.03), and
+ *  neighbouring nodes at large momenta hold occupations many orders of magnitude apart. There
+ *  the nu-nu term's r4, interpolated in ln(1/f - 1), is a geometric mean, whose slope has no
+ *  bound as an occupation goes to zero, and the Jacobian takes it at no less than 1e-10 f_FD
+ *  (Solver::R4Scalar). Measured 2026-12-20 (30 momenta, x = 1.0001e-3): 4e-4 to 5e-4 of each
+ *  row's largest entry, 0.12 to 0.33 without the floor. Not tighter: below the floor the
+ *  right-hand side goes as a power of the occupation, and the differences depend on their step. */
+void test_jacobian_early_in_a_reheating() {
+  for (double trh : {3.0, 4.9173821038503664, 10.0}) {
+    NeutrinoMatricesInput in;
+    in.momenta         = 30;
+    in.reheating_mev   = trh;
+    in.x_start         = 0.001;
+    const double worst = NeutrinoMatricesJacobianError(in, 0.0010001);
+    std::printf("Jacobian early in a reheating, T_RH %g: %.2e\n", trh, worst);
+    assert(worst < 5.0e-3);
+  }
+}
+
 /** The network runs on the stage of a reheating at 1 MeV, where the spectrum at its start
  *  (8.6 MeV) is at w ~ 0.1 and zero at large momenta: a spline of the ratio to Fermi-Dirac
  *  made it fail there until the stage splined ln g (2026-12-18). With 30 momenta Y_p is
@@ -279,6 +298,7 @@ int main() {
   test_annihilation_quadrature_against_fortepiano_opt();
   test_neutrino_masses();
   test_jacobian();
+  test_jacobian_early_in_a_reheating();
   test_network_after_a_reheating_at_1_mev();
   std::printf("bbn density matrix tests passed\n");
   return 0;

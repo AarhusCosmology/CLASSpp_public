@@ -51,6 +51,9 @@ const double kLepton           = -2.0 * std::sqrt(2.0) * kGF * std::pow(kMe, 6) 
    imaginary parts of rho_emu, rho_etau, rho_mutau over f_eq, with f_eq = 1/(e^y + 1); then
    z, w and, after a reheating, ln of the scalar's comoving density. */
 constexpr int kPerNode = 9;
+/* The occupation, relative to Fermi-Dirac, below which the nu-nu Jacobian takes the slope of r4
+   as at this occupation (Solver::R4Scalar). */
+constexpr double kR4OccupationFloor = 1.0e-10;
 
 /** A 3x3 complex matrix, row-major. */
 struct Mat3 {
@@ -1401,29 +1404,6 @@ class Solver {
     return r;
   }
 
-  /** How r4 of a triple moves when node k moves by e: linear in the entries off the
-   *  diagonal, through ln(1/f - 1) (or f / f_FD) on it, with weight 1 - t at the node below
-   *  y4 and t at the node above. */
-  Mat3 R4Derivative(int k0, double t, double y4, int k, const Mat3& e, const Mat3& r4) const {
-    const double weight = k == k0 ? 1.0 - t : t;
-    Mat3 d              = weight * e;
-    for (int a = 0; a < 3; ++a) {
-      const Complex ea = e(a, a);
-      if (ea == Complex(0.0, 0.0)) {
-        continue;
-      }
-      if (g_ok_[3 * k0 + a] != 0 && g_ok_[3 * (k0 + 1) + a] != 0) {
-        const double f  = rho_[k](a, a).real();
-        const double f4 = r4(a, a).real();
-        d(a, a)         = ea * (weight * f4 * (1.0 - f4) / (f * (1.0 - f)));
-      }
-      else {
-        d(a, a) = ea * (weight * FermiDirac(y4) / feq_[k]);
-      }
-    }
-    return d;
-  }
-
   /** out += f W(D), W(M) = M + tr(M) 1, for D with row a = row and column b = col only. */
   static void AddStructured(Mat3* out,
                             const Mat3& f,
@@ -1457,17 +1437,29 @@ class Solver {
     }
   }
 
-  /** d r4 = c U when node k moves by f_eq,k times the unit U = (a, b): the scalar c of
-   *  R4Derivative. */
+  /** d r4 = c U when node k moves by f_eq,k times the unit U = (a, b): linear in the entries off
+   *  the diagonal, through ln(1/f - 1) (or f / f_FD) on it, with weight 1 - t at the node below
+   *  y4 and t at the node above. */
   double R4Scalar(int k0, double t, double y4, int k, int a, int b, const Mat3& r4) const {
     const double weight = k == k0 ? 1.0 - t : t;
     if (a != b) {
       return weight * feq_[k];
     }
     if (g_ok_[3 * k0 + a] != 0 && g_ok_[3 * (k0 + 1) + a] != 0) {
+      /* In ln(1/f - 1) the interpolation of small occupations is a geometric mean, whose slope
+         t f4 / f_k has no bound as f_k goes to zero. Early in a low reheating the plasma is
+         still cold in comoving units (z ~ 0.03 at x = 0.001), and the nodes at large momenta
+         hold f ~ exp(-y / z), down to 1e-250. Beside occupations of 6.5e-140 and 1.6e-125 the
+         slope was 1e12: Jacobian entries of 1e14 where differences give 1e5, and 33 unstable
+         eigenvalues up to 6e7 against one of 1.2. radau5's iteration matrix was then nearly
+         singular, or singular where an entry overflowed, as the last bits of the arithmetic
+         decided [measured 2026-12-20]. Newton resolves f / f_FD to about rtol min(0.03,
+         sqrt(rtol)), 3e-8 at rtol 1e-5, so below 1e-10 f_FD an occupation takes the slope of one
+         at 1e-10 f_FD. Above it the slope is exact; the right-hand side is not changed. */
       const double f  = rho_[k](a, a).real();
       const double f4 = r4(a, a).real();
-      return feq_[k] * weight * f4 * (1.0 - f4) / (f * (1.0 - f));
+      return feq_[k] * weight * f4 * (1.0 - f4) /
+             (std::max(f, kR4OccupationFloor * feq_[k]) * (1.0 - f));
     }
     return feq_[k] * weight * FermiDirac(y4) / feq_[k];
   }
