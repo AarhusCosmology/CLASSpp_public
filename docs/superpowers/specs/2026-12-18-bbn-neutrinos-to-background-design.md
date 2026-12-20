@@ -88,7 +88,12 @@ everything the stage depends on (T_RH, momenta, tolerance, x_start, the mixing p
 radiation below). A shooting rebuilds the species at every step and solves the matrices once. The memo keeps
 the last three solves (18 December, Thomas): an MCMC with T_RH in its own block returns to the previous T_RH
 after a rejected proposal, which a one-solve memo re-solved (14.6 s at 50 momenta on 8 threads, against 0.05 s
-for a run that reuses the stage, measured through Cobaya).
+for a run that reuses the stage, measured through Cobaya). It also keeps, for the whole process, every key at
+which the stage failed with a computation error, and refuses such a key at once with the first message (20
+December): CLiENT with T_RH in a block of its own makes 8 cosmologies x 4 nuisance sets = 32 calls at one T_RH on
+one rank, and on Grendel about 0.3% of T_RH failed, each call taking as long as the first (4 s for most, up to 3449
+s), so that one rank needed 8 to 30 hours for its cluster while the other 95 waited. Failures are few, so all are
+kept. A severe error is not: it is the input's structure, the machine or a bug, not a property of the key.
 
 **Other species' radiation enters the stage's expansion.** The sector's factory runs after every species with a
 closed-form density and before the ultra-light axion and NEDE, which then see the sector's density through its
@@ -149,7 +154,9 @@ Both getters refuse, as get_bbn() does, when there is no sector.
 4b. **Extra radiation**: N_ur = 0.5 beside the sector at T_RH = 3 MeV and in a standard history: the stage's
    N_eff moves (faster expansion), the network's Y_p moves as with the averaged stage, and the fixed point on
    z_end converges as stated.
-5. **The memo**: a theta_s shooting with the stage solves the matrices once (a counter).
+5. **The memo**: a theta_s shooting with the stage solves the matrices once (a counter); a stage that fails
+   with a computation error is refused at once the second time, quoting the first message; a severe error is not
+   remembered.
 6. **BBN is unchanged**: Y_p and D/H as on #541 for the same stage.
 7. **classy**: both getters, their columns and row counts; `Neff_bbn_stage` equals `Neff`; the `write` files.
 

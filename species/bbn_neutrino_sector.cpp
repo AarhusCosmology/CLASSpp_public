@@ -5,9 +5,11 @@
 #include <cmath>
 #include <cstddef>
 #include <exception>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -16,6 +18,7 @@
 #include "arrays.h"
 #include "background.h"
 #include "errors.h"
+#include "nonfinite.h"
 #include "parser.h"
 #include "precision.h"
 #include "quadrature.h"
@@ -75,6 +78,39 @@ struct StageKey {
            y_max == o.y_max && dm31 == o.dm31 && momenta == o.momenta &&
            exact_samples == o.exact_samples && kernel_reuse == o.kernel_reuse && other == o.other;
   }
+  /* A strict weak ordering only when Finite(): a NaN compares false both ways. */
+  bool operator<(const StageKey& o) const {
+    return std::tie(reheating,
+                    rtol,
+                    x_start,
+                    T_cmb,
+                    y_max,
+                    dm31,
+                    momenta,
+                    exact_samples,
+                    kernel_reuse,
+                    other) < std::tie(o.reheating,
+                                      o.rtol,
+                                      o.x_start,
+                                      o.T_cmb,
+                                      o.y_max,
+                                      o.dm31,
+                                      o.momenta,
+                                      o.exact_samples,
+                                      o.kernel_reuse,
+                                      o.other);
+  }
+  /* Whether every number is finite, which nothing has made sure of here: the stage checks some
+     of the input's numbers only when it is solved, and the other species' radiation is whatever
+     their densities give. */
+  bool Finite() const {
+    for (double v : {reheating, rtol, x_start, T_cmb, y_max, dm31, kernel_reuse}) {
+      if (IsNonFinite(v)) {
+        return false;
+      }
+    }
+    return FirstNonFinite(other.data(), static_cast<int>(other.size())) < 0;
+  }
 };
 
 constexpr std::size_t kRemembered = 3;
@@ -87,6 +123,16 @@ std::shared_ptr<const NeutrinoMatricesResult> SolveRemembered(const NeutrinoMatr
   };
   static std::mutex mutex;
   static std::vector<Solve> remembered; /* the most recently used first */
+  /* Every key whose stage failed with a computation error, for the whole process. A sampler
+     that holds T_RH fixed evaluates many cosmologies at it in a row (CLiENT with T_RH in a block
+     of its own: 8 cosmologies x 4 nuisance sets = 32 calls on one rank), and a failing stage
+     takes as long at every call as at the first, up to an hour at 50 momenta: one rank then
+     needed 8 to 30 hours for its cluster while the others waited. The stage fails at a fraction
+     of a percent of T_RH, so keeping every failure costs little. A map to the message rather
+     than a set of keys, at the same cost, so that a refused call still says what went wrong.
+     Only finite keys: operator< orders no others. A severe error is not kept: it is the input's
+     structure, the machine or a bug, and bad_alloc is not even a property of the key. */
+  static std::map<StageKey, std::string> failed;
   const std::scoped_lock lock(mutex);
   for (std::size_t i = 0; i < remembered.size(); ++i) {
     if (remembered[i].key == key) {
@@ -94,7 +140,27 @@ std::shared_ptr<const NeutrinoMatricesResult> SolveRemembered(const NeutrinoMatr
       return remembered.front().result;
     }
   }
-  auto result = std::make_shared<const NeutrinoMatricesResult>(SolveNeutrinoMatrices(input));
+  const bool finite = key.Finite();
+  if (finite) {
+    const auto found = failed.find(key);
+    if (found != failed.end()) {
+      class_stop(
+          "the density-matrix stage failed before at these settings (T_RH = %g MeV) and "
+          "is not solved again in this process: %s",
+          key.reheating,
+          found->second.c_str());
+    }
+  }
+  std::shared_ptr<const NeutrinoMatricesResult> result;
+  try {
+    result = std::make_shared<const NeutrinoMatricesResult>(SolveNeutrinoMatrices(input));
+  }
+  catch (const std::exception& e) {
+    if (finite && IsComputationError(e)) {
+      failed.emplace(key, e.what());
+    }
+    throw;
+  }
   remembered.insert(remembered.begin(), Solve{key, result});
   if (remembered.size() > kRemembered) {
     remembered.pop_back();

@@ -17,6 +17,7 @@
 
 #include "background_module.h"
 #include "cosmology.h"
+#include "errors.h"
 #include "thermodynamics_module.h"
 
 namespace {
@@ -50,6 +51,29 @@ bool Refused(FileContent fc) {
     return true;
   }
   return false;
+}
+
+/* What a run threw, if anything: its message, and whether it is a computation error (classy's
+   CosmoComputationError) or a severe one. */
+struct Outcome {
+  bool thrown      = false;
+  bool computation = false;
+  std::string message;
+};
+
+Outcome Run(FileContent fc) {
+  try {
+    Cosmology cosmology{fc};
+    cosmology.GetThermodynamicsModule();
+  }
+  catch (const std::exception& e) {
+    return {true, IsComputationError(e), e.what()};
+  }
+  return {};
+}
+
+bool SaysFailedBefore(const Outcome& outcome) {
+  return outcome.message.find("failed before") != std::string::npos;
 }
 
 }  // namespace
@@ -188,6 +212,47 @@ int main() {
   assert(
       BbnNeutrinoSector::Find(normal_again.GetThermodynamicsModule()->all_species_)->stage.get() ==
       sector->stage.get());
+
+  /* A stage that fails with a computation error is solved once per process and then refused at
+     once, quoting the first message. A tolerance far below what radau5 can reach fails at its
+     first step, on every platform. */
+  FileContent tight_input = With(massless_input, [](FileContent& fc) {
+    fc.set("tol_bbn_density_matrix", "1e-30");
+  });
+
+  const Outcome tight_first = Run(tight_input);
+  const Outcome tight_again = Run(tight_input);
+  std::printf("tolerance 1e-30, first: %s\n", tight_first.message.c_str());
+  std::printf("tolerance 1e-30, again: %s\n", tight_again.message.c_str());
+  assert(tight_first.thrown && tight_first.computation && !SaysFailedBefore(tight_first));
+  assert(tight_again.thrown && tight_again.computation && SaysFailedBefore(tight_again));
+  assert(tight_again.message.find(tight_first.message) != std::string::npos);
+
+  /* A severe error is not remembered: it is the input's structure, the machine or a bug. A start
+     after the stage's end is refused inside the stage, twice alike. */
+  FileContent late_input = With(massless_input, [](FileContent& fc) {
+    fc.set("bbn_density_matrix_x_start", "1000");
+  });
+
+  const Outcome late_first = Run(late_input);
+  const Outcome late_again = Run(late_input);
+  std::printf("x_start 1000, again: %s\n", late_again.message.c_str());
+  assert(late_first.thrown && !late_first.computation);
+  assert(late_again.thrown && !late_again.computation && !SaysFailedBefore(late_again));
+  assert(late_again.message == late_first.message);
+
+  /* Failures take no place among the three kept solves, and the stage still solves after them. */
+  Cosmology normal_after{normal_input};
+  assert(
+      BbnNeutrinoSector::Find(normal_after.GetThermodynamicsModule()->all_species_)->stage.get() ==
+      sector->stage.get());
+  FileContent loose_input = With(massless_input,
+                                 [](FileContent& fc) { fc.set("tol_bbn_density_matrix", "1e-4"); });
+  Cosmology loose{loose_input};
+  const auto* loose_sector = BbnNeutrinoSector::Find(loose.GetThermodynamicsModule()->all_species_);
+  std::printf("tolerance 1e-4 after the failures: N_eff %.6f\n", loose_sector->NeffTotal());
+  assert(loose_sector->stage.get() != sector->stage.get());
+  assert(std::fabs(loose_sector->NeffTotal() - neff) < 1.0e-3);
 
   /* Refused: a negative mass sum, an unknown ordering; an eigenstate's temperature, degeneracy
      or mass set through its instance; keys of an eigenstate that is not built; a species beside
