@@ -28,6 +28,9 @@
 
 namespace {
 
+/* The tests below run on the REACLIB file, the default until the tables came: they
+   test the solver, and the numbers measured in their comments were measured with it.
+   test_rate_files is the one that compares the shipped files. */
 std::string RatesFile() {
   return std::string(__CLASSDIR__) + "/bbn/rates_reaclib.dat";
 }
@@ -197,6 +200,57 @@ void test_light_element_abundances() {
     assert(Y >= 0.0);
   }
   assert(r.Yp_mass > 0.24 && r.Yp_mass < 0.25);
+}
+
+/** The three shipped rate files at the Planck baryon density and tau_n = 879.4 s.
+ *
+ *  MEASURED 2026-12-21, with the weak rates as they were then:
+ *      file                 D/H         He3/H       Li7/H        4 Y_He4
+ *      rates_reaclib        2.5088e-5   1.0369e-5   4.857e-10    0.246751
+ *      rates_primat2024     2.4369e-5   1.0389e-5   5.540e-10    0.246790
+ *      rates_pis2020        2.5103e-5   1.0469e-5   5.409e-10    0.246672
+ *  The references are other codes with the same rates, not these numbers: PRIMAT
+ *  itself gives 2.4371e-5, 1.0401e-5 and 5.561e-10 and PRyMordial 2.4348e-5, 1.0386e-5
+ *  and 5.554e-10 (both with the twelve reactions only, and with weak rates that raise
+ *  D/H by 0.07% over ours), and PArthENoPE 3.0, whose three deuterium rates
+ *  rates_pis2020 has, 2.51e-5 (Gariazzo et al. 2022; 2.5096e-5 from its public source).
+ *  With the fits of rates_reaclib the same comparison was 2.9% and 13% off in D/H and
+ *  Li7/H, most of it d(p,gamma)He3 from before LUNA and Be7(n,p)Li7.
+ *
+ *  Helium does not care: the three files are within 1.2e-4 of each other. */
+void test_rate_files() {
+  const auto solve = [](const char* file) {
+    BbnInput in   = BaseInput();
+    in.rates_file = std::string(__CLASSDIR__) + file;
+    in.omega_b    = 0.02242;
+    in.tau_n      = 879.4;
+    return SolveBbn(in);
+  };
+  const BbnResult reaclib = solve("/bbn/rates_reaclib.dat");
+  const BbnResult primat  = solve("/bbn/rates_primat2024.dat");
+  const BbnResult pis     = solve("/bbn/rates_pis2020.dat");
+  std::printf("  rate files: D/H %.4e %.4e %.4e  He3/H %.4e %.4e %.4e  Li7/H %.4e %.4e %.4e\n",
+              reaclib.DoverH,
+              primat.DoverH,
+              pis.DoverH,
+              reaclib.He3overH,
+              primat.He3overH,
+              pis.He3overH,
+              reaclib.Li7overH,
+              primat.Li7overH,
+              pis.Li7overH);
+
+  /* PRIMAT's rates give PRIMAT's abundances. */
+  assert(std::fabs(primat.DoverH / 2.4371e-5 - 1.0) < 3.0e-3);
+  assert(std::fabs(primat.He3overH / 1.0401e-5 - 1.0) < 5.0e-3);
+  assert(std::fabs(primat.Li7overH / 5.561e-10 - 1.0) < 1.0e-2);
+  /* PArthENoPE's deuterium rates give PArthENoPE's deuterium, 3% above. */
+  assert(std::fabs(pis.DoverH / 2.51e-5 - 1.0) < 5.0e-3);
+  assert(pis.DoverH / primat.DoverH > 1.025 && pis.DoverH / primat.DoverH < 1.035);
+  /* The REACLIB fits were the same 3% above PRIMAT, for another reason. */
+  assert(reaclib.DoverH / primat.DoverH > 1.025 && reaclib.DoverH / primat.DoverH < 1.035);
+  assert(std::fabs(reaclib.Yp_nucleon - primat.Yp_nucleon) < 1.0e-4);
+  assert(std::fabs(pis.Yp_nucleon - primat.Yp_nucleon) < 2.0e-4);
 }
 
 /** The entropy transfer across e+- annihilation.
@@ -776,6 +830,7 @@ int main() {
   test_Yp_against_table();
   test_weak_corrections_in_Yp();
   test_light_element_abundances();
+  test_rate_files();
   test_entropy_transfer();
   test_standard_model_neff();
   test_electron_mass_neff();

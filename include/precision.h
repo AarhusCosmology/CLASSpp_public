@@ -218,11 +218,19 @@ struct precision {
 
   /**
    * Forward nuclear reaction rates for the solved BBN network, used when
-   * `YHe = network` instead of the interpolation table above. JINA REACLIB
-   * seven-parameter form; see tools/bbn_rates.h. Reverse rates are derived by
-   * detailed balance and are deliberately not expressible in this file.
+   * `YHe = network` instead of the interpolation table above. Tables of the rate
+   * against T9 or JINA REACLIB seven-parameter sets; see tools/bbn_rates.h. Reverse
+   * rates are derived by detailed balance and are deliberately not expressible in
+   * this file. Three files are shipped:
+   *  - `/bbn/rates_primat2024.dat` (default): the twelve key reactions as the tables of
+   *    PRIMAT's compilation, with d(p,gamma)He3 of Moscoso et al. (2021), which
+   *    includes the LUNA measurement;
+   *  - `/bbn/rates_pis2020.dat`: the same with the three deuterium reactions of
+   *    PArthENoPE 3.0, for which D/H is 2.5% higher;
+   *  - `/bbn/rates_reaclib.dat`: the REACLIB fits that were the default until version
+   *    26.7, with d(p,gamma)He3 of Descouvemont et al. (2004), before LUNA.
    */
-  std::string bbn_rates_file = "/bbn/rates_reaclib.dat";
+  std::string bbn_rates_file = "/bbn/rates_primat2024.dat";
 
   /**
    * Rate coefficients of the neutrino decoupling in the solved BBN network, and

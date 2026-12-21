@@ -1,10 +1,14 @@
 #pragma once
 
-/** @file bbn_rates.h Forward rates from a REACLIB data file; reverse rates by detailed balance.
+/** @file bbn_rates.h Forward rates from a data file, as REACLIB fits or as tables; reverse
+ *  rates by detailed balance.
  *
- *  Design: docs/superpowers/specs/2026-09-06-bbn-nuclear-network-design.md section 4
+ *  Design: docs/superpowers/specs/2026-09-06-bbn-nuclear-network-design.md section 4, and
+ *  docs/superpowers/specs/2026-12-21-bbn-tabulated-rates-design.md for the tables.
  *
- *  Forward rates are DATA, read from bbn/rates_reaclib.dat. Reverse rates are not:
+ *  Forward rates are DATA, read from the file named by bbn_rates_file. A reaction is given
+ *  either by REACLIB seven-parameter sets, which sum, or by a table of the rate against T9,
+ *  which is the form the recent evaluations are published in. Reverse rates are not data:
  *  they are computed here from the nuclide degeneracies and masses in
  *  bbn_nuclides.h. There is deliberately no way to supply a reverse rate, so a
  *  wrong rate file produces a wrong abundance -- which a test can catch -- rather
@@ -31,10 +35,17 @@ class BbnRates {
   /** Loads and validates the whole network. Throws (severe) if the file is
    *  missing, malformed, names a reaction the code does not know, or omits one it
    *  does. There are no defaults: a missing rate must fail loudly rather than
-   *  quietly produce a plausible-looking abundance. */
+   *  quietly produce a plausible-looking abundance.
+   *
+   *  A line is either `<reaction> <label> a0 ... a6`, one REACLIB set, or
+   *  `<reaction> <label> table <T9> <rate>`, one point of a table. A reaction with
+   *  both kinds of line is refused, and so is a table with fewer than four points,
+   *  with temperatures that do not increase, with a rate that is not positive, or
+   *  that ends below kReaclibT9Max. */
   explicit BbnRates(const std::string& rates_file);
 
-  /** Forward rate at T9 = T / 10^9 K. */
+  /** Forward rate at T9 = T / 10^9 K. Throws (severe) below the first point of a
+   *  tabulated rate: a table is not extrapolated downwards. */
   double Forward(int reaction, double T9) const;
 
   /** Reverse rate at T9, by detailed balance from the forward rate. */
@@ -71,7 +82,19 @@ class BbnRates {
     int surplus;     /**< massive reactants minus massive products */
   };
 
+  /** A tabulated rate: the natural cubic spline of ln(N_A <sigma v>) in ln(T9) through the
+   *  points of the file. Empty for a reaction given by fit sets. */
+  struct Table {
+    std::vector<double> ln_t9;
+    std::vector<double> ln_rate;
+    std::vector<double> dd; /**< second derivatives of the spline at the points */
+  };
+
+  /** The spline of `table` at ln(T9), which must lie within the table. */
+  static double TableAt(const Table& table, double ln_t9);
+
   std::vector<std::vector<FitSet>> sets_; /**< indexed by BbnReactionIndex */
+  std::vector<Table> tables_;             /**< indexed by BbnReactionIndex */
   std::vector<DetailedBalance> balance_;  /**< indexed by BbnReactionIndex */
   std::string source_file_;
   std::string provenance_;
@@ -79,9 +102,9 @@ class BbnRates {
 
 /** Temperature conversions. T9 is the natural variable for reaction rates
  *  (REACLIB is written in it); MeV is the natural variable for everything else. */
-/** Upper end of the REACLIB fits' validity. Above this the fit argument is held
- *  fixed; see the comment in BbnRates::Forward for why that is safe and why
- *  simply starting the integration lower is not. */
+/** Upper end of the REACLIB fits' validity, and of the tables. Above this the
+ *  argument of a fit or a table is held fixed; see the comment in BbnRates::Forward
+ *  for why that is safe and why simply starting the integration lower is not. */
 inline constexpr double kReaclibT9Max = 10.0;
 
 inline constexpr double kMeVPerT9 = 8.617333262e-2; /* k_B * 10^9 K, in MeV */
