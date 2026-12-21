@@ -95,7 +95,21 @@ BbnInput BaseInput() {
  *  [0.00998, 0.03493] and DeltaN in [-3, +7]:
  *      Yp = rho_He4/rho_b   mean +9.5e-5, rms 1.2e-4, max |d| 2.2e-4
  *      Yp = 4 * Y_He4       mean +1.4e-3, rms 1.4e-3, max |d| 1.6e-3
- *  The mass fraction wins by a factor of seven, so that is what CLASS is fed. */
+ *  The mass fraction wins by a factor of seven, so that is what CLASS is fed.
+ *
+ *  MEASURED AGAIN, 2026-12-21, over the 20 points below, with the weak rates of
+ *  docs/superpowers/specs/2026-12-21-bbn-weak-rate-corrections-design.md (mass
+ *  fraction; mean, rms, max |d|):
+ *      Born and Coulomb only          -1.29e-3, 1.29e-3, 1.44e-3
+ *      with the radiative correction  -7.1e-4,  7.1e-4,  7.8e-4
+ *      with the finite nucleon mass   -6.8e-5,  8.4e-5,  1.5e-4
+ *      with both (the default)        +5.3e-4,  5.4e-4,  6.6e-4
+ *  The 9.5e-5 of September was a cancellation: a Coulomb factor on the positron
+ *  channels that should not be there (+1.45e-3) against the two corrections that
+ *  were missing (-1.8e-3). The table is PArthENoPE 1.2, whose weak rates predate
+ *  PRIMAT's treatment of these corrections; with them this network is 5e-4 above the
+ *  table and within 1e-4 of PRIMAT and of PRyMordial (test_weak_corrections_in_Yp).
+ *  The choice of convention stands: 4 Y_He4 is 1.9e-3 above the table. */
 void test_Yp_against_table() {
   const SbbnTable table = LoadTable();
   double worst_mass     = 0.0;
@@ -114,11 +128,47 @@ void test_Yp_against_table() {
     }
   }
 
-  /* The acceptance target from the design, 5e-4 absolute. */
-  assert(worst_mass < 5.0e-4);
+  /* The acceptance target of the design was 5e-4 absolute. The measured 6.6e-4 misses
+     it for the reason above; the bound says that it is not more than that. */
+  assert(worst_mass < 8.0e-4);
   /* ...and the other convention must fail it, or the comparison would not be
      discriminating and the choice would be unsupported. */
   assert(worst_nucleon > 1.0e-3);
+}
+
+/** What each correction to the weak rates is worth in Y_p, against the same
+ *  corrections in PRyMordial (Burns, Tait and Valli 2024), run with its switches at
+ *  omega_b = 0.02242 and tau_n = 878.4 s in the low-reheating study of December 2026:
+ *  radiative (zero temperature, resummed) +5.9e-4, finite nucleon mass +1.21e-3, in
+ *  4 Y_He4. MEASURED here, 2026-12-21: +5.82e-4 and +1.212e-3, and +1.805e-3 together.
+ *
+ *  The absolute value with both is 0.24689, against 0.24703 in PRyMordial and
+ *  0.24700 in PRIMAT 0.3.3 at the same lifetime. The 1e-4 that is left was there
+ *  before the corrections (0.24660 against 0.24667 with the old rates in both), so it
+ *  is not in the weak rates. */
+void test_weak_corrections_in_Yp() {
+  const auto Yp = [](bool radiative, bool finite_mass) {
+    BbnInput in         = BaseInput();
+    in.omega_b          = 0.02242;
+    in.tau_n            = 878.4;
+    in.weak_radiative   = radiative;
+    in.weak_finite_mass = finite_mass;
+    return SolveBbn(in).Yp_nucleon;
+  };
+  const double born        = Yp(false, false);
+  const double radiative   = Yp(true, false) - born;
+  const double finite_mass = Yp(false, true) - born;
+  const double both        = Yp(true, true) - born;
+  std::printf("weak corrections in Y_p: radiative %+.3e, finite mass %+.3e, both %+.3e (to %.5f)\n",
+              radiative,
+              finite_mass,
+              both,
+              born + both);
+  assert(std::fabs(radiative - 5.9e-4) < 3.0e-5);
+  assert(std::fabs(finite_mass - 1.21e-3) < 3.0e-5);
+  /* Each is a small change of the rates, so they add. */
+  assert(std::fabs(both - radiative - finite_mass) < 2.0e-5);
+  assert(std::fabs(born + both - 0.24703) < 2.0e-4);
 }
 
 /** Absolute abundances at the Planck baryon density.
@@ -724,6 +774,7 @@ void test_history_table() {
 
 int main() {
   test_Yp_against_table();
+  test_weak_corrections_in_Yp();
   test_light_element_abundances();
   test_entropy_transfer();
   test_standard_model_neff();

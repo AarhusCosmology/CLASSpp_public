@@ -37,6 +37,27 @@ double SplineAt(const std::vector<double>& x,
   return a * y[i0] + b * y[i1] + ((a * a * a - a) * dd[i0] + (b * b * b - b) * dd[i1]) * h2;
 }
 
+/** The first and second derivatives of the same spline. */
+void SplineDerivativesAt(const std::vector<double>& x,
+                         const double* y,
+                         const double* dd,
+                         int stride,
+                         int col,
+                         int lo,
+                         double v,
+                         double* d1,
+                         double* d2) {
+  const double h = x[lo + 1] - x[lo];
+  const double a = (x[lo + 1] - v) / h;
+  const double b = 1.0 - a;
+  const int i0   = lo * stride + col;
+  const int i1   = i0 + stride;
+  const double c = ((3.0 * b * b - 1.0) * dd[i1] - (3.0 * a * a - 1.0) * dd[i0]) * h / 6.0;
+
+  *d1 = (y[i1] - y[i0]) / h + c;
+  *d2 = a * dd[i0] + b * dd[i1];
+}
+
 /** ln(e^u + 1) for u >= 0 without overflow. */
 double LogOnePlusExp(double u) {
   return u + std::log1p(std::exp(-u));
@@ -284,17 +305,35 @@ double BbnNeutrinoStage::LnAAt(double T_gamma_mev) const {
 }
 
 double BbnNeutrinoStage::Occupation(int sample, double ln_a, double energy_mev) const {
-  const double y     = std::exp(ln_a) * energy_mev;
+  double d1 = 0.;
+  double d2 = 0.;
+  return Occupation(sample, ln_a, energy_mev, &d1, &d2);
+}
+
+double BbnNeutrinoStage::Occupation(
+    int sample, double ln_a, double energy_mev, double* d1, double* d2) const {
+  const double a     = std::exp(ln_a);
+  const double y     = a * energy_mev;
   const double yc    = std::clamp(y, s_.y.front(), s_.y.back());
   const int lo       = Bracket(s_.y, yc);
-  const double log_g = SplineAt(s_.y,
-                                &log_ratio_[static_cast<std::size_t>(sample) * n_y_],
-                                &log_ratio_dd_[static_cast<std::size_t>(sample) * n_y_],
-                                1,
-                                0,
-                                lo,
-                                yc);
-  /* g / (e^{y/w} + 1), written not to overflow at large y. */
-  const double u = y / s_.w[sample];
-  return std::exp(log_g - u) / (1.0 + std::exp(-u));
+  const double* ln_g = &log_ratio_[static_cast<std::size_t>(sample) * n_y_];
+  const double* dd   = &log_ratio_dd_[static_cast<std::size_t>(sample) * n_y_];
+  const double log_g = SplineAt(s_.y, ln_g, dd, 1, 0, lo, yc);
+  /* ln g is held outside the grid, so its derivatives vanish there. */
+  double s1 = 0.;
+  double s2 = 0.;
+  if (y >= s_.y.front() && y <= s_.y.back()) {
+    SplineDerivativesAt(s_.y, ln_g, dd, 1, 0, lo, yc, &s1, &s2);
+  }
+  /* f = g F with F = 1 / (e^{y/w} + 1). g F is formed as one exponential, as g alone
+     overflows early after a low reheating; F' and F'' in y through 1 - F. */
+  const double w      = s_.w[sample];
+  const double u      = y / w;
+  const double em     = std::exp(-u);
+  const double f      = std::exp(log_g - u) / (1.0 + em);
+  const double blocks = 1.0 / (1.0 + em); /* 1 - F */
+  const double l1     = s1 - blocks / w;  /* d ln f / dy */
+  *d1                 = a * f * l1;
+  *d2                 = a * a * f * (l1 * l1 + s2 - blocks * (1.0 - blocks) / (w * w));
+  return f;
 }

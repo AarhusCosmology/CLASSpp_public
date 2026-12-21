@@ -378,7 +378,11 @@ BbnWeakTable WeakTableOnStage(const BbnWeakRates& weak,
     const double T    = stage.TGamma(ln_a);
     weak.Rates(
         T,
-        [&stage, i, ln_a](double energy_mev) { return stage.Occupation(i, ln_a, energy_mev); },
+        [&stage, i, ln_a](double energy_mev) {
+          BbnNeutrinoOccupation o;
+          o.f = stage.Occupation(i, ln_a, energy_mev, &o.d1, &o.d2);
+          return o;
+        },
         stage.TailTemperature(i, ln_a),
         &np[k],
         &pn[k]);
@@ -568,7 +572,10 @@ BbnResult SolveBbn(const BbnInput& input, const BbnNeutrinoStage& stage) {
                     kPairsGone);
 
   const BbnRates rates(input.rates_file);
-  const BbnWeakRates weak(input.tau_n, input.electron_mass);
+  const BbnWeakRates weak(input.tau_n,
+                          input.electron_mass,
+                          256,
+                          {input.weak_radiative, input.weak_finite_mass});
 
   /* The history rows, evenly spaced in ln T, and where the stage has those
      temperatures. The first and the last are the ends of the integration. */

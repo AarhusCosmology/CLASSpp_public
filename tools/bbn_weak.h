@@ -2,7 +2,9 @@
 
 /** @file bbn_weak.h Two-temperature n <-> p weak rates, normalized to the neutron lifetime.
  *
- *  Design: docs/superpowers/specs/2026-09-06-bbn-nuclear-network-design.md section 5
+ *  Design: docs/superpowers/specs/2026-09-06-bbn-nuclear-network-design.md section 5,
+ *  and docs/superpowers/specs/2026-12-21-bbn-weak-rate-corrections-design.md for the
+ *  radiative and finite-nucleon-mass corrections.
  *
  *  These rates, not the nuclear network, are what set Y_p: essentially every
  *  neutron that survives to the deuterium bottleneck ends up in He4, so Y_p is
@@ -15,12 +17,18 @@
  *  so both are explicit arguments everywhere in this interface.
  *
  *  What is included: Born phase space, Pauli blocking in every final state, the
- *  Coulomb (Fermi function) correction on the channels where the charged lepton
- *  and the proton coexist, and normalization to the measured neutron lifetime,
- *  which absorbs G_F, V_ud and g_A.
+ *  Coulomb (Fermi function) correction on the channels where the electron and the
+ *  proton are on the same side of the reaction, the zero-temperature radiative
+ *  correction, the finite-nucleon-mass corrections (recoil, weak magnetism and the
+ *  thermal motion of the nucleons), and normalization to the measured neutron
+ *  lifetime, which absorbs G_F, V_ud and the constant factors of the radiative
+ *  correction. The last two follow Pitrou, Coc, Uzan and Vangioni, Phys. Rep. 754
+ *  (2018) 1 (arXiv:1801.08023), sections III.E and III.G, and both can be switched off
+ *  (BbnWeakCorrections).
  *
- *  What is NOT included: finite-nucleon-mass (recoil) corrections, thermal
- *  radiative corrections, and any neutrino chemical potential.
+ *  What is NOT included: the finite-temperature radiative corrections (their
+ *  section III.F; -1e-5 in Y_p), the relativistic form of the Fermi function (+3e-5),
+ *  and any neutrino chemical potential.
  */
 
 #include <functional>
@@ -28,20 +36,48 @@
 
 class BbnWeakTable;
 
+/** The electron-neutrino occupation at one energy, with its first two derivatives
+ *  in the energy. The finite-nucleon-mass corrections need the derivatives: the
+ *  recoil of the nucleon shifts the neutrino's energy, and its thermal motion
+ *  smears it. */
+struct BbnNeutrinoOccupation {
+  double f  = 0.; /**< occupation */
+  double d1 = 0.; /**< df/dE, 1/MeV */
+  double d2 = 0.; /**< d^2f/dE^2, 1/MeV^2 */
+};
+
 /** The electron-neutrino occupation as a function of the neutrino energy in MeV,
  *  for neutrinos and antineutrinos alike (no chemical potential). */
-using NeutrinoOccupation = std::function<double(double energy_mev)>;
+using NeutrinoOccupation = std::function<BbnNeutrinoOccupation(double energy_mev)>;
+
+/** The corrections to the Born rates beyond the Coulomb factor. Both are on in the
+ *  network; the switches are there to measure what each is worth and for the exact
+ *  identities of the Born rates, which the tests check. */
+struct BbnWeakCorrections {
+  /** The zero-temperature radiative correction: Sirlin's function of the electron
+   *  and neutrino energies. The factors that resum its leading logarithms
+   *  (Czarnecki, Marciano and Sirlin 2004) are constants, which the normalization to
+   *  tau_n removes. It multiplies a reaction and its reverse alike, so detailed
+   *  balance at a common temperature survives it exactly. */
+  bool radiative = true;
+  /** The corrections of first order in (E, T)/m_N: recoil, weak magnetism and the
+   *  thermal motion of the nucleons. With them the equilibrium ratio is
+   *  (m_n/m_p)^{3/2} exp(-Q/T) to that order, not exp(-Q/T). */
+  bool finite_mass = true;
+};
 
 class BbnWeakRates {
  public:
   /** @param tau_n_seconds        free neutron lifetime; the single normalization input
    *  @param electron_mass_ratio  m_e during BBN over the laboratory value
    *  @param nodes                Gauss-Legendre nodes per channel integral
+   *  @param corrections          which corrections beyond Born and Coulomb to include
    *
    *  The integrals are in units of m_e, so at m_e = r m_e,lab the rate is
-   *  K r^5 I(Q/m_e, m_e/T, m_e/T_nu): the phase space scales as m_e^5, while the
-   *  normalisation K = 1/(tau_n I_decay(Q/m_e,lab)) stays at the laboratory mass,
-   *  because tau_n is measured today. Q = m_n - m_p does not change.
+   *  K r^5 I(Q/m_e, m_N/m_e, m_e/T, m_e/T_nu): the phase space scales as m_e^5, while
+   *  the normalisation K = 1/(tau_n I_decay(Q/m_e,lab, m_N/m_e,lab)) stays at the
+   *  laboratory mass, because tau_n is measured today. Q = m_n - m_p and the nucleon
+   *  masses do not change. I_decay carries the same corrections as the rates.
    *
    *  These integrals converge algebraically rather than spectrally, because
    *  beta = sqrt(eps^2 - 1) puts a square-root branch point exactly at the
@@ -51,7 +87,10 @@ class BbnWeakRates {
    *  propagates to well under 1e-6 in Y_p, far below anything else in the
    *  budget, and the integrals are cheap enough that buying the extra margin
    *  over 128 costs nothing measurable. */
-  explicit BbnWeakRates(double tau_n_seconds, double electron_mass_ratio = 1.0, int nodes = 256);
+  explicit BbnWeakRates(double tau_n_seconds,
+                        double electron_mass_ratio     = 1.0,
+                        int nodes                      = 256,
+                        BbnWeakCorrections corrections = {});
 
   /** Total n -> p and p -> n rates in s^-1, summed over all three channels.
    *
@@ -62,7 +101,10 @@ class BbnWeakRates {
   /** The same rates for any electron-neutrino spectrum, given as its occupation.
    *  This is how a momentum-resolved neutrino stage enters
    *  (docs/superpowers/specs/2026-12-17-bbn-neutrino-stage-design.md). The
-   *  integrals and the quadrature are those of the temperature path.
+   *  integrals and the quadrature are those of the temperature path. The spectrum
+   *  is in every term, the finite-nucleon-mass ones included: after a low reheating
+   *  it is far from thermal, and those terms evaluated on a thermal spectrum with
+   *  the same energy density overestimate the shift of Y_p by 10% [M, the spec].
    *
    *  @param tail_mev  the temperature of the spectrum's exponential tail. The two
    *                   channels integrated over the neutrino energy run to 60 times
@@ -76,15 +118,17 @@ class BbnWeakRates {
 
  private:
   double tau_n_;
-  double m_e_;            /**< electron mass during BBN, MeV */
-  double q_ = 0.;         /**< Q / m_e at that mass */
+  double m_e_;                     /**< electron mass during BBN, MeV */
+  BbnWeakCorrections corrections_; /**< beyond Born and Coulomb */
+  double q_ = 0.;                  /**< Q / m_e at that mass */
   double norm_;           /**< K r^5, s^-1: 1 / (tau_n * vacuum phase-space integral), rescaled */
   std::vector<double> x_; /**< Gauss-Legendre abscissae on [0,1] */
   std::vector<double> w_; /**< Gauss-Legendre weights on [0,1] */
 
   /** The six channel integrals, with the neutrino occupation f_nu(w) of the energy w
-   *  in units of THIS electron mass, out to `nu_span` (also in m_e) for the two
-   *  channels integrated over the neutrino energy. */
+   *  in units of THIS electron mass (a BbnNeutrinoOccupation in those units), out to
+   *  `nu_span` (also in m_e) for the two channels integrated over the neutrino
+   *  energy. */
   template <typename Occupation>
   void Channels(double T_gamma_mev,
                 const Occupation& f_nu,

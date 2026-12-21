@@ -53,6 +53,10 @@ struct BbnInput {
   bool neutrino_heating = true;
   /** The finite-temperature QED correction to the plasma (bbn_plasma.h). */
   bool qed_plasma = true;
+  /** The zero-temperature radiative correction to the n <-> p rates (bbn_weak.h). */
+  bool weak_radiative = true;
+  /** The finite-nucleon-mass corrections to the n <-> p rates (bbn_weak.h). */
+  bool weak_finite_mass = true;
   /** The decoupling rate coefficients; required when neutrino_heating is on. */
   std::string neutrino_rates_file;
 

@@ -287,6 +287,87 @@ void test_spectrum_outside_the_grid() {
   assert(Close(stage.Occupation(i, ln_a, 0.0), Fd(0.0), 1.0e-6));
 }
 
+/** The derivatives of the spectrum in the energy, which the finite-nucleon-mass
+ *  corrections of the weak rates take (bbn_weak.h).
+ *
+ *  They must be the derivatives of the occupation that is returned, which a central
+ *  difference of it checks at any momentum inside the grid, and those of the thermal
+ *  spectrum the samples hold. Stored against its own temperature the ratio is 1 and
+ *  both come back to rounding; stored against w = 1 they come from the spline of ln g,
+ *  to 3.1e-8 and 7.9e-7 of the spectrum's own scale [M]. */
+void test_spectrum_derivatives() {
+  /* Fermi-Dirac at temperature T (in MeV) and its derivatives in the energy. */
+  const auto fd = [](double energy, double T, double* d1, double* d2) {
+    const double f = Fd(energy / T);
+    *d1            = -f * (1.0 - f) / T;
+    *d2            = f * (1.0 - f) * (1.0 - 2.0 * f) / (T * T);
+    return f;
+  };
+
+  const BbnNeutrinoStage own(ThermalSamples(16, 5, 20.0, true));
+  const BbnNeutrinoStage splined(ThermalSamples(64, 81, 40.0));
+  double worst_d1 = 0.0;
+  double worst_d2 = 0.0;
+  for (int i = 0; i < 16; i += 3) {
+    const double ln_a = own.LnA(i);
+    const double a    = std::exp(ln_a);
+    const double T    = ROf(ln_a) / a;
+    for (double y = 0.013; y < 60.0; y += 0.37) {
+      double d1      = 0.;
+      double d2      = 0.;
+      double e1      = 0.;
+      double e2      = 0.;
+      const double f = own.Occupation(i, ln_a, y / a, &d1, &d2);
+      const double e = fd(y / a, T, &e1, &e2);
+      assert(Close(f, e, 1.0e-13));
+      assert(Close(f, own.Occupation(i, ln_a, y / a), 0.0));
+      assert(std::fabs(d1 - e1) < 1.0e-12 * e / T);
+      assert(std::fabs(d2 - e2) < 1.0e-12 * e / (T * T));
+    }
+  }
+  for (int i = 0; i < splined.Samples(); i += 7) {
+    const double ln_a = splined.LnA(i);
+    const double a    = std::exp(ln_a);
+    const double T    = ROf(ln_a) / a;
+    for (double y = 0.013; y < 35.0; y += 0.37) {
+      double d1      = 0.;
+      double d2      = 0.;
+      double e1      = 0.;
+      double e2      = 0.;
+      const double f = splined.Occupation(i, ln_a, y / a, &d1, &d2);
+      const double e = fd(y / a, T, &e1, &e2);
+      worst_d1       = std::max(worst_d1, std::fabs(d1 - e1) * T / e);
+      worst_d2       = std::max(worst_d2, std::fabs(d2 - e2) * T * T / e);
+
+      /* The derivatives of the returned occupation, by central differences. */
+      const double h  = 1.0e-4 * T;
+      double up1      = 0.;
+      double dn1      = 0.;
+      double unused   = 0.;
+      const double up = splined.Occupation(i, ln_a, y / a + h, &up1, &unused);
+      const double dn = splined.Occupation(i, ln_a, y / a - h, &dn1, &unused);
+      assert(std::fabs((up - dn) / (2.0 * h) - d1) < 1.0e-6 * f / T);
+      assert(std::fabs((up1 - dn1) / (2.0 * h) - d2) < 1.0e-6 * f / (T * T));
+    }
+  }
+  std::printf("spectrum derivatives: worst T |df'| / f = %.2e, T^2 |df''| / f = %.2e\n",
+              worst_d1,
+              worst_d2);
+  assert(worst_d1 < 2.0e-7);
+  assert(worst_d2 < 5.0e-6);
+
+  /* Outside the grid ln g is held, and the derivatives are those of g times the
+     Fermi-Dirac spectrum at w. */
+  const int i       = 20;
+  const double ln_a = splined.LnA(i);
+  const double a    = std::exp(ln_a);
+  double d1         = 0.;
+  double d2         = 0.;
+  const double f    = splined.Occupation(i, ln_a, 50.0 / a, &d1, &d2);
+  assert(Close(d1, -f * a, 1.0e-12));
+  assert(Close(d2, f * a * a, 1.0e-12));
+}
+
 /** Samples the network cannot use must be refused at construction, where the
  *  producer is still on the stack, not discovered as a NaN in Y_p. */
 void test_refuses_unusable_samples() {
@@ -344,6 +425,7 @@ int main() {
   test_inverse_temperature();
   test_frozen_continuation();
   test_spectrum_outside_the_grid();
+  test_spectrum_derivatives();
   test_refuses_unusable_samples();
   std::printf("bbn stage tests passed\n");
   return 0;

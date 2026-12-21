@@ -115,6 +115,12 @@ class BbnNeutrinoStage {
    *  the frozen continuation of the last sample. */
   double Occupation(int sample, double ln_a, double energy_mev) const;
 
+  /** The same, with the first two derivatives of f_nue in the energy (1/MeV and
+   *  1/MeV^2) from the spline of ln g. The finite-nucleon-mass corrections of the weak
+   *  rates need them (bbn_weak.h). Outside the momentum grid, where ln g is held, they
+   *  are those of the Fermi-Dirac spectrum at w. */
+  double Occupation(int sample, double ln_a, double energy_mev, double* d1, double* d2) const;
+
   /** The temperature (MeV) of the exponential tail of sample `sample`'s spectrum at
    *  ln_a: w/a. The weak rates integrate the neutrino energy to 60 times it. */
   double TailTemperature(int sample, double ln_a) const {
