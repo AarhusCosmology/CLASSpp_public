@@ -31,6 +31,7 @@
 #include "cosmology.h"
 #include "input_module.h"
 #include "photons_optimal.h"
+#include "test_util.h"
 
 namespace {
 
@@ -235,17 +236,6 @@ void test_vector_state_is_the_same_in_both_bases() {
 }
 
 // ── The input key ─────────────────────────────────────────────────────────────
-
-FileContent Quiet() {
-  FileContent fc;
-  fc.set("output", "");
-  fc.set("input_verbose", "0");
-  fc.set("background_verbose", "0");
-  fc.set("thermodynamics_verbose", "0");
-  fc.set("write warnings", "no");
-  fc.set("write parameters", "no");
-  return fc;
-}
 
 /* "optimal", "tam", or the message of the std::invalid_argument the build threw */
 std::string BuiltBasis(FileContent fc) {

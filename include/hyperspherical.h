@@ -9,20 +9,13 @@
 #include <vector>
 
 #include "common.h"
-#include "function_ref.h"
 
-#define _HYPER_OVERFLOW_ 1e200
-#define _ONE_OVER_HYPER_OVERFLOW_ 1e-200
-#define _TRIG_PRECISSION_ 1e-7
-#define _HYPER_BLOCK_ 8
 #define _HYPER_CHUNK_ 16
-#define _TWO_OVER_THREE_ 0.666666666666666666666666666667e0
 
 struct HypersphericalInterpolationStructure {
   int K          = 0;  //Sign of the curvature, (0,-1,1)
   double beta    = 0.0;
   double delta_x = 0.0;               //x-spacing. (xvec is uniformly spaced)
-  int trig_order = 0;                 //Order of the interpolation formula for SinK and CosK.
   int l_size     = 0;                 //Number of l values
   std::vector<int> l;                 //Vector of l values stored
   std::vector<double> chi_at_phimin;  // vector x_min[index-l] below which neglect Bessels
@@ -76,79 +69,11 @@ struct HypersphericalInterpolationStructure {
 };
 using HyperInterpStruct = HypersphericalInterpolationStructure;
 
-struct WKB_parameters {
-  int K;
-  int l;
-  double beta;
-  double phiminabs;
-};
-
-void hyperspherical_forwards_recurrence(int K,
-                                        int lmax,
-                                        double beta,
-                                        double x,
-                                        double sinK,
-                                        double cotK,
-                                        const double* sqrtK,
-                                        const double* one_over_sqrtK,
-                                        double* PhiL);
-void hyperspherical_forwards_recurrence_chunk(int K,
-                                              int lmax,
-                                              double beta,
-                                              double* x,
-                                              double* sinK,
-                                              double* cotK,
-                                              int chunk,
-                                              const double* sqrtK,
-                                              const double* one_over_sqrtK,
-                                              double* PhiL);
-void hyperspherical_backwards_recurrence(int K,
-                                         int lmax,
-                                         double beta,
-                                         double x,
-                                         double sinK,
-                                         double cotK,
-                                         const double* sqrtK,
-                                         const double* one_over_sqrtK,
-                                         double* PhiL);
-
-void hyperspherical_backwards_recurrence_chunk(int K,
-                                               int lmax,
-                                               double beta,
-                                               double* x,
-                                               double* sinK,
-                                               double* cotK,
-                                               int chunk,
-                                               const double* sqrtK,
-                                               const double* one_over_sqrtK,
-                                               double* PhiL);
-
 bool hyperspherical_WKB(int K, int l, double beta, double y, double* Phi);
 void hyperspherical_bessel_direct_vector(
     int K, double beta, int* lvec, int nl, const double* xvec, int nx, double* Phi);
-void ClosedModY(int l, int beta, double* y, int* phisign, int* dphisign);
-bool get_CF1(int K, int l, double beta, double cotK, double* CF, int* isign);
-bool CF1_from_Gegenbauer(int l, int beta, double sinK, double cotK, double* CF);
-double airy_cheb_approx(double z);
-double coef1(double z);
-double coef2(double z);
-double coef3(double z);
-double coef4(double z);
-double cheb(double x, int n, const double A[]);
-
-double PhiWKB_minus_phiminabs(double x, const WKB_parameters& wkbparam);
-
 void hyperspherical_get_xmin_from_Airy(
     int K, int l, double beta, double xtol, double phiminabs, double* xmin, int* fevals);
-
-bool fzero_ridder(FunctionRef<double(double x)> func,
-                  double x1,
-                  double x2,
-                  double xtol,
-                  const double* Fx1,
-                  const double* Fx2,
-                  double* xzero,
-                  int* fevals);
 
 void hyperspherical_get_xmin_from_approx(
     int K, int l, double nu, double ignore1, double phiminabs, double* xmin, int* ignore2);

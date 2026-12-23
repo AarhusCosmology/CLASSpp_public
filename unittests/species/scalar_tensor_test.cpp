@@ -4,8 +4,6 @@
 // Design: docs/superpowers/specs/2026-09-24-scalar-tensor-gravity-design.md
 #include <cassert>
 #include <cmath>
-#include <exception>
-#include <functional>
 #include <string>
 #include <vector>
 
@@ -13,25 +11,9 @@
 #include "parser.h"
 #include "scalar_tensor_species.h"
 #include "species_build_context.h"
+#include "test_util.h"
 
 namespace {
-
-SpeciesBuildContext MakeCtx(FileContent& fc, const background& pba) {
-  SpeciesBuildContext ctx{};
-  ctx.pfc = &fc;
-  ctx.pba = &pba;
-  return ctx;
-}
-
-bool Throws(const std::function<void()>& f) {
-  try {
-    f();
-  }
-  catch (const std::exception&) {
-    return true;
-  }
-  return false;
-}
 
 // A valid EMG-like input, to which a test adds or overrides keys.
 FileContent Emg() {

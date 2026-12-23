@@ -11,12 +11,12 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
-#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <vector>
 
 #include "evolver_ndf15.h"
+#include "test_util.h"
 
 namespace {
 
@@ -384,16 +384,6 @@ void test_van_der_pol() {
 }
 
 /* ---- options and failures -------------------------------------------------------- */
-
-bool Throws(const std::function<void()>& f) {
-  try {
-    f();
-  }
-  catch (const std::exception&) {
-    return true;
-  }
-  return false;
-}
 
 /** An option radau5 does not consume is refused, and so is the Jacobian by an evolver
  *  that would ignore it. */

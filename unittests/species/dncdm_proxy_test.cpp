@@ -17,28 +17,12 @@
 #include <vector>
 
 #include "background.h"
+#include "ncdm_test_util.h"
 #include "parser.h"
 #include "precision.h"
 #include "species/dncdm_proxy_species.h"
 #include "species/ncdm_base_species.h"
 #include "species/species_build_context.h"
-
-static NcdmSettings TestSettings() {
-  NcdmSettings s{};
-  s.h           = 0.67;
-  s.T_cmb       = 2.7255;
-  s.tol_ncdm    = 1e-3;
-  s.tol_ncdm_bg = 1e-5;
-  s.tol_M_ncdm  = 1e-8;
-  return s;
-}
-
-static background MakeBackground() {
-  background pba{};
-  pba.H0       = 2.2e-4;
-  pba.Omega0_g = 5.4e-5;  // finite radiation so the ctor's k_rad guess is regular
-  return pba;
-}
 
 // A proxy instance at the shipped defaults. Deliberately small grids: nothing here
 // integrates anything, the tests only read back parsed configuration.

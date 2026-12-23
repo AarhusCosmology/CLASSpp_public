@@ -11,41 +11,25 @@
 #include <string>
 
 #include "cosmology.h"
+#include "test_util.h"
 
 namespace {
 
-FileContent Quiet() {
-  FileContent fc;
+FileContent MatterPower() {
+  FileContent fc = Quiet();
   fc.set("output", "mPk");
   fc.set("P_k_max_1/Mpc", "0.1");
-  fc.set("input_verbose", "0");
-  fc.set("background_verbose", "0");
-  fc.set("thermodynamics_verbose", "0");
-  fc.set("perturbations_verbose", "0");
-  fc.set("write warnings", "no");
-  fc.set("write parameters", "no");
   return fc;
 }
 
 /* The message of the severe error (std::invalid_argument) the perturbation module throws,
    or "" if it was built. */
 std::string PerturbationsMessage(FileContent fc) {
-  try {
-    Cosmology cosmology{fc};
-    cosmology.GetPerturbationsModule();
-  }
-  catch (const std::invalid_argument& e) {
-    return e.what();
-  }
-  return "";
-}
-
-bool Has(const std::string& haystack, const std::string& needle) {
-  return haystack.find(needle) != std::string::npos;
+  return MessageOf<std::invalid_argument>([&]() { Cosmology{fc}.GetPerturbationsModule(); });
 }
 
 FileContent IdmDr() {
-  FileContent fc = Quiet();
+  FileContent fc = MatterPower();
   fc.set("Omega_idm_dr", "0.01");
   fc.set("xi_idr", "0.5");
   fc.set("a_idm_dr", "1e3");
@@ -53,7 +37,7 @@ FileContent IdmDr() {
 }
 
 FileContent Drmd() {
-  FileContent fc = Quiet();
+  FileContent fc = MatterPower();
   fc.set("f_idm_drmd", "0.1");
   fc.set("delta_Neff_drmd", "0.5");
   fc.set("z_stop", "1e4");
@@ -62,14 +46,14 @@ FileContent Drmd() {
 }
 
 FileContent Dcdm() {
-  FileContent fc = Quiet();
+  FileContent fc = MatterPower();
   fc.set("Omega_dcdmdr", "0.12");
   fc.set("Gamma_dcdm", "10.0");
   return fc;
 }
 
 FileContent Type3() {
-  FileContent fc = Quiet();
+  FileContent fc = MatterPower();
   fc.set("Omega_fld", "0");
   fc.set("Omega_scf", "0.1");
   fc.set("attractor_ic_scf", "yes");
@@ -79,7 +63,7 @@ FileContent Type3() {
 }
 
 FileContent Nede() {
-  FileContent fc = Quiet();
+  FileContent fc = MatterPower();
   fc.set("f_NEDE", "0.1");
   fc.set("m_NEDE", "316.2278");
   return fc;
@@ -88,7 +72,7 @@ FileContent Nede() {
 void ExpectIsocurvatureRefused(FileContent fc, const std::string& species) {
   fc.set("ic", "ad,cdi");
   const std::string message = PerturbationsMessage(fc);
-  if (!(Has(message, species) && Has(message, "adiabatic"))) {
+  if (!(Contains(message, species) && Contains(message, "adiabatic"))) {
     std::printf("%s with cdi: got \"%s\"\n", species.c_str(), message.c_str());
     assert(false);
   }
@@ -98,7 +82,7 @@ void ExpectIsocurvatureRefused(FileContent fc, const std::string& species) {
 void ExpectNewtonianRefused(FileContent fc, const std::string& species, const char* gauge) {
   fc.set("gauge", gauge);
   const std::string message = PerturbationsMessage(fc);
-  if (!(Has(message, species) && Has(message, "synchronous gauge only"))) {
+  if (!(Contains(message, species) && Contains(message, "synchronous gauge only"))) {
     std::printf("%s with gauge = %s: got \"%s\"\n", species.c_str(), gauge, message.c_str());
     assert(false);
   }

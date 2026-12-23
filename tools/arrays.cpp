@@ -7,6 +7,30 @@
 
 #include <algorithm>
 
+namespace {
+
+/* The first derivative dy of the cubic spline through (x[i], y[i * stride]) with second
+   derivatives ddy[i * stride], at its points. */
+void derive_spline(
+    const double* x, int n_lines, const double* y, const double* ddy, double* dy, int stride) {
+  class_test(n_lines < 2, "no possible derivation with less than two lines");
+
+  for (int i = 0; i < n_lines - 1; i++) {
+    const double h = x[i + 1] - x[i];
+    class_test(h == 0, "h=0, stop to avoid division by zero");
+
+    dy[i * stride] = (y[(i + 1) * stride] - y[i * stride]) / h -
+                     h / 6. * (ddy[(i + 1) * stride] + 2. * ddy[i * stride]);
+  }
+
+  const int last = (n_lines - 1) * stride;
+  const double h = x[n_lines - 1] - x[n_lines - 2];
+
+  dy[last] = (y[last] - y[last - stride]) / h + h / 6. * (2. * ddy[last] + ddy[last - stride]);
+}
+
+}  // namespace
+
 void array_derive_spline(const double* x_array,
                          int n_lines,
                          double* array,
@@ -14,36 +38,17 @@ void array_derive_spline(const double* x_array,
                          int n_columns,
                          int index_y,
                          int index_dydx) {
-  int i;
-
-  double h;
-
   class_test(index_dydx == index_y,
              "Output column %d must differ from input columns %d",
              index_dydx,
              index_y);
 
-  class_test(n_lines < 2, "no possible derivation with less than two lines");
-
-  for (i = 0; i < n_lines - 1; i++) {
-    h = x_array[i + 1] - x_array[i];
-    class_test(h == 0, "h=0, stop to avoid division by zero");
-
-    array[i * n_columns + index_dydx] =
-        (array[(i + 1) * n_columns + index_y] - array[i * n_columns + index_y]) / h -
-        h / 6. *
-            (array_splined[(i + 1) * n_columns + index_y] +
-             2. * array_splined[i * n_columns + index_y]);
-  }
-
-  h = x_array[n_lines - 1] - x_array[n_lines - 2];
-
-  array[(n_lines - 1) * n_columns + index_dydx] =
-      (array[(n_lines - 1) * n_columns + index_y] - array[(n_lines - 2) * n_columns + index_y]) /
-          h +
-      h / 6. *
-          (2. * array_splined[(n_lines - 1) * n_columns + index_y] +
-           array_splined[(n_lines - 2) * n_columns + index_y]);
+  derive_spline(x_array,
+                n_lines,
+                array + index_y,
+                array_splined + index_y,
+                array + index_dydx,
+                n_columns);
 }
 
 void array_derive_spline_table_line_to_line(const double* x_array,
@@ -53,40 +58,13 @@ void array_derive_spline_table_line_to_line(const double* x_array,
                                             int index_y,
                                             int index_ddy,
                                             int index_dy) {
-  int i;
-
-  double h;
-
-  class_test(index_ddy == index_y,
-             "Output column %d must differ from input columns %d",
+  class_test(index_ddy == index_y || index_ddy == index_dy,
+             "Column %d of the second derivative must differ from columns %d and %d",
              index_ddy,
-             index_y);
-
-  class_test(index_ddy == index_dy,
-             "Output column %d must differ from input columns %d",
-             index_ddy,
+             index_y,
              index_dy);
 
-  class_test(n_lines < 2, "no possible derivation with less than two lines");
-
-  for (i = 0; i < n_lines - 1; i++) {
-    h = x_array[i + 1] - x_array[i];
-    class_test(h == 0, "h=0, stop to avoid division by zero")
-
-        array[i * n_columns + index_dy] =
-            (array[(i + 1) * n_columns + index_y] - array[i * n_columns + index_y]) / h -
-            h / 6. *
-                (array[(i + 1) * n_columns + index_ddy] + 2. * array[i * n_columns + index_ddy]);
-  }
-
-  h = x_array[n_lines - 1] - x_array[n_lines - 2];
-
-  array[(n_lines - 1) * n_columns + index_dy] =
-      (array[(n_lines - 1) * n_columns + index_y] - array[(n_lines - 2) * n_columns + index_y]) /
-          h +
-      h / 6. *
-          (2. * array[(n_lines - 1) * n_columns + index_ddy] +
-           array[(n_lines - 2) * n_columns + index_ddy]);
+  derive_spline(x_array, n_lines, array + index_y, array + index_ddy, array + index_dy, n_columns);
 }
 
 void array_integrate_spline_table_line_to_line(const double* x_array,
@@ -260,30 +238,6 @@ void array_spline_table_columns(const double* x,
                                 double* ddy_array,
                                 short spline_mode) {
   spline_block(x, 1, x_size, y_array, 1, x_size, ddy_array, 1, x_size, y_size, spline_mode);
-}
-
-void array_integrate_all_spline(const double* array,
-                                int n_columns,
-                                int n_lines,
-                                int index_x, /** from 0 to (n_columns-1) */
-                                int index_y,
-                                int index_ddy,
-                                double* result) {
-  int i;
-  double h;
-
-  *result = 0;
-
-  for (i = 0; i < n_lines - 1; i++) {
-    h = (array[(i + 1) * n_columns + index_x] - array[i * n_columns + index_x]);
-
-    /* integral of the cubic spline on one interval: trapezoid minus a curvature correction (the
-       sign was + until 2026-10, doubling the trapezoidal error instead of removing it; class_public
-       fixed it after v3.2, credits: C. Radermacher) */
-    *result += (array[i * n_columns + index_y] + array[(i + 1) * n_columns + index_y]) * h / 2. -
-               (array[i * n_columns + index_ddy] + array[(i + 1) * n_columns + index_ddy]) * h * h *
-                   h / 24.;
-  }
 }
 
 void array_integrate_all_trapzd_or_spline(const double* array,
@@ -631,6 +585,33 @@ void array_interpolate_spline_growing_closeby(const double* x_array,
   array_spline_eval(x_array, inf, array, array_splined, n_columns, x, result, result_size);
 }
 
+namespace {
+
+/* Linear interpolation at x of the curves y_i(line) = y[line * y_line + i * y_curve]. */
+CLASS_ALWAYS_INLINE void array_interpolate_curves(const double* array_x,
+                                                  int x_stride,
+                                                  const double* y,
+                                                  int y_line,
+                                                  int y_curve,
+                                                  int n_lines,
+                                                  double x,
+                                                  double* result,
+                                                  int result_size) {
+  const int inf = array_search_bracket(array_x, x_stride, n_lines, x);
+  const int sup = inf + 1;
+
+  const double x_inf  = array_x[inf * x_stride];
+  const double x_sup  = array_x[sup * x_stride];
+  const double weight = (x - x_inf) / (x_sup - x_inf);
+
+  for (int i = 0; i < result_size; i++) {
+    result[i] = y[inf * y_line + i * y_curve] * (1. - weight) +
+                weight * y[sup * y_line + i * y_curve];
+  }
+}
+
+}  // namespace
+
 /**
  * interpolate linearily to get y_i(x), when x and y_i are in two different arrays
  */
@@ -642,16 +623,15 @@ void array_interpolate_two(const double* array_x,
                            double x,
                            double* result,
                            int result_size) {
-  const int inf = array_search_bracket(array_x + index_x, n_columns_x, n_lines, x);
-  const int sup = inf + 1;
-
-  const double x_inf  = array_x[inf * n_columns_x + index_x];
-  const double x_sup  = array_x[sup * n_columns_x + index_x];
-  const double weight = (x - x_inf) / (x_sup - x_inf);
-
-  for (int i = 0; i < result_size; i++) {
-    result[i] = array_y[i * n_lines + inf] * (1. - weight) + weight * array_y[i * n_lines + sup];
-  }
+  array_interpolate_curves(array_x + index_x,
+                           n_columns_x,
+                           array_y,
+                           1,
+                           n_lines,
+                           n_lines,
+                           x,
+                           result,
+                           result_size);
 }
 
 /**
@@ -668,17 +648,15 @@ void array_interpolate_two_bis(const double* array_x,
                                double* result,
                                int result_size) /** from 1 to n_columns_y */
 {
-  const int inf = array_search_bracket(array_x + index_x, n_columns_x, n_lines, x);
-  const int sup = inf + 1;
-
-  const double x_inf  = array_x[inf * n_columns_x + index_x];
-  const double x_sup  = array_x[sup * n_columns_x + index_x];
-  const double weight = (x - x_inf) / (x_sup - x_inf);
-
-  for (int i = 0; i < result_size; i++) {
-    result[i] = array_y[inf * n_columns_y + i] * (1. - weight) +
-                weight * array_y[sup * n_columns_y + i];
-  }
+  array_interpolate_curves(array_x + index_x,
+                           n_columns_x,
+                           array_y,
+                           n_columns_y,
+                           1,
+                           n_lines,
+                           x,
+                           result,
+                           result_size);
 }
 
 /**

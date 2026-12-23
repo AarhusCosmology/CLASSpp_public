@@ -33,6 +33,7 @@
 #include "nede_species.h"
 #include "parser.h"
 #include "perturbations_module.h"
+#include "test_util.h"
 
 namespace {
 
@@ -263,16 +264,6 @@ void CheckContinuity() {
   assert(after < 1e-6);
 }
 
-FileContent Quiet() {
-  FileContent fc;
-  fc.set("input_verbose", "0");
-  fc.set("background_verbose", "0");
-  fc.set("write warnings", "no");
-  fc.set("write parameters", "no");
-  fc.set("output", "");
-  return fc;
-}
-
 /* The main background's H against the private one, at the solve's nodes after a_min. */
 double PrivateHAgainstMain(Cosmology& cosmo, const UlaSolution& s, double a_min) {
   const auto& bg = cosmo.GetBackgroundModule();
@@ -344,29 +335,6 @@ void CheckNede() {
     assert(std::fabs(Omega / 0.01 - 1.) < 1e-9);
     assert(std::fabs(rest - 1.) < 1e-6);
   }
-}
-
-template <class E>
-void ExpectThrow(FileContent fc, const char* fragment, bool perturbations = false) {
-  try {
-    if (perturbations) {
-      fc.set("output", "mPk");
-    }
-    Cosmology cosmo(fc);
-    if (perturbations) {
-      cosmo.GetPerturbationsModule();  // modules are built on demand
-    }
-  }
-  catch (const E& e) {
-    const std::string what = e.what();
-    if (what.find(fragment) == std::string::npos) {
-      std::printf("unexpected message: %s\n", what.c_str());
-      assert(false);
-    }
-    return;
-  }
-  std::printf("no error for '%s'\n", fragment);
-  assert(false);
 }
 
 /* 6. */

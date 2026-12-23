@@ -2889,13 +2889,14 @@ void ThermodynamicsModule::thermodynamics_reionization_sample(recombination* pre
                _SPLINE_EST_DERIV_);
 
   /** - --> integrate for optical depth */
-  array_integrate_all_spline(preio->reionization_table.data(),
-                             preio->re_size,
-                             preio->rt_size,
-                             preio->index_re_z,
-                             preio->index_re_dkappadz,
-                             preio->index_re_d3kappadz3,
-                             &(preio->reionization_optical_depth));
+  array_integrate_all_trapzd_or_spline(preio->reionization_table.data(),
+                                       preio->re_size,
+                                       preio->rt_size,
+                                       0,
+                                       preio->index_re_z,
+                                       preio->index_re_dkappadz,
+                                       preio->index_re_d3kappadz3,
+                                       &(preio->reionization_optical_depth));
 }
 
 /**

@@ -266,12 +266,14 @@ class ReducedCollisionOperator {
   void BuildMetric(std::vector<double>& S) const;
   void BuildMetricExact(std::vector<double>& S) const;
 
+  /** The parent quantities at this row: eps_ and w_H_. */
+  void SetParent(double a, double m, const double* f_H);
+
   const DecayTransitionKernel* kernel_;
   GridView parent_, fermion_, boson_;
   Statistics fermion_stat_, boson_stat_;
   Config cfg_;
 
-  double a_ = 0., m_ = 0.;
   std::vector<double> eps_;  ///< parent sqrt(q^2 + a^2 m^2)
   std::vector<double> w_H_;  ///< parent entropy weight, for the metric only
   Basis basis_[2];           ///< 0 = fermion, 1 = boson

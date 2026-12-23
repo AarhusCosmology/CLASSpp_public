@@ -8,23 +8,9 @@
 #include <string>
 #include <vector>
 
+#include "test_util.h"
+
 namespace {
-
-// The message of the severe error `fill` throws, or "" if it throws none.
-template <class F>
-std::string SevereMessage(F fill) {
-  try {
-    fill();
-  }
-  catch (const std::invalid_argument& error) {
-    return error.what();
-  }
-  return "";
-}
-
-bool Contains(const std::string& text, const std::string& part) {
-  return text.find(part) != std::string::npos;
-}
 
 std::vector<double> Values(const OutputColumn& column) {
   return {column.begin(), column.end()};
@@ -68,7 +54,7 @@ void ALaterRowMaySetItsNamesInAnyOrder() {
 
 void ANameTwiceInOneRowIsAnError() {
   OutputTable first("background");
-  assert(Contains(SevereMessage([&] {
+  assert(Contains(MessageOf<std::invalid_argument>([&] {
                     first.Set("(.)rho_b", 1.);
                     first.Set("(.)rho_b", 2.);
                   }),
@@ -77,7 +63,7 @@ void ANameTwiceInOneRowIsAnError() {
   later.Set("z", 0.);
   later.Set("a", 1.);
   later.EndRow();
-  assert(Contains(SevereMessage([&] {
+  assert(Contains(MessageOf<std::invalid_argument>([&] {
                     later.Set("z", 1.);
                     later.Set("z", 2.);
                   }),
@@ -92,7 +78,7 @@ void ARepeatOnTheExpectedColumnIsAnError() {
     table.Set(name, 0.);
   }
   table.EndRow();
-  assert(Contains(SevereMessage([&] {
+  assert(Contains(MessageOf<std::invalid_argument>([&] {
                     table.Set("b", 1.);  // looked up; c is expected next
                     table.Set("c", 1.);
                     table.Set("a", 1.);  // looked up; b is expected next, and has its value
@@ -139,14 +125,14 @@ void ARowOutOfOrderThenOneInOrder() {
 void EveryWayOfMissingAColumnIsAnError() {
   OutputTable short_row("background");
   FillInOrder(short_row, 0, 2);
-  assert(Contains(SevereMessage([&] {
+  assert(Contains(MessageOf<std::invalid_argument>([&] {
                     short_row.Set("z", 1.);
                     short_row.EndRow();
                   }),
                   "no value for 'x_e'"));
   OutputTable out_of_order("background");
   FillInOrder(out_of_order, 0, 2);
-  assert(Contains(SevereMessage([&] {
+  assert(Contains(MessageOf<std::invalid_argument>([&] {
                     out_of_order.Set("x_e", 1.);
                     out_of_order.EndRow();
                   }),
@@ -154,7 +140,7 @@ void EveryWayOfMissingAColumnIsAnError() {
   OutputTable full("background");
   full.ReserveRows(16);
   FillInOrder(full, 0, 16);
-  assert(Contains(SevereMessage([&] { full.EndRow(); }), "no value for 'z'"));
+  assert(Contains(MessageOf<std::invalid_argument>([&] { full.EndRow(); }), "no value for 'z'"));
 }
 
 // The tables of two initial conditions are joined row after row; their columns must agree.
@@ -174,14 +160,15 @@ void AppendJoinsTheRows() {
   OutputTable other("scalar k_output_values");
   other.Set("z", 0.);
   other.EndRow();
-  assert(Contains(SevereMessage([&] { joined.Append(other); }), "different columns"));
+  assert(Contains(MessageOf<std::invalid_argument>([&] { joined.Append(other); }),
+                  "different columns"));
 }
 
 void ANewNameAfterTheFirstRowIsAnError() {
   OutputTable table("transfer functions");
   table.Set("k (h/Mpc)", 0.1);
   table.EndRow();
-  const std::string message = SevereMessage([&] { table.Set("d_tot", 1.); });
+  const std::string message = MessageOf<std::invalid_argument>([&] { table.Set("d_tot", 1.); });
   assert(Contains(message, "'d_tot'") && Contains(message, "transfer functions"));
 }
 
@@ -191,7 +178,7 @@ void ARowWithAMissingColumnIsAnError() {
   table.Set("a", 1e-5);
   table.EndRow();
   table.Set("tau [Mpc]", 2.);
-  const std::string message = SevereMessage([&] { table.EndRow(); });
+  const std::string message = MessageOf<std::invalid_argument>([&] { table.EndRow(); });
   assert(Contains(message, "'a'") && Contains(message, "perturbations"));
 }
 

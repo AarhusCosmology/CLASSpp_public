@@ -11,6 +11,7 @@
 
 #include "bbn_dolgov.h"
 #include "bbn_nuclides.h"
+#include "bisection.h"
 #include "errors.h"
 #include "evolver_radau5.h"
 #include "quadrature.h"
@@ -122,6 +123,15 @@ Mat3 OneMinus(const Mat3& p) {
   Mat3 r = -1.0 * p;
   for (int i = 0; i < 3; ++i) {
     r(i, i) += 1.0;
+  }
+  return r;
+}
+/** W(M) = M + tr(M) 1. */
+Mat3 WithTrace(const Mat3& p) {
+  Mat3 r           = p;
+  const Complex tr = p(0, 0) + p(1, 1) + p(2, 2);
+  for (int i = 0; i < 3; ++i) {
+    r(i, i) += tr;
   }
   return r;
 }
@@ -257,12 +267,18 @@ struct Kinematics {
   std::vector<double> an_pi2_14, an_pi2_13, an_pi1, an_e3, an_e4;
 };
 
-/** The ten kernels on neutrino-momentum pairs at one (x, z): the kinematics summed over the
- *  electron momentum with the electron distributions. [i1][partner]. */
+/** The ten nu-e kernels of one pair (i1, partner) of neutrino momenta: scattering with
+ *  Pi_2 (a) and Pi_1 (b), and annihilation with the couplings LL, RR and LR. */
+struct PairKernels {
+  double sc_a_gain = 0.0, sc_a_loss = 0.0, sc_b_gain = 0.0, sc_b_loss = 0.0;
+  double ll_gain = 0.0, ll_loss = 0.0, rr_gain = 0.0, rr_loss = 0.0, lr_gain = 0.0, lr_loss = 0.0;
+};
+
+/** The kernels at one (x, z): the kinematics summed over the electron momentum with the
+ *  electron distributions. [i1][partner]. */
 struct Kernels {
   double x = -1.0, z = -1.0, m2 = -1.0;
-  std::vector<double> sc_a_gain, sc_a_loss, sc_b_gain, sc_b_loss;
-  std::vector<double> ll_gain, ll_loss, rr_gain, rr_loss, lr_gain, lr_loss;
+  std::vector<PairKernels> pairs;
 };
 
 /** The neutrino-neutrino kinematics, which depend on the momenta alone: for each (y1, y2, y3)
@@ -378,12 +394,8 @@ class Solver {
     const double z4         = z * z * z * z;
     const double rho_photon = kPi * kPi / 15.0 * z4;
     const double rho_e      = pl.rho * z4 + qed.drho; /* with the QED correction */
-    double rho_nu           = 0.0;
-    for (int m = 0; m < n_; ++m) {
-      rho_nu += w3_[m] * (rho_[m](0, 0).real() + rho_[m](1, 1).real() + rho_[m](2, 2).real());
-    }
-    rho_nu         /= kPi * kPi;
-    double rho_phi  = 0.0;
+    const double rho_nu     = RhoNu();
+    double rho_phi          = 0.0;
     if (reheating_) {
       rho_phi = x * std::exp(state[iphi_]);
     }
@@ -425,19 +437,10 @@ class Solver {
       if (in_.nunu) {
         AddScaled(&drho, kCollision / (y * y * x * x * x * x), NunuCollisions(m));
       }
-      dunnorm_[m]          = drho;
-      drho                 = norm * drho;
-      double* d            = dstate + kPerNode * m;
-      const double inv_feq = 1.0 / feq_[m];
-      d[0]                 = drho(0, 0).real() * inv_feq;
-      d[1]                 = drho(1, 1).real() * inv_feq;
-      d[2]                 = drho(2, 2).real() * inv_feq;
-      d[3]                 = drho(0, 1).real() * inv_feq;
-      d[4]                 = drho(0, 1).imag() * inv_feq;
-      d[5]                 = drho(0, 2).real() * inv_feq;
-      d[6]                 = drho(0, 2).imag() * inv_feq;
-      d[7]                 = drho(1, 2).real() * inv_feq;
-      d[8]                 = drho(1, 2).imag() * inv_feq;
+      dunnorm_[m]      = drho;
+      drho             = norm * drho;
+      const auto reals = Pack(drho, 1.0 / feq_[m]);
+      std::copy(reals.begin(), reals.end(), dstate + kPerNode * m);
     });
     double nudrho = 0.0;
     for (int m = 0; m < n_; ++m) {
@@ -558,18 +561,12 @@ class Solver {
         const std::size_t col = static_cast<std::size_t>(kPerNode) * k + c;
         double dnudrho        = 0.0;
         for (int i = 0; i < n_; ++i) {
-          const Mat3 total         = dnorm * dunnorm_[i] + norm_ * d[i];
-          const double inv         = 1.0 / feq_[i];
-          const std::size_t row    = static_cast<std::size_t>(kPerNode) * i;
-          jac[(row + 0) * n + col] = total(0, 0).real() * inv;
-          jac[(row + 1) * n + col] = total(1, 1).real() * inv;
-          jac[(row + 2) * n + col] = total(2, 2).real() * inv;
-          jac[(row + 3) * n + col] = total(0, 1).real() * inv;
-          jac[(row + 4) * n + col] = total(0, 1).imag() * inv;
-          jac[(row + 5) * n + col] = total(0, 2).real() * inv;
-          jac[(row + 6) * n + col] = total(0, 2).imag() * inv;
-          jac[(row + 7) * n + col] = total(1, 2).real() * inv;
-          jac[(row + 8) * n + col] = total(1, 2).imag() * inv;
+          const Mat3 total      = dnorm * dunnorm_[i] + norm_ * d[i];
+          const auto reals      = Pack(total, 1.0 / feq_[i]);
+          const std::size_t row = static_cast<std::size_t>(kPerNode) * i;
+          for (int r = 0; r < kPerNode; ++r) {
+            jac[(row + r) * n + col] = reals[r];
+          }
           dnudrho += w3_[i] * (total(0, 0).real() + total(1, 1).real() + total(2, 2).real());
         }
         dnudrho      /= kPi * kPi;
@@ -606,16 +603,12 @@ class Solver {
   /** What the stage needs at x: z, w, rho_rad, rho_nu, and f_nue on the nodes. */
   void Sample(double x, const double* state, BbnStageSamples* s) {
     Unpack(state);
-    const double z  = state[iz_];
-    const Plasma pl = PlasmaAt(x / z);
-    const double z4 = z * z * z * z;
-    const Qed qed   = in_.qed ? QedAt(x, z, pl) : Qed{};
-    double rho_nu   = 0.0;
-    for (int m = 0; m < n_; ++m) {
-      rho_nu += w3_[m] * (rho_[m](0, 0).real() + rho_[m](1, 1).real() + rho_[m](2, 2).real());
-    }
-    rho_nu         /= kPi * kPi;
-    double rho_rad  = kPi * kPi / 15.0 * z4 + pl.rho * z4 + qed.drho + rho_nu + OtherRho(x);
+    const double z      = state[iz_];
+    const Plasma pl     = PlasmaAt(x / z);
+    const double z4     = z * z * z * z;
+    const Qed qed       = in_.qed ? QedAt(x, z, pl) : Qed{};
+    const double rho_nu = RhoNu();
+    double rho_rad      = kPi * kPi / 15.0 * z4 + pl.rho * z4 + qed.drho + rho_nu + OtherRho(x);
     if (reheating_) {
       rho_rad += x * std::exp(state[iphi_]);
     }
@@ -632,12 +625,7 @@ class Solver {
   double Neff(const double* state) {
     Unpack(state);
     const double z = state[iz_];
-    double rho_nu  = 0.0;
-    for (int m = 0; m < n_; ++m) {
-      rho_nu += w3_[m] * (rho_[m](0, 0).real() + rho_[m](1, 1).real() + rho_[m](2, 2).real());
-    }
-    rho_nu /= kPi * kPi;
-    return std::pow(11.0 / 4.0, 4.0 / 3.0) * 8.0 / 7.0 * rho_nu /
+    return std::pow(11.0 / 4.0, 4.0 / 3.0) * 8.0 / 7.0 * RhoNu() /
            (kPi * kPi / 15.0 * std::pow(z, 4));
   }
 
@@ -748,6 +736,28 @@ class Solver {
       lx              += h;
     }
     return z;
+  }
+
+  /** The nine reals of a Hermitian matrix in the order of the state, times s. */
+  static std::array<double, kPerNode> Pack(const Mat3& p, double s) {
+    return {p(0, 0).real() * s,
+            p(1, 1).real() * s,
+            p(2, 2).real() * s,
+            p(0, 1).real() * s,
+            p(0, 1).imag() * s,
+            p(0, 2).real() * s,
+            p(0, 2).imag() * s,
+            p(1, 2).real() * s,
+            p(1, 2).imag() * s};
+  }
+
+  /** The neutrinos' comoving energy density, from the unpacked density matrices. */
+  double RhoNu() const {
+    double sum = 0.0;
+    for (int m = 0; m < n_; ++m) {
+      sum += w3_[m] * (rho_[m](0, 0).real() + rho_[m](1, 1).real() + rho_[m](2, 2).real());
+    }
+    return sum / (kPi * kPi);
   }
 
   void Unpack(const double* state) {
@@ -984,23 +994,23 @@ class Solver {
     if (std::fabs(m2 - (a.m2 + t * (b.m2 - a.m2))) > kMassLine * (x * x + std::fabs(m2 - x * x))) {
       return false;
     }
-    const auto line =
-        [t](const std::vector<double>& u, const std::vector<double>& v, std::vector<double>* out) {
-          out->resize(u.size());
-          for (std::size_t p = 0; p < u.size(); ++p) {
-            (*out)[p] = u[p] + t * (v[p] - u[p]);
-          }
-        };
-    line(a.sc_a_gain, b.sc_a_gain, &kernels_.sc_a_gain);
-    line(a.sc_a_loss, b.sc_a_loss, &kernels_.sc_a_loss);
-    line(a.sc_b_gain, b.sc_b_gain, &kernels_.sc_b_gain);
-    line(a.sc_b_loss, b.sc_b_loss, &kernels_.sc_b_loss);
-    line(a.ll_gain, b.ll_gain, &kernels_.ll_gain);
-    line(a.ll_loss, b.ll_loss, &kernels_.ll_loss);
-    line(a.rr_gain, b.rr_gain, &kernels_.rr_gain);
-    line(a.rr_loss, b.rr_loss, &kernels_.rr_loss);
-    line(a.lr_gain, b.lr_gain, &kernels_.lr_gain);
-    line(a.lr_loss, b.lr_loss, &kernels_.lr_loss);
+    const auto line = [t](double u, double v) { return u + t * (v - u); };
+    kernels_.pairs.resize(a.pairs.size());
+    for (std::size_t p = 0; p < a.pairs.size(); ++p) {
+      const PairKernels& u = a.pairs[p];
+      const PairKernels& v = b.pairs[p];
+      PairKernels& between = kernels_.pairs[p];
+      between.sc_a_gain    = line(u.sc_a_gain, v.sc_a_gain);
+      between.sc_a_loss    = line(u.sc_a_loss, v.sc_a_loss);
+      between.sc_b_gain    = line(u.sc_b_gain, v.sc_b_gain);
+      between.sc_b_loss    = line(u.sc_b_loss, v.sc_b_loss);
+      between.ll_gain      = line(u.ll_gain, v.ll_gain);
+      between.ll_loss      = line(u.ll_loss, v.ll_loss);
+      between.rr_gain      = line(u.rr_gain, v.rr_gain);
+      between.rr_loss      = line(u.rr_loss, v.rr_loss);
+      between.lr_gain      = line(u.lr_gain, v.lr_gain);
+      between.lr_loss      = line(u.lr_loss, v.lr_loss);
+    }
     kernels_.x     = x;
     kernels_.z     = z;
     kernels_.m2    = m2;
@@ -1047,18 +1057,7 @@ class Solver {
   void CalculateKernels(double x, double z, double m2) {
     const Kinematics& k  = KinematicsAt(x, m2);
     const std::size_t n2 = static_cast<std::size_t>(n_) * n_;
-    for (auto* v : {&kernels_.sc_a_gain,
-                    &kernels_.sc_a_loss,
-                    &kernels_.sc_b_gain,
-                    &kernels_.sc_b_loss,
-                    &kernels_.ll_gain,
-                    &kernels_.ll_loss,
-                    &kernels_.rr_gain,
-                    &kernels_.rr_loss,
-                    &kernels_.lr_gain,
-                    &kernels_.lr_loss}) {
-      v->assign(n2, 0.0);
-    }
+    kernels_.pairs.resize(n2);
     /* The incoming electron's distribution depends on its own momentum only. */
     std::vector<double> f_electron(n_);
     for (int e = 0; e < n_; ++e) {
@@ -1068,16 +1067,7 @@ class Solver {
       for (std::size_t p = static_cast<std::size_t>(row) * n_;
            p < static_cast<std::size_t>(row + 1) * n_;
            ++p) {
-        double sag = 0.0;
-        double sal = 0.0;
-        double sbg = 0.0;
-        double sbl = 0.0;
-        double llg = 0.0;
-        double lll = 0.0;
-        double rrg = 0.0;
-        double rrl = 0.0;
-        double lrg = 0.0;
-        double lrl = 0.0;
+        PairKernels s;
         for (int e = 0; e < n_; ++e) {
           const std::size_t idx = p * n_ + e;
           if (k.sc_e2[idx] > 0.0) {
@@ -1085,10 +1075,10 @@ class Solver {
             const double f4    = FermiDirac(k.sc_e4[idx] / z);
             const double gain  = f4 * (1.0 - f2);
             const double loss  = f2 * (1.0 - f4);
-            sag               += k.sc_pi2[idx] * gain;
-            sal               += k.sc_pi2[idx] * loss;
-            sbg               += k.sc_pi1[idx] * gain;
-            sbl               += k.sc_pi1[idx] * loss;
+            s.sc_a_gain       += k.sc_pi2[idx] * gain;
+            s.sc_a_loss       += k.sc_pi2[idx] * loss;
+            s.sc_b_gain       += k.sc_pi1[idx] * gain;
+            s.sc_b_loss       += k.sc_pi1[idx] * loss;
           }
         }
         for (int e = 0; e < an_slots_; ++e) {
@@ -1098,24 +1088,15 @@ class Solver {
             const double f4    = FermiDirac(k.an_e4[idx] / z);
             const double gain  = f3 * f4;
             const double loss  = (1.0 - f3) * (1.0 - f4);
-            llg               += k.an_pi2_14[idx] * gain;
-            lll               += k.an_pi2_14[idx] * loss;
-            rrg               += k.an_pi2_13[idx] * gain;
-            rrl               += k.an_pi2_13[idx] * loss;
-            lrg               += k.an_pi1[idx] * gain;
-            lrl               += k.an_pi1[idx] * loss;
+            s.ll_gain         += k.an_pi2_14[idx] * gain;
+            s.ll_loss         += k.an_pi2_14[idx] * loss;
+            s.rr_gain         += k.an_pi2_13[idx] * gain;
+            s.rr_loss         += k.an_pi2_13[idx] * loss;
+            s.lr_gain         += k.an_pi1[idx] * gain;
+            s.lr_loss         += k.an_pi1[idx] * loss;
           }
         }
-        kernels_.sc_a_gain[p] = sag;
-        kernels_.sc_a_loss[p] = sal;
-        kernels_.sc_b_gain[p] = sbg;
-        kernels_.sc_b_loss[p] = sbl;
-        kernels_.ll_gain[p]   = llg;
-        kernels_.ll_loss[p]   = lll;
-        kernels_.rr_gain[p]   = rrg;
-        kernels_.rr_loss[p]   = rrl;
-        kernels_.lr_gain[p]   = lrg;
-        kernels_.lr_loss[p]   = lrl;
+        kernels_.pairs[p] = s;
       }
     });
     kernels_.x  = x;
@@ -1140,27 +1121,25 @@ class Solver {
     Mat3 lr_gain;
     Mat3 lr_loss;
     for (int j = 0; j < n_; ++j) {
-      const std::size_t p = static_cast<std::size_t>(i1) * n_ + j;
-      const Mat3& r       = rho_[j];
-      const Mat3 one_r    = OneMinus(r);
+      const PairKernels& kernel = kernels_.pairs[static_cast<std::size_t>(i1) * n_ + j];
+      const Mat3& r             = rho_[j];
+      const Mat3 one_r          = OneMinus(r);
       /* scattering, partner r3 = r */
-      AddScaled(&sc_a_gain, kernels_.sc_a_gain[p], Sandwich(kGL, r, kGL) + Sandwich(kGRv, r, kGRv));
+      AddScaled(&sc_a_gain, kernel.sc_a_gain, Sandwich(kGL, r, kGL) + Sandwich(kGRv, r, kGRv));
       AddScaled(&sc_a_loss,
-                kernels_.sc_a_loss[p],
+                kernel.sc_a_loss,
                 Sandwich(kGL, one_r, kGL) + Sandwich(kGRv, one_r, kGRv));
-      AddScaled(&sc_b_gain, kernels_.sc_b_gain[p], Sandwich(kGRv, r, kGL) + Sandwich(kGL, r, kGRv));
+      AddScaled(&sc_b_gain, kernel.sc_b_gain, Sandwich(kGRv, r, kGL) + Sandwich(kGL, r, kGRv));
       AddScaled(&sc_b_loss,
-                kernels_.sc_b_loss[p],
+                kernel.sc_b_loss,
                 Sandwich(kGL, one_r, kGRv) + Sandwich(kGRv, one_r, kGL));
       /* annihilation, partner r2 = r */
-      AddScaled(&ll_gain, kernels_.ll_gain[p], Sandwich(kGL, one_r, kGL));
-      AddScaled(&ll_loss, kernels_.ll_loss[p], Sandwich(kGL, r, kGL));
-      AddScaled(&rr_gain, kernels_.rr_gain[p], Sandwich(kGRv, one_r, kGRv));
-      AddScaled(&rr_loss, kernels_.rr_loss[p], Sandwich(kGRv, r, kGRv));
-      AddScaled(&lr_gain,
-                kernels_.lr_gain[p],
-                Sandwich(kGRv, one_r, kGL) + Sandwich(kGL, one_r, kGRv));
-      AddScaled(&lr_loss, kernels_.lr_loss[p], Sandwich(kGRv, r, kGL) + Sandwich(kGL, r, kGRv));
+      AddScaled(&ll_gain, kernel.ll_gain, Sandwich(kGL, one_r, kGL));
+      AddScaled(&ll_loss, kernel.ll_loss, Sandwich(kGL, r, kGL));
+      AddScaled(&rr_gain, kernel.rr_gain, Sandwich(kGRv, one_r, kGRv));
+      AddScaled(&rr_loss, kernel.rr_loss, Sandwich(kGRv, r, kGRv));
+      AddScaled(&lr_gain, kernel.lr_gain, Sandwich(kGRv, one_r, kGL) + Sandwich(kGL, one_r, kGRv));
+      AddScaled(&lr_loss, kernel.lr_loss, Sandwich(kGRv, r, kGL) + Sandwich(kGL, r, kGRv));
     }
     const Mat3 one_r1 = OneMinus(r1);
     /* gain X + X^dag with X = S (1 - r1); loss Y + Y^dag with Y = r1 S' for scattering,
@@ -1269,16 +1248,8 @@ class Solver {
    *  factor is taken once per pair; and they need only r2 r4 and r4 r3, since r4 r2 is the
    *  adjoint of r2 r4. */
   Mat3 NunuCollisions(int i1) {
-    const Mat3& r1        = rho_[i1];
-    const Mat3 one_r1     = OneMinus(r1);
-    const auto with_trace = [](const Mat3& m) {
-      Mat3 r            = m;
-      const Complex tr  = m(0, 0) + m(1, 1) + m(2, 2);
-      r(0, 0)          += tr;
-      r(1, 1)          += tr;
-      r(2, 2)          += tr;
-      return r;
-    };
+    const Mat3& r1    = rho_[i1];
+    const Mat3 one_r1 = OneMinus(r1);
     Mat3 x;
     /* first factors in (y1, y3): sum over y2 */
     for (int i3 = 0; i3 < n_; ++i3) {
@@ -1296,11 +1267,11 @@ class Solver {
         const Mat3 r2r4 = r2 * r4;
         const Mat3 r4r2 = Adjoint(r2r4);
         /* scattering: (1-r2) r4 = r4 - r2 r4, r2 (1-r4) = r2 - r2 r4 */
-        AddScaled(&gain, nunu_.pi12[idx], with_trace(r4 - r2r4));
-        AddScaled(&loss, nunu_.pi12[idx], with_trace(r2 - r2r4));
+        AddScaled(&gain, nunu_.pi12[idx], WithTrace(r4 - r2r4));
+        AddScaled(&loss, nunu_.pi12[idx], WithTrace(r2 - r2r4));
         /* pair, second line: r4 (1-r2) = r4 - r4 r2, (1-r4) r2 = r2 - r4 r2 */
-        AddScaled(&gain, nunu_.pi14[idx], with_trace(r4 - r4r2));
-        AddScaled(&loss, nunu_.pi14[idx], with_trace(r2 - r4r2));
+        AddScaled(&gain, nunu_.pi14[idx], WithTrace(r4 - r4r2));
+        AddScaled(&loss, nunu_.pi14[idx], WithTrace(r2 - r4r2));
       }
       const Mat3& r3 = rho_[i3];
       x              = x + one_r1 * r3 * gain - r1 * OneMinus(r3) * loss;
@@ -1322,8 +1293,8 @@ class Solver {
         const Mat3& r3  = rho_[i3];
         const Mat3 r4r3 = r4 * r3;
         /* (1-r4)(1-r3) = 1 - r4 - r3 + r4 r3 */
-        AddScaled(&gain, nunu_.pi14[idx], with_trace(r4r3));
-        AddScaled(&loss, nunu_.pi14[idx], with_trace(OneMinus(r4 + r3 - r4r3)));
+        AddScaled(&gain, nunu_.pi14[idx], WithTrace(r4r3));
+        AddScaled(&loss, nunu_.pi14[idx], WithTrace(OneMinus(r4 + r3 - r4r3)));
       }
       const Mat3& r2 = rho_[i2];
       x              = x + one_r1 * OneMinus(r2) * gain - r1 * r2 * loss;
@@ -1338,22 +1309,22 @@ class Solver {
    *  of Collisions and the nu-nu part X of NunuCollisions, so that the derivative of the
    *  collision term along a Hermitian direction is dY + dX plus its adjoint. */
   Mat3 CollisionsDerivative(int i, int k, const Mat3& e) const {
-    const Mat3& ri      = rho_[i];
-    const std::size_t p = static_cast<std::size_t>(i) * n_ + k;
-    const Mat3 sa       = Sandwich(kGL, e, kGL) + Sandwich(kGRv, e, kGRv);
-    const Mat3 sb       = Sandwich(kGRv, e, kGL) + Sandwich(kGL, e, kGRv);
-    const Mat3 ll       = Sandwich(kGL, e, kGL);
-    const Mat3 rr       = Sandwich(kGRv, e, kGRv);
-    Mat3 da             = kernels_.sc_a_gain[p] * sa;
-    AddScaled(&da, kernels_.sc_b_gain[p], sb);
-    AddScaled(&da, -kernels_.ll_gain[p], ll);
-    AddScaled(&da, -kernels_.rr_gain[p], rr);
-    AddScaled(&da, -kernels_.lr_gain[p], sb);
-    Mat3 db = (-kernels_.sc_a_loss[p]) * sa;
-    AddScaled(&db, -kernels_.sc_b_loss[p], sb);
-    Mat3 dc = kernels_.ll_loss[p] * ll;
-    AddScaled(&dc, kernels_.rr_loss[p], rr);
-    AddScaled(&dc, kernels_.lr_loss[p], sb);
+    const Mat3& ri            = rho_[i];
+    const PairKernels& kernel = kernels_.pairs[static_cast<std::size_t>(i) * n_ + k];
+    const Mat3 sa             = Sandwich(kGL, e, kGL) + Sandwich(kGRv, e, kGRv);
+    const Mat3 sb             = Sandwich(kGRv, e, kGL) + Sandwich(kGL, e, kGRv);
+    const Mat3 ll             = Sandwich(kGL, e, kGL);
+    const Mat3 rr             = Sandwich(kGRv, e, kGRv);
+    Mat3 da                   = kernel.sc_a_gain * sa;
+    AddScaled(&da, kernel.sc_b_gain, sb);
+    AddScaled(&da, -kernel.ll_gain, ll);
+    AddScaled(&da, -kernel.rr_gain, rr);
+    AddScaled(&da, -kernel.lr_gain, sb);
+    Mat3 db = (-kernel.sc_a_loss) * sa;
+    AddScaled(&db, -kernel.sc_b_loss, sb);
+    Mat3 dc = kernel.ll_loss * ll;
+    AddScaled(&dc, kernel.rr_loss, rr);
+    AddScaled(&dc, kernel.lr_loss, sb);
     Mat3 dy = da * OneMinus(ri) - ri * db - dc * ri;
     if (i == k) {
       dy = dy - nue_a_[i] * e - e * nue_b_[i] - nue_c_[i] * e;
@@ -1620,15 +1591,7 @@ void NeutrinoMomentumGrid(int n_nodes,
                       n_nodes,
                       y_max);
   }
-  while (hi - lo > 1) {
-    const int mid = (lo + hi) / 2;
-    if (rule(mid) >= n_nodes) {
-      hi = mid;
-    }
-    else {
-      lo = mid;
-    }
-  }
+  hi = bisect_index(lo, hi, [&](int n) { return rule(n) >= n_nodes; });
   rule(hi);
   y->assign(x.begin(), x.begin() + n_nodes);
   w_y3->assign(w.begin(), w.begin() + n_nodes);
@@ -1846,14 +1809,11 @@ std::array<double, 3> NeutrinoMasses(double sum, double dm21, double dm31) {
     return m;
   }
   /* The sum grows monotonically with the lightest mass, which lies between 0 and sum / 3. */
-  double low  = 0.0;
-  double high = sum / 3.0;
-  for (int i = 0; i < 200 && high - low > 1.0e-15 * sum; ++i) {
-    const double mid                        = 0.5 * (low + high);
-    const std::array<double, 3> m           = MassesWithLightest(mid, dm21, dm31);
-    (m[0] + m[1] + m[2] < sum ? low : high) = mid;
-  }
-  return MassesWithLightest(0.5 * (low + high), dm21, dm31);
+  const double lightest = bisect_value(0.0, sum / 3.0, 1.0e-15 * sum, [&](double m_lightest) {
+    const std::array<double, 3> m = MassesWithLightest(m_lightest, dm21, dm31);
+    return m[0] + m[1] + m[2] >= sum;
+  });
+  return MassesWithLightest(lightest, dm21, dm31);
 }
 
 double NeutrinoMatricesJacobianError(const NeutrinoMatricesInput& input, double x) {

@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <stdexcept>
 
+#include "bisection.h"
+
 namespace {
 
 // ---------------------------------------------------------------- small LA --
@@ -222,18 +224,19 @@ ReducedCollisionOperator::ReducedCollisionOperator(const DecayTransitionKernel& 
 
 // -------------------------------------------------------------- the basis --
 
-void ReducedCollisionOperator::SetBackground(
-    double a, double m, const double* f_H, const double* f_l, const double* f_phi) {
-  a_               = a;
-  m_               = m;
+void ReducedCollisionOperator::SetParent(double a, double m, const double* f_H) {
   const double am2 = a * a * m * m;
-
   eps_.resize(parent_.n);
   w_H_.resize(parent_.n);
   for (int b = 0; b < parent_.n; ++b) {
     eps_[b] = std::sqrt(parent_.q[b] * parent_.q[b] + am2);
     w_H_[b] = EntropyWeight(f_H[b], Statistics::Fermion);
   }
+}
+
+void ReducedCollisionOperator::SetBackground(
+    double a, double m, const double* f_H, const double* f_l, const double* f_phi) {
+  SetParent(a, m, f_H);
 
   const GridView* g[2]     = {&fermion_, &boson_};
   const double* f[2]       = {f_l, f_phi};
@@ -349,17 +352,9 @@ void ReducedCollisionOperator::AdoptFrozenBasis(double a,
   if (src.cfg_.n_moments != cfg_.n_moments) {
     throw std::logic_error("ReducedCollisionOperator: AdoptFrozenBasis moment-count mismatch");
   }
-  a_ = a;
-  m_ = m;
   // The parent quantities DO belong to this row -- eps enters the conservation weights
   // and w_H the metric, and both are functions of a. Only the daughter BASIS is frozen.
-  const double am2 = a * a * m * m;
-  eps_.resize(parent_.n);
-  w_H_.resize(parent_.n);
-  for (int b = 0; b < parent_.n; ++b) {
-    eps_[b] = std::sqrt(parent_.q[b] * parent_.q[b] + am2);
-    w_H_[b] = EntropyWeight(f_H[b], Statistics::Fermion);
-  }
+  SetParent(a, m, f_H);
   basis_[0] = src.basis_[0];
   basis_[1] = src.basis_[1];
 }
@@ -815,8 +810,7 @@ void ReducedOperatorTable::AddRow(double a, const std::vector<double>& M) {
 }
 
 int ReducedOperatorTable::LowerRow(double a) const {
-  int lo = 0;
-  int hi = static_cast<int>(a_.size()) - 1;
+  const int hi = static_cast<int>(a_.size()) - 1;
   if (hi < 0 || a < a_[0]) {
     return -1;
   }
@@ -835,16 +829,7 @@ int ReducedOperatorTable::LowerRow(double a) const {
     }
     return i;
   }
-  while (lo < hi) {
-    const int mid = (lo + hi + 1) / 2;
-    if (a_[mid] <= a) {
-      lo = mid;
-    }
-    else {
-      hi = mid - 1;
-    }
-  }
-  return lo;
+  return bisect_index(0, hi + 1, [&](int i) { return a_[i] > a; }) - 1;
 }
 
 void ReducedOperatorTable::Apply(double a, int l, const double* z, double* dz) const {

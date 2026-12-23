@@ -17,22 +17,15 @@
 #include "dcdm_dr_species.h"
 #include "dncdm_dr_species.h"
 #include "dncdm_species.h"
+#include "ncdm_test_util.h"
 #include "parser.h"
 #include "photons_optimal.h"
 #include "photons_tam.h"
 #include "precision.h"
+#include "test_util.h"
 #include "ultra_relativistic.h"
 
 namespace {
-
-int failures = 0;
-
-void expect(bool ok, const char* what) {
-  if (!ok) {
-    std::fprintf(stderr, "FAIL: %s\n", what);
-    ++failures;
-  }
-}
 
 /* The invariant that matters: whatever a species' hierarchy will index, s_l must
    be at least that long. The free-streaming loops read s_l[l+1] for l < l_max, so
@@ -56,24 +49,7 @@ void test_dncdm_composite_forwards_its_dr_daughter() {
   ppr.l_max_dr   = 80;
   ppr.l_max_ncdm = 10;
   background pba{};
-
-  FileContent fc;
-  fc.set("dncdm1.type", "ncdm_decay_dr");
-  fc.set("dncdm1.m", "1.0");
-  fc.set("dncdm1.Gamma", "1e3");
-  fc.set("dncdm1.Omega_dncdmdr", "0.001");
-  NcdmSettings settings{};
-  settings.h           = 0.67556;
-  settings.T_cmb       = 2.7255;
-  settings.tol_ncdm    = 1.e-3;
-  settings.tol_ncdm_bg = 1.e-5;
-  settings.tol_M_ncdm  = 1.e-5;
-
-  DNCDM_DR_Species
-      dncdm_dr(std::make_unique<DNCDMSpecies>(&fc, "dncdm1", settings, &pba, /*bgm=*/nullptr),
-               &pba,
-               /*bgm=*/nullptr);
-
+  DNCDM_DR_Species dncdm_dr(MakeDncdm(&pba), &pba, /*bgm=*/nullptr);
   expect(dncdm_dr.MaxMultipole(&ppr, PerturbMode::scalar) >= ppr.l_max_dr,
          "DNCDM_DR_Species must forward its DarkRadiationSpecies daughter's l_max_dr");
 }

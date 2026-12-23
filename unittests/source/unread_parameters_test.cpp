@@ -15,41 +15,21 @@
 #include <string>
 
 #include "cosmology.h"
+#include "test_util.h"
 
 namespace {
 
-FileContent Quiet() {
-  FileContent fc;
-  fc.set("output", "");
-  fc.set("input_verbose", "0");
-  fc.set("background_verbose", "0");
-  fc.set("thermodynamics_verbose", "0");
-  fc.set("write warnings", "no");
-  fc.set("write parameters", "no");
-  return fc;
-}
-
 /* The message of the std::invalid_argument Cosmology throws, or "" if it built. */
 std::string BuildMessage(FileContent fc) {
-  try {
-    Cosmology cosmology{fc};
-  }
-  catch (const std::invalid_argument& e) {
-    return e.what();
-  }
-  return "";
-}
-
-bool Has(const std::string& haystack, const std::string& needle) {
-  return haystack.find(needle) != std::string::npos;
+  return MessageOf<std::invalid_argument>([&]() { Cosmology{fc}; });
 }
 
 void test_unread_parameter_is_rejected() {
   FileContent fc = Quiet();
   fc.set("omega_cmd", "0.12");  // omega_cdm, misspelt
   const std::string message = BuildMessage(fc);
-  assert(Has(message, "did not read input parameter(s): omega_cmd"));
-  assert(Has(message, "allow_unread_parameters = yes"));
+  assert(Contains(message, "did not read input parameter(s): omega_cmd"));
+  assert(Contains(message, "allow_unread_parameters = yes"));
   std::printf("unread parameter rejected: ok\n");
 }
 
@@ -59,9 +39,9 @@ void test_every_unread_parameter_is_named() {
   fc.set("N_eff", "3.044");  // read; a deprecated synonym of N_ur
   fc.set("not_a_parameter", "1");
   const std::string message = BuildMessage(fc);
-  assert(Has(message, "omega_cmd"));
-  assert(Has(message, "not_a_parameter"));
-  assert(!Has(message, "N_eff"));
+  assert(Contains(message, "omega_cmd"));
+  assert(Contains(message, "not_a_parameter"));
+  assert(!Contains(message, "N_eff"));
   std::printf("every unread parameter named: ok\n");
 }
 

@@ -23,94 +23,59 @@
 #include "decay_harness.h"
 
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <exception>
-#include <map>
-#include <sstream>
 #include <string>
 #include <vector>
 
-namespace {
-
-std::vector<double> ParseList(const std::string& s) {
-  std::vector<double> out;
-  std::stringstream ss(s);
-  std::string item;
-  while (std::getline(ss, item, ',')) {
-    if (!item.empty()) {
-      out.push_back(std::stod(item));
-    }
-  }
-  return out;
-}
-
-}  // namespace
+#include "parser.h"
 
 int main(int argc, char** argv) {
   try {
-    std::map<std::string, std::string> kv;
+    FileContent args;
     for (int i = 1; i < argc; ++i) {
-      const char* eq = std::strchr(argv[i], '=');
-      if (!eq) {
+      std::string key;
+      std::string value;
+      if (!FileContent::parse_line(argv[i], key, value)) {
         std::fprintf(stderr, "decay_harness: argument '%s' is not key=value\n", argv[i]);
         return 2;
       }
-      kv[std::string(argv[i], static_cast<size_t>(eq - argv[i]))] = std::string(eq + 1);
+      args.set(key, value);
     }
-    if (kv.count("m_H") == 0 || kv.count("tau") == 0) {
+    if (!args.get<double>("m_H") || !args.get<double>("tau")) {
       std::fprintf(stderr, "decay_harness: m_H=<MeV> and tau=<s> are required\n");
       return 2;
     }
 
     DecayHarness::Config c;
-    std::vector<double> samples;
-    const auto num = [&](const char* key, double& dst) {
-      if (kv.count(key) != 0) {
-        dst = std::stod(kv[key]);
-        kv.erase(key);
-      }
+    const auto flag = [&args](const char* key, bool fallback) {
+      return args.get_or<int>(key, fallback ? 1 : 0) != 0;
     };
-    const auto integer = [&](const char* key, int& dst) {
-      if (kv.count(key) != 0) {
-        dst = std::stoi(kv[key]);
-        kv.erase(key);
-      }
-    };
-    const auto flag = [&](const char* key, bool& dst) {
-      if (kv.count(key) != 0) {
-        dst = std::stoi(kv[key]) != 0;
-        kv.erase(key);
-      }
-    };
-    num("m_H", c.m_H_mev);
-    num("tau", c.tau_s);
-    num("r_l", c.r_l);
-    num("r_phi", c.r_phi);
-    num("T_start", c.T_start_mev);
-    num("T_end", c.T_end_mev);
-    num("n_eff_spectator", c.n_eff_spectator);
-    num("parent_q_min", c.parent_q_min);
-    num("parent_q_max", c.parent_q_max);
-    num("daughter_q_min", c.daughter_q_min);
-    num("daughter_q_max", c.daughter_q_max);
-    num("rtol", c.rtol);
-    num("gather_floor", c.kernel.gather_floor);
-    integer("parent_n", c.parent_n);
-    integer("daughter_n", c.daughter_n);
-    integer("emission_gauss", c.kernel.emission_gauss);
-    flag("daughter_thermal", c.daughter_thermal);
-    flag("inverse_decays", c.kernel.inverse_decays);
-    flag("quantum_statistics", c.kernel.quantum_statistics);
-    flag("balanced_gather", c.kernel.balanced_gather);
-    flag("lumped_loss", c.kernel.lumped_loss);
-    if (kv.count("samples") != 0) {
-      samples = ParseList(kv["samples"]);
-      kv.erase("samples");
-    }
+    c.m_H_mev                   = args.get_or("m_H", c.m_H_mev);
+    c.tau_s                     = args.get_or("tau", c.tau_s);
+    c.r_l                       = args.get_or("r_l", c.r_l);
+    c.r_phi                     = args.get_or("r_phi", c.r_phi);
+    c.T_start_mev               = args.get_or("T_start", c.T_start_mev);
+    c.T_end_mev                 = args.get_or("T_end", c.T_end_mev);
+    c.n_eff_spectator           = args.get_or("n_eff_spectator", c.n_eff_spectator);
+    c.parent_q_min              = args.get_or("parent_q_min", c.parent_q_min);
+    c.parent_q_max              = args.get_or("parent_q_max", c.parent_q_max);
+    c.daughter_q_min            = args.get_or("daughter_q_min", c.daughter_q_min);
+    c.daughter_q_max            = args.get_or("daughter_q_max", c.daughter_q_max);
+    c.rtol                      = args.get_or("rtol", c.rtol);
+    c.kernel.gather_floor       = args.get_or("gather_floor", c.kernel.gather_floor);
+    c.parent_n                  = args.get_or("parent_n", c.parent_n);
+    c.daughter_n                = args.get_or("daughter_n", c.daughter_n);
+    c.kernel.emission_gauss     = args.get_or("emission_gauss", c.kernel.emission_gauss);
+    c.daughter_thermal          = flag("daughter_thermal", c.daughter_thermal);
+    c.kernel.inverse_decays     = flag("inverse_decays", c.kernel.inverse_decays);
+    c.kernel.quantum_statistics = flag("quantum_statistics", c.kernel.quantum_statistics);
+    c.kernel.balanced_gather    = flag("balanced_gather", c.kernel.balanced_gather);
+    c.kernel.lumped_loss        = flag("lumped_loss", c.kernel.lumped_loss);
+    const auto samples          = args.get_or("samples", std::vector<double>());
     // An unread key is a typo, and a typo silently runs the default.
-    if (!kv.empty()) {
-      std::fprintf(stderr, "decay_harness: unknown argument '%s'\n", kv.begin()->first.c_str());
+    const auto unread = args.unread_parameters();
+    if (!unread.empty()) {
+      std::fprintf(stderr, "decay_harness: unknown argument '%s'\n", unread.front().c_str());
       return 2;
     }
 

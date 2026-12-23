@@ -562,8 +562,8 @@ class DecayTransitionKernel {
    *  two consecutive weights starting at bin `j0`. `clamped` says q* fell off the
    *  grid and the energy was filed at the edge bin rather than at q*.
    *
-   *  EVERY consumer (background scatter, lumped loss, positivity decomposition and
-   *  the perturbation gather/scatter) uses this one object, and the gather must use
+   *  EVERY consumer (background scatter, lumped loss and the perturbation
+   *  gather/scatter) uses this one object, and the gather must use
    *  the SAME weights as the scatter -- that transpose is what makes the discrete
    *  number and energy identities exact. Three invariants, all asserted in
    *  decay_kernel_test:

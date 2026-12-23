@@ -8,6 +8,7 @@ add_custom_target(unit-tests)
 function(class_unit_test name source)
   add_executable(${name} ${source})
   add_dependencies(unit-tests ${name})
+  target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})  # test_util.h
   target_link_libraries(${name} PRIVATE classpp)
   # These tests assert on values; keep their assert()s live even under
   # RelWithDebInfo/Release (which add -DNDEBUG). -UNDEBUG re-enables asserts for

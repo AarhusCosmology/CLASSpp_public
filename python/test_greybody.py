@@ -37,8 +37,6 @@ def test_greybody_fd_limit():
     om_std = std.get_current_derived_parameters(['Omega_m'])['Omega_m']
     om_gb = gb.get_current_derived_parameters(['Omega_m'])['Omega_m']
     assert abs(om_gb - om_std) / om_std < 1e-3, (om_gb, om_std)
-    std.struct_cleanup()
-    gb.struct_cleanup()
 
 
 def test_greybody_moments_sane():
@@ -58,7 +56,6 @@ def test_greybody_moments_sane():
     assert abs(d['gb.alpha'] - 2.5) < 1e-10, d
     assert abs(d['gb.q0'] - 1.3) < 1e-10, d
     assert abs(d['gb.x'] - 0.8) < 1e-10, d
-    gb.struct_cleanup()
 
 
 if __name__ == '__main__':

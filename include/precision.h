@@ -767,7 +767,7 @@ struct precision {
   ErkControllerConfig erk_controller_config() const {
     ErkControllerConfig c;
     c.kind            = static_cast<ErkControllerKind>(rk_controller);
-    c.norm            = static_cast<ErkErrorNorm>(rk_error_norm);
+    c.norm            = static_cast<EvolverErrorNorm>(rk_error_norm);
     c.output_stepping = static_cast<ErkOutputStepping>(rk_output_stepping);
     c.interpolant     = static_cast<ErkInterpolant>(rk_interpolant);
     c.safety          = rk_safety;

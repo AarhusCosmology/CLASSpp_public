@@ -81,14 +81,18 @@ class BbnRates {
     std::vector<double> dd; /**< second derivatives of the spline at the points */
   };
 
-  /** The spline of `table` at ln(T9), which must lie within the table. */
-  static double TableAt(const Table& table, double ln_t9);
-
   std::vector<std::vector<FitSet>> sets_; /**< indexed by BbnReactionIndex */
   std::vector<Table> tables_;             /**< indexed by BbnReactionIndex */
   std::vector<DetailedBalance> balance_;  /**< indexed by BbnReactionIndex */
   std::string source_file_;
 };
+
+/** The thermal number-density scale (m T / 2 pi hbar^2)^{3/2} in cm^-3 of the
+ *  Maxwell-Boltzmann equilibrium density n^eq = g (scale) exp((mu - m)/T). m is the NUCLEAR
+ *  mass: the atomic electrons take no part in the reaction, and unlike in the Q-value these
+ *  factors do not cancel when the two sides have different particle counts. Detailed balance
+ *  takes it at T = 1 MeV, once per nuclide, and puts the powers of T in later. */
+double ThermalScale(const BbnNuclide& nuc, double T_mev);
 
 /** Temperature conversions. T9 is the natural variable for reaction rates
  *  (REACLIB is written in it); MeV is the natural variable for everything else. */

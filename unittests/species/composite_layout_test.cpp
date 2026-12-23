@@ -17,6 +17,7 @@
 #include "idr.h"
 #include "idr_drmd.h"
 #include "ncdm_base_species.h"
+#include "ncdm_test_util.h"
 #include "parser.h"
 #include "scalar_field.h"
 #include "type3_species.h"
@@ -112,21 +113,7 @@ int main() {
                              DarkRadiationSpecies::PerturbLayout>(dcdm_dr, "DCDM_DR_Species");
 
   {
-    FileContent fc;
-    fc.set("dncdm1.type", "ncdm_decay_dr");
-    fc.set("dncdm1.m", "1.0");
-    fc.set("dncdm1.Gamma", "1e3");
-    fc.set("dncdm1.Omega_dncdmdr", "0.001");
-    NcdmSettings settings{};
-    settings.h           = 0.67556;
-    settings.T_cmb       = 2.7255;
-    settings.tol_ncdm    = 1.e-3;
-    settings.tol_ncdm_bg = 1.e-5;
-    settings.tol_M_ncdm  = 1.e-5;
-    DNCDM_DR_Species
-        dncdm_dr(std::make_unique<DNCDMSpecies>(&fc, "dncdm1", settings, &pba, /*bgm=*/nullptr),
-                 &pba,
-                 /*bgm=*/nullptr);
+    DNCDM_DR_Species dncdm_dr(MakeDncdm(&pba), &pba, /*bgm=*/nullptr);
     rc |= CheckCompositeLayout<NCDMBaseSpecies::PerturbLayout,
                                DarkRadiationSpecies::PerturbLayout>(dncdm_dr, "DNCDM_DR_Species");
   }

@@ -28,30 +28,15 @@
  */
 
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <exception>
-#include <map>
-#include <sstream>
 #include <string>
 #include <vector>
 
 #include "common.h"
 #include "decay_harness.h"
+#include "parser.h"
 
 namespace {
-
-std::vector<double> ParseList(const std::string& s) {
-  std::vector<double> out;
-  std::stringstream ss(s);
-  std::string item;
-  while (std::getline(ss, item, ',')) {
-    if (!item.empty()) {
-      out.push_back(std::stod(item));
-    }
-  }
-  return out;
-}
 
 constexpr double kZeta3 = 1.2020569031595942;
 
@@ -59,80 +44,58 @@ constexpr double kZeta3 = 1.2020569031595942;
 
 int main(int argc, char** argv) {
   try {
-    std::map<std::string, std::string> kv;
+    FileContent args;
     for (int i = 1; i < argc; ++i) {
-      const char* eq = std::strchr(argv[i], '=');
-      if (!eq) {
+      std::string key;
+      std::string value;
+      if (!FileContent::parse_line(argv[i], key, value)) {
         std::fprintf(stderr, "decay_cascade: argument '%s' is not key=value\n", argv[i]);
         return 2;
       }
-      kv[std::string(argv[i], static_cast<size_t>(eq - argv[i]))] = std::string(eq + 1);
+      args.set(key, value);
     }
 
     DecayCascade::Config c;
-    const auto num = [&](const char* key, double& dst) {
-      if (kv.count(key) != 0) {
-        dst = std::stod(kv[key]);
-        kv.erase(key);
-      }
+    const auto flag = [&args](const char* key, bool fallback) {
+      return args.get_or<int>(key, fallback ? 1 : 0) != 0;
     };
-    const auto integer = [&](const char* key, int& dst) {
-      if (kv.count(key) != 0) {
-        dst = std::stoi(kv[key]);
-        kv.erase(key);
-      }
-    };
-    const auto flag = [&](const char* key, bool& dst) {
-      if (kv.count(key) != 0) {
-        dst = std::stoi(kv[key]) != 0;
-        kv.erase(key);
-      }
-    };
-    num("m_tau", c.m_tau_mev);
-    num("m_mu", c.m_mu_mev);
-    num("m_e", c.m_e_mev);
-    num("m_phi", c.m_phi_mev);
-    num("tau_tau", c.tau_tau_s);
-    num("tau_mu", c.tau_mu_s);
-    num("T_start", c.T_start_mev);
-    num("T_end", c.T_end_mev);
-    num("n_eff_spectator", c.n_eff_spectator);
-    num("tau_q_min", c.tau_q_min);
-    num("tau_q_max", c.tau_q_max);
-    num("mu_q_min", c.mu_q_min);
-    num("mu_q_max", c.mu_q_max);
-    num("e_q_min", c.e_q_min);
-    num("e_q_max", c.e_q_max);
-    num("phi_q_min", c.phi_q_min);
-    num("phi_q_max", c.phi_q_max);
-    num("rtol", c.rtol);
-    num("gather_floor", c.kernel.gather_floor);
-    integer("tau_n", c.tau_n);
-    integer("mu_n", c.mu_n);
-    integer("e_n", c.e_n);
-    integer("phi_n", c.phi_n);
-    integer("emission_gauss", c.kernel.emission_gauss);
-    flag("mu_thermal", c.mu_thermal);
-    flag("e_thermal", c.e_thermal);
-    flag("inverse_decays", c.kernel.inverse_decays);
-    flag("quantum_statistics", c.kernel.quantum_statistics);
-    flag("balanced_gather", c.kernel.balanced_gather);
-    flag("lumped_loss", c.kernel.lumped_loss);
-    bool spectra = true;
-    flag("spectra", spectra);
-    std::vector<double> samples;
-    std::vector<double> samples_tg;
-    if (kv.count("samples") != 0) {
-      samples = ParseList(kv["samples"]);
-      kv.erase("samples");
-    }
-    if (kv.count("samples_Tgamma") != 0) {
-      samples_tg = ParseList(kv["samples_Tgamma"]);
-      kv.erase("samples_Tgamma");
-    }
+    c.m_tau_mev                 = args.get_or("m_tau", c.m_tau_mev);
+    c.m_mu_mev                  = args.get_or("m_mu", c.m_mu_mev);
+    c.m_e_mev                   = args.get_or("m_e", c.m_e_mev);
+    c.m_phi_mev                 = args.get_or("m_phi", c.m_phi_mev);
+    c.tau_tau_s                 = args.get_or("tau_tau", c.tau_tau_s);
+    c.tau_mu_s                  = args.get_or("tau_mu", c.tau_mu_s);
+    c.T_start_mev               = args.get_or("T_start", c.T_start_mev);
+    c.T_end_mev                 = args.get_or("T_end", c.T_end_mev);
+    c.n_eff_spectator           = args.get_or("n_eff_spectator", c.n_eff_spectator);
+    c.tau_q_min                 = args.get_or("tau_q_min", c.tau_q_min);
+    c.tau_q_max                 = args.get_or("tau_q_max", c.tau_q_max);
+    c.mu_q_min                  = args.get_or("mu_q_min", c.mu_q_min);
+    c.mu_q_max                  = args.get_or("mu_q_max", c.mu_q_max);
+    c.e_q_min                   = args.get_or("e_q_min", c.e_q_min);
+    c.e_q_max                   = args.get_or("e_q_max", c.e_q_max);
+    c.phi_q_min                 = args.get_or("phi_q_min", c.phi_q_min);
+    c.phi_q_max                 = args.get_or("phi_q_max", c.phi_q_max);
+    c.rtol                      = args.get_or("rtol", c.rtol);
+    c.kernel.gather_floor       = args.get_or("gather_floor", c.kernel.gather_floor);
+    c.tau_n                     = args.get_or("tau_n", c.tau_n);
+    c.mu_n                      = args.get_or("mu_n", c.mu_n);
+    c.e_n                       = args.get_or("e_n", c.e_n);
+    c.phi_n                     = args.get_or("phi_n", c.phi_n);
+    c.kernel.emission_gauss     = args.get_or("emission_gauss", c.kernel.emission_gauss);
+    c.mu_thermal                = flag("mu_thermal", c.mu_thermal);
+    c.e_thermal                 = flag("e_thermal", c.e_thermal);
+    c.kernel.inverse_decays     = flag("inverse_decays", c.kernel.inverse_decays);
+    c.kernel.quantum_statistics = flag("quantum_statistics", c.kernel.quantum_statistics);
+    c.kernel.balanced_gather    = flag("balanced_gather", c.kernel.balanced_gather);
+    c.kernel.lumped_loss        = flag("lumped_loss", c.kernel.lumped_loss);
+    const bool spectra          = flag("spectra", true);
+    std::vector<double> samples = args.get_or("samples", std::vector<double>());
+    const auto samples_tg       = args.get_or("samples_Tgamma", std::vector<double>());
     // An unread key is a typo, and a typo silently runs the default.
-    if (!kv.empty()) {
-      std::fprintf(stderr, "decay_cascade: unknown argument '%s'\n", kv.begin()->first.c_str());
+    const auto unread = args.unread_parameters();
+    if (!unread.empty()) {
+      std::fprintf(stderr, "decay_cascade: unknown argument '%s'\n", unread.front().c_str());
       return 2;
     }
 

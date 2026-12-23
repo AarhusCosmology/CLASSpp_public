@@ -9,6 +9,7 @@
 #include "dncdm_dr_species.h"
 #include "dncdm_species.h"
 #include "ncdm_base_species.h"
+#include "ncdm_test_util.h"
 #include "parser.h"
 #include "perturb_source_context.h"
 #include "species/background_ic_context.h"
@@ -20,18 +21,6 @@
 // does not copy restarts its hierarchy from zero mid-integration.
 
 namespace {
-
-// Fill an NCDM-family layout: q_size bins of (l_max+1) contiguous multipoles,
-// starting at base offset `idx0` (different offsets for old/new simulate the
-// slot shift when another species' hierarchy appears/disappears).
-void FillNcdmLayout(NCDMBaseSpecies::PerturbLayout& l, int q_size, int l_max, int idx0) {
-  l.q_size = q_size;
-  l.l_max  = l_max;
-  l.index_per_q.clear();
-  for (int iq = 0; iq < q_size; ++iq) {
-    l.index_per_q.push_back(idx0 + iq * (l_max + 1));
-  }
-}
 
 // Distinct nonzero marker per (iq, l) slot.
 double Marker(int iq, int l) {
@@ -63,43 +52,6 @@ int CheckNcdmSlotsCopied(const NCDMBaseSpecies::PerturbLayout& old_l,
   return rc;
 }
 
-std::unique_ptr<DNCDMSpecies> MakeDncdm(const background* pba) {
-  FileContent fc;
-  fc.set("dncdm1.type", "ncdm_decay_dr");
-  fc.set("dncdm1.m", "1.0");
-  fc.set("dncdm1.Gamma", "1e3");
-  fc.set("dncdm1.Omega_dncdmdr", "0.001");
-  NcdmSettings settings{};
-  settings.h           = 0.67556;
-  settings.T_cmb       = 2.7255;
-  settings.tol_ncdm    = 1.e-3;
-  settings.tol_ncdm_bg = 1.e-5;
-  settings.tol_M_ncdm  = 1.e-5;
-  return std::make_unique<DNCDMSpecies>(&fc, "dncdm1", settings, pba, /*bgm=*/nullptr);
-}
-
-// Single-grid DNCDM (q_bg == q): a manual quadrature strategy with equal bins.
-// DNCDM's ComputeBackground evolves its background PSD on the perturbation grid
-// (ctor comment), so both decay-only and collision-owned modes require q_size ==
-// q_size_bg; the default qm_auto with differing tol_ncdm/tol_ncdm_bg does not
-// guarantee that. The inverse composite enforces this at Create (Task 3.2).
-std::unique_ptr<DNCDMSpecies> MakeDncdmSingleGrid(const background* pba) {
-  FileContent fc;
-  fc.set("dncdm1.type", "ncdm_decay_dr");
-  fc.set("dncdm1.m", "1.0");
-  fc.set("dncdm1.Gamma", "1e3");
-  fc.set("dncdm1.Omega_dncdmdr", "0.001");
-  fc.set("dncdm1.quadrature_strategy", "3");  // qm_trapz (manual)
-  fc.set("dncdm1.momenta_bins", "20");
-  NcdmSettings settings{};
-  settings.h           = 0.67556;
-  settings.T_cmb       = 2.7255;
-  settings.tol_ncdm    = 1.e-3;
-  settings.tol_ncdm_bg = 1.e-5;
-  settings.tol_M_ncdm  = 1.e-5;
-  return std::make_unique<DNCDMSpecies>(&fc, "dncdm1", settings, pba, /*bgm=*/nullptr);
-}
-
 }  // namespace
 
 int main() {
@@ -121,6 +73,7 @@ int main() {
 
     NCDMBaseSpecies::PerturbLayout old_l;
     NCDMBaseSpecies::PerturbLayout new_l;
+    // Different offsets: the slots shift when another species' hierarchy appears.
     FillNcdmLayout(old_l, q_size, l_max, /*idx0=*/7);
     FillNcdmLayout(new_l, q_size, l_max, /*idx0=*/3);
 
@@ -204,7 +157,9 @@ int main() {
   // integration variables for a single f-per-bin variable; the composite writes
   // the RHS. Background columns and the perturbation surface are unchanged.
   {
-    auto sp          = MakeDncdmSingleGrid(&pba);
+    // One grid (q_bg == q): DNCDM evolves its background PSD on the perturbation grid, so
+    // both modes need q_size == q_size_bg, which the automatic grids do not guarantee.
+    auto sp          = MakeDncdm(&pba, /*bins=*/20);
     const int q_size = sp->q_size();
     // The parent reuses its DNCDM grid as a single grid (design §5); the
     // f-per-bin variable and ComputeMomenta integration must share one grid.
@@ -357,7 +312,7 @@ int main() {
   // Pinned here rather than through a full solve because the substitution is a
   // pure function of one background row: ln f in, ln f out.
   {
-    auto sp          = MakeDncdmSingleGrid(&pba);  // collision_owned_ defaults to false
+    auto sp          = MakeDncdm(&pba, /*bins=*/20);  // collision_owned_ defaults to false
     const int q_size = sp->q_size();
     int index_bi     = 0;
     int index_bg     = 0;

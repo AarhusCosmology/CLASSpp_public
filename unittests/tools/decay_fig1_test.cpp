@@ -20,34 +20,12 @@
 #include <vector>
 
 #include "decay_harness.h"
+#include "decay_test_grid.h"
 #include "decay_transition_kernel.h"
 
 namespace {
 
 // ── 1. the gather's regularity in an empty bin ────────────────────────────────────
-
-struct Grid {
-  std::vector<double> q, dq;
-  GridView View() const {
-    return GridView{q.data(), dq.data(), static_cast<int>(q.size())};
-  }
-};
-
-Grid LogGrid(double qmin, double qmax, int n) {
-  Grid g;
-  g.q.resize(n);
-  g.dq.resize(n);
-  const double h = std::log(qmax / qmin) / (n - 1);
-  for (int i = 0; i < n; ++i) {
-    g.q[i] = qmin * std::exp(i * h);
-  }
-  g.dq[0] = 0.5 * (g.q[1] - g.q[0]);
-  for (int i = 1; i < n - 1; ++i) {
-    g.dq[i] = 0.5 * (g.q[i + 1] - g.q[i - 1]);
-  }
-  g.dq[n - 1] = 0.5 * (g.q[n - 1] - g.q[n - 2]);
-  return g;
-}
 
 // The stall's shape, built by hand: a light parent remnant whose emission band reaches a
 // boson injection front, i.e. f_phi alive below q = 10 and exactly empty above. The
@@ -65,9 +43,9 @@ double EmptyBinSlopeRatio(double floor) {
   cfg.fermion_mass_ratio            = 0.1;
   cfg.boson_mass_ratio              = 0.0025;
   cfg.gather_floor                  = floor;
-  const DecayTransitionKernel K(P.View(),
-                                D.View(),
-                                D.View(),
+  const DecayTransitionKernel K(View(P),
+                                View(D),
+                                View(D),
                                 Statistics::Fermion,
                                 Statistics::Boson,
                                 cfg);
@@ -164,9 +142,9 @@ void test_floored_diagonal_matches_jacobian() {
   cfg.fermion_mass_ratio            = 0.1;
   cfg.boson_mass_ratio              = 0.0025;
   cfg.gather_floor                  = 1e-3;
-  const DecayTransitionKernel K(P.View(),
-                                D.View(),
-                                D.View(),
+  const DecayTransitionKernel K(View(P),
+                                View(D),
+                                View(D),
                                 Statistics::Fermion,
                                 Statistics::Boson,
                                 cfg);

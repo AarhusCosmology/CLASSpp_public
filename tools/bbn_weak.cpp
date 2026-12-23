@@ -6,6 +6,7 @@
 #include "arrays.h"
 #include "bbn_nuclides.h"
 #include "constants.h"
+#include "cubic_spline.h"
 #include "errors.h"
 #include "quadrature.h"
 
@@ -459,27 +460,8 @@ BbnWeakTable::BbnWeakTable(const std::vector<double>& x,
 }
 
 void BbnWeakTable::Rates(double x, double* lambda_np, double* lambda_pn) const {
-  const int n    = static_cast<int>(x_.size());
   const double v = std::clamp(x, x_.front(), x_.back());
-  /* The bracketing interval, by bisection: the grid need not be uniform. */
-  int lo = static_cast<int>(std::upper_bound(x_.begin(), x_.end(), v) - x_.begin()) - 1;
-  lo     = std::clamp(lo, 0, n - 2);
-
-  const double h  = x_[lo + 1] - x_[lo];
-  const double b  = (v - x_[lo]) / h;
-  const double a  = 1.0 - b;
-  const double h2 = h * h / 6.0;
-  const double ca = (a * a * a - a) * h2;
-  const double cb = (b * b * b - b) * h2;
-
-  const std::size_t i0 = static_cast<std::size_t>(lo) * 2;
-  const std::size_t i1 = i0 + 2;
-
-  const double ln_np = a * ln_rates_[i0] + b * ln_rates_[i1] + ca * ln_second_[i0] +
-                       cb * ln_second_[i1];
-  const double ln_pn = a * ln_rates_[i0 + 1] + b * ln_rates_[i1 + 1] + ca * ln_second_[i0 + 1] +
-                       cb * ln_second_[i1 + 1];
-
-  *lambda_np = std::exp(ln_np);
-  *lambda_pn = std::exp(ln_pn);
+  const int lo   = SplineInterval(x_, v);
+  *lambda_np     = std::exp(SplineAt(x_, ln_rates_.data(), ln_second_.data(), 2, 0, lo, v));
+  *lambda_pn     = std::exp(SplineAt(x_, ln_rates_.data(), ln_second_.data(), 2, 1, lo, v));
 }

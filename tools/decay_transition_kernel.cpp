@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "bisection.h"
 #include "errors.h"
 #include "quadrature.h"
 
@@ -264,16 +265,7 @@ void DecayTransitionKernel::TwoBinSplit(
       lo = std::max(lo, 0);
     }
   }
-  while (hi - lo > 1) {
-    const int mid = (lo + hi) / 2;
-    if (q_star < g.q[mid]) {
-      hi = mid;
-    }
-    else {
-      lo = mid;
-    }
-  }
-  j      = lo;
+  j      = bisect_index(lo, hi, [&](int i) { return q_star < g.q[i]; }) - 1;
   lambda = (g.q[j + 1] - q_star) / (g.q[j + 1] - g.q[j]);
 }
 
@@ -778,7 +770,9 @@ void DecayTransitionKernel::PrepareTransitions(double a,
   const double mult_daughter_leg = mult_daughter_leg_;
   const double mult_boson_leg    = mult_boson_leg_;
   const double mult_energy       = mult_energy_;
-  auto sweep = [&](int i, double* acc_l, double* acc_phi, double& split_acc, double& clamp_acc) {
+  double* const acc_l            = df_bg_l_.data();
+  double* const acc_phi          = df_bg_phi_.data();
+  for (int i = 0; i < parent_.n; ++i) {
     const double q1           = parent_.q[i];
     const double dq1          = parent_.dq[i];
     const double q1_over_eps1 = q1 / eps1_[i];
@@ -831,19 +825,19 @@ void DecayTransitionKernel::PrepareTransitions(double a,
         flg_st += wf[e] * f_l_st[jf + e];
       }
       // theta is the lumping FRACTION for this node (see LumpTheta): 1 lumps fully,
-      // 0 uses the exact split. Cached because the perturbation operator, the
-      // diagonal and the positivity decomposition all have to use the SAME blend.
+      // 0 uses the exact split. Cached because the perturbation operator and the
+      // diagonal have to use the SAME blend.
       const double th_l = LumpTheta(g_l, wf, nf, jf, f_l_st, flg_st);
       theta_l_[n]       = th_l;
       for (int e = 0; e < nf; ++e) {
-        const int k           = jf + e;
-        const double d_l      = th_l * (f_l_st[k] - flg_st);
-        const double dNe      = dN + C * g_l * d_l;
-        acc_l[k]             += -mult_daughter_leg * wf[e] * dNe /
-                                (fermion_.q[k] * fermion_.q[k] * fermion_.dq[k]);
-        split_acc            += -mult_energy * 2.0 * wf[e] * EF[k] * (dNe - dN);
-        d_l_edge_[W * n + e]  = d_l;  // ApplyPerturbationOperator rebuilds its
-                                      // coefficients from this (Lambda_k = Lambda + g_l d_l)
+        const int k             = jf + e;
+        const double d_l        = th_l * (f_l_st[k] - flg_st);
+        const double dNe        = dN + C * g_l * d_l;
+        acc_l[k]               += -mult_daughter_leg * wf[e] * dNe /
+                                  (fermion_.q[k] * fermion_.q[k] * fermion_.dq[k]);
+        split_energy_residual_ += -mult_energy * 2.0 * wf[e] * EF[k] * (dNe - dN);
+        d_l_edge_[W * n + e]    = d_l;  // ApplyPerturbationOperator rebuilds its
+                                        // coefficients from this (Lambda_k = Lambda + g_l d_l)
         dev_l_edge_[W * n + e] = f_l_st[k] - flg_st;
         dth_l_edge_[W * n + e] = LumpDTheta(g_l, wf, nf, jf, f_l_st, flg_st, e);
       }
@@ -870,10 +864,6 @@ void DecayTransitionKernel::PrepareTransitions(double a,
         dth_phi_edge_[W * n + e]  = LumpDTheta(g_phi, wb, nb, kb, f_phi_st, fphig_st, e);
       }
     }
-  };
-
-  for (int i = 0; i < parent_.n; ++i) {
-    sweep(i, df_bg_l_.data(), df_bg_phi_.data(), split_energy_residual_, clamped_energy_residual_);
   }
 
   wg_dirty_ = true;

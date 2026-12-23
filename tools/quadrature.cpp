@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <limits>
+#include <memory>
+#include <vector>
 
 #include "nonfinite.h"
 #define _N_COMB_LAG_ 16
@@ -140,6 +142,213 @@ bool diagonalize_symmetric_tridiagonal(std::vector<double>& diagonal,
   return true;
 }
 
+/** A node of the binary tree of the adaptive integration. */
+struct qss_node {
+  double I   = 0.0;      /* estimate of the integral */
+  double err = 0.0;      /* its estimated error */
+  std::vector<double> x; /* abscissas */
+  std::vector<double> w; /* and their weights */
+  int leaf_childs = 0;   /* number of leaves under the node; 1 means that it is a leaf */
+  std::unique_ptr<qss_node> left, right;
+};
+
+void get_leaf_x_and_w(qss_node* node, int* ind, double* x, double* w, bool isindefinite) {
+  /* x and w should be exactly 15*root_node->leafchilds, and a leaf count should have
+     been performed. Or perhaps I just use the fact that a leaf won't have children.
+     Nah, let me use the leaf-count then. */
+  int k;
+  if (node->leaf_childs == 1) {
+    for (k = 0; k < 15; k++) {
+      x[*ind] = node->x[k];
+      w[*ind] = node->w[k];
+      if (isindefinite) {
+        (*ind)--;
+      }
+      else {
+        (*ind)++;
+      }
+    }
+  }
+  else {
+    /* Do recursive call: */
+    get_leaf_x_and_w(node->left.get(), ind, x, w, isindefinite);
+    get_leaf_x_and_w(node->right.get(), ind, x, w, isindefinite);
+  }
+}
+
+void reduce_tree(qss_node* node, int level) {
+  /* Reduce the tree to a given level. Make all nodes with
+     node->leaf_childs==level into leafs.
+     If we call reduce_tree(root,1), nothing happens.*/
+  if (node->leaf_childs == level) {
+    node->left.reset();
+    node->right.reset();
+  }
+  else if (node->leaf_childs > level) {
+    /* else try to see if children nodes can be simplified: */
+    reduce_tree(node->left.get(), level);
+    reduce_tree(node->right.get(), level);
+  }
+  /* If called on a node which has leaf_childs<level, it does nothing. */
+}
+
+void leaf_count(qss_node* node) {
+  /* Count the amount of leafs under a given node and write the number in the node. */
+  /* We call recursively, until a node is a leaf - then we add the numbers on our
+     way back:*/
+  if (node->left) {
+    /* This is not a leaf, do recursive call: */
+    leaf_count(node->left.get());
+    leaf_count(node->right.get());
+    node->leaf_childs = node->left->leaf_childs + node->right->leaf_childs;
+  }
+  else {
+    /* This is a leaf, by definition leaf_childs = 1: */
+    node->leaf_childs = 1;
+  }
+}
+
+double get_integral(qss_node* node, int level) {
+  /* Traverse the tree and return the estimate of the integral at a given level.
+     level 1 is the best estimate. */
+  double IL;
+  double IR;
+  /* An updated leaf_count is assumed. */
+  if (node->leaf_childs <= level) {
+    return node->I;
+  }
+  IL = get_integral(node->left.get(), level);
+  IR = get_integral(node->right.get(), level);
+  /* Combine the integrals: */
+  return (IL + IR);
+}
+
+void gk_quad(QuadratureFunction test_function,
+             QuadratureFunction distribution_function,
+             qss_node* node,
+             double a,
+             double b,
+             bool isindefinite) {
+  const double z_k[15] = {-0.991455371120813,
+                          -0.949107912342759,
+                          -0.864864423359769,
+                          -0.741531185599394,
+                          -0.586087235467691,
+                          -0.405845151377397,
+                          -0.207784955007898,
+                          0.0,
+                          0.207784955007898,
+                          0.405845151377397,
+                          0.586087235467691,
+                          0.741531185599394,
+                          0.864864423359769,
+                          0.949107912342759,
+                          0.991455371120813};
+  const double w_k[15] = {0.022935322010529,
+                          0.063092092629979,
+                          0.104790010322250,
+                          0.140653259715525,
+                          0.169004726639267,
+                          0.190350578064785,
+                          0.204432940075298,
+                          0.209482141084728,
+                          0.204432940075298,
+                          0.190350578064785,
+                          0.169004726639267,
+                          0.140653259715525,
+                          0.104790010322250,
+                          0.063092092629979,
+                          0.022935322010529};
+  const double w_g[7]  = {0.129484966168870,
+                          0.279705391489277,
+                          0.381830050505119,
+                          0.417959183673469,
+                          0.381830050505119,
+                          0.279705391489277,
+                          0.129484966168870};
+  int i;
+  int j;
+  double x;
+  double wg;
+  double wk;
+  double t;
+  double Ik;
+  double Ig;
+  double y;
+  double y2;
+
+  /* 	Loop through abscissas, transform the interval and form the Kronrod
+     15 point estimate of the integral.
+     Every second time we update the Gauss 7 point quadrature estimate. */
+
+  Ik = 0.0;
+  Ig = 0.0;
+  for (i = 0; i < 15; i++) {
+    /* Transform z into t in interval between a and b: */
+    t = 0.5 * (a * (1 - z_k[i]) + b * (1 + z_k[i]));
+    /* Modify weight such that it reflects the linear transformation above: */
+    wk = 0.5 * (b - a) * w_k[i];
+    if (isindefinite) {
+      /* Transform t into x in interval between 0 and inf: */
+      x = 1.0 / t - 1.0;
+      /* Modify weight accordingly: */
+      wk = wk / (t * t);
+    }
+    else {
+      x = t;
+    }
+    test_function(x, &y);
+    distribution_function(x, &y2);
+    wk *= y2;
+    /* Update Kronrod integral: */
+    Ik         += wk * y;
+    node->x[i]  = x;
+    node->w[i]  = wk;
+    /* If i is uneven, update Gauss integral: */
+    if ((i % 2) == 1) {
+      j = (i - 1) / 2;
+      /* Transform weight according to linear transformation: */
+      wg = 0.5 * (b - a) * w_g[j];
+      if (isindefinite) {
+        /* Transform weight according to non-linear transformation x = 1/t -1: */
+        wg = wg / (t * t);
+      }
+      /* Update integral: */
+      Ig += wg * y * y2;
+    }
+  }
+  node->err = pow(200 * fabs(Ik - Ig), 1.5);
+  node->I   = Ik;
+}
+
+void gk_adapt(std::unique_ptr<qss_node>& node,
+              QuadratureFunction test_function,
+              QuadratureFunction distribution_function,
+              double tol,
+              double a,
+              double b,
+              bool isindefinite) {
+  /* Do adaptive Gauss-Kronrod quadrature, while building the
+     recurrence tree with the x-values and weights.
+     At first call, a and b should be 0 and 1 if isdefinite. */
+  double mid;
+  /* Allocate current node: */
+  node = std::make_unique<qss_node>();
+  node->x.resize(15);
+  node->w.resize(15);
+
+  gk_quad(test_function, distribution_function, node.get(), a, b, isindefinite);
+  if ((fabs(node->err / node->I) < tol) || (tol >= 1.0)) {
+    /* Stop recursion and return. tol>=1.0 in case of I=0 infinite recursion */
+    return;
+  }
+  /* Call gk_adapt recursively on children:*/
+  mid = 0.5 * (a + b);
+  gk_adapt(node->left, test_function, distribution_function, 1.5 * tol, a, mid, isindefinite);
+  gk_adapt(node->right, test_function, distribution_function, 1.5 * tol, mid, b, isindefinite);
+  /* The node keeps its own estimate of the integral, not the sum over its children. */
+}
+
 }  // namespace
 
 bool get_qsampling_manual(double* x,
@@ -266,7 +475,6 @@ void get_qsampling(double* x,
   double I;
   double Igk;
   double err;
-  double ILag;
   double IFD;
   std::unique_ptr<qss_node> root      = nullptr;
   std::unique_ptr<qss_node> root_comb = nullptr;
@@ -392,19 +600,23 @@ void get_qsampling(double* x,
     }
   }
 
+  /* The integral by the n-point Laguerre rule, which it leaves in x and w. */
+  const auto laguerre_integral = [&](int n) {
+    compute_Laguerre(x, w, n, 0.0, true);
+    double sum = 0.0;
+    for (int k = 0; k < n; k++) {
+      test_function(x[k], &y);
+      distribution_function(x[k], &y2);
+      w[k] *= y2;
+      sum  += y * w[k];
+    }
+    return sum;
+  };
+
   /* Search for the minimal Laguerre quadrature rule: */
   NLag_max = std::min(N_max, 80);
   for (NLag = NL; NLag <= NLag_max; NLag = std::min(NLag_max, NLag + 10)) {
-    /* Evaluate integral: */
-    compute_Laguerre(x, w, NLag, 0.0, true);
-    ILag = 0.0;
-    for (i = 0; i < NLag; i++) {
-      test_function(x[i], &y);
-      distribution_function(x[i], &y2);
-      w[i] *= y2;
-      ILag += y * w[i];
-    }
-    err = I - ILag;
+    err = I - laguerre_integral(NLag);
     if (fabs(err / I) < rtol) {
       Laguerre_converging = true;
       break;
@@ -421,16 +633,7 @@ void get_qsampling(double* x,
     NR = NLag;
     while ((NR - NL) > 1) {
       NLag = (NL + NR) / 2;
-      /* Evaluate integral: */
-      compute_Laguerre(x, w, NLag, 0.0, true);
-      ILag = 0.0;
-      for (i = 0; i < NLag; i++) {
-        test_function(x[i], &y);
-        distribution_function(x[i], &y2);
-        w[i] *= y2;
-        ILag += y * w[i];
-      }
-      err = I - ILag;
+      err  = I - laguerre_integral(NLag);
       if (fabs(err / Itot) < rtol) {
         NR = NLag;
       }
@@ -548,105 +751,6 @@ void get_qsampling(double* x,
     x[i] = x[i + zeroskip];
     w[i] = w[i + zeroskip];
   }
-}
-
-void get_leaf_x_and_w(qss_node* node, int* ind, double* x, double* w, bool isindefinite) {
-  /* x and w should be exactly 15*root_node->leafchilds, and a leaf count should have
-     been performed. Or perhaps I just use the fact that a leaf won't have children.
-     Nah, let me use the leaf-count then. */
-  int k;
-  if (node->leaf_childs == 1) {
-    for (k = 0; k < 15; k++) {
-      x[*ind] = node->x[k];
-      w[*ind] = node->w[k];
-      if (isindefinite) {
-        (*ind)--;
-      }
-      else {
-        (*ind)++;
-      }
-    }
-  }
-  else {
-    /* Do recursive call: */
-    get_leaf_x_and_w(node->left.get(), ind, x, w, isindefinite);
-    get_leaf_x_and_w(node->right.get(), ind, x, w, isindefinite);
-  }
-}
-
-void reduce_tree(qss_node* node, int level) {
-  /* Reduce the tree to a given level. Make all nodes with
-     node->leaf_childs==level into leafs.
-     If we call reduce_tree(root,1), nothing happens.*/
-  if (node->leaf_childs == level) {
-    node->left.reset();
-    node->right.reset();
-  }
-  else if (node->leaf_childs > level) {
-    /* else try to see if children nodes can be simplified: */
-    reduce_tree(node->left.get(), level);
-    reduce_tree(node->right.get(), level);
-  }
-  /* If called on a node which has leaf_childs<level, it does nothing. */
-}
-
-void leaf_count(qss_node* node) {
-  /* Count the amount of leafs under a given node and write the number in the node. */
-  /* We call recursively, until a node is a leaf - then we add the numbers on our
-     way back:*/
-  if (node->left) {
-    /* This is not a leaf, do recursive call: */
-    leaf_count(node->left.get());
-    leaf_count(node->right.get());
-    node->leaf_childs = node->left->leaf_childs + node->right->leaf_childs;
-  }
-  else {
-    /* This is a leaf, by definition leaf_childs = 1: */
-    node->leaf_childs = 1;
-  }
-}
-
-double get_integral(qss_node* node, int level) {
-  /* Traverse the tree and return the estimate of the integral at a given level.
-     level 1 is the best estimate. */
-  double IL;
-  double IR;
-  /* An updated leaf_count is assumed. */
-  if (node->leaf_childs <= level) {
-    return node->I;
-  }
-  IL = get_integral(node->left.get(), level);
-  IR = get_integral(node->right.get(), level);
-  /* Combine the integrals: */
-  return (IL + IR);
-}
-
-void gk_adapt(std::unique_ptr<qss_node>& node,
-              QuadratureFunction test_function,
-              QuadratureFunction distribution_function,
-              double tol,
-              double a,
-              double b,
-              bool isindefinite) {
-  /* Do adaptive Gauss-Kronrod quadrature, while building the
-     recurrence tree with the x-values and weights.
-     At first call, a and b should be 0 and 1 if isdefinite. */
-  double mid;
-  /* Allocate current node: */
-  node = std::make_unique<qss_node>();
-  node->x.resize(15);
-  node->w.resize(15);
-
-  gk_quad(test_function, distribution_function, node.get(), a, b, isindefinite);
-  if ((fabs(node->err / node->I) < tol) || (tol >= 1.0)) {
-    /* Stop recursion and return. tol>=1.0 in case of I=0 infinite recursion */
-    return;
-  }
-  /* Call gk_adapt recursively on children:*/
-  mid = 0.5 * (a + b);
-  gk_adapt(node->left, test_function, distribution_function, 1.5 * tol, a, mid, isindefinite);
-  gk_adapt(node->right, test_function, distribution_function, 1.5 * tol, mid, b, isindefinite);
-  /* The node keeps its own estimate of the integral, not the sum over its children. */
 }
 
 /** Gauss-Laguerre nodes and weights for int_0^inf x^alpha e^-x f(x) dx, smallest node first;
@@ -784,104 +888,6 @@ bool compute_FermiDirac(double* x, double* w, int N) {
     }
   }
   return true;
-}
-
-void gk_quad(QuadratureFunction test_function,
-             QuadratureFunction distribution_function,
-             qss_node* node,
-             double a,
-             double b,
-             bool isindefinite) {
-  const double z_k[15] = {-0.991455371120813,
-                          -0.949107912342759,
-                          -0.864864423359769,
-                          -0.741531185599394,
-                          -0.586087235467691,
-                          -0.405845151377397,
-                          -0.207784955007898,
-                          0.0,
-                          0.207784955007898,
-                          0.405845151377397,
-                          0.586087235467691,
-                          0.741531185599394,
-                          0.864864423359769,
-                          0.949107912342759,
-                          0.991455371120813};
-  const double w_k[15] = {0.022935322010529,
-                          0.063092092629979,
-                          0.104790010322250,
-                          0.140653259715525,
-                          0.169004726639267,
-                          0.190350578064785,
-                          0.204432940075298,
-                          0.209482141084728,
-                          0.204432940075298,
-                          0.190350578064785,
-                          0.169004726639267,
-                          0.140653259715525,
-                          0.104790010322250,
-                          0.063092092629979,
-                          0.022935322010529};
-  const double w_g[7]  = {0.129484966168870,
-                          0.279705391489277,
-                          0.381830050505119,
-                          0.417959183673469,
-                          0.381830050505119,
-                          0.279705391489277,
-                          0.129484966168870};
-  int i;
-  int j;
-  double x;
-  double wg;
-  double wk;
-  double t;
-  double Ik;
-  double Ig;
-  double y;
-  double y2;
-
-  /* 	Loop through abscissas, transform the interval and form the Kronrod
-     15 point estimate of the integral.
-     Every second time we update the Gauss 7 point quadrature estimate. */
-
-  Ik = 0.0;
-  Ig = 0.0;
-  for (i = 0; i < 15; i++) {
-    /* Transform z into t in interval between a and b: */
-    t = 0.5 * (a * (1 - z_k[i]) + b * (1 + z_k[i]));
-    /* Modify weight such that it reflects the linear transformation above: */
-    wk = 0.5 * (b - a) * w_k[i];
-    if (isindefinite) {
-      /* Transform t into x in interval between 0 and inf: */
-      x = 1.0 / t - 1.0;
-      /* Modify weight accordingly: */
-      wk = wk / (t * t);
-    }
-    else {
-      x = t;
-    }
-    test_function(x, &y);
-    distribution_function(x, &y2);
-    wk *= y2;
-    /* Update Kronrod integral: */
-    Ik         += wk * y;
-    node->x[i]  = x;
-    node->w[i]  = wk;
-    /* If i is uneven, update Gauss integral: */
-    if ((i % 2) == 1) {
-      j = (i - 1) / 2;
-      /* Transform weight according to linear transformation: */
-      wg = 0.5 * (b - a) * w_g[j];
-      if (isindefinite) {
-        /* Transform weight according to non-linear transformation x = 1/t -1: */
-        wg = wg / (t * t);
-      }
-      /* Update integral: */
-      Ig += wg * y * y2;
-    }
-  }
-  node->err = pow(200 * fabs(Ik - Ig), 1.5);
-  node->I   = Ik;
 }
 
 /**

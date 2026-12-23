@@ -26,9 +26,7 @@ GETTERS = {
 
 @pytest.fixture(scope='module')
 def cosmo():
-    c = classy.Class(LCDM)
-    yield c
-    c.struct_cleanup()
+    return classy.Class(LCDM)
 
 
 # ---------------------------------------------------------------- the package --

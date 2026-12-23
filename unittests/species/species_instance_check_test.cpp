@@ -18,43 +18,18 @@
 #include "input_module.h"
 #include "parser.h"
 #include "species/species_input.h"
+#include "test_util.h"
 
 namespace {
 
 /* The message of the std::invalid_argument the check throws, or "" if it passed. */
 std::string CheckMessage(const FileContent& fc) {
-  try {
-    RejectUnbuiltSpeciesInstances(fc);
-  }
-  catch (const std::invalid_argument& e) {
-    return e.what();
-  }
-  return "";
-}
-
-bool Has(const std::string& haystack, const std::string& needle) {
-  return haystack.find(needle) != std::string::npos;
-}
-
-FileContent Quiet() {
-  FileContent fc;
-  fc.set("output", "");
-  fc.set("input_verbose", "0");
-  fc.set("background_verbose", "0");
-  fc.set("write warnings", "no");
-  fc.set("write parameters", "no");
-  return fc;
+  return MessageOf<std::invalid_argument>([&]() { RejectUnbuiltSpeciesInstances(fc); });
 }
 
 /* The message of the std::invalid_argument InputModule throws, or "" if it built. */
 std::string BuildMessage(FileContent fc) {
-  try {
-    InputModule input(fc);
-  }
-  catch (const std::invalid_argument& e) {
-    return e.what();
-  }
-  return "";
+  return MessageOf<std::invalid_argument>([&]() { InputModule{fc}; });
 }
 
 void test_unit() {
@@ -65,12 +40,12 @@ void test_unit() {
     fc.set("nuM.type", "ncdm");
     fc.set("nuM.m", "0.06");
     const std::string msg = CheckMessage(fc);
-    assert(Has(msg, "'nuM.type = ncdm'"));
-    assert(Has(msg, "'ncdm' is not a species type"));
-    assert(Has(msg, "ncdm_standard"));
+    assert(Contains(msg, "'nuM.type = ncdm'"));
+    assert(Contains(msg, "'ncdm' is not a species type"));
+    assert(Contains(msg, "ncdm_standard"));
     // One problem per instance: nuM.m belongs to a declared instance, so it is
     // not also reported as an orphan.
-    assert(!Has(msg, "'nuM.m'"));
+    assert(!Contains(msg, "'nuM.m'"));
   }
 
   // ── A consumed type passes (read = a factory built it) ──
@@ -96,8 +71,8 @@ void test_unit() {
     FileContent fc;
     fc.set("x.type", "nede");
     const std::string msg = CheckMessage(fc);
-    assert(Has(msg, "species type 'nede' cannot be declared"));
-    assert(Has(msg, "legacy input keys"));
+    assert(Contains(msg, "species type 'nede' cannot be declared"));
+    assert(Contains(msg, "legacy input keys"));
   }
 
   // ── An illegal instance name is rejected even if something read the key ──
@@ -105,7 +80,7 @@ void test_unit() {
     FileContent fc;
     fc.set("nu-M.type", "ncdm_standard");
     (void) fc.get<std::string>("nu-M.type");
-    assert(Has(CheckMessage(fc), "'nu-M' is not a legal instance name"));
+    assert(Contains(CheckMessage(fc), "'nu-M' is not a legal instance name"));
   }
 
   // ── Fields with no N.type line: a misspelled or forgotten type line.
@@ -115,7 +90,7 @@ void test_unit() {
     fc.set("nuM.typ", "ncdm_standard");
     fc.set("nuM.m", "0.06");
     const std::string msg = CheckMessage(fc);
-    assert(Has(msg, "'nuM.typ', 'nuM.m' set, but there is no 'nuM.type'"));
+    assert(Contains(msg, "'nuM.typ', 'nuM.m' set, but there is no 'nuM.type'"));
   }
 
   // ── The orphan test must not depend on key order: N.type after its fields ──
@@ -133,8 +108,8 @@ void test_unit() {
     fc.set("a.type", "ncdm");
     fc.set("b.m", "1");
     const std::string msg = CheckMessage(fc);
-    assert(Has(msg, "'a.type = ncdm'"));
-    assert(Has(msg, "no 'b.type'"));
+    assert(Contains(msg, "'a.type = ncdm'"));
+    assert(Contains(msg, "no 'b.type'"));
   }
 
   // ── No dot-syntax keys at all: nothing to check ──
@@ -154,7 +129,7 @@ void test_input_module() {
     fc.set("nuM.m", "0.06");
     fc.set("nuM.T", "0.71611");
     fc.set("nuM.deg", "1.0");
-    assert(Has(BuildMessage(fc), "'ncdm' is not a species type"));
+    assert(Contains(BuildMessage(fc), "'ncdm' is not a species type"));
   }
 
   // ── ...and with the right type name it builds the species ──
@@ -188,7 +163,7 @@ void test_input_module() {
   {
     FileContent fc = Quiet();
     fc.set("x.type", "nede");
-    assert(Has(BuildMessage(fc), "species type 'nede' cannot be declared"));
+    assert(Contains(BuildMessage(fc), "species type 'nede' cannot be declared"));
   }
 
   // ── The type line misspelled: previously the species was silently absent ──
@@ -196,7 +171,7 @@ void test_input_module() {
     FileContent fc = Quiet();
     fc.set("nuM.typ", "ncdm_standard");
     fc.set("nuM.m", "0.06");
-    assert(Has(BuildMessage(fc), "there is no 'nuM.type'"));
+    assert(Contains(BuildMessage(fc), "there is no 'nuM.type'"));
   }
 }
 

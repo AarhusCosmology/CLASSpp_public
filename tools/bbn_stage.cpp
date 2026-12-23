@@ -6,38 +6,14 @@
 #include <utility>
 
 #include "arrays.h"
+#include "bisection.h"
+#include "cubic_spline.h"
 #include "errors.h"
 #include "nonfinite.h"
 
 namespace {
 
-/** The interval [x[lo], x[lo + 1]] that holds v, for strictly increasing x of size n,
- *  clamped to the first and last intervals. */
-int Bracket(const std::vector<double>& x, double v) {
-  const auto it = std::upper_bound(x.begin(), x.end(), v);
-  int lo        = static_cast<int>(it - x.begin()) - 1;
-  return std::clamp(lo, 0, static_cast<int>(x.size()) - 2);
-}
-
-/** The cubic spline through column `col` of a table with `stride` columns, on the
- *  interval [x[lo], x[lo + 1]]. */
-double SplineAt(const std::vector<double>& x,
-                const double* y,
-                const double* dd,
-                int stride,
-                int col,
-                int lo,
-                double v) {
-  const double h  = x[lo + 1] - x[lo];
-  const double a  = (x[lo + 1] - v) / h;
-  const double b  = 1.0 - a;
-  const int i0    = lo * stride + col;
-  const int i1    = i0 + stride;
-  const double h2 = h * h / 6.0;
-  return a * y[i0] + b * y[i1] + ((a * a * a - a) * dd[i0] + (b * b * b - b) * dd[i1]) * h2;
-}
-
-/** The first and second derivatives of the same spline. */
+/** The first and second derivatives of the spline of SplineAt. */
 void SplineDerivativesAt(const std::vector<double>& x,
                          const double* y,
                          const double* dd,
@@ -203,7 +179,7 @@ void BbnNeutrinoStage::Comoving(double ln_a, double* z, double* rho_rad, double*
     *rho_nu                = s_.rho_nu[last];
     return;
   }
-  const int lo = Bracket(s_.ln_a, ln_a);
+  const int lo = SplineInterval(s_.ln_a, ln_a);
   *z           = SplineAt(s_.ln_a, history_.data(), history_dd_.data(), 3, 0, lo, ln_a);
   *rho_rad     = SplineAt(s_.ln_a, history_.data(), history_dd_.data(), 3, 1, lo, ln_a);
   *rho_nu      = SplineAt(s_.ln_a, history_.data(), history_dd_.data(), 3, 2, lo, ln_a);
@@ -261,17 +237,10 @@ double BbnNeutrinoStage::LnAAt(double T_gamma_mev) const {
   /* Inside: find the samples that bracket T (T falls strictly), then Newton on
      ln T(ln a) = ln z(ln a) - ln a, safeguarded by bisection. ln T is close to linear
      in ln a, so Newton converges in a few steps. */
-  int lo = 0;
-  int hi = static_cast<int>(last);
-  while (hi - lo > 1) {
-    const int mid = (lo + hi) / 2;
-    if (s_.z[mid] * std::exp(-s_.ln_a[mid]) > T_gamma_mev) {
-      lo = mid;
-    }
-    else {
-      hi = mid;
-    }
-  }
+  const int hi        = bisect_index(0, static_cast<int>(last), [&](int i) {
+    return s_.z[i] * std::exp(-s_.ln_a[i]) <= T_gamma_mev;
+  });
+  const int lo        = hi - 1;
   const double target = std::log(T_gamma_mev);
   const double lo_end = s_.ln_a[lo];
   const double hi_end = s_.ln_a[hi];
@@ -315,7 +284,7 @@ double BbnNeutrinoStage::Occupation(
   const double a     = std::exp(ln_a);
   const double y     = a * energy_mev;
   const double yc    = std::clamp(y, s_.y.front(), s_.y.back());
-  const int lo       = Bracket(s_.y, yc);
+  const int lo       = SplineInterval(s_.y, yc);
   const double* ln_g = &log_ratio_[static_cast<std::size_t>(sample) * n_y_];
   const double* dd   = &log_ratio_dd_[static_cast<std::size_t>(sample) * n_y_];
   const double log_g = SplineAt(s_.y, ln_g, dd, 1, 0, lo, yc);

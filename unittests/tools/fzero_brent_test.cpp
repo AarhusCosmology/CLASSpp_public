@@ -8,35 +8,14 @@
 
 #include <cmath>
 #include <cstdio>
-#include <exception>
 #include <limits>
 #include <stdexcept>
 
 #include "constants.h"
 #include "errors.h"
+#include "test_util.h"
 
 namespace {
-
-int failures = 0;
-
-void expect(bool ok, const char* what) {
-  if (!ok) {
-    ++failures;
-    std::printf("  FAILED: %s\n", what);
-  }
-}
-
-template <class F>
-void run(const char* name, const F& test) {
-  std::printf("%s\n", name);
-  try {
-    test();
-  }
-  catch (const std::exception& e) {
-    ++failures;
-    std::printf("  FAILED: threw: %s\n", e.what());
-  }
-}
 
 constexpr double kTolF = 1e-6;
 

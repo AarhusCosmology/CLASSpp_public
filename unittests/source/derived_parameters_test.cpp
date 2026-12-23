@@ -18,6 +18,7 @@
 #include "parser.h"
 #include "perturbations_module.h"
 #include "primordial_module.h"
+#include "test_util.h"
 #include "thermodynamics_module.h"
 
 namespace {
@@ -42,17 +43,7 @@ bool Close(double a, double b, double rel = 1e-15) {
 
 // The message of the severe error the lookup throws, or "" if it answered.
 std::string SevereMessage(Cosmology& cosmo, const std::string& name) {
-  try {
-    cosmo.GetDerivedParameter(name);
-  }
-  catch (const std::invalid_argument& error) {
-    return error.what();
-  }
-  return "";
-}
-
-bool Contains(const std::string& text, const std::string& part) {
-  return text.find(part) != std::string::npos;
+  return MessageOf<std::invalid_argument>([&]() { cosmo.GetDerivedParameter(name); });
 }
 
 void ModuleNames() {

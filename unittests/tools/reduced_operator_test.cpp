@@ -34,37 +34,13 @@
 #include <stdexcept>
 #include <vector>
 
+#include "decay_test_grid.h"
 #include "decay_transition_kernel.h"
 #include "reduced_collision_operator.h"
 
 namespace {
 
 // ------------------------------------------------------------------- grids --
-
-struct Grid {
-  std::vector<double> q, dq;
-};
-
-GridView View(const Grid& g) {
-  return GridView{g.q.data(), g.dq.data(), static_cast<int>(g.q.size())};
-}
-
-/** Log-trapezoid grid, the daughters' shipped convention (half cells at the ends). */
-Grid LogGrid(double qmin, double qmax, int n) {
-  Grid g;
-  g.q.resize(n);
-  g.dq.resize(n);
-  const double h = std::log(qmax / qmin) / (n - 1);
-  for (int i = 0; i < n; ++i) {
-    g.q[i] = qmin * std::exp(i * h);
-  }
-  g.dq[0] = 0.5 * (g.q[1] - g.q[0]);
-  for (int i = 1; i < n - 1; ++i) {
-    g.dq[i] = 0.5 * (g.q[i + 1] - g.q[i - 1]);
-  }
-  g.dq[n - 1] = 0.5 * (g.q[n - 1] - g.q[n - 2]);
-  return g;
-}
 
 /** The production parent grid: quadrature_strategy = 3 lays q_i = (15/n)(i+1) with
  *  uniform weights, i.e. a plain 16-bin trapezoid out to q = 15. Using the real one

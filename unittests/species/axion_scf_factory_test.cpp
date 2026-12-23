@@ -9,13 +9,7 @@
 #include "parser.h"
 #include "scalar_field.h"
 #include "species_build_context.h"
-
-static SpeciesBuildContext MakeCtx(FileContent& fc, const background& pba) {
-  SpeciesBuildContext ctx{};
-  ctx.pfc = &fc;
-  ctx.pba = &pba;
-  return ctx;
-}
+#include "test_util.h"
 
 int main() {
   background pba{};

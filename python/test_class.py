@@ -1,19 +1,17 @@
 """
 .. module:: test_class
-    :synopsis: python script for testing CLASS using nose
+    :synopsis: python script for testing CLASS using pytest
 .. moduleauthor:: Benjamin Audren <benjamin.audren@gmail.com>
 .. credits:: Benjamin Audren, Thomas Tram
 .. version:: 1.0
 
-This is a python script for testing CLASS and its wrapper Classy using nose.
+This is a python script for testing CLASS and its wrapper Classy using pytest.
 To run the test suite, type
-nosetests test_class.py
-If you want to extract the problematic input parameters at a later stage,
-you should type
-nosetests test_class.py 1>stdoutfile 2>stderrfile
-and then use the python script extract_errors.py on the stderrfile.
+pytest test_class.py
+The environment variables below choose how many scenarios run and what they
+are compared with. "-m test_scenario" selects the scenarios alone.
 
-When adding a new input parameter to CLASS (by modifying input.c), you
+When adding a new input parameter to CLASS, you
 should also include tests of this new input. You will be in one of the
 two cases:
 1:  The new input is supposed to be compatible with any existing input.
@@ -66,7 +64,7 @@ has_incompatible_input(self)
 Comparing output: When the flag 'COMPARE_OUTPUT_GAUGE' is set to true, the code will
 rerun CLASS for each case under Newtonian gauge and then compare Cl's and
 matter power spectrum. If the two are not close enough, it will generate a
-PDF plot of this and save it in the 'fail' folder.
+PDF plot of this and save it in the 'faulty_figs' folder.
 """
 import matplotlib as mpl
 mpl.use('Agg')
@@ -85,7 +83,6 @@ from classy import Class
 from classy import CosmoSevereError, Table
 from classy import CosmoComputationError
 from math import log10
-from matplotlib.offsetbox import AnchoredText
 from parameterized import parameterized
 
 # Customise test by reading environment variables
@@ -172,11 +169,6 @@ if TEST_LEVEL > 2:
         [{'P_k_ini type': 'inflation_V'},
         {'P_k_ini type': 'inflation_H'}],
         'normal')
-    # CLASS_INPUT['Inflation'] = (
-    #     [{'P_k_ini type': 'inflation_V'},
-    #     {'P_k_ini type': 'inflation_H'},
-    #     {'P_k_ini type': 'inflation_V_end'}],
-    #     'normal')
 
 if POWER_ALL:
     for key, (models, state) in CLASS_INPUT.items():
@@ -206,12 +198,6 @@ for e in DICTARRAY:
     TUPLE_ARRAY.append((e, ))
 
 
-def powerset(iterable):
-    xs = list(iterable)
-    # note we return an iterator rather than a list
-    return itertools.chain.from_iterable(
-        itertools.combinations(xs, n) for n in range(1, len(xs)+1))
-
 def custom_name_func(testcase_func, param_num, param):
     special_keys = ['N_ncdm']
     somekeys = []
@@ -232,9 +218,6 @@ class TestClass(unittest.TestCase):
     """
     Testing Class and its wrapper classy on different cosmologies
 
-    To run it, do
-    ~] nosetest test_class.py
-
     It will run many times Class, on different cosmological scenarios, and
     everytime testing for different output possibilities (none asked, only mPk,
     etc..)
@@ -251,10 +234,6 @@ class TestClass(unittest.TestCase):
             shutil.rmtree(cls.faulty_figs_path)
 
         os.mkdir(cls.faulty_figs_path)
-
-    @classmethod
-    def tearDownClass(cls):
-        pass
 
     def setUp(self):
         """
@@ -281,24 +260,6 @@ class TestClass(unittest.TestCase):
             self.verbose = {}
         self.scenario = {}
 
-    def tearDown(self):
-        self.cosmo.struct_cleanup()
-        self.cosmo.empty()
-        self.cosmo = 0
-        self.cosmo_newt.struct_cleanup()
-        self.cosmo_newt.empty()
-        self.cosmo_newt = 0
-        del self.scenario
-
-    def poormansname(self, somedict):
-        string = "_".join(
-            [k+'='+str(v)
-             for k, v in list(somedict.items())])
-        string = string.replace('/', '%')
-        string = string.replace(',', '')
-        string = string.replace(' ', '')
-        return string
-    
     def has_incompatible_input(self):
 
         should_fail = False
@@ -382,29 +343,15 @@ class TestClass(unittest.TestCase):
                 if key != 'ell':
                     # For all self spectra, try to compare allclose
                     if key[0] == key[1]:
-                        # If it is a 'dd' or 'll', it is a dictionary.
-                        if isinstance(value, dict):
-                            for subkey in list(value.keys()):
-                                try:
-                                    np.testing.assert_allclose(
-                                        value[subkey],
-                                        to_test[key][subkey],
-                                        rtol=rtol_cl,
-                                        atol=COMPARE_CL_ABSOLUTE_ERROR)
-                                except AssertionError:
-                                    self.cl_faulty_plot(elem + "_" + key, value[subkey][2:], reference_name, to_test[key][subkey][2:], candidate_name, rtol_cl)
-                                except TypeError:
-                                    self.cl_faulty_plot(elem + "_" + key, value[subkey][2:], reference_name, to_test[key][subkey][2:], candidate_name, rtol_cl)
-                        else:
-                            try:
-                                np.testing.assert_allclose(
-                                    value,
-                                    to_test[key],
-                                    rtol=rtol_cl,
-                                    atol=COMPARE_CL_ABSOLUTE_ERROR)
-                            except (AssertionError, TypeError) as e:
-                                self.cl_faulty_plot(elem + "_" + key, value[2:], reference_name, to_test[key][2:], candidate_name, rtol_cl)
-                                status_pass = False
+                        try:
+                            np.testing.assert_allclose(
+                                value,
+                                to_test[key],
+                                rtol=rtol_cl,
+                                atol=COMPARE_CL_ABSOLUTE_ERROR)
+                        except (AssertionError, TypeError):
+                            self.cl_faulty_plot(elem + "_" + key, value[2:], reference_name, to_test[key][2:], candidate_name, rtol_cl)
+                            status_pass = False
                     # For cross-spectra, as there can be zero-crossing, we
                     # compare an absolute difference against a physical scale.
                     # Pointwise relative errors are not meaningful near a zero
@@ -639,15 +586,11 @@ class TestReviewRegressions(TestClass):
         }
 
     def _assert_compute_succeeds(self, scenario):
-        self.scenario = dict(scenario)
-        self.name = self._testMethodName
         self.cosmo.set(dict(self.verbose, **scenario))
         self.cosmo.compute()
         self.assertTrue(self.cosmo.state)
 
     def _assert_compute_fails(self, scenario, message):
-        self.scenario = dict(scenario)
-        self.name = self._testMethodName
         self.cosmo.set(dict(self.verbose, **scenario))
         with self.assertRaises(CosmoSevereError) as ctx:
             self.cosmo.compute()
@@ -672,24 +615,18 @@ class TestReviewRegressions(TestClass):
 
         candidate = Class()
         reference = Class()
-        try:
-            candidate.set(dict(self.verbose, **scenario))
-            candidate.compute()
-            reference.set(dict(self.verbose, **reference_scenario))
-            reference.compute()
-            status = self.compare_output(
-                reference,
-                reference_name,
-                candidate,
-                "Candidate",
-                COMPARE_CL_RELATIVE_ERROR,
-                COMPARE_PK_RELATIVE_ERROR)
-            self.assertTrue(status, f"Scenario mismatch against {reference_name}")
-        finally:
-            reference.struct_cleanup()
-            reference.empty()
-            candidate.struct_cleanup()
-            candidate.empty()
+        candidate.set(dict(self.verbose, **scenario))
+        candidate.compute()
+        reference.set(dict(self.verbose, **reference_scenario))
+        reference.compute()
+        status = self.compare_output(
+            reference,
+            reference_name,
+            candidate,
+            "Candidate",
+            COMPARE_CL_RELATIVE_ERROR,
+            COMPARE_PK_RELATIVE_ERROR)
+        self.assertTrue(status, f"Scenario mismatch against {reference_name}")
 
     # The classyref comparisons below guard refactors, whose mistakes are O(1). A numerical
     # change on master moves them by more than rounding: the spline integrals of
@@ -704,19 +641,12 @@ class TestReviewRegressions(TestClass):
         self.name = self._testMethodName
 
         candidate = Class()
+        candidate.set(dict(self.verbose, **scenario))
+        candidate.compute()
         reference = classyref.Class()
-        try:
-            candidate.set(dict(self.verbose, **scenario))
-            candidate.compute()
-            reference.set(dict(self.verbose, **scenario))
-            reference.compute()
-            return candidate, reference
-        except Exception:
-            reference.struct_cleanup()
-            reference.empty()
-            candidate.struct_cleanup()
-            candidate.empty()
-            raise
+        reference.set(dict(self.verbose, **scenario))
+        reference.compute()
+        return candidate, reference
 
     @pytest.mark.test_scenario
     def test_dcdm_dr_matches_reference(self):
@@ -727,48 +657,55 @@ class TestReviewRegressions(TestClass):
             'l_max_scalars': 200,
         }
         candidate, reference = self._compute_candidate_and_reference(scenario)
-        try:
-            status = self.compare_output(
-                reference,
-                "Reference",
-                candidate,
-                "Candidate",
-                COMPARE_CL_RELATIVE_ERROR,
-                COMPARE_PK_RELATIVE_ERROR)
-            self.assertTrue(status, "Reference comparison failed for DCDM_DR scenario")
-        finally:
-            reference.struct_cleanup()
-            reference.empty()
-            candidate.struct_cleanup()
-            candidate.empty()
+        status = self.compare_output(
+            reference,
+            "Reference",
+            candidate,
+            "Candidate",
+            COMPARE_CL_RELATIVE_ERROR,
+            COMPARE_PK_RELATIVE_ERROR)
+        self.assertTrue(status, "Reference comparison failed for DCDM_DR scenario")
+
+    _DNCDM = {
+        'dncdm1.type': 'ncdm_decay_dr',
+        'dncdm1.m': 1.0,
+        'dncdm1.T': 0.71611,
+        'dncdm1.Gamma': 1e3,
+        'dncdm1.Omega_ini': 0.001,
+        # A decaying parent needs one momentum grid for background and perturbations.
+        'dncdm1.quadrature_strategy': 3,
+        'dncdm1.momenta_bins': 8,
+    }
+    # A lighter abundance, for the comparisons of the two gauges.
+    _DNCDM_GAUGE_BASE = {
+        'output': 'tCl,mPk',
+        'l_max_scalars': 1000,
+        'P_k_max_1/Mpc': 0.3,
+        'N_ur': 3.046,
+        'omega_b': 0.022032,
+        'omega_cdm': 0.11,
+        'YHe': 0.25,
+        **_DNCDM,
+        'dncdm1.Omega_ini': 2e-5,
+        'dncdm1.momenta_bins': 16,
+    }
 
     def test_dncdm_dr_computes(self):
         """#308 guard: a decaying-NCDM (DNCDM_DR) run still computes after the
         relativistic-IC check is forwarded to the wrapped DNCDM child."""
         cosmo = Class()
-        try:
-            cosmo.set({
-                'output': 'tCl',
-                'l_max_scalars': 200,
-                'N_ur': 3.046,
-                'omega_b': 0.022032,
-                'omega_cdm': 0.12038,
-                # Pin YHe to skip BBN; this is a compute guard, not a precision test.
-                'YHe': 0.25,
-                'dncdm1.type': 'ncdm_decay_dr',
-                'dncdm1.m': 1.0,
-                'dncdm1.T': 0.71611,
-                'dncdm1.Gamma': 1e3,
-                'dncdm1.Omega_ini': 0.001,
-                # A decaying parent needs one momentum grid for background and perturbations.
-                'dncdm1.quadrature_strategy': 3,
-                'dncdm1.momenta_bins': 8,
-            })
-            cosmo.compute()
-            self.assertTrue(cosmo.raw_cl(100)['tt'].size > 0)
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cosmo.set({
+            'output': 'tCl',
+            'l_max_scalars': 200,
+            'N_ur': 3.046,
+            'omega_b': 0.022032,
+            'omega_cdm': 0.12038,
+            # Pin YHe to skip BBN; this is a compute guard, not a precision test.
+            'YHe': 0.25,
+            **self._DNCDM,
+        })
+        cosmo.compute()
+        self.assertTrue(cosmo.raw_cl(100)['tt'].size > 0)
 
     def test_dncdm_dr_newtonian_matches_synchronous(self):
         """#136 guard: ncdm_decay_dr in Newtonian gauge tracks the synchronous run.
@@ -787,34 +724,15 @@ class TestReviewRegressions(TestClass):
         did not shrink with momenta_bins, also for a stable ncdm_standard. Below
         k = 1e-4/Mpc even a stable ncdm drifts between the gauges at the default
         tol_perturb_integration (#497), so P(k) starts there."""
-        params = {
-            'output': 'tCl,mPk',
-            'l_max_scalars': 1000,
-            'P_k_max_1/Mpc': 0.3,
-            'N_ur': 3.046,
-            'omega_b': 0.022032,
-            'omega_cdm': 0.11,
-            'YHe': 0.25,
-            'dncdm1.type': 'ncdm_decay_dr',
-            'dncdm1.m': 1.0,
-            'dncdm1.T': 0.71611,
-            'dncdm1.Gamma': 1e3,
-            'dncdm1.Omega_ini': 2e-5,
-            'dncdm1.quadrature_strategy': 1,
-            'dncdm1.momenta_bins': 16,
-        }
+        params = dict(self._DNCDM_GAUGE_BASE, **{'dncdm1.quadrature_strategy': 1})
         out = {}
         for gauge in ('synchronous', 'newtonian'):
             cosmo = Class()
-            try:
-                cosmo.set(dict(params, gauge=gauge))
-                cosmo.compute()
-                k = np.geomspace(1e-4, 0.2, 40)
-                out[gauge] = (cosmo.raw_cl(1000)['tt'][2:],
-                              np.array([cosmo.pk_lin(kk, 0.) for kk in k]))
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.set(dict(params, gauge=gauge))
+            cosmo.compute()
+            k = np.geomspace(1e-4, 0.2, 40)
+            out[gauge] = (cosmo.raw_cl(1000)['tt'][2:],
+                          np.array([cosmo.pk_lin(kk, 0.) for kk in k]))
         np.testing.assert_allclose(out['newtonian'][0], out['synchronous'][0], rtol=5e-3,
                                    err_msg='C_l^TT, 2 <= l <= 1000')
         np.testing.assert_allclose(out['newtonian'][1], out['synchronous'][1], rtol=1e-2,
@@ -847,13 +765,9 @@ class TestReviewRegressions(TestClass):
         tt = {}
         for name, extra in species.items():
             cosmo = Class()
-            try:
-                cosmo.set(dict(common, **extra))
-                cosmo.compute()
-                tt[name] = cosmo.raw_cl(100)['tt'][2:]
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.set(dict(common, **extra))
+            cosmo.compute()
+            tt[name] = cosmo.raw_cl(100)['tt'][2:]
         np.testing.assert_allclose(tt['dncdm'], tt['ncdm'], rtol=2e-3, err_msg='C_l^TT, 2 <= l <= 100')
 
     def test_dncdm_dr_collision_lmax_default_tracks_the_hierarchies(self):
@@ -874,27 +788,15 @@ class TestReviewRegressions(TestClass):
             'omega_b': 0.022032,
             'omega_cdm': 0.12038,
             'YHe': 0.25,
-            'dncdm1.type': 'ncdm_decay_dr',
-            'dncdm1.m': 1.0,
-            'dncdm1.T': 0.71611,
-            'dncdm1.Gamma': 1e3,
-            'dncdm1.Omega_ini': 0.001,
-            # A decaying parent needs one momentum grid for background and perturbations.
-            'dncdm1.quadrature_strategy': 3,
-            'dncdm1.momenta_bins': 8,
+            **self._DNCDM,
             'l_max_ncdm': 10,
         }
-        self.scenario = dict(base)
         spectra = {}
         for label, extra in (('derived', {}), ('explicit', {'l_max_dr_col': 10})):
             cosmo = Class()
             cosmo.set(dict(self.verbose, **base, **extra))
-            try:
-                cosmo.compute()
-                spectra[label] = cosmo.raw_cl(100)['tt'].copy()
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute()
+            spectra[label] = cosmo.raw_cl(100)['tt'].copy()
         # The derived default must BE min(l_max_dr, l_max_ncdm) = 10, not merely
         # something that runs.
         np.testing.assert_array_equal(spectra['derived'], spectra['explicit'])
@@ -903,12 +805,8 @@ class TestReviewRegressions(TestClass):
         # collision would read multipoles the parent does not have.
         cosmo = Class()
         cosmo.set(dict(self.verbose, **base, **{'l_max_dr_col': 30}))
-        try:
-            with self.assertRaises(CosmoComputationError):
-                cosmo.compute()
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        with self.assertRaises(CosmoComputationError):
+            cosmo.compute()
 
     # ── #137: l_max per species ─────────────────────────────────────────────────
     _LMAX_BASE = {
@@ -920,33 +818,18 @@ class TestReviewRegressions(TestClass):
         'omega_cdm': 0.11,
         'YHe': 0.25,
     }
-    _LMAX_DNCDM = {
-        'dncdm1.type': 'ncdm_decay_dr',
-        'dncdm1.m': 1.0,
-        'dncdm1.T': 0.71611,
-        'dncdm1.Gamma': 1e3,
-        'dncdm1.Omega_ini': 0.001,
-        # A decaying parent needs one momentum grid for background and perturbations.
-        'dncdm1.quadrature_strategy': 3,
-        'dncdm1.momenta_bins': 8,
-    }
 
     def _lmax_spectra(self, params):
         cosmo = Class()
-        try:
-            cosmo.set(dict(self.verbose, **params))
-            cosmo.compute()
-            return cosmo.raw_cl(200)['tt'].copy(), np.array([cosmo.pk_lin(k, 0.) for k in (1e-3, 1e-2, 0.1)])
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cosmo.set(dict(self.verbose, **params))
+        cosmo.compute()
+        return cosmo.raw_cl(200)['tt'].copy(), np.array([cosmo.pk_lin(k, 0.) for k in (1e-3, 1e-2, 0.1)])
 
     def test_instance_l_max_is_the_global_one_for_that_species(self):
         """#137: <name>.l_max (and <name>.l_max_dr for the decay radiation of an
         ncdm_decay_dr) sets one species' hierarchy exactly as l_max_ncdm (l_max_dr)
         sets every species'. Bit-identical, and different from the default."""
         nu = dict(self._LMAX_BASE, **{'nu1.type': 'ncdm_standard', 'nu1.m': 0.3})
-        self.scenario = dict(nu)
         instance = self._lmax_spectra(dict(nu, **{'nu1.l_max': 10}))
         globally = self._lmax_spectra(dict(nu, l_max_ncdm=10))
         default = self._lmax_spectra(nu)
@@ -954,7 +837,7 @@ class TestReviewRegressions(TestClass):
         np.testing.assert_array_equal(instance[1], globally[1])
         self.assertFalse(np.array_equal(instance[1], default[1]), 'nu1.l_max had no effect')
 
-        d = dict(self._LMAX_BASE, **self._LMAX_DNCDM)
+        d = dict(self._LMAX_BASE, **self._DNCDM)
         instance = self._lmax_spectra(dict(d, **{'dncdm1.l_max': 8, 'dncdm1.l_max_dr': 12}))
         globally = self._lmax_spectra(dict(d, l_max_ncdm=8, l_max_dr=12))
         np.testing.assert_array_equal(instance[0], globally[0])
@@ -967,7 +850,6 @@ class TestReviewRegressions(TestClass):
         heap-buffer-overflow in WdmDecayProductSpecies::PerturbDerivs at l_max = 25)."""
         params = dict(self._LMAX_BASE, **{'nu1.type': 'ncdm_standard', 'nu1.m': 0.3, 'nu1.l_max': 25,
                                           'nu2.type': 'ncdm_standard', 'nu2.m': 0.05, 'nu2.l_max': 6})
-        self.scenario = dict(params)
         tt, pk = self._lmax_spectra(params)
         self.assertTrue(np.all(np.isfinite(tt[2:])) and np.all(np.isfinite(pk)))
 
@@ -976,32 +858,22 @@ class TestReviewRegressions(TestClass):
         multipole, so it stops at the parent's own l_max; before, only the global
         l_max_ncdm bounded it. An explicit l_max_dr_col beyond the parent's l_max is
         refused, as one beyond l_max_ncdm was."""
-        d = dict(self._LMAX_BASE, **self._LMAX_DNCDM, **{'dncdm1.l_max': 6})
-        self.scenario = dict(d)
+        d = dict(self._LMAX_BASE, **self._DNCDM, **{'dncdm1.l_max': 6})
         derived = self._lmax_spectra(d)
         explicit = self._lmax_spectra(dict(d, l_max_dr_col=6))
         np.testing.assert_array_equal(derived[0], explicit[0])
         cosmo = Class()
         cosmo.set(dict(self.verbose, **d, l_max_dr_col=10))
-        try:
-            with self.assertRaises(CosmoComputationError):
-                cosmo.compute()
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        with self.assertRaises(CosmoComputationError):
+            cosmo.compute()
 
     def test_instance_l_max_below_four_is_refused(self):
         """#137: a hierarchy needs l >= 4, as the precision defaults require."""
         params = dict(self._LMAX_BASE, **{'nu1.type': 'ncdm_standard', 'nu1.m': 0.3, 'nu1.l_max': 3})
-        self.scenario = dict(params)
         cosmo = Class()
         cosmo.set(dict(self.verbose, **params))
-        try:
-            with self.assertRaisesRegex(CosmoSevereError, 'l_max >= 4'):
-                cosmo.compute()
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        with self.assertRaisesRegex(CosmoSevereError, 'l_max >= 4'):
+            cosmo.compute()
 
     def test_tensor_with_dncdm_dr_is_rejected(self):
         """#345 guard: evolving tensor modes with the exact NCDM method
@@ -1020,17 +892,8 @@ class TestReviewRegressions(TestClass):
             'omega_cdm': 0.12038,
             # Pin YHe to skip BBN; this is a guard test, not a precision test.
             'YHe': 0.25,
-            'dncdm1.type': 'ncdm_decay_dr',
-            'dncdm1.m': 1.0,
-            'dncdm1.T': 0.71611,
-            'dncdm1.Gamma': 1e3,
-            'dncdm1.Omega_ini': 0.001,
-            # A decaying parent needs one momentum grid for background and perturbations.
-            'dncdm1.quadrature_strategy': 3,
-            'dncdm1.momenta_bins': 8,
+            **self._DNCDM,
         }
-        self.scenario = dict(scenario)
-        self.name = self._testMethodName
         self.cosmo.set(dict(self.verbose, **scenario))
         with self.assertRaises(CosmoComputationError) as ctx:
             self.cosmo.compute()
@@ -1048,20 +911,14 @@ class TestReviewRegressions(TestClass):
             'l_max_scalars': 200,
         }
         candidate, reference = self._compute_candidate_and_reference(scenario)
-        try:
-            status = self.compare_output(
-                reference,
-                "Reference",
-                candidate,
-                "Candidate",
-                COMPARE_CL_RELATIVE_ERROR,
-                COMPARE_PK_RELATIVE_ERROR)
-            self.assertTrue(status, "Reference comparison failed for 100*theta_s shooting")
-        finally:
-            reference.struct_cleanup()
-            reference.empty()
-            candidate.struct_cleanup()
-            candidate.empty()
+        status = self.compare_output(
+            reference,
+            "Reference",
+            candidate,
+            "Candidate",
+            COMPARE_CL_RELATIVE_ERROR,
+            COMPARE_PK_RELATIVE_ERROR)
+        self.assertTrue(status, "Reference comparison failed for 100*theta_s shooting")
 
     @pytest.mark.test_scenario
     def test_idm_dr_idr_perturbations_match_reference(self):
@@ -1074,19 +931,13 @@ class TestReviewRegressions(TestClass):
             'k_output_values': '0.1',
         }
         candidate, reference = self._compute_candidate_and_reference(scenario)
-        try:
-            candidate_scalar = candidate.get_perturbations()['scalar'][0]
-            reference_scalar = reference.get_perturbations()['scalar'][0]
-            np.testing.assert_allclose(
-                candidate_scalar['delta_idr'][:10],
-                reference_scalar['delta_idr'][:10],
-                rtol=self.REFERENCE_RTOL,
-                atol=1e-12)
-        finally:
-            reference.struct_cleanup()
-            reference.empty()
-            candidate.struct_cleanup()
-            candidate.empty()
+        candidate_scalar = candidate.get_perturbations()['scalar'][0]
+        reference_scalar = reference.get_perturbations()['scalar'][0]
+        np.testing.assert_allclose(
+            candidate_scalar['delta_idr'][:10],
+            reference_scalar['delta_idr'][:10],
+            rtol=self.REFERENCE_RTOL,
+            atol=1e-12)
 
     def test_idr_without_idm_dr_computes(self):
         scenario = {
@@ -1095,7 +946,6 @@ class TestReviewRegressions(TestClass):
             'output': 'tCl',
             'l_max_scalars': 100,
         }
-        self.scenario = dict(scenario)
         self.cosmo.set(dict(self.verbose, **scenario))
         self.cosmo.compute()
         self.assertTrue(self.cosmo.state)
@@ -1121,27 +971,20 @@ class TestReviewRegressions(TestClass):
             'modes': 't',
             'gauge': 'newtonian',
         }
-        self.scenario = dict(scenario)
 
         shallow, deep = Class(), Class()
-        try:
-            shallow.set(dict(self.verbose, **scenario, **{'l_max_ncdm': 10}))
-            shallow.compute()
-            deep.set(dict(self.verbose, **scenario, **{'l_max_ncdm': 16}))
-            deep.compute()
+        shallow.set(dict(self.verbose, **scenario, **{'l_max_ncdm': 10}))
+        shallow.compute()
+        deep.set(dict(self.verbose, **scenario, **{'l_max_ncdm': 16}))
+        deep.compute()
 
-            cl_shallow = shallow.raw_cl(100)['tt']
-            cl_deep = deep.raw_cl(100)['tt']
-            self.assertTrue(np.all(np.isfinite(cl_shallow)), "tensor TT is not finite")
-            self.assertTrue(np.all(np.isfinite(cl_deep)), "tensor TT is not finite")
-            np.testing.assert_allclose(
-                cl_shallow, cl_deep, rtol=1e-10,
-                err_msg="tensor TT depends on l_max_ncdm, which it does not use")
-        finally:
-            deep.struct_cleanup()
-            deep.empty()
-            shallow.struct_cleanup()
-            shallow.empty()
+        cl_shallow = shallow.raw_cl(100)['tt']
+        cl_deep = deep.raw_cl(100)['tt']
+        self.assertTrue(np.all(np.isfinite(cl_shallow)), "tensor TT is not finite")
+        self.assertTrue(np.all(np.isfinite(cl_deep)), "tensor TT is not finite")
+        np.testing.assert_allclose(
+            cl_shallow, cl_deep, rtol=1e-10,
+            err_msg="tensor TT depends on l_max_ncdm, which it does not use")
 
     def test_drmd_without_idr_drmd_computes(self):
         scenario = {
@@ -1152,7 +995,6 @@ class TestReviewRegressions(TestClass):
             'output': 'tCl',
             'l_max_scalars': 100,
         }
-        self.scenario = dict(scenario)
         self.cosmo.set(dict(self.verbose, **scenario))
         self.cosmo.compute()
         self.assertTrue(self.cosmo.state)
@@ -1182,7 +1024,6 @@ class TestReviewRegressions(TestClass):
             1.0: (1.229811, 2.350990, 5.194630, 11.511290),
             2.0: (1.128927, 1.682189, 3.146486, 6.955297),
         }
-        self.scenario = dict(scenario)
         self.cosmo.set(dict(self.verbose, **scenario))
         self.cosmo.compute()
         for z, boosts in pins.items():
@@ -1202,7 +1043,6 @@ class TestReviewRegressions(TestClass):
             'output': 'tCl,pCl',
             'l_max_scalars': 500,
         }
-        self.scenario = dict(scenario)
         self.cosmo.set(dict(self.verbose, **scenario))
         self.cosmo.compute()
         self.assertTrue(self.cosmo.state)
@@ -1219,7 +1059,6 @@ class TestReviewRegressions(TestClass):
             'output': 'tCl',
             'l_max_scalars': 500,
         }
-        self.scenario = dict(scenario)
         self.cosmo.set(dict(self.verbose, **scenario))
         self.cosmo.compute()
         self.assertTrue(self.cosmo.state)
@@ -1231,13 +1070,9 @@ class TestReviewRegressions(TestClass):
         ordinary point, shape keys and all."""
         def thermodynamics(**clumping):
             cosmo = Class(clumping)
-            try:
-                cosmo.compute(level=['thermodynamics'])
-                return (cosmo.get_current_derived_parameters(['z_rec'])['z_rec'],
-                        cosmo.get_thermodynamics())
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute(level=['thermodynamics'])
+            return (cosmo.get_current_derived_parameters(['z_rec'])['z_rec'],
+                    cosmo.get_thermodynamics())
 
         z_rec0, thermo0 = thermodynamics()
         self.assertEqual(thermodynamics(baryon_clumping_b=0.,
@@ -1255,13 +1090,9 @@ class TestReviewRegressions(TestClass):
         multiplies x_e at its centre but leaves the reionized x_e alone."""
         def thermodynamics(**modrec):
             cosmo = Class(modrec)
-            try:
-                cosmo.compute(level=['thermodynamics'])
-                return (cosmo.get_current_derived_parameters(['z_rec'])['z_rec'],
-                        cosmo.get_thermodynamics())
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute(level=['thermodynamics'])
+            return (cosmo.get_current_derived_parameters(['z_rec'])['z_rec'],
+                    cosmo.get_thermodynamics())
 
         z_rec0, thermo0 = thermodynamics()
         self.assertAlmostEqual(thermodynamics(modrec_Delta_z=50)[0] - z_rec0, 48.1, delta=0.5)
@@ -1285,23 +1116,17 @@ class TestReviewRegressions(TestClass):
         reference = dict(scenario, **{'recombination': 'RECFAST'})
 
         candidate, ref = Class(), Class()
-        try:
-            candidate.set(dict(self.verbose, **scenario))
-            candidate.compute()
-            ref.set(dict(self.verbose, **reference))
-            ref.compute()
+        candidate.set(dict(self.verbose, **scenario))
+        candidate.compute()
+        ref.set(dict(self.verbose, **reference))
+        ref.compute()
 
-            cl_hyrec = candidate.raw_cl(1000)['tt'][2:]
-            cl_recfast = ref.raw_cl(1000)['tt'][2:]
-            rel = np.abs(cl_hyrec/cl_recfast - 1.0)
-            self.assertLess(
-                np.max(rel), 0.005,
-                "HyRec and RECFAST TT differ by more than 0.5%%: max %.3e" % np.max(rel))
-        finally:
-            ref.struct_cleanup()
-            ref.empty()
-            candidate.struct_cleanup()
-            candidate.empty()
+        cl_hyrec = candidate.raw_cl(1000)['tt'][2:]
+        cl_recfast = ref.raw_cl(1000)['tt'][2:]
+        rel = np.abs(cl_hyrec/cl_recfast - 1.0)
+        self.assertLess(
+            np.max(rel), 0.005,
+            "HyRec and RECFAST TT differ by more than 0.5%%: max %.3e" % np.max(rel))
 
     def test_hyrec_calibration_brings_helium_to_cosmorec(self):
         """hyrec_calibration = cosmorec (the default) scales HYREC-2's He I rate by a
@@ -1311,13 +1136,9 @@ class TestReviewRegressions(TestClass):
         closer to it than HYREC-2 as distributed does, and hydrogen must not move."""
         def x_e(**extra):
             cosmo = Class(extra)
-            try:
-                cosmo.compute(level=['thermodynamics'])
-                thermo = cosmo.get_thermodynamics()
-                return thermo['z'], thermo['x_e']
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute(level=['thermodynamics'])
+            thermo = cosmo.get_thermodynamics()
+            return thermo['z'], thermo['x_e']
 
         plain = x_e(recombination='HyRec', hyrec_calibration='none')
         calibrated = x_e(recombination='HyRec')
@@ -1344,12 +1165,8 @@ class TestReviewRegressions(TestClass):
         RECFAST's at the same cosmology (they differ by ~0.2)."""
         def z_rec(**extra):
             cosmo = Class(dict(cosmology, N_ur=3.044, tol_thermo_integration=1e-9, **extra))
-            try:
-                cosmo.compute(level=['thermodynamics'])
-                return cosmo.get_current_derived_parameters(['z_rec'])['z_rec']
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute(level=['thermodynamics'])
+            return cosmo.get_current_derived_parameters(['z_rec'])['z_rec']
 
         reference = z_rec(recombination='RECFAST')
         for calibration in ('cosmorec', 'none'):
@@ -1365,13 +1182,9 @@ class TestReviewRegressions(TestClass):
         def thermodynamics(alpha, me, **extra):
             cosmo = Class(dict({'varying_fundamental_constants': 'instantaneous',
                                 'varying_alpha': alpha, 'varying_me': me}, **extra))
-            try:
-                cosmo.compute(level=['thermodynamics'])
-                return (cosmo.get_current_derived_parameters(['z_rec', 'YHe']),
-                        cosmo.get_thermodynamics())
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute(level=['thermodynamics'])
+            return (cosmo.get_current_derived_parameters(['z_rec', 'YHe']),
+                    cosmo.get_thermodynamics())
 
         for recombination in ('RECFAST', 'HyRec'):
             # A fixed Y_He, since BBN would move n_e with alpha (checked below).
@@ -1402,14 +1215,10 @@ class TestReviewRegressions(TestClass):
         def derived(me, **extra):
             cosmo = Class(dict({'omega_b': 0.0224, 'varying_fundamental_constants': 'instantaneous',
                                 'varying_me': me}, **extra))
-            try:
-                cosmo.compute(level=['thermodynamics'])
-                return cosmo.get_current_derived_parameters(['YHe', 'Neff', 'D_H'] if
-                                                            extra.get('YHe') == 'network'
-                                                            else ['YHe', 'Neff'])
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute(level=['thermodynamics'])
+            return cosmo.get_current_derived_parameters(['YHe', 'Neff', 'D_H'] if
+                                                        extra.get('YHe') == 'network'
+                                                        else ['YHe', 'Neff'])
 
         lab, varied = derived(1., YHe='network'), derived(1.1, YHe='network')
         self.assertAlmostEqual((varied['YHe'] - lab['YHe']) / 0.01020, 1., delta=0.02)
@@ -1433,13 +1242,9 @@ class TestReviewRegressions(TestClass):
         parameters report. Only the network has one, so the sBBN table refuses it.
         Spec: docs/superpowers/specs/2026-12-04-bbn-history-output-design.md."""
         cosmo = Class({'YHe': 'network', 'omega_b': 0.0224})
-        try:
-            cosmo.compute(level=['thermodynamics'])
-            bbn = cosmo.get_bbn()
-            derived = cosmo.get_current_derived_parameters(['D_H', 'eta10', 'Neff'])
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cosmo.compute(level=['thermodynamics'])
+        bbn = cosmo.get_bbn()
+        derived = cosmo.get_current_derived_parameters(['D_H', 'eta10', 'Neff'])
 
         self.assertEqual(list(bbn), ['z', 't [s]', 'T_g [K]', 'T_nu/T_g', 'eta', 'Y_n', 'Y_p',
                                      'Y_D', 'Y_T', 'Y_He3', 'Y_He4', 'Y_Li6', 'Y_Li7', 'Y_Be7'])
@@ -1456,13 +1261,9 @@ class TestReviewRegressions(TestClass):
         self.assertAlmostEqual(bbn['eta'][-1] * 1e10 / derived['eta10'], 1., places=5)
 
         cosmo = Class({'omega_b': 0.0224})
-        try:
-            cosmo.compute(level=['thermodynamics'])
-            with self.assertRaises(CosmoSevereError):
-                cosmo.get_bbn()
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cosmo.compute(level=['thermodynamics'])
+        with self.assertRaises(CosmoSevereError):
+            cosmo.get_bbn()
 
     def test_bbn_neutrinos_are_the_background_neutrinos(self):
         """With 'bbn_neutrinos = density_matrix' the density matrices' neutrinos are the
@@ -1478,14 +1279,10 @@ class TestReviewRegressions(TestClass):
             Class(dict(settings, N_ur=0.3)).compute(level=['thermodynamics'])
 
         cosmo = Class(settings)
-        try:
-            cosmo.compute(level=['thermodynamics'])
-            history = cosmo.get_bbn_neutrinos()
-            spectra = cosmo.get_bbn_neutrino_spectra()
-            derived = cosmo.get_current_derived_parameters(['Neff_bbn_stage', 'Neff'])
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cosmo.compute(level=['thermodynamics'])
+        history = cosmo.get_bbn_neutrinos()
+        spectra = cosmo.get_bbn_neutrino_spectra()
+        derived = cosmo.get_current_derived_parameters(['Neff_bbn_stage', 'Neff'])
 
         self.assertEqual(list(history), ['z', 'T_g [MeV]', 'a T_g', 'a T_nu', 'rho_nu/rho_g'])
         self.assertEqual(list(spectra), ['y', 'f_e', 'f_mu', 'f_tau', 'f_1', 'f_2', 'f_3'])
@@ -1512,15 +1309,11 @@ class TestReviewRegressions(TestClass):
         np.testing.assert_allclose(flavours, masses, rtol=1e-10)
 
         cosmo = Class({'YHe': 'network'})
-        try:
-            cosmo.compute(level=['thermodynamics'])
-            with self.assertRaises(CosmoSevereError):
-                cosmo.get_bbn_neutrinos()
-            with self.assertRaises(CosmoSevereError):
-                cosmo.get_bbn_neutrino_spectra()
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cosmo.compute(level=['thermodynamics'])
+        with self.assertRaises(CosmoSevereError):
+            cosmo.get_bbn_neutrinos()
+        with self.assertRaises(CosmoSevereError):
+            cosmo.get_bbn_neutrino_spectra()
 
     def test_halofit_tail_accepts_non_analytic_primordial_table(self):
         """Halofit's extended sigma tail must not query non-analytic primordial
@@ -1536,7 +1329,6 @@ class TestReviewRegressions(TestClass):
             'P_k_max_1/Mpc': 2,
             'non linear': 'halofit',
         }
-        self.scenario = dict(scenario)
         self.cosmo.set(dict(self.verbose, **scenario))
         self.cosmo.compute()
         self.assertTrue(self.cosmo.state)
@@ -1557,12 +1349,8 @@ class TestReviewRegressions(TestClass):
             for primordial in ({'P_k_ini type': 'external_Pk', 'command': 'cat {}'.format(table)},
                                {'A_s': 2.1e-9, 'n_s': 0.965, 'k_pivot': 0.05}):
                 cosmo = Class(dict(self.verbose, **base, **primordial))
-                try:
-                    cosmo.compute()
-                    cls.append((cosmo.raw_cl(2500)['pp'][2:], cosmo.lensed_cl(2500)['bb'][2:]))
-                finally:
-                    cosmo.struct_cleanup()
-                    cosmo.empty()
+                cosmo.compute()
+                cls.append((cosmo.raw_cl(2500)['pp'][2:], cosmo.lensed_cl(2500)['bb'][2:]))
         for external, analytic, name in zip(cls[0], cls[1], ('pp', 'lensed BB')):
             np.testing.assert_allclose(external, analytic, rtol=1e-9, err_msg=name)
 
@@ -1573,7 +1361,6 @@ class TestReviewRegressions(TestClass):
             'output': 'tCl',
             'modes': 's, t',
         }
-        self.scenario = dict(scenario)
         self.cosmo.set(dict(self.verbose, **scenario))
         self.cosmo.compute()
         self.assertTrue(self.cosmo.state)
@@ -1623,8 +1410,6 @@ class TestReviewRegressions(TestClass):
             primordial = cosmo.get_primordial()
             spectra[label] = (primordial['k [1/Mpc]'].copy(),
                               primordial['P_scalar(k)'].copy())
-            cosmo.struct_cleanup()
-            cosmo.empty()
 
         k, P_modulated = spectra['modulated']
         _, P_smooth = spectra['smooth']
@@ -1693,7 +1478,6 @@ class TestReviewRegressions(TestClass):
             'fraction_fld_ac': 0.1,
             'Theta_initial_fld': 2.8,
         }
-        self.scenario = dict(scenario)
         self.cosmo.set(dict(self.verbose, **scenario))
         self.cosmo.compute(level=['background'])
 
@@ -1742,12 +1526,8 @@ class TestReviewRegressions(TestClass):
                                     (2.5, 'GPEDE', 'yes')):
             cosmo = Class({'Omega_Lambda': 0., 'fluid_equation_of_state': eos,
                            'Delta_pede': delta, 'use_ppf': use_ppf})
-            try:
-                cosmo.compute(level=['background'])
-                background = cosmo.get_background()
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute(level=['background'])
+            background = cosmo.get_background()
             x = delta*np.log10(1. + background['z'])
             rho = background['(.)rho_fld']
             np.testing.assert_allclose(
@@ -1769,7 +1549,6 @@ class TestReviewRegressions(TestClass):
             'n_axion': 1,
             'Theta_initial_scf': 2.0,
         }
-        self.scenario = dict(scenario)
         self.cosmo.set(dict(self.verbose, **scenario))
         self.cosmo.compute(level=['background'])
 
@@ -1792,13 +1571,9 @@ class TestReviewRegressions(TestClass):
             cosmo = Class({'Omega_scf': 1e-9, 'scf_potential': 'axion',
                            'n_axion': 3, 'Theta_initial_scf': 2.68,
                            'f_axion': 0.186, 'scf_shooting_parameter': m})
-            try:
-                cosmo.compute(level=['background'])
-                derived = cosmo.get_current_derived_parameters(
-                    ['ScalarField.f_peak', 'ScalarField.a_peak'])
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute(level=['background'])
+            derived = cosmo.get_current_derived_parameters(
+                ['ScalarField.f_peak', 'ScalarField.a_peak'])
             ln_a_peak.append(np.log(derived['ScalarField.a_peak']))
             f_peak.append(derived['ScalarField.f_peak'])
 
@@ -1831,7 +1606,6 @@ class TestReviewRegressions(TestClass):
             'f_peak_scf': f_ede,
             'log10_z_peak_scf': np.log10(10**-log10_a_c - 1.),
         }
-        self.scenario = dict(scenario)
         self.cosmo.set(dict(self.verbose, **scenario))
         self.cosmo.compute(level=['background'])
 
@@ -1904,13 +1678,9 @@ class TestReviewRegressions(TestClass):
         cosmo = Class({'axion.type': 'scalar_field', 'axion.potential': 'axion',
                        'axion.n': 3, 'axion.Theta_initial': 2.0,
                        'axion.f_peak': 0.05, 'axion.z_peak': 5000.})
-        try:
-            cosmo.compute(level=['background'])
-            derived = cosmo.get_current_derived_parameters(
-                ['axion.f_peak', 'axion.z_peak'])
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cosmo.compute(level=['background'])
+        derived = cosmo.get_current_derived_parameters(
+            ['axion.f_peak', 'axion.z_peak'])
         self.assertAlmostEqual(derived['axion.f_peak'], 0.05, delta=5e-6)
         self.assertAlmostEqual(np.log1p(derived['axion.z_peak']),
                                np.log1p(5000.), delta=5e-6)
@@ -1926,7 +1696,6 @@ class TestReviewRegressions(TestClass):
             'Omega_dcdmdr': 0.12,
             'Gamma_dcdm': 10.0,
         }
-        self.scenario = dict(scenario)
         self.cosmo.set(dict(self.verbose, **scenario))
         self.cosmo.compute(level=['background'])
 
@@ -1947,13 +1716,9 @@ class TestReviewRegressions(TestClass):
         f_NEDE, m_NEDE = 0.1, 10**2.5
         H_star = 0.2*m_NEDE
         cosmo = Class(dict({'f_NEDE': f_NEDE, 'm_NEDE': m_NEDE}, **params))
-        try:
-            cosmo.compute(level=['background'])
-            z_star = cosmo.get_current_derived_parameters(['NEDE.z_star'])['NEDE.z_star']
-            background = cosmo.get_background()
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cosmo.compute(level=['background'])
+        z_star = cosmo.get_current_derived_parameters(['NEDE.z_star'])['NEDE.z_star']
+        background = cosmo.get_background()
         z = background['z']
         nede = background['(.)rho_NEDE']
         others = background['(.)rho_tot'] - nede
@@ -1998,12 +1763,8 @@ class TestReviewRegressions(TestClass):
         spectra = []
         for nede in ({}, {'f_NEDE': 0.1, 'm_NEDE': 10**2.5, 'w_NEDE': 2./3.}):
             cosmo = Class(dict(cosmology, **nede))
-            try:
-                cosmo.compute()
-                spectra.append(cosmo.lensed_cl(1500))
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute()
+            spectra.append(cosmo.lensed_cl(1500))
         triggerclass = {'tt': [0.99554, 1.03684, 1.06018],
                         'ee': [1.16450, 1.00847, 0.88217]}
         ell = [500, 1000, 1500]
@@ -2030,15 +1791,11 @@ class TestReviewRegressions(TestClass):
         for nede in ({}, {'f_NEDE': 0.1, 'z_c_NEDE': 3000., 'w_NEDE': 2./3.,
                           'Omega_trigger_NEDE': 0.01}):
             cosmo = Class(dict(cosmology, **nede))
-            try:
-                cosmo.compute()
-                spectra.append(cosmo.lensed_cl(1500))
-                if nede:
-                    derived = cosmo.get_current_derived_parameters(
-                        ['NEDE.z_star', 'NEDE.m_NEDE', 'NEDE.phi_ini'])
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute()
+            spectra.append(cosmo.lensed_cl(1500))
+            if nede:
+                derived = cosmo.get_current_derived_parameters(
+                    ['NEDE.z_star', 'NEDE.m_NEDE', 'NEDE.phi_ini'])
         self.assertAlmostEqual(derived['NEDE.z_star'], 3000., places=8)
         self.assertAlmostEqual(derived['NEDE.m_NEDE']/150.92788, 1., delta=1e-4)
         self.assertAlmostEqual(derived['NEDE.phi_ini']/0.16690723, 1., delta=2e-3)
@@ -2059,12 +1816,8 @@ class TestReviewRegressions(TestClass):
         pk = []
         for dm in ({'omega_cdm': 0.12}, {'omega_cdm': 0.10, 'omega_ula': 0.02, 'm_ula': 1e-18}):
             cosmo = Class(dict(base, **dm))
-            try:
-                cosmo.compute()
-                pk.append([cosmo.pk_lin(k, 0.) for k in (1e-3, 1e-2, 0.1, 1., 3.)])
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute()
+            pk.append([cosmo.pk_lin(k, 0.) for k in (1e-3, 1e-2, 0.1, 1., 3.)])
         np.testing.assert_allclose(pk[1], pk[0], rtol=2e-6)
 
     def test_fuzzy_dark_matter_matches_passaglia_hu(self):
@@ -2077,12 +1830,8 @@ class TestReviewRegressions(TestClass):
         tk = []
         for dm in ({'omega_cdm': 0.1200075}, {'omega_cdm': 1e-4, 'omega_ula': 0.12, 'm_ula': 1e-22}):
             cosmo = Class(dict(base, **dm))
-            try:
-                cosmo.compute()
-                tk.append(cosmo.get_transfer(z=0.))
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute()
+            tk.append(cosmo.get_transfer(z=0.))
         k = tk[1]['k (h/Mpc)']*0.6781
         T = tk[1]['d_ula']/np.interp(k, tk[0]['k (h/Mpc)']*0.6781, tk[0]['d_cdm'])
         x = 2.22*k/9.
@@ -2112,17 +1861,13 @@ class TestReviewRegressions(TestClass):
 
     def _sign_switch_run(self, params):
         cosmo = Class(dict(self._SIGN_SWITCH_BASE, **params))
-        try:
-            cosmo.compute(level=['thermodynamics'])
-            background = cosmo.get_background()
-            z_star = cosmo.get_current_derived_parameters(['z_star'])['z_star']
-            out = {'h': cosmo.h(), 'z_star': z_star, 'background': background,
-                   'DM': {z: cosmo.angular_distance(z)*(1 + z)
-                          for z in (0.51, 0.934, 1.484, 2.33, z_star)},
-                   'Hz': {z: cosmo.Hubble(z) for z in (0.51, 0.934, 1.484, 2.33)}}
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cosmo.compute(level=['thermodynamics'])
+        background = cosmo.get_background()
+        z_star = cosmo.get_current_derived_parameters(['z_star'])['z_star']
+        out = {'h': cosmo.h(), 'z_star': z_star, 'background': background,
+               'DM': {z: cosmo.angular_distance(z)*(1 + z)
+                      for z in (0.51, 0.934, 1.484, 2.33, z_star)},
+               'Hz': {z: cosmo.Hubble(z) for z in (0.51, 0.934, 1.484, 2.33)}}
         i0 = np.argmin(np.abs(out['background']['z']))
         bg = out['background']
         out['omega_r'] = ((bg['(.)rho_g'][i0] + bg['(.)rho_ur'][i0])
@@ -2182,14 +1927,10 @@ class TestReviewRegressions(TestClass):
         residual = {}
         for name, params in (('lcdm', {}), ('switched', {'z_switch_lambda': 1.7})):
             cosmo = self._sign_switch_transfer_run(params)
-            try:
-                t0, t1 = cosmo.get_transfer(3.7), cosmo.get_transfer(0.)
-                i = np.argmin(np.abs(t1['k (h/Mpc)']*cosmo.h() - 0.1))
-                D = cosmo.scale_independent_growth_factor
-                residual[name] = t1['d_cdm'][i]/t0['d_cdm'][i]/(D(0.)/D(3.7)) - 1.
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            t0, t1 = cosmo.get_transfer(3.7), cosmo.get_transfer(0.)
+            i = np.argmin(np.abs(t1['k (h/Mpc)']*cosmo.h() - 0.1))
+            D = cosmo.scale_independent_growth_factor
+            residual[name] = t1['d_cdm'][i]/t0['d_cdm'][i]/(D(0.)/D(3.7)) - 1.
         self.assertAlmostEqual(residual['switched'], residual['lcdm'], delta=1e-4)
 
     def test_sign_switching_lambda_super_horizon_jump_is_the_separate_universe(self):
@@ -2206,22 +1947,18 @@ class TestReviewRegressions(TestClass):
                                                 'back_integration_stepsize': 5e-4,
                                                 'tol_perturb_integration': 1e-5, 'k_min_tau0': 0.01,
                                                 'P_k_max_1/Mpc': 0.01})
-        try:
-            bg = cosmo.get_background()
-            order = np.argsort(1./(1. + bg['z']))
-            a, H = (1./(1. + bg['z']))[order], bg['H [1/Mpc]'][order]
-            int_da_over_H = np.concatenate([[a[0]/(3.*H[0])],
-                                            a[0]/(3.*H[0]) + np.cumsum(0.5*(1./H[1:] + 1./H[:-1])*np.diff(a))])
-            X = H/a*int_da_over_H
-            ln_a_t, width = -np.log1p(z_t), 5./eta
-            X_m, X_p = (np.interp(np.exp(ln_a_t + s*width), a, X) for s in (-1., 1.))
-            expected = -(X_p - X_m)/(1. - X_m)
-            phi = [cosmo.get_transfer(np.exp(-(ln_a_t + s*width)) - 1.) for s in (-1., 1.)]
-            i = np.argmin(phi[0]['k (h/Mpc)'])
-            measured = phi[1]['phi'][i]/phi[0]['phi'][i] - 1.
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        bg = cosmo.get_background()
+        order = np.argsort(1./(1. + bg['z']))
+        a, H = (1./(1. + bg['z']))[order], bg['H [1/Mpc]'][order]
+        int_da_over_H = np.concatenate([[a[0]/(3.*H[0])],
+                                        a[0]/(3.*H[0]) + np.cumsum(0.5*(1./H[1:] + 1./H[:-1])*np.diff(a))])
+        X = H/a*int_da_over_H
+        ln_a_t, width = -np.log1p(z_t), 5./eta
+        X_m, X_p = (np.interp(np.exp(ln_a_t + s*width), a, X) for s in (-1., 1.))
+        expected = -(X_p - X_m)/(1. - X_m)
+        phi = [cosmo.get_transfer(np.exp(-(ln_a_t + s*width)) - 1.) for s in (-1., 1.)]
+        i = np.argmin(phi[0]['k (h/Mpc)'])
+        measured = phi[1]['phi'][i]/phi[0]['phi'][i] - 1.
         self.assertLess(expected, -0.05)
         self.assertAlmostEqual(measured, expected, delta=0.01*abs(expected))
 
@@ -2230,14 +1967,10 @@ class TestReviewRegressions(TestClass):
 
     def _sign_switch_spectrum(self, params, key):
         cosmo = Class(dict(self._SIGN_SWITCH_SHARP, **params))
-        try:
-            cosmo.compute()
-            if key == 'pk':
-                return np.array([cosmo.pk_lin(k, 0.) for k in np.logspace(-3, 0, 60)])
-            return cosmo.raw_cl(2000)['tt'][2:]
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cosmo.compute()
+        if key == 'pk':
+            return np.array([cosmo.pk_lin(k, 0.) for k in np.logspace(-3, 0, 60)])
+        return cosmo.raw_cl(2000)['tt'][2:]
 
     def test_ppf_stiff_regime_is_continuous_at_a_sharp_switch(self):
         """Above c_gamma_k_H_square_max (X_max) the PPF closure takes Gamma's
@@ -2266,12 +1999,8 @@ class TestReviewRegressions(TestClass):
                 'l_max_scalars': 30}
         def tt(params):
             cosmo = Class(dict(base, **params))
-            try:
-                cosmo.compute()
-                return cosmo.raw_cl(30)['tt'][2:]
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute()
+            return cosmo.raw_cl(30)['tt'][2:]
         default = tt({'z_switch_lambda': 1.7})
         flat = tt({'z_switch_lambda': 1.7, 'c_gamma_over_c_lambda': 0.8})
         table = tt({'Lambda.type': 'lambda', 'Lambda.z_switch': 1.7, 'Lambda.c_gamma_over_c': 0.8})
@@ -2293,13 +2022,9 @@ class TestReviewRegressions(TestClass):
             cosmo = Class({'h': 0.6766, 'omega_b': 0.02242, 'omega_cdm': 0.11933, 'N_ur': 3.044,
                            'Omega_Lambda': 0., 'w0_fld': -0.9, 'wa_fld': 0., 'use_ppf': ppf,
                            'output': 'mPk,vTk', 'z_pk': '0.5', 'P_k_max_1/Mpc': 1.})
-            try:
-                cosmo.compute()
-                tk = cosmo.get_transfer(0.5)
-                t_tot[ppf] = (tk['k (h/Mpc)'], tk['t_tot'])
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute()
+            tk = cosmo.get_transfer(0.5)
+            t_tot[ppf] = (tk['k (h/Mpc)'], tk['t_tot'])
         k, t_ppf = t_tot['yes']
         t_cs2 = np.interp(k, *t_tot['no'])
         m = (k > 2e-4) & (k < 0.5)
@@ -2316,16 +2041,12 @@ class TestReviewRegressions(TestClass):
         xi, w, h = -0.5, -0.999, 0.6766
         cosmo = Class({'h': h, 'omega_b': 0.02242, 'omega_cdm': 0, 'omega_idm_eff': 0.11933,
                        'xi_ide': xi, 'N_ur': 3.044, 'output': ''})
-        try:
-            cosmo.compute(level=['thermodynamics'])
-            d = cosmo.get_current_derived_parameters(['Omega0_idm', 'Omega0_ide', 'Omega_m', 'z_star'])
-            bg = cosmo.get_background()
-            zs = (0.51, 0.934, 1.484, 2.33, d['z_star'])
-            DM = {z: cosmo.angular_distance(z)*(1 + z) for z in zs}
-            Hz = {z: cosmo.Hubble(z) for z in zs}
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cosmo.compute(level=['thermodynamics'])
+        d = cosmo.get_current_derived_parameters(['Omega0_idm', 'Omega0_ide', 'Omega_m', 'z_star'])
+        bg = cosmo.get_background()
+        zs = (0.51, 0.934, 1.484, 2.33, d['z_star'])
+        DM = {z: cosmo.angular_distance(z)*(1 + z) for z in zs}
+        Hz = {z: cosmo.Hubble(z) for z in zs}
         i0 = np.argmin(np.abs(bg['z']))
         H0 = bg['H [1/Mpc]'][i0]
         Omega_r = (bg['(.)rho_g'][i0] + bg['(.)rho_ur'][i0])/H0**2
@@ -2370,21 +2091,13 @@ class TestReviewRegressions(TestClass):
         N, log10_zt, rg = 0.5, 4.3, 8./7.
         base = {'h': 0.6766, 'omega_b': 0.02242, 'omega_cdm': 0.11933, 'output': ''}
         cosmo = Class(dict(base, N_ur=3.044, N_wzdr=N, log10_zt_wzdr=log10_zt))
-        try:
-            cosmo.compute(level=['thermodynamics'])
-            bg = cosmo.get_background()
-            YHe = cosmo.get_current_derived_parameters(['YHe'])['YHe']
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cosmo.compute(level=['thermodynamics'])
+        bg = cosmo.get_background()
+        YHe = cosmo.get_current_derived_parameters(['YHe'])['YHe']
         N_UV = N*(1. + rg)**(-1./3.)
         cosmo = Class(dict(base, N_ur=3.044 + N_UV))
-        try:
-            cosmo.compute(level=['thermodynamics'])
-            YHe_ur = cosmo.get_current_derived_parameters(['YHe'])['YHe']
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cosmo.compute(level=['thermodynamics'])
+        YHe_ur = cosmo.get_current_derived_parameters(['YHe'])['YHe']
         self.assertAlmostEqual(YHe, YHe_ur, delta=1e-9)
 
         norm = np.pi**4/15.  # int q^3/(e^q - 1)
@@ -2431,13 +2144,9 @@ class TestReviewRegressions(TestClass):
         for model, extra in ((emg, {'h': 0.6781}), (massless, {'h': 0.6781}),
                              (emg, {'100*theta_s': 1.04092})):
             cosmo = Class(dict(model, **extra))
-            try:
-                cosmo.compute(level=['thermodynamics'])
-                H_today = cosmo.get_background()['H [1/Mpc]'][-1]
-                h = cosmo.h()
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute(level=['thermodynamics'])
+            H_today = cosmo.get_background()['H [1/Mpc]'][-1]
+            h = cosmo.h()
             self.assertAlmostEqual(H_today * 299792.458 / (100. * h), 1., delta=1e-3,
                                    msg=str(model))
 
@@ -2461,11 +2170,7 @@ class TestReviewRegressions(TestClass):
         for extra in refused:
             with self.assertRaises(CosmoSevereError, msg=str(extra)):
                 cosmo = Class(dict(dict(emg, output='tCl'), **extra))
-                try:
-                    cosmo.compute()
-                finally:
-                    cosmo.struct_cleanup()
-                    cosmo.empty()
+                cosmo.compute()
 
     def test_scalar_tensor_solar_system_parameters(self):
         """G_eff_today (Cavendish, over the action's G) and gamma_PPN - 1 today, for
@@ -2480,13 +2185,9 @@ class TestReviewRegressions(TestClass):
         names = ['ScalarTensor.G_eff_today', 'ScalarTensor.gamma_PPN_minus_1']
         for model in (emg, induced):
             cosmo = Class(dict(model, output='tCl'))
-            try:
-                cosmo.compute()
-                derived = cosmo.get_current_derived_parameters(names)
-                phi = cosmo.get_background()['phi_st'][-1]
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute()
+            derived = cosmo.get_current_derived_parameters(names)
+            phi = cosmo.get_background()['phi_st'][-1]
             f = model.get('N_st', 1.) + model['xi_st']*phi**2
             f_phi = 2.*model['xi_st']*phi
             self.assertAlmostEqual(derived[names[0]],
@@ -2527,14 +2228,10 @@ class TestReviewRegressions(TestClass):
         results = []
         for model in ({}, brans_dicke):
             cosmo = Class(dict(cosmology, **model))
-            try:
-                cosmo.compute()
-                results.append({'cl': cosmo.lensed_cl(2000),
-                                'pk': [cosmo.pk_lin(k*h, 0.) for k in (0.01, 0.03, 0.2, 0.5)],
-                                'background': cosmo.get_background()})
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute()
+            results.append({'cl': cosmo.lensed_cl(2000),
+                            'pk': [cosmo.pk_lin(k*h, 0.) for k in (0.01, 0.03, 0.2, 0.5)],
+                            'background': cosmo.get_background()})
         hi_class = {'tt': ([220, 810, 1000, 1500, 2000], [0.99949, 0.95516, 1.16681, 1.15800, 1.02913]),
                     'ee': ([100, 220, 810, 1000], [0.93748, 0.84849, 1.42870, 0.94745])}
         for key, (ell, expected) in hi_class.items():
@@ -2556,14 +2253,10 @@ class TestReviewRegressions(TestClass):
               'omega_b': 0.02237, 'omega_cdm': 0.12}
         for extra in ({'h': 0.67}, {'100*theta_s': 1.04092}):
             cosmo = Class(dict(tg, **extra))
-            try:
-                cosmo.compute(level=['thermodynamics'])
-                background = cosmo.get_background()
-                h = cosmo.h()
-                V0 = cosmo.get_current_derived_parameters(['Omega_V0_tg'])['Omega_V0_tg']
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute(level=['thermodynamics'])
+            background = cosmo.get_background()
+            h = cosmo.h()
+            V0 = cosmo.get_current_derived_parameters(['Omega_V0_tg'])['Omega_V0_tg']
             self.assertNotIn('(.)rho_lambda', background)
             self.assertAlmostEqual(background['H [1/Mpc]'][-1] * 299792.458 / (100. * h), 1.,
                                    delta=1e-4, msg=str(extra))
@@ -2585,26 +2278,18 @@ class TestReviewRegressions(TestClass):
                             ('tg0', {'lambda_tg': 0., 'xi_tg': 0.}),
                             ('lcdm', {'evolver_perturbations': 1})):
             cosmo = Class(dict(base, **model))
-            try:
-                cosmo.compute()
-                runs[name] = {'cl': cosmo.lensed_cl(2000), 'bg': cosmo.get_background(),
-                              'Omega_Lambda': cosmo.Omega_Lambda() if name == 'lcdm' else None,
-                              'V0': (cosmo.get_current_derived_parameters(['Omega_V0_tg'])['Omega_V0_tg']
-                                     if name != 'lcdm' else None)}
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute()
+            runs[name] = {'cl': cosmo.lensed_cl(2000), 'bg': cosmo.get_background(),
+                          'Omega_Lambda': cosmo.Omega_Lambda() if name == 'lcdm' else None,
+                          'V0': (cosmo.get_current_derived_parameters(['Omega_V0_tg'])['Omega_V0_tg']
+                                 if name != 'lcdm' else None)}
         chi_ini = -np.log(3. * (base['h'] / 2997.92458)**2 * runs['tg']['V0']) / lam
         scf = {'Omega_Lambda': 0., 'Omega_fld': 0., 'Omega_scf': -1, 'attractor_ic_scf': 'no',
                'scf_tuning_index': 2,
                'scf_parameters': f'{lam}, 0.0, 0.0, {chi_ini - 30.}, {chi_ini}, 0.0'}
         cosmo = Class(dict(base, **scf))
-        try:
-            cosmo.compute()
-            runs['scf'] = {'cl': cosmo.lensed_cl(2000), 'bg': cosmo.get_background()}
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cosmo.compute()
+        runs['scf'] = {'cl': cosmo.lensed_cl(2000), 'bg': cosmo.get_background()}
 
         ell = np.arange(10, 2001)
         for a, b, tol_H, tol_cl in (('tg', 'scf', 1e-6, 3e-4), ('tg0', 'lcdm', 1e-12, 2e-4)):
@@ -2626,12 +2311,8 @@ class TestReviewRegressions(TestClass):
 
         def window(xi, phi_ini):
             cosmo = Class(dict(base, xi_tg=xi, phi_ini_tg=phi_ini))
-            try:
-                cosmo.compute(level=['background'])
-                bg = cosmo.get_background()
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute(level=['background'])
+            bg = cosmo.get_background()
             m = (bg['z'] >= 15.) & (bg['z'] <= 60.)
             return -np.log1p(bg['z'][m]), bg['phi_tg'][m]
 
@@ -2677,12 +2358,8 @@ class TestReviewRegressions(TestClass):
             cls = []
             for step in (0.1, 0.025):
                 cosmo = Class(dict(base, perturb_sampling_stepsize=step, **model))
-                try:
-                    cosmo.compute()
-                    cls.append(cosmo.lensed_cl(200)['tt'][ell])
-                finally:
-                    cosmo.struct_cleanup()
-                    cosmo.empty()
+                cosmo.compute()
+                cls.append(cosmo.lensed_cl(200)['tt'][ell])
             np.testing.assert_allclose(cls[0], cls[1], rtol=2.5e-3, err_msg=name)
 
     def test_thawing_gravity_refuses_a_second_closure(self):
@@ -2698,11 +2375,7 @@ class TestReviewRegressions(TestClass):
         for extra in refused:
             with self.assertRaises(CosmoSevereError, msg=str(extra)):
                 cosmo = Class(dict(tg, **extra))
-                try:
-                    cosmo.compute()
-                finally:
-                    cosmo.struct_cleanup()
-                    cosmo.empty()
+                cosmo.compute()
 
     def test_monodromy_parameter_domain_is_rejected(self):
         """The monodromy potential divides by the decay constant V_1, so V_1 = 0
@@ -2729,8 +2402,6 @@ class TestReviewRegressions(TestClass):
             with self.assertRaises(CosmoComputationError,
                                    msg=f'{key} = {bad_value} was accepted'):
                 cosmo.compute(level=['primordial'])
-            cosmo.struct_cleanup()
-            cosmo.empty()
 
     def test_unknown_inflation_potential_is_rejected(self):
         """The 'potential' key used to be parsed and discarded, so a typo in it
@@ -2780,7 +2451,6 @@ class TestReviewRegressions(TestClass):
             self.cosmo.set(dict(self.verbose, output=output, lensing='yes', l_max_scalars=1500))
             self.cosmo.compute()
             spectra[output] = self.cosmo.lensed_cl(1500)
-            self.cosmo.struct_cleanup()
             self.cosmo.empty()
         reference, candidate = spectra['tCl,pCl,lCl'], spectra['pCl,lCl']
         self.assertNotIn('tt', candidate)
@@ -2797,7 +2467,6 @@ class TestReviewRegressions(TestClass):
             self.cosmo.set(dict(self.verbose, output='tCl', l_max_scalars=l_max))
             self.cosmo.compute()
             spectra[l_max] = np.asarray(self.cosmo.raw_cl(200)['tt'])[2:]
-            self.cosmo.struct_cleanup()
             self.cosmo.empty()
         np.testing.assert_allclose(spectra[200], spectra[1000], rtol=1e-3, atol=0.)
 
@@ -2813,7 +2482,6 @@ class TestReviewRegressions(TestClass):
                 self.cosmo.set(dict(self.verbose, output='tCl,pCl', **modes, **{key: l_max}))
                 self.cosmo.compute()
                 spectra[l_max] = self.cosmo.raw_cl(300)
-                self.cosmo.struct_cleanup()
                 self.cosmo.empty()
             for spectrum in ('tt', 'ee', 'bb'):
                 np.testing.assert_allclose(np.asarray(spectra[500][spectrum])[2:],
@@ -2831,8 +2499,6 @@ class TestReviewRegressions(TestClass):
                             **{'non linear': 'halofit', 'pk_eq': 'yes'}))
         self.cosmo.compute()
         pp = np.asarray(self.cosmo.lensed_cl(1500)['pp'])[2:]
-        self.cosmo.struct_cleanup()
-        self.cosmo.empty()
         self.assertTrue(np.all(np.isfinite(pp)) and np.all(pp > 0.))
 
     def test_kept_bessel_table_does_not_change_results(self):
@@ -2847,7 +2513,6 @@ class TestReviewRegressions(TestClass):
             cosmo.set(dict(base, **extra))
             cosmo.compute()
             cl = cosmo.lensed_cl(1500)
-            cosmo.struct_cleanup()
             cosmo.empty()
             return cl
 
@@ -2998,12 +2663,8 @@ class TestReviewRegressions(TestClass):
         free-streaming neutrinos."""
         def run(**params):
             cosmo = Class(dict({'output': 'tCl', 'N_ur': 0}, **params))
-            try:
-                cosmo.compute()
-                return cosmo.get_background(), cosmo.raw_cl(1000)['tt']
-            finally:
-                cosmo.struct_cleanup()
-                cosmo.empty()
+            cosmo.compute()
+            return cosmo.get_background(), cosmo.raw_cl(1000)['tt']
 
         per_neutrino = 7./8.*(4./11.)**(4./3.)
         background, coupled = run(m_majoron=1., Gamma_eff_majoron=10.)
@@ -3050,7 +2711,6 @@ class TestReviewRegressions(TestClass):
             'scf_parameters': '1, 1.22',
             'scf_veta': -0.5,
         }
-        self.scenario = dict(scenario)
         self.cosmo.set(dict(self.verbose, **scenario))
         with self.assertRaises(Exception):
             self.cosmo.compute()
@@ -3085,7 +2745,6 @@ class TestReviewRegressions(TestClass):
             'scf_veta': -0.5,
             'k_output_values': '0.1',
         }
-        self.scenario = dict(scenario)
         self.cosmo.set(dict(self.verbose, **scenario))
         self.cosmo.compute()
         scalar = self.cosmo.get_perturbations()['scalar'][0]
@@ -3111,13 +2770,8 @@ class TestReviewRegressions(TestClass):
         coupled.set(dict(self.verbose, scf_veta=-0.5, **base))
         coupled.compute()
         k = 0.1
-        try:
-            ratio = coupled.pk(k, 0) / uncoupled.pk(k, 0)
-            assert ratio < 1.0  # negative beta suppresses growth (paper Fig. 1/2)
-        finally:
-            for c in (uncoupled, coupled):
-                c.struct_cleanup()
-                c.empty()
+        ratio = coupled.pk(k, 0) / uncoupled.pk(k, 0)
+        assert ratio < 1.0  # negative beta suppresses growth (paper Fig. 1/2)
 
     def test_type3_pk_ratio_turnup_feature(self):
         # Paper (arXiv:1604.04222, Fig. 2 right): as |beta| increases from 0 the
@@ -3143,19 +2797,11 @@ class TestReviewRegressions(TestClass):
         k = 0.2
         pk0 = ref.pk(k, 0)
         ratios = {}
-        try:
-            for beta in (-0.5, -1e2, -1e4):
-                c = Class()
-                c.set({**self.verbose, **base, 'scf_veta': beta})
-                try:
-                    c.compute()
-                    ratios[beta] = c.pk(k, 0) / pk0
-                finally:
-                    c.struct_cleanup()
-                    c.empty()
-        finally:
-            ref.struct_cleanup()
-            ref.empty()
+        for beta in (-0.5, -1e2, -1e4):
+            c = Class()
+            c.set({**self.verbose, **base, 'scf_veta': beta})
+            c.compute()
+            ratios[beta] = c.pk(k, 0) / pk0
         # (i) Suppression at moderate |beta|
         assert ratios[-0.5] < 1.0, f"Expected suppression, got ratio={ratios[-0.5]:.4f}"
         # (ii) Turn-up: very large |beta| shows less suppression than intermediate |beta|
@@ -3209,15 +2855,11 @@ class TestReviewRegressions(TestClass):
     def _ncdm_spectra(self, params, k=None, l_max=None):
         """C_l^TT (from l = 2) and/or P(k) at z = 0 of one run."""
         cosmo = Class()
-        try:
-            cosmo.set(params)
-            cosmo.compute()
-            tt = cosmo.raw_cl(l_max)['tt'][2:] if l_max else None
-            pk = np.array([cosmo.pk_lin(kk, 0.) for kk in k]) if k is not None else None
-            return tt, pk
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cosmo.set(params)
+        cosmo.compute()
+        tt = cosmo.raw_cl(l_max)['tt'][2:] if l_max else None
+        pk = np.array([cosmo.pk_lin(kk, 0.) for kk in k]) if k is not None else None
+        return tt, pk
 
     def test_ncdm_trapezoid_cut_newtonian_matches_synchronous(self):
         """#496 guard: a trapezoid grid that stops at max_q is consistent in both gauges.
@@ -3237,7 +2879,6 @@ class TestReviewRegressions(TestClass):
             'nu1.quadrature_strategy': 3,
             'nu1.momenta_bins': 48,
         })
-        self.scenario = dict(params)
         k = np.geomspace(1e-4, 0.2, 40)
         out = {g: self._ncdm_spectra(dict(params, gauge=g), k=k, l_max=1000)
                for g in ('synchronous', 'newtonian')}
@@ -3255,23 +2896,7 @@ class TestReviewRegressions(TestClass):
         with the cut term and the drivers normalised as for ncdm_standard, 1.7e-3 and
         2.3e-3. ncdm_driver_normalisation = 0 gives 4.9e-2 and 15%. The cut itself is
         checked bin by bin in unittests/species/dncdm_cut_driver_test.cpp."""
-        params = {
-            'output': 'tCl,mPk',
-            'l_max_scalars': 1000,
-            'P_k_max_1/Mpc': 0.3,
-            'N_ur': 3.046,
-            'omega_b': 0.022032,
-            'omega_cdm': 0.11,
-            'YHe': 0.25,
-            'dncdm1.type': 'ncdm_decay_dr',
-            'dncdm1.m': 1.0,
-            'dncdm1.T': 0.71611,
-            'dncdm1.Gamma': 1e3,
-            'dncdm1.Omega_ini': 2e-5,
-            'dncdm1.quadrature_strategy': 3,
-            'dncdm1.momenta_bins': 16,
-        }
-        self.scenario = dict(params)
+        params = dict(self._DNCDM_GAUGE_BASE, **{'dncdm1.quadrature_strategy': 3})
         k = np.geomspace(1e-4, 0.2, 40)
         out = {g: self._ncdm_spectra(dict(params, gauge=g), k=k, l_max=1000)
                for g in ('synchronous', 'newtonian')}
@@ -3291,7 +2916,6 @@ class TestReviewRegressions(TestClass):
         even at tol_perturb_integration = 1e-8 (now 2.5e-4). ncdm_driver_normalisation = 0
         restores both."""
         base = dict(self._NCDM_GAUGE_BASE, **{'nu1.m': 1.0})
-        self.scenario = dict(base)
         cl = dict(base, output='tCl', l_max_scalars=20)
         tt_default, _ = self._ncdm_spectra(cl, l_max=20)
         tt_laguerre, _ = self._ncdm_spectra(
@@ -3316,7 +2940,6 @@ class TestReviewRegressions(TestClass):
         from k = 1e-5/Mpc). Modes with k < 5 a_0 H_0 now get a tolerance tighter by
         (k / 5 a_0 H_0)^2: 2.5e-4."""
         params = dict(self._NCDM_GAUGE_BASE, **{'nu1.m': 1.0, 'output': 'mPk', 'P_k_max_1/Mpc': 0.01})
-        self.scenario = dict(params)
         k = np.geomspace(1e-5, 1e-3, 12)
         out = {g: self._ncdm_spectra(dict(params, gauge=g), k=k)[1] for g in ('synchronous', 'newtonian')}
         np.testing.assert_allclose(out['newtonian'], out['synchronous'], rtol=2e-3,
@@ -3332,7 +2955,6 @@ class TestReviewRegressions(TestClass):
         tolerance. Now 1.8e-3, and 5.7e-4 with the drivers normalised."""
         params = dict(self._NCDM_GAUGE_BASE, **{'nu1.m': 1e-3, 'output': 'mPk',
                                                 'P_k_max_1/Mpc': 0.01})
-        self.scenario = dict(params)
         k = np.geomspace(1e-5, 1e-3, 12)
         out = {g: self._ncdm_spectra(dict(params, gauge=g), k=k)[1] for g in ('synchronous', 'newtonian')}
         np.testing.assert_allclose(out['newtonian'], out['synchronous'], rtol=3e-3,
@@ -3348,23 +2970,15 @@ class TestLazyLifecycle(unittest.TestCase):
 
     def _fresh_angular_distance(self, h, z=1.0):
         cosmo = Class({'h': h})
-        try:
-            return cosmo.angular_distance(z)
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        return cosmo.angular_distance(z)
 
     def test_set_without_compute_returns_fresh_results(self):
         # The historic footgun: set() then a method call WITHOUT compute()
         # must return results for the new parameters, not stale ones.
         cosmo = Class({'h': 0.67})
-        try:
-            d_before = cosmo.angular_distance(1.0)
-            cosmo.set({'h': 0.70})
-            d_after = cosmo.angular_distance(1.0)  # no compute() in between
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        d_before = cosmo.angular_distance(1.0)
+        cosmo.set({'h': 0.70})
+        d_after = cosmo.angular_distance(1.0)  # no compute() in between
         d_expected = self._fresh_angular_distance(0.70)
         self.assertNotEqual(d_before, d_after)
         self.assertAlmostEqual(d_after / d_expected, 1.0, places=10)
@@ -3375,72 +2989,52 @@ class TestLazyLifecycle(unittest.TestCase):
         # to return views.
         cosmo = Class({'output': 'tCl,mPk,dTk', 'k_output_values': '0.01', 'modes': 's,t',
                        'r': 0.1, 'YHe': 'network'})
-        try:
-            tables = {
-                'background': lambda: cosmo.get_background()['H [1/Mpc]'],
-                'thermodynamics': lambda: cosmo.get_thermodynamics()['x_e'],
-                'bbn': lambda: cosmo.get_bbn()['Y_D'],
-                'primordial': lambda: cosmo.get_primordial()['P_scalar(k)'],
-                'transfer': lambda: cosmo.get_transfer()['d_cdm'],
-                'scalar perturbations':
-                    lambda: cosmo.get_perturbations()['scalar'][0]['delta_cdm'],
-                'tensor perturbations':
-                    lambda: cosmo.get_perturbations()['tensor'][0]['H (gw)'],
-            }
-            first = {name: table() for name, table in tables.items()}
-            kept = {name: values.copy() for name, values in first.items()}
-            for name, table in tables.items():
-                self.assertFalse(np.shares_memory(first[name], table()), name)
-            cosmo.set({'h': 0.70})
-            cosmo.compute()
-            for name in tables:
-                np.testing.assert_array_equal(first[name], kept[name], err_msg=name)
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        tables = {
+            'background': lambda: cosmo.get_background()['H [1/Mpc]'],
+            'thermodynamics': lambda: cosmo.get_thermodynamics()['x_e'],
+            'bbn': lambda: cosmo.get_bbn()['Y_D'],
+            'primordial': lambda: cosmo.get_primordial()['P_scalar(k)'],
+            'transfer': lambda: cosmo.get_transfer()['d_cdm'],
+            'scalar perturbations':
+                lambda: cosmo.get_perturbations()['scalar'][0]['delta_cdm'],
+            'tensor perturbations':
+                lambda: cosmo.get_perturbations()['tensor'][0]['H (gw)'],
+        }
+        first = {name: table() for name, table in tables.items()}
+        kept = {name: values.copy() for name, values in first.items()}
+        for name, table in tables.items():
+            self.assertFalse(np.shares_memory(first[name], table()), name)
+        cosmo.set({'h': 0.70})
+        cosmo.compute()
+        for name in tables:
+            np.testing.assert_array_equal(first[name], kept[name], err_msg=name)
 
     def test_transfers_of_several_initial_conditions_keep_their_order(self):
         cosmo = Class({'output': 'mPk,dTk', 'ic': 'ad,cdi,nid', 'f_cdi': 0.5, 'f_nid': 0.5})
-        try:
-            transfers = cosmo.get_transfer()
-            self.assertEqual(list(transfers), ['ad', 'cdi', 'nid'])
-            self.assertFalse(np.array_equal(transfers['ad']['d_cdm'], transfers['cdi']['d_cdm']))
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        transfers = cosmo.get_transfer()
+        self.assertEqual(list(transfers), ['ad', 'cdi', 'nid'])
+        self.assertFalse(np.array_equal(transfers['ad']['d_cdm'], transfers['cdi']['d_cdm']))
 
     def test_primordial_table_of_a_tensor_only_run(self):
         # The table used to read the scalar spectrum at mode index -1 and crash.
         cosmo = Class({'output': 'tCl', 'modes': 't', 'r': 0.1})
-        try:
-            primordial = cosmo.get_primordial()
-            self.assertEqual(list(primordial), ['k [1/Mpc]', 'P_tensor(k)'])
-            self.assertTrue(np.all(primordial['P_tensor(k)'] > 0.))
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        primordial = cosmo.get_primordial()
+        self.assertEqual(list(primordial), ['k [1/Mpc]', 'P_tensor(k)'])
+        self.assertTrue(np.all(primordial['P_tensor(k)'] > 0.))
 
     def test_unread_parameter_raises_at_first_access(self):
         # After set() with a bogus parameter, the first access (not just
         # compute()) must surface the input error instead of silently
         # serving results for the previous parameters.
         cosmo = Class()
-        try:
-            cosmo.set({'this_parameter_does_not_exist': 1})
-            with self.assertRaises(CosmoSevereError):
-                cosmo.angular_distance(1.0)
-        finally:
-            cosmo.empty()
-            cosmo.struct_cleanup()
+        cosmo.set({'this_parameter_does_not_exist': 1})
+        with self.assertRaises(CosmoSevereError):
+            cosmo.angular_distance(1.0)
 
     def test_methods_work_without_compute(self):
         # Construction = validity: no compute() call is ever needed.
         cosmo = Class({'output': 'tCl', 'l_max_scalars': 100})
-        try:
-            cl = cosmo.raw_cl(100)
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cl = cosmo.raw_cl(100)
         self.assertTrue(np.all(np.isfinite(cl['tt'])))
         self.assertGreater(np.max(np.abs(cl['tt'])), 0.0)
 
@@ -3459,23 +3053,15 @@ class TestLazyLifecycle(unittest.TestCase):
     def test_allow_unread_parameters_runs_anyway(self):
         cosmo = Class({'this_parameter_does_not_exist': 1, 'allow_unread_parameters': 'yes',
                        'output': 'tCl', 'l_max_scalars': 100})
-        try:
-            self.assertGreater(np.max(np.abs(cosmo.raw_cl(100)['tt'])), 0.0)
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        self.assertGreater(np.max(np.abs(cosmo.raw_cl(100)['tt'])), 0.0)
 
     def test_unread_parameter_raises_at_compute_not_set(self):
         # MontePython compatibility: set() never raises; the error surfaces
         # at compute(), inside the caller's try block.
         cosmo = Class()
-        try:
-            cosmo.set({'this_parameter_does_not_exist': 1})  # must not raise
-            with self.assertRaises(CosmoSevereError):
-                cosmo.compute()
-        finally:
-            cosmo.empty()
-            cosmo.struct_cleanup()
+        cosmo.set({'this_parameter_does_not_exist': 1})  # must not raise
+        with self.assertRaises(CosmoSevereError):
+            cosmo.compute()
 
     def test_montepython_flow(self):
         # The canonical MontePython sequence: repeated set(), compute(),
@@ -3507,39 +3093,31 @@ class TestLazyLifecycle(unittest.TestCase):
         # ignored the bogus parameter: the second access must re-raise rather
         # than serve stale results.
         cosmo = Class()
-        try:
-            cosmo.set({'this_parameter_does_not_exist': 1})
-            with self.assertRaises(CosmoSevereError):
-                cosmo.compute()
-            # Subsequent access must still raise.
-            with self.assertRaises(CosmoSevereError):
-                cosmo.angular_distance(1.0)
-            # Recovery: clear the bad parameter, set a good one, verify results.
-            cosmo.empty()
-            cosmo.set({'h': 0.70})
-            d = cosmo.angular_distance(1.0)
-            self.assertTrue(np.isfinite(d) and d > 0)
-        finally:
-            cosmo.empty()
-            cosmo.struct_cleanup()
+        cosmo.set({'this_parameter_does_not_exist': 1})
+        with self.assertRaises(CosmoSevereError):
+            cosmo.compute()
+        # Subsequent access must still raise.
+        with self.assertRaises(CosmoSevereError):
+            cosmo.angular_distance(1.0)
+        # Recovery: clear the bad parameter, set a good one, verify results.
+        cosmo.empty()
+        cosmo.set({'h': 0.70})
+        d = cosmo.angular_distance(1.0)
+        self.assertTrue(np.isfinite(d) and d > 0)
 
     def test_no_stale_serve_after_failed_rebuild(self):
         # A failed rebuild must not leave the previous Cosmology in place: the
         # next access must re-raise rather than silently return d1.
         cosmo = Class({'h': 0.67})
-        try:
-            d1 = cosmo.angular_distance(1.0)
-            # Adding 100*theta_s while h is already in the dict makes the
-            # Cosmology constructor throw (cannot specify both).
-            cosmo.set({'100*theta_s': 1.042})
-            with self.assertRaises(CosmoSevereError):
-                cosmo.compute()
-            # Subsequent access must still raise.
-            with self.assertRaises(CosmoSevereError):
-                cosmo.angular_distance(1.0)
-        finally:
-            cosmo.empty()
-            cosmo.struct_cleanup()
+        d1 = cosmo.angular_distance(1.0)
+        # Adding 100*theta_s while h is already in the dict makes the
+        # Cosmology constructor throw (cannot specify both).
+        cosmo.set({'100*theta_s': 1.042})
+        with self.assertRaises(CosmoSevereError):
+            cosmo.compute()
+        # Subsequent access must still raise.
+        with self.assertRaises(CosmoSevereError):
+            cosmo.angular_distance(1.0)
 
     def test_pars_property_mutation_is_inert(self):
         # pars exposes a snapshot, not the live dict: mutating the returned
@@ -3549,15 +3127,11 @@ class TestLazyLifecycle(unittest.TestCase):
         # must likewise not alias or pollute the caller's dict.
         caller_dict = {'h': 0.67}
         cosmo = Class(caller_dict)
-        try:
-            d1 = cosmo.angular_distance(1.0)
-            cosmo.pars['h'] = 0.99
-            self.assertEqual(cosmo.pars['h'], 0.67)
-            self.assertAlmostEqual(cosmo.angular_distance(1.0) / d1, 1.0,
-                                   places=12)
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        d1 = cosmo.angular_distance(1.0)
+        cosmo.pars['h'] = 0.99
+        self.assertEqual(cosmo.pars['h'], 0.67)
+        self.assertAlmostEqual(cosmo.angular_distance(1.0) / d1, 1.0,
+                               places=12)
         self.assertEqual(caller_dict, {'h': 0.67})
 
 
@@ -3583,28 +3157,18 @@ class TestCobayaCompatibility(unittest.TestCase):
     def test_set_accepts_keyword_arguments(self):
         # Cobaya calls classy.set(**args).
         by_keyword, by_dict = Class(), Class()
-        try:
-            by_keyword.set(h=0.70)
-            by_dict.set({'h': 0.70})
-            self.assertEqual(by_keyword.angular_distance(1.0),
-                             by_dict.angular_distance(1.0))
-        finally:
-            for cosmo in (by_keyword, by_dict):
-                cosmo.struct_cleanup()
-                cosmo.empty()
+        by_keyword.set(h=0.70)
+        by_dict.set({'h': 0.70})
+        self.assertEqual(by_keyword.angular_distance(1.0),
+                         by_dict.angular_distance(1.0))
 
     def test_set_merges_dict_and_keywords(self):
         # A CLASS key that is not a Python identifier can only travel in the
         # dict, so both forms must be usable in one call.
         merged, reference = Class(), Class({'h': 0.70, 'Omega_k': 0.01})
-        try:
-            merged.set({'Omega_k': 0.01}, h=0.70)
-            self.assertEqual(merged.angular_distance(1.0),
-                             reference.angular_distance(1.0))
-        finally:
-            for cosmo in (merged, reference):
-                cosmo.struct_cleanup()
-                cosmo.empty()
+        merged.set({'Omega_k': 0.01}, h=0.70)
+        self.assertEqual(merged.angular_distance(1.0),
+                         reference.angular_distance(1.0))
 
     def test_non_linear_underscore_spelling_is_read(self):
         # class_public v3 spells the key non_linear, and Cobaya always sends
@@ -3612,15 +3176,10 @@ class TestCobayaCompatibility(unittest.TestCase):
         base = {'output': 'mPk', 'P_k_max_1/Mpc': 3.0}
         underscore = Class(dict(base, non_linear='halofit'))
         legacy = Class(dict(base, **{'non linear': 'halofit'}))
-        try:
-            pk_underscore = underscore.pk(1.0, 0.0)
-            self.assertEqual(pk_underscore, legacy.pk(1.0, 0.0))
-            # and the correction is really applied, not silently dropped
-            self.assertGreater(pk_underscore / underscore.pk_lin(1.0, 0.0), 1.5)
-        finally:
-            for cosmo in (underscore, legacy):
-                cosmo.struct_cleanup()
-                cosmo.empty()
+        pk_underscore = underscore.pk(1.0, 0.0)
+        self.assertEqual(pk_underscore, legacy.pk(1.0, 0.0))
+        # and the correction is really applied, not silently dropped
+        self.assertGreater(pk_underscore / underscore.pk_lin(1.0, 0.0), 1.5)
 
     def test_both_non_linear_spellings_is_an_error(self):
         with self.assertRaises(CosmoSevereError):
@@ -3634,23 +3193,15 @@ class TestCobayaCompatibility(unittest.TestCase):
     def test_numeric_failure_in_a_module_method_rejects_the_point(self):
         # class_test (std::runtime_error) in NonlinearModule::nonlinear_pk_at_k_and_z
         cosmo = Class({'output': 'mPk', 'P_k_max_1/Mpc': 1.0})
-        try:
-            with self.assertRaises(CosmoComputationError):
-                cosmo.pk(100.0, 0.0)
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        with self.assertRaises(CosmoComputationError):
+            cosmo.pk(100.0, 0.0)
 
     def test_structural_failure_in_a_module_method_is_severe(self):
         # class_test_severe (std::invalid_argument) in LensingModule::cl_output
         cosmo = Class({'output': 'tCl,lCl', 'lensing': 'yes',
                        'l_max_scalars': 300})
-        try:
-            with self.assertRaises(CosmoSevereError):
-                cosmo.lensed_cl(-5)
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        with self.assertRaises(CosmoSevereError):
+            cosmo.lensed_cl(-5)
 
 
 class TestQueriesTheRunCannotAnswer(unittest.TestCase):
@@ -3678,9 +3229,7 @@ class TestQueriesTheRunCannotAnswer(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        for cosmo in cls.cosmo.values():
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        del cls.cosmo
 
     @parameterized.expand([
         ('pk_without_mPk', 'no_pk', lambda c: c.pk(0.1, 0.)),
@@ -3747,8 +3296,7 @@ class TestLargeScaleStructureProducts(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        cls.cosmo.struct_cleanup()
-        cls.cosmo.empty()
+        del cls.cosmo
 
     def sample_indices(self):
         return ([0, len(self.k) // 3, len(self.k) // 2, len(self.k) - 1],
@@ -3792,54 +3340,38 @@ class TestLargeScaleStructureProducts(unittest.TestCase):
 
     def test_non_linear_grid_without_a_non_linear_method_is_an_error(self):
         cosmo = Class(dict(LSS_BASE, output='mPk'))
-        try:
-            cosmo.get_pk_and_k_and_z(nonlinear=False)  # linear is fine
-            with self.assertRaises(CosmoSevereError):
-                cosmo.get_pk_and_k_and_z(nonlinear=True)
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        cosmo.get_pk_and_k_and_z(nonlinear=False)  # linear is fine
+        with self.assertRaises(CosmoSevereError):
+            cosmo.get_pk_and_k_and_z(nonlinear=True)
 
     def test_grid_without_a_redshift_range_is_an_error(self):
         # no z_max_pk: the table is stored at z=0 only, so there is no grid
         cosmo = Class({'output': 'mPk', 'P_k_max_1/Mpc': 1.0})
-        try:
-            with self.assertRaises(CosmoSevereError):
-                cosmo.get_pk_and_k_and_z(nonlinear=False)
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        with self.assertRaises(CosmoSevereError):
+            cosmo.get_pk_and_k_and_z(nonlinear=False)
 
     def test_only_clustering_species_excludes_massive_neutrinos(self):
         cosmo = Class(dict(LSS_BASE, output='mPk', N_ur=2.0308,
                            **{'nu1.type': 'ncdm_standard', 'nu1.m': 0.3}))
-        try:
-            total, k, z = cosmo.get_pk_and_k_and_z(nonlinear=False)
-            clustering, _, _ = cosmo.get_pk_and_k_and_z(nonlinear=False,
-                                                        only_clustering_species=True)
-            for ik in (0, len(k) // 2, len(k) - 2):
-                self.assertAlmostEqual(
-                    total[ik, -1] / cosmo.pk_lin(k[ik], z[-1]), 1.0, places=10)
-                self.assertAlmostEqual(
-                    clustering[ik, -1] / cosmo.pk_cb_lin(k[ik], z[-1]), 1.0, places=10)
-            # free-streaming neutrinos suppress the total spectrum below P_cb
-            self.assertGreater(clustering[-2, -1] / total[-2, -1], 1.01)
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        total, k, z = cosmo.get_pk_and_k_and_z(nonlinear=False)
+        clustering, _, _ = cosmo.get_pk_and_k_and_z(nonlinear=False,
+                                                    only_clustering_species=True)
+        for ik in (0, len(k) // 2, len(k) - 2):
+            self.assertAlmostEqual(
+                total[ik, -1] / cosmo.pk_lin(k[ik], z[-1]), 1.0, places=10)
+            self.assertAlmostEqual(
+                clustering[ik, -1] / cosmo.pk_cb_lin(k[ik], z[-1]), 1.0, places=10)
+        # free-streaming neutrinos suppress the total spectrum below P_cb
+        self.assertGreater(clustering[-2, -1] / total[-2, -1], 1.01)
 
     def test_get_pk_array_follows_its_nonlinear_argument(self):
         cosmo = Class(dict(LSS_BASE, output='mPk', non_linear='halofit'))
         k, z = np.array([0.01, 0.1, 1.0]), np.array([0., 0.5])
-        try:
-            for nonlinear, pk in ((0, cosmo.pk_lin), (1, cosmo.pk)):
-                with self.subTest(nonlinear=nonlinear):
-                    np.testing.assert_allclose(
-                        cosmo.get_pk_array(k, z, len(k), len(z), nonlinear),
-                        [pk(k_i, z_j) for z_j in z for k_i in k], rtol=1e-3)
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        for nonlinear, pk in ((0, cosmo.pk_lin), (1, cosmo.pk)):
+            with self.subTest(nonlinear=nonlinear):
+                np.testing.assert_allclose(
+                    cosmo.get_pk_array(k, z, len(k), len(z), nonlinear),
+                    [pk(k_i, z_j) for z_j in z for k_i in k], rtol=1e-3)
 
     def test_cb_spectra_without_warm_matter_are_the_total_matter_spectra(self):
         # delta_cb is the cold part of delta_m, so without warm matter the two
@@ -3860,13 +3392,9 @@ class TestLargeScaleStructureProducts(unittest.TestCase):
             'sigma': (lambda c: c.sigma_cb(8., z), lambda c: c.sigma(8., z)),
             'sigma8': (lambda c: c.sigma8_cb(), lambda c: c.sigma8()),
         }
-        try:
-            for name, (cb, m) in pairs.items():
-                with self.subTest(name):
-                    np.testing.assert_array_equal(cb(cosmo), m(cosmo))
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        for name, (cb, m) in pairs.items():
+            with self.subTest(name):
+                np.testing.assert_array_equal(cb(cosmo), m(cosmo))
 
     def test_sigma_h_units_is_the_same_radius_in_other_units(self):
         for z in (0.0, 1.0):
@@ -3950,25 +3478,17 @@ class TestLargeScaleStructureProducts(unittest.TestCase):
 
     def test_transfer_grid_without_transfers_is_an_error(self):
         cosmo = Class(dict(LSS_BASE, output='mPk'))
-        try:
-            with self.assertRaises(CosmoSevereError):
-                cosmo.get_transfer_and_k_and_z()
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        with self.assertRaises(CosmoSevereError):
+            cosmo.get_transfer_and_k_and_z()
 
     def test_transfer_grid_without_a_redshift_range_is_an_error(self):
         # No z_max_pk means no late-time sampling, and late_sources_ is null in
         # that case -- this has to raise rather than reach the node reader.
         cosmo = Class({'output': 'mPk,dTk', 'P_k_max_1/Mpc': 1.0})
-        try:
-            with self.assertRaises(CosmoSevereError):
-                cosmo.get_transfer_and_k_and_z()
-            # the z=0 path stays available
-            self.assertIn('d_m', cosmo.get_transfer(0.0))
-        finally:
-            cosmo.struct_cleanup()
-            cosmo.empty()
+        with self.assertRaises(CosmoSevereError):
+            cosmo.get_transfer_and_k_and_z()
+        # the z=0 path stays available
+        self.assertIn('d_m', cosmo.get_transfer(0.0))
 
 
 
@@ -3990,8 +3510,6 @@ class TestTabulatedSelection(unittest.TestCase):
         self.cosmo = Class()
 
     def tearDown(self):
-        self.cosmo.struct_cleanup()
-        self.cosmo.empty()
         shutil.rmtree(self.tmp)
 
     def write(self, name, text):
@@ -4015,7 +3533,6 @@ class TestTabulatedSelection(unittest.TestCase):
         self.cosmo.set(dict(self.BASE, **params))
         self.cosmo.compute()
         cl = self.cosmo.raw_cl(300)
-        self.cosmo.struct_cleanup()
         self.cosmo.empty()
         return {key: cl[key][2:] for key in cl if key.startswith('dens')}
 
@@ -4063,7 +3580,6 @@ class TestTabulatedSelection(unittest.TestCase):
             with self.assertRaises(CosmoSevereError, msg=name) as ctx:
                 self.cosmo.compute()
             self.assertIn(message, str(ctx.exception), name)
-            self.cosmo.struct_cleanup()
             self.cosmo.empty()
 
     def test_bin_with_weight_only_at_z0_has_a_positive_mean(self):
@@ -4092,7 +3608,6 @@ class TestTabulatedSelection(unittest.TestCase):
             with self.assertRaises(CosmoSevereError, msg=name) as ctx:
                 self.cosmo.compute()
             self.assertIn(message, str(ctx.exception), name)
-            self.cosmo.struct_cleanup()
             self.cosmo.empty()
 
     def test_out_of_range_sampling_parameters_are_rejected(self):
@@ -4116,7 +3631,6 @@ class TestTabulatedSelection(unittest.TestCase):
             with self.assertRaises(CosmoComputationError, msg=name) as ctx:
                 self.cosmo.compute()
             self.assertIn(message, str(ctx.exception), name)
-            self.cosmo.struct_cleanup()
             self.cosmo.empty()
 
 
@@ -4158,12 +3672,7 @@ class TestHMcode(unittest.TestCase):
     def setUp(self):
         self.cosmo = Class()
 
-    def tearDown(self):
-        self.cosmo.struct_cleanup()
-        self.cosmo.empty()
-
     def boost(self, params, k=K, z=(0., 1.)):
-        self.cosmo.struct_cleanup()
         self.cosmo.empty()
         self.cosmo.set(dict(self.BASE, **params))
         self.cosmo.compute()
@@ -4244,7 +3753,6 @@ class TestHMcode(unittest.TestCase):
             with self.assertRaises(CosmoSevereError, msg=name) as ctx:
                 self.cosmo.compute()
             self.assertIn(message, str(ctx.exception), name)
-            self.cosmo.struct_cleanup()
             self.cosmo.empty()
 
     def test_unsupported_hmcode_2020_points_are_rejected(self):
@@ -4261,7 +3769,6 @@ class TestHMcode(unittest.TestCase):
             with self.assertRaises(CosmoComputationError, msg=name) as ctx:
                 self.cosmo.compute()
             self.assertIn(message, str(ctx.exception), name)
-            self.cosmo.struct_cleanup()
             self.cosmo.empty()
 
     def test_non_finite_linear_spectrum_is_rejected(self):
@@ -4335,9 +3842,6 @@ class TestDerivedParametersMatchReference(unittest.TestCase):
                         self.assertEqual(new, ref)
                     else:
                         np.testing.assert_allclose(new, ref, rtol=1e-3, atol=1e-300)
-            candidate.struct_cleanup()
-            reference.struct_cleanup()
 
 if __name__ == '__main__':
-    toto = TestClass()
     unittest.main()

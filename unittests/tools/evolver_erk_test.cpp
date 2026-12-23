@@ -428,12 +428,12 @@ void test_controllers() {
   struct Case {
     const char* name;
     ErkControllerKind kind;
-    ErkErrorNorm norm;
+    EvolverErrorNorm norm;
   };
-  const Case cases[] = {{"legacy", ErkControllerKind::legacy, ErkErrorNorm::max_norm},
-                        {"capped", ErkControllerKind::capped, ErkErrorNorm::max_norm},
-                        {"pi", ErkControllerKind::pi, ErkErrorNorm::max_norm},
-                        {"pi+rms", ErkControllerKind::pi, ErkErrorNorm::rms_norm}};
+  const Case cases[] = {{"legacy", ErkControllerKind::legacy, EvolverErrorNorm::max_norm},
+                        {"capped", ErkControllerKind::capped, EvolverErrorNorm::max_norm},
+                        {"pi", ErkControllerKind::pi, EvolverErrorNorm::max_norm},
+                        {"pi+rms", ErkControllerKind::pi, EvolverErrorNorm::rms_norm}};
   for (const Case& c : cases) {
     ErkControllerConfig cfg;
     cfg.kind  = c.kind;

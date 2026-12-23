@@ -149,9 +149,12 @@ enum class ErkControllerKind {
   pi      /* Hairer/Gustafsson PI controller, capped */
 };
 
-enum class ErkErrorNorm {
-  max_norm, /* infinity norm of the scaled error (MATLAB ode45, historical CLASS) */
-  rms_norm  /* root-mean-square, as in Hairer's DOPRI5 */
+/** How the weighted local errors of the components are combined into the one number that
+ *  the step control compares with rtol: ErkControllerConfig::norm for the explicit
+ *  Runge-Kutta evolvers, EvolverOptions::error_norm for radau5. */
+enum class EvolverErrorNorm {
+  max_norm, /**< the largest, as in MATLAB's ode45 and ode15s */
+  rms_norm  /**< the root mean square, as in Hairer's DOPRI5 and RADAU5 */
 };
 
 /**
@@ -197,7 +200,7 @@ enum class ErkInterpolant { tableau, hermite3 };
 
 struct ErkControllerConfig {
   ErkControllerKind kind            = ErkControllerKind::legacy;
-  ErkErrorNorm norm                 = ErkErrorNorm::max_norm;
+  EvolverErrorNorm norm             = EvolverErrorNorm::max_norm;
   ErkOutputStepping output_stepping = ErkOutputStepping::dense;
   ErkInterpolant interpolant        = ErkInterpolant::tableau;
   double safety                     = 0.8;

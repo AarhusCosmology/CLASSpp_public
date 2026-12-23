@@ -278,13 +278,6 @@ void NetworkDerivs(double x, double* y, double* dy, const NetworkWorkspace& ws) 
   }
 }
 
-/** Thermal number-density scale (m T / 2 pi hbar^2)^{3/2} in cm^-3, for the Saha
- *  initial conditions. Deliberately the same expression detailed balance uses. */
-double ThermalScale(const BbnNuclide& nuc, double T_mev) {
-  const double theta = NuclearMassMeV(nuc) * T_mev / (2.0 * _PI_);
-  return std::pow(theta, 1.5) / BbnPlasma::InvCm3ToMeV3();
-}
-
 /** Nuclear statistical equilibrium abundances at the starting temperature.
  *
  *  n and p come from the stationary point of the ACTUAL weak rates rather than a

@@ -41,42 +41,30 @@ Closure Run(double w0, double wa, const char* use_ppf) {
   Cosmology cosmo(fc);
   auto& bgm = cosmo.GetBackgroundModule();
 
-  const OutputTable table              = bgm->GetOutputTable();
-  const std::vector<std::string>& cols = table.names();
-  auto col                             = [&](const std::string& nm) {
-    for (size_t i = 0; i < cols.size(); ++i) {
-      if (cols[i] == nm) {
-        return static_cast<int>(i);
-      }
-    }
-    std::printf("column '%s' not found\n", nm.c_str());
-    assert(false);
-    return -1;
-  };
-  const int n_rows = static_cast<int>(table.rows());
-  auto row         = [&](int r, int c) { return table.column(c)[r]; };
+  const OutputTable table = bgm->GetOutputTable();
+  const int n_rows        = static_cast<int>(table.rows());
 
-  const int ic_z    = col("z");
-  const int ic_H    = col("H [1/Mpc]");
-  const int ic_rho  = col("(.)rho_fld");
-  const int ic_crit = col("(.)rho_crit");
+  const OutputColumn z        = table.column("z");
+  const OutputColumn H        = table.column("H [1/Mpc]");
+  const OutputColumn rho_fld  = table.column("(.)rho_fld");
+  const OutputColumn rho_crit = table.column("(.)rho_crit");
 
   const double H0 = h * 1.e5 / _c_;
   Closure out{};
   for (int r = 0; r < n_rows; ++r) {
-    if (row(r, ic_z) == 0.) {
-      out.h_ratio_minus_one = row(r, ic_H) / H0 - 1.;
+    if (z[r] == 0.) {
+      out.h_ratio_minus_one = H[r] / H0 - 1.;
     }
   }
   // Closed form for CPL: rho(a)/rho0 = a^{-3(1+w0+wa)} exp(3 wa (a - 1)). Omega_fld,0 is
   // read off the table's own last row so the check is about the a-dependence alone.
-  const double rho0 = row(n_rows - 1, ic_rho);
-  assert(std::fabs(row(n_rows - 1, ic_z)) < 1e-12);
+  const double rho0 = rho_fld[n_rows - 1];
+  assert(std::fabs(z[n_rows - 1]) < 1e-12);
   for (int r = 0; r < n_rows; ++r) {
-    const double a      = 1. / (1. + row(r, ic_z));
+    const double a      = 1. / (1. + z[r]);
     const double closed = rho0 * std::pow(a, -3. * (1. + w0 + wa)) * std::exp(3. * wa * (a - 1.));
-    if (closed > 1e-30 * row(r, ic_crit)) {  // skip the epochs where the fluid is negligible
-      out.rho_rel_err_max = std::fmax(out.rho_rel_err_max, std::fabs(row(r, ic_rho) / closed - 1.));
+    if (closed > 1e-30 * rho_crit[r]) {  // skip the epochs where the fluid is negligible
+      out.rho_rel_err_max = std::fmax(out.rho_rel_err_max, std::fabs(rho_fld[r] / closed - 1.));
     }
   }
   return out;

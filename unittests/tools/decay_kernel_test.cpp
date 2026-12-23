@@ -12,42 +12,52 @@
 #include <stdexcept>
 #include <vector>
 
+#include "decay_test_grid.h"
 #include "decay_transition_kernel.h"
 #include "quadrature.h"  // same Gauss-Legendre rule the kernel ctor uses (P_l reference)
 
 namespace {
-
-struct Grid {
-  std::vector<double> q, dq;
-};
-
-// Log-spaced trapezoid grid with explicit q_min (thesis grid convention): half
-// cells at the endpoints so Sum dq[i] f[i] approximates the integral.
-Grid MakeGrid(double qmin, double qmax, int N) {
-  Grid g;
-  g.q.resize(N);
-  g.dq.resize(N);
-  const double h = std::log(qmax / qmin) / (N - 1);
-  for (int i = 0; i < N; ++i) {
-    g.q[i] = qmin * std::exp(i * h);
-  }
-  g.dq[0] = 0.5 * (g.q[1] - g.q[0]);
-  for (int i = 1; i < N - 1; ++i) {
-    g.dq[i] = 0.5 * (g.q[i + 1] - g.q[i - 1]);
-  }
-  g.dq[N - 1] = 0.5 * (g.q[N - 1] - g.q[N - 2]);
-  return g;
-}
-
-GridView View(const Grid& g) {
-  return GridView{g.q.data(), g.dq.data(), static_cast<int>(g.q.size())};
-}
 
 double Scale(double a, double b) {
   return std::fmax(std::fmax(std::fabs(a), std::fabs(b)), 1e-300);
 }
 double Scale3(double a, double b, double c) {
   return std::fmax(std::fmax(std::fabs(a), std::fabs(b)), std::fmax(std::fabs(c), 1e-300));
+}
+
+void Fill(std::vector<double>& v, std::uniform_real_distribution<double>& dist, std::mt19937& rng) {
+  for (double& x : v) {
+    x = dist(rng);
+  }
+}
+
+// The kernel's collision diagonal: parent, fermion daughter, boson daughter, joined.
+std::vector<double> CollisionDiagonal(const DecayTransitionKernel& K, int Np, int Nd) {
+  std::vector<double> d(Np + 2 * Nd);
+  K.CollisionDiagonal(d.data(), d.data() + Np, d.data() + Np + Nd);
+  return d;
+}
+
+// The largest |a - b| over max(|b_i|, scale), scale = max|b|, and where it is.
+struct Deviation {
+  double worst = 0.;
+  double scale = 0.;
+  int at       = -1;
+};
+
+Deviation MaxDeviation(const std::vector<double>& a, const std::vector<double>& b) {
+  Deviation d;
+  for (double x : b) {
+    d.scale = std::fmax(d.scale, std::fabs(x));
+  }
+  for (size_t i = 0; i < b.size(); ++i) {
+    const double e = std::fabs(a[i] - b[i]) / Scale(b[i], d.scale);
+    if (e > d.worst) {
+      d.worst = e;
+      d.at    = static_cast<int>(i);
+    }
+  }
+  return d;
 }
 
 double MaxAbs(const std::vector<double>& a,
@@ -82,9 +92,9 @@ double MaxAbs(const std::vector<double>& a,
 // factor, so a gather change must leave them at round-off. That is the check that
 // Config::balanced_gather really did only move a coefficient.
 void test_conservation(bool balanced = false) {
-  Grid P      = MakeGrid(1e-3, 1e2, 64);
-  Grid F      = MakeGrid(1e-4, 2e2, 64);  // wider than the parent bands: no off-grid clamp
-  Grid B      = MakeGrid(1e-4, 2e2, 64);
+  Grid P      = LogGrid(1e-3, 1e2, 64);
+  Grid F      = LogGrid(1e-4, 2e2, 64);  // wider than the parent bands: no off-grid clamp
+  Grid B      = LogGrid(1e-4, 2e2, 64);
   const int N = 64;
 
   std::mt19937 rng(12345U);
@@ -92,15 +102,9 @@ void test_conservation(bool balanced = false) {
   std::vector<double> fH(N);
   std::vector<double> fl(N);
   std::vector<double> fphi(N);
-  for (auto& x : fH) {
-    x = U(rng);
-  }
-  for (auto& x : fl) {
-    x = U(rng);
-  }
-  for (auto& x : fphi) {
-    x = U(rng);
-  }
+  Fill(fH, U, rng);
+  Fill(fl, U, rng);
+  Fill(fphi, U, rng);
 
   const double a     = 0.5;
   const double m     = 2.0;
@@ -177,9 +181,9 @@ void test_conservation(bool balanced = false) {
 //     These are the kernel's own identities and must hold at round-off for arbitrary
 //     f, exactly as at (1,1) -- never a tolerance to loosen.
 void test_channel_multiplicity(int n_parent, int n_daughter, bool balanced = false) {
-  Grid P      = MakeGrid(1e-3, 1e2, 64);
-  Grid F      = MakeGrid(1e-4, 2e2, 64);
-  Grid B      = MakeGrid(1e-4, 2e2, 64);
+  Grid P      = LogGrid(1e-3, 1e2, 64);
+  Grid F      = LogGrid(1e-4, 2e2, 64);
+  Grid B      = LogGrid(1e-4, 2e2, 64);
   const int N = 64;
 
   std::mt19937 rng(4242U);
@@ -187,15 +191,9 @@ void test_channel_multiplicity(int n_parent, int n_daughter, bool balanced = fal
   std::vector<double> fH(N);
   std::vector<double> fl(N);
   std::vector<double> fphi(N);
-  for (auto& x : fH) {
-    x = U(rng);
-  }
-  for (auto& x : fl) {
-    x = U(rng);
-  }
-  for (auto& x : fphi) {
-    x = U(rng);
-  }
+  Fill(fH, U, rng);
+  Fill(fl, U, rng);
+  Fill(fphi, U, rng);
 
   const double a     = 0.5;
   const double m     = 2.0;
@@ -295,9 +293,9 @@ void test_channel_multiplicity(int n_parent, int n_daughter, bool balanced = fal
 // must differ by exactly n_daughter. Without it, a test that finds the capped rates
 // equal would also pass if multiplicity did nothing at all.
 void test_rate_cap_bounds_stiffness(int n_daughter) {
-  Grid P      = MakeGrid(1e-3, 1e2, 48);
-  Grid F      = MakeGrid(1e-4, 2e2, 48);
-  Grid B      = MakeGrid(1e-4, 2e2, 48);
+  Grid P      = LogGrid(1e-3, 1e2, 48);
+  Grid F      = LogGrid(1e-4, 2e2, 48);
+  Grid B      = LogGrid(1e-4, 2e2, 48);
   const int N = 48;
 
   std::mt19937 rng(777U);
@@ -305,15 +303,9 @@ void test_rate_cap_bounds_stiffness(int n_daughter) {
   std::vector<double> fH(N);
   std::vector<double> fl(N);
   std::vector<double> fphi(N);
-  for (auto& x : fH) {
-    x = U(rng);
-  }
-  for (auto& x : fl) {
-    x = U(rng);
-  }
-  for (auto& x : fphi) {
-    x = U(rng);
-  }
+  Fill(fH, U, rng);
+  Fill(fl, U, rng);
+  Fill(fphi, U, rng);
 
   const double a     = 0.5;
   const double m     = 2.0;
@@ -379,9 +371,9 @@ void test_rate_cap_bounds_stiffness(int n_daughter) {
 // rate (same f/grids, resolution-independent) and test the convergence ratio.
 double parent_only_resid = 0.;
 double EquilibResidual(int Nd, bool balanced = false) {
-  Grid P              = MakeGrid(1e-3, 1e2, 64);  // parent grid FIXED across the refinement
-  Grid F              = MakeGrid(1e-4, 2e2, Nd);
-  Grid B              = MakeGrid(1e-4, 2e2, Nd);
+  Grid P              = LogGrid(1e-3, 1e2, 64);  // parent grid FIXED across the refinement
+  Grid F              = LogGrid(1e-4, 2e2, Nd);
+  Grid B              = LogGrid(1e-4, 2e2, Nd);
   const double a      = 0.5;
   const double m      = 2.0;
   const double Gamma  = 0.3;
@@ -524,24 +516,18 @@ void test_equilibrium() {
 // reduces to the exact continuum diagonal df_H(q1_i) = -K/eps1 * f_H(q1_i)
 // (matches dncdm_species.cpp diagonal decay; K = a^2 m Gamma).
 void test_mode_reduction() {
-  Grid P = MakeGrid(1e-3, 1e2, 64);
-  Grid F = MakeGrid(1e-4, 2e2, 48);
-  Grid B = MakeGrid(1e-4, 2e2, 48);
+  Grid P = LogGrid(1e-3, 1e2, 64);
+  Grid F = LogGrid(1e-4, 2e2, 48);
+  Grid B = LogGrid(1e-4, 2e2, 48);
 
   std::mt19937 rng(777U);
   std::uniform_real_distribution<double> U(0.01, 0.9);
   std::vector<double> fH(64);
   std::vector<double> fl(48);
   std::vector<double> fphi(48);
-  for (auto& x : fH) {
-    x = U(rng);
-  }
-  for (auto& x : fl) {
-    x = U(rng);
-  }
-  for (auto& x : fphi) {
-    x = U(rng);
-  }
+  Fill(fH, U, rng);
+  Fill(fl, U, rng);
+  Fill(fphi, U, rng);
 
   const double a     = 0.5;
   const double m     = 2.0;
@@ -608,9 +594,9 @@ void test_mode_reduction() {
 // those floors are 10x worse. Running BOTH quadratures is therefore load-bearing
 // for sensitivity and not merely for coverage: the sampled sweep is the sharp one.
 void test_rhs_continuity() {
-  Grid P = MakeGrid(1e-3, 1e2, 64);
-  Grid F = MakeGrid(1e-4, 2e2, 40);  // coarse daughter grid: nodes cross bins during the sweep
-  Grid B = MakeGrid(1e-4, 2e2, 40);
+  Grid P       = LogGrid(1e-3, 1e2, 64);
+  Grid F       = LogGrid(1e-4, 2e2, 40);  // coarse daughter grid: nodes cross bins during the sweep
+  Grid B       = LogGrid(1e-4, 2e2, 40);
   const int Np = 64;
   const int Nd = 40;
 
@@ -619,15 +605,9 @@ void test_rhs_continuity() {
   std::vector<double> fH(Np);
   std::vector<double> fl(Nd);
   std::vector<double> fphi(Nd);
-  for (auto& x : fH) {
-    x = U(rng);
-  }
-  for (auto& x : fl) {
-    x = U(rng);
-  }
-  for (auto& x : fphi) {
-    x = U(rng);
-  }
+  Fill(fH, U, rng);
+  Fill(fl, U, rng);
+  Fill(fphi, U, rng);
 
   const double m     = 2.0;
   const double Gamma = 0.3;
@@ -748,9 +728,9 @@ void test_rhs_continuity() {
 // q1 = q2* cos_a* + q3* cos_b* holding at every node -- which the stratified
 // breakpoints generate by a different route than the Gauss-Legendre ones.
 void test_perturbation_operator(bool balanced = false) {
-  Grid P      = MakeGrid(1e-3, 1e2, 64);
-  Grid F      = MakeGrid(1e-4, 2e2, 64);  // wider than the parent bands: no off-grid clamp
-  Grid B      = MakeGrid(1e-4, 2e2, 64);
+  Grid P      = LogGrid(1e-3, 1e2, 64);
+  Grid F      = LogGrid(1e-4, 2e2, 64);  // wider than the parent bands: no off-grid clamp
+  Grid B      = LogGrid(1e-4, 2e2, 64);
   const int N = 64;
 
   std::mt19937 rng(98765U);
@@ -762,26 +742,14 @@ void test_perturbation_operator(bool balanced = false) {
   std::vector<double> FH(N);
   std::vector<double> Fl(N);
   std::vector<double> Fphi(N);
-  for (auto& x : fH) {
-    x = U(rng);
-  }
-  for (auto& x : fl) {
-    x = U(rng);
-  }
-  for (auto& x : fphi) {
-    x = U(rng);
-  }
+  Fill(fH, U, rng);
+  Fill(fl, U, rng);
+  Fill(fphi, U, rng);
   // F = delta-f, an INDEPENDENT perturbation array (not tied to f): the identities
   // must hold for arbitrary F, so seeding it from f would weaken the test.
-  for (auto& x : FH) {
-    x = Upm(rng);
-  }
-  for (auto& x : Fl) {
-    x = Upm(rng);
-  }
-  for (auto& x : Fphi) {
-    x = Upm(rng);
-  }
+  Fill(FH, Upm, rng);
+  Fill(Fl, Upm, rng);
+  Fill(Fphi, Upm, rng);
 
   const double a     = 0.5;
   const double m     = 2.0;
@@ -1111,9 +1079,9 @@ void test_perturbation_operator(bool balanced = false) {
 // CORRECT is the diagonal matching the operator, which is asserted; whether it is
 // FAST is a question about trajectories, which the timings answer.
 void test_collision_diagonal(bool balanced = false, int n_parent = 1, int n_daughter = 1) {
-  Grid P       = MakeGrid(1e-3, 1e2, 24);
-  Grid F       = MakeGrid(1e-4, 2e2, 48);
-  Grid B       = MakeGrid(1e-4, 2e2, 48);
+  Grid P       = LogGrid(1e-3, 1e2, 24);
+  Grid F       = LogGrid(1e-4, 2e2, 48);
+  Grid B       = LogGrid(1e-4, 2e2, 48);
   const int Np = 24;
   const int Nd = 48;
   const int N  = Np + 2 * Nd;
@@ -1121,12 +1089,7 @@ void test_collision_diagonal(bool balanced = false, int n_parent = 1, int n_daug
   std::mt19937 rng(31337U);
   std::uniform_real_distribution<double> U(0.01, 0.9);
   std::vector<double> y(N);
-  for (int i = 0; i < Np; ++i) {
-    y[i] = U(rng);
-  }
-  for (int j = 0; j < 2 * Nd; ++j) {
-    y[Np + j] = U(rng);
-  }
+  Fill(y, U, rng);
 
   const double a     = 0.5;
   const double m     = 2.0;
@@ -1154,64 +1117,42 @@ void test_collision_diagonal(bool balanced = false, int n_parent = 1, int n_daug
   // Analytic diagonal (needs the transitions prepared for THIS state).
   std::vector<double> d0(N);
   rhs(y, d0);
-  std::vector<double> dH(Np);
-  std::vector<double> dl(Nd);
-  std::vector<double> dphi(Nd);
-  K.CollisionDiagonal(dH.data(), dl.data(), dphi.data());
-  std::vector<double> analytic(N);
-  for (int i = 0; i < Np; ++i) {
-    analytic[i] = dH[i];
-  }
-  for (int j = 0; j < Nd; ++j) {
-    analytic[Np + j] = dl[j];
-  }
-  for (int j = 0; j < Nd; ++j) {
-    analytic[Np + Nd + j] = dphi[j];
-  }
+  std::vector<double> analytic = CollisionDiagonal(K, Np, Nd);
 
   // Central-difference Jacobian: diagonal for the comparison, full for the premise.
-  std::vector<double> Jrow(N);
   std::vector<double> dp(N);
   std::vector<double> dm(N);
-  std::vector<double> offsum(N, 0.);
+  std::vector<double> offsum(N);
   std::vector<double> numeric(N);
-  double worst  = 0.;
-  double dscale = 0.;
-  int at        = -1;
-  for (int c = 0; c < N; ++c) {
-    const double h          = std::fmax(1e-7 * std::fabs(y[c]), 1e-13);
-    std::vector<double> yp  = y;
-    std::vector<double> ym  = y;
-    yp[c]                  += h;
-    ym[c]                  -= h;
-    rhs(yp, dp);
-    rhs(ym, dm);
-    for (int r = 0; r < N; ++r) {
-      const double J = (dp[r] - dm[r]) / (2 * h);
-      if (r == c) {
-        numeric[r] = J;
-      }
-      else {
-        offsum[r] += std::fabs(J);
+  auto central_differences = [&]() {
+    std::fill(offsum.begin(), offsum.end(), 0.);
+    for (int c = 0; c < N; ++c) {
+      const double h          = std::fmax(1e-7 * std::fabs(y[c]), 1e-13);
+      std::vector<double> yp  = y;
+      std::vector<double> ym  = y;
+      yp[c]                  += h;
+      ym[c]                  -= h;
+      rhs(yp, dp);
+      rhs(ym, dm);
+      for (int r = 0; r < N; ++r) {
+        const double J = (dp[r] - dm[r]) / (2 * h);
+        if (r == c) {
+          numeric[r] = J;
+        }
+        else {
+          offsum[r] += std::fabs(J);
+        }
       }
     }
-  }
-  for (int i = 0; i < N; ++i) {
-    dscale = std::fmax(dscale, std::fabs(numeric[i]));
-  }
-  for (int i = 0; i < N; ++i) {
-    const double e = std::fabs(analytic[i] - numeric[i]) / Scale(numeric[i], dscale);
-    if (e > worst) {
-      worst = e;
-      at    = i;
-    }
-  }
+  };
+  central_differences();
+  const Deviation random = MaxDeviation(analytic, numeric);
   std::printf("collision diagonal%s: max rel dev from finite differences = %.2e at index %d\n",
               balanced ? " (balanced_gather)" : "",
-              worst,
-              at);
-  assert(worst < 1e-6);  // central differences on a smooth RHS; not a machine-eps claim
-  assert(dscale > 0.);   // else the comparison is vacuous
+              random.worst,
+              random.at);
+  assert(random.worst < 1e-6);  // central differences on a smooth RHS; not a machine-eps claim
+  assert(random.scale > 0.);    // else the comparison is vacuous
 
   // Reported, not asserted (see the header comment): the late-time state the solver
   // actually spends its steps in -- parent extinct, and daughters confined to the
@@ -1232,61 +1173,21 @@ void test_collision_diagonal(bool balanced = false, int n_parent = 1, int n_daug
   // is G(1-+G)/(f(1-+f)), so it is O(1) on the smooth random state above and
   // ENORMOUS here, where the Gaussian daughter profile leaves bins many decades
   // below their neighbours. If the linearisation is wrong anywhere it is here.
-  K.CollisionDiagonal(dH.data(), dl.data(), dphi.data());
-  for (int i = 0; i < Np; ++i) {
-    analytic[i] = dH[i];
-  }
-  for (int j = 0; j < Nd; ++j) {
-    analytic[Np + j] = dl[j];
-  }
-  for (int j = 0; j < Nd; ++j) {
-    analytic[Np + Nd + j] = dphi[j];
-  }
-  std::fill(offsum.begin(), offsum.end(), 0.);
-  for (int c = 0; c < N; ++c) {
-    const double h          = std::fmax(1e-7 * std::fabs(y[c]), 1e-13);
-    std::vector<double> yp  = y;
-    std::vector<double> ym  = y;
-    yp[c]                  += h;
-    ym[c]                  -= h;
-    rhs(yp, dp);
-    rhs(ym, dm);
-    for (int r = 0; r < N; ++r) {
-      const double J = (dp[r] - dm[r]) / (2 * h);
-      if (r == c) {
-        numeric[r] = J;
-      }
-      else {
-        offsum[r] += std::fabs(J);
-      }
-    }
-  }
-  double Dmax   = 0.;
-  double Offmax = 0.;
-  for (int i = 0; i < N; ++i) {
-    Dmax   = std::fmax(Dmax, std::fabs(numeric[i]));
-    Offmax = std::fmax(Offmax, offsum[i]);
-  }
-  double worst2 = 0.;
-  int at2       = -1;
-  for (int i = 0; i < N; ++i) {
-    const double e = std::fabs(analytic[i] - numeric[i]) / Scale(numeric[i], Dmax);
-    if (e > worst2) {
-      worst2 = e;
-      at2    = i;
-    }
-  }
+  analytic = CollisionDiagonal(K, Np, Nd);
+  central_differences();
+  const Deviation extinct = MaxDeviation(analytic, numeric);
+  const double Offmax     = *std::max_element(offsum.begin(), offsum.end());
   std::printf(
       "   extinct parent, physical daughter profile: max|J_ii| = %.3e, "
       "max row off-diagonal = %.3e (ratio %.2e -- reported, not asserted); "
       "diagonal dev = %.2e at %d\n",
-      Dmax,
+      extinct.scale,
       Offmax,
-      Offmax / Dmax,
-      worst2,
-      at2);
-  assert(Dmax > 0.);  // the report must not be vacuous
-  // worst2 is REPORTED, not asserted, and the linear path is the reason: with the
+      Offmax / extinct.scale,
+      extinct.worst,
+      extinct.at);
+  assert(extinct.scale > 0.);  // the report must not be vacuous
+  // extinct.worst is REPORTED, not asserted, and the linear path is the reason: with the
   // parent at 1e-60 the central difference's step floors at 1e-13, which is a huge
   // RELATIVE perturbation, so the numeric column there is the difference quotient of
   // a different state. It reads ~3e-1 on the shipped scheme too. What it is good for
@@ -1306,16 +1207,7 @@ void test_collision_diagonal(bool balanced = false, int n_parent = 1, int n_daug
     y[Np + j] = std::pow(10., LU(rng2));
   }
   rhs(y, d0);
-  K.CollisionDiagonal(dH.data(), dl.data(), dphi.data());
-  for (int i = 0; i < Np; ++i) {
-    analytic[i] = dH[i];
-  }
-  for (int j = 0; j < Nd; ++j) {
-    analytic[Np + j] = dl[j];
-  }
-  for (int j = 0; j < Nd; ++j) {
-    analytic[Np + Nd + j] = dphi[j];
-  }
+  analytic = CollisionDiagonal(K, Np, Nd);
   // A RELATIVE step, and a coarse one. The block above can floor at 1e-13 because its
   // state is O(1); here a bin may sit at 1e-8, where an absolute floor is a 1e-5
   // relative kick. And the step has to be coarse: df_c is dominated by transitions out
@@ -1333,26 +1225,14 @@ void test_collision_diagonal(bool balanced = false, int n_parent = 1, int n_daug
     rhs(ym, dm);
     numeric[c] = (dp[c] - dm[c]) / (2 * h);
   }
-  double dscale3 = 0.;
-  double worst3  = 0.;
-  int at3        = -1;
-  for (int i = 0; i < N; ++i) {
-    dscale3 = std::fmax(dscale3, std::fabs(numeric[i]));
-  }
-  for (int i = 0; i < N; ++i) {
-    const double e = std::fabs(analytic[i] - numeric[i]) / Scale(numeric[i], dscale3);
-    if (e > worst3) {
-      worst3 = e;
-      at3    = i;
-    }
-  }
+  const Deviation decades = MaxDeviation(analytic, numeric);
   std::printf("   log-uniform daughters over 8 decades: max rel dev = %.2e at index %d\n",
-              worst3,
-              at3);
+              decades.worst,
+              decades.at);
   // 1e-4 leaves ~20x over the estimator's own floor and still catches a dropped chain
   // factor, which is an O(1) relative error, not a small one.
-  assert(worst3 < 1e-4);
-  assert(dscale3 > 0.);
+  assert(decades.worst < 1e-4);
+  assert(decades.scale > 0.);
 }
 
 // Per-l diagonal of the PERTURBATION operator, against the background's
@@ -1375,9 +1255,9 @@ void test_collision_diagonal(bool balanced = false, int n_parent = 1, int n_daug
 // j at level l costs one PrepareTransitions plus a replay of ll = 0..l. Same
 // shape as DumpCollisionSpectrum, which is where this construction comes from.
 void test_perturbation_diagonal(bool balanced = false) {
-  Grid P         = MakeGrid(1e-3, 1e2, 16);
-  Grid F         = MakeGrid(1e-4, 2e2, 24);  // wider than the parent bands: no off-grid clamp
-  Grid B         = MakeGrid(1e-4, 2e2, 24);
+  Grid P         = LogGrid(1e-3, 1e2, 16);
+  Grid F         = LogGrid(1e-4, 2e2, 24);  // wider than the parent bands: no off-grid clamp
+  Grid B         = LogGrid(1e-4, 2e2, 24);
   const int Np   = 16;
   const int Nd   = 24;
   const int N    = Np + 2 * Nd;
@@ -1388,15 +1268,9 @@ void test_perturbation_diagonal(bool balanced = false) {
   std::vector<double> fH(Np);
   std::vector<double> fl(Nd);
   std::vector<double> fphi(Nd);
-  for (auto& x : fH) {
-    x = U(rng);
-  }
-  for (auto& x : fl) {
-    x = U(rng);
-  }
-  for (auto& x : fphi) {
-    x = U(rng);
-  }
+  Fill(fH, U, rng);
+  Fill(fl, U, rng);
+  Fill(fphi, U, rng);
 
   const double a     = 0.5;
   const double m     = 2.0;
@@ -1412,20 +1286,7 @@ void test_perturbation_diagonal(bool balanced = false) {
   // Analytic diagonal, taken ONCE from the background decomposition. The same
   // vector is compared at every l, so an l-dependent diagonal fails here.
   K.PrepareTransitions(a, m, Gamma, fH.data(), fl.data(), fphi.data());
-  std::vector<double> dH(Np);
-  std::vector<double> dl(Nd);
-  std::vector<double> dphi(Nd);
-  K.CollisionDiagonal(dH.data(), dl.data(), dphi.data());
-  std::vector<double> analytic(N);
-  for (int i = 0; i < Np; ++i) {
-    analytic[i] = dH[i];
-  }
-  for (int j = 0; j < Nd; ++j) {
-    analytic[Np + j] = dl[j];
-  }
-  for (int j = 0; j < Nd; ++j) {
-    analytic[Np + Nd + j] = dphi[j];
-  }
+  const std::vector<double> analytic = CollisionDiagonal(K, Np, Nd);
 
   double scale = 0.;
   for (int i = 0; i < N; ++i) {
@@ -1511,9 +1372,9 @@ void test_band_bound() {
   // Bound vs. the real node momenta, over parent grids and a*m values spanning the
   // relativistic (a*m << q1) and non-relativistic (a*m >> q1) regimes.
   for (double q1_max : {1e1, 1e2}) {
-    Grid P = MakeGrid(1e-3, q1_max, 32);
-    Grid F = MakeGrid(1e-6, 1e6, 32);  // deliberately huge: no clamping anywhere
-    Grid B = MakeGrid(1e-6, 1e6, 32);
+    Grid P = LogGrid(1e-3, q1_max, 32);
+    Grid F = LogGrid(1e-6, 1e6, 32);  // deliberately huge: no clamping anywhere
+    Grid B = LogGrid(1e-6, 1e6, 32);
     DecayTransitionKernel::Config cfg;
     DecayTransitionKernel K(View(P), View(F), View(B), Statistics::Fermion, Statistics::Boson, cfg);
     const int NP = static_cast<int>(P.q.size());
@@ -1553,7 +1414,7 @@ void test_band_bound() {
   // Regression: a grid sized to the bound clamps nothing; one sized just under it does.
   // This is the defect in its smallest reproducible form.
   {
-    Grid P             = MakeGrid(1e-3, 1e1, 32);
+    Grid P             = LogGrid(1e-3, 1e1, 32);
     const int N        = 32;
     const double a     = 1.0;
     const double m     = 6e3;
@@ -1567,7 +1428,7 @@ void test_band_bound() {
     std::vector<double> dfphi(N);
     DecayTransitionKernel::Config cfg;
 
-    Grid Fok = MakeGrid(1e-6, 1.05 * bound, N);
+    Grid Fok = LogGrid(1e-6, 1.05 * bound, N);
     DecayTransitionKernel Kok(View(P),
                               View(Fok),
                               View(Fok),
@@ -1585,7 +1446,7 @@ void test_band_bound() {
                                 dfphi.data());
     assert(Kok.clamped_energy_residual() == 0.);
 
-    Grid Fbad = MakeGrid(1e-6, 0.1 * bound, N);
+    Grid Fbad = LogGrid(1e-6, 0.1 * bound, N);
     DecayTransitionKernel Kbad(View(P),
                                View(Fbad),
                                View(Fbad),
@@ -1640,9 +1501,9 @@ void test_daughter_positivity(bool balanced = false, bool lumped = true) {
     worst_neg = std::min(worst_neg, df);
     assert(!must_hold || df >= 0.);
   };
-  Grid P       = MakeGrid(1e-3, 1e2, 24);
-  Grid F       = MakeGrid(1e-4, 2e2, 48);
-  Grid B       = MakeGrid(1e-4, 2e2, 48);
+  Grid P       = LogGrid(1e-3, 1e2, 24);
+  Grid F       = LogGrid(1e-4, 2e2, 48);
+  Grid B       = LogGrid(1e-4, 2e2, 48);
   const int Np = 24;
   const int Nd = 48;
 
@@ -1755,7 +1616,7 @@ void test_daughter_positivity(bool balanced = false, bool lumped = true) {
   //     price of positivity, and it is the whole price; number stays exact.
   double prev = 0.;
   for (int Nref : {48, 96, 192}) {
-    Grid Fr = MakeGrid(1e-4, 2e2, Nref);
+    Grid Fr = LogGrid(1e-4, 2e2, Nref);
     DecayTransitionKernel Kr(View(P),
                              View(Fr),
                              View(Fr),
@@ -1806,7 +1667,7 @@ void test_daughter_positivity(bool balanced = false, bool lumped = true) {
 // properties the whole conservative-network design rests on, so a new deposit rule
 // is only admissible if it keeps all three exactly -- they are not tolerances.
 void test_deposit_moments() {
-  Grid D               = MakeGrid(1e-4, 20.0, 200);  // a production-sized daughter grid
+  Grid D               = LogGrid(1e-4, 20.0, 200);  // a production-sized daughter grid
   double worst_num     = 0.;
   double worst_ene     = 0.;
   double most_negative = 0.;
@@ -1857,9 +1718,9 @@ void test_band_partition() {
   const double Gamma = 0.3;
 
   auto total_rate = [&](int ND) {
-    Grid P       = MakeGrid(1e-3, 1e2, 16);
-    Grid F       = MakeGrid(1e-4, 2e2, ND);
-    Grid B       = MakeGrid(1e-4, 2e2, ND);
+    Grid P       = LogGrid(1e-3, 1e2, 16);
+    Grid F       = LogGrid(1e-4, 2e2, ND);
+    Grid B       = LogGrid(1e-4, 2e2, ND);
     const int NP = 16;
     std::vector<double> fH(NP);
     std::vector<double> fl(ND);
@@ -1947,11 +1808,11 @@ void test_separate_bg_grids(bool balanced = false) {
   const int NP       = 16;
   const int NST      = 64;
   const int NBG      = 64 * 3;  // refine = 3
-  Grid P             = MakeGrid(1e-3, 1e2, NP);
-  Grid FS            = MakeGrid(1e-4, 2e2, NST);
-  Grid BS            = MakeGrid(1e-4, 2e2, NST);
-  Grid FB            = MakeGrid(1e-4, 2e2, NBG);
-  Grid BB            = MakeGrid(1e-4, 2e2, NBG);
+  Grid P             = LogGrid(1e-3, 1e2, NP);
+  Grid FS            = LogGrid(1e-4, 2e2, NST);
+  Grid BS            = LogGrid(1e-4, 2e2, NST);
+  Grid FB            = LogGrid(1e-4, 2e2, NBG);
+  Grid BB            = LogGrid(1e-4, 2e2, NBG);
   const double a     = 0.5;
   const double m     = 2.0;
   const double Gamma = 0.3;
@@ -2119,9 +1980,9 @@ void test_separate_bg_grids(bool balanced = false) {
 // with no physical content. 1e-12 of the array's own scale is far tighter than any
 // real defect could hide under and still leaves that room.
 void test_all_l_matches_per_l(bool balanced = false, double r_l = 0., double r_phi = 0.) {
-  Grid P       = MakeGrid(1e-3, 1e2, 48);
-  Grid F       = MakeGrid(1e-4, 2e2, 64);
-  Grid B       = MakeGrid(1e-4, 2e2, 64);
+  Grid P       = LogGrid(1e-3, 1e2, 48);
+  Grid F       = LogGrid(1e-4, 2e2, 64);
+  Grid B       = LogGrid(1e-4, 2e2, 64);
   const int NP = 48;
   const int ND = 64;
   const int L  = 17;  // l_max_dncdm_col's default, i.e. the production sweep length
@@ -2132,29 +1993,17 @@ void test_all_l_matches_per_l(bool balanced = false, double r_l = 0., double r_p
   std::vector<double> fH(NP);
   std::vector<double> fl(ND);
   std::vector<double> fphi(ND);
-  for (auto& x : fH) {
-    x = U(rng);
-  }
-  for (auto& x : fl) {
-    x = U(rng);
-  }
-  for (auto& x : fphi) {
-    x = U(rng);
-  }
+  Fill(fH, U, rng);
+  Fill(fl, U, rng);
+  Fill(fphi, U, rng);
 
   const int stride = L + 1;
   std::vector<double> FH(NP * stride);
   std::vector<double> Fl(ND * stride);
   std::vector<double> Fphi(ND * stride);
-  for (auto& x : FH) {
-    x = Upm(rng);
-  }
-  for (auto& x : Fl) {
-    x = Upm(rng);
-  }
-  for (auto& x : Fphi) {
-    x = Upm(rng);
-  }
+  Fill(FH, Upm, rng);
+  Fill(Fl, Upm, rng);
+  Fill(Fphi, Upm, rng);
 
   const double a     = 0.5;
   const double m     = 2.0;
@@ -2307,9 +2156,9 @@ void test_perturbation_jacobian(bool balanced,
                                 double r_l     = 0.,
                                 double r_phi   = 0.) {
   const int N = 48;
-  Grid P      = MakeGrid(1e-3, 1e2, N);
-  Grid F      = MakeGrid(1e-4, 2e2, N);
-  Grid B      = MakeGrid(1e-4, 2e2, N);
+  Grid P      = LogGrid(1e-3, 1e2, N);
+  Grid F      = LogGrid(1e-4, 2e2, N);
+  Grid B      = LogGrid(1e-4, 2e2, N);
 
   std::mt19937 rng(98765U);
   std::uniform_real_distribution<double> U(0.01, 0.9);
@@ -2457,9 +2306,9 @@ void test_perturbation_jacobian(bool balanced,
 // importantly, that the operator stays FINITE and CONSERVATIVE there.
 void test_chain_factor_cap() {
   const int N = 40;
-  Grid P      = MakeGrid(1e-3, 1e2, N);
-  Grid F      = MakeGrid(1e-4, 2e2, N);
-  Grid B      = MakeGrid(1e-4, 2e2, N);
+  Grid P      = LogGrid(1e-3, 1e2, N);
+  Grid F      = LogGrid(1e-4, 2e2, N);
+  Grid B      = LogGrid(1e-4, 2e2, N);
 
   // Injection front: the daughters are filled up to a cut and empty above it, spanning
   // ~80 decades across two bins -- the geometry that makes G/f_e ~ 1e40.
@@ -2562,9 +2411,9 @@ void test_chain_factor_cap() {
 // kernels must return the SAME diagonal. Before the fix they differed by ~1e36.
 void test_chain_cap_reaches_background_diagonal() {
   const int N = 40;
-  Grid P      = MakeGrid(1e-3, 1e2, N);
-  Grid F      = MakeGrid(1e-4, 2e2, N);
-  Grid B      = MakeGrid(1e-4, 2e2, N);
+  Grid P      = LogGrid(1e-3, 1e2, N);
+  Grid F      = LogGrid(1e-4, 2e2, N);
+  Grid B      = LogGrid(1e-4, 2e2, N);
 
   // Same injection front as test_chain_factor_cap: daughters filled to a cut and empty
   // above it, which is the geometry that drives X = G(1-+G)/(f_e(1-+f_e)) to ~1e40.
@@ -2662,9 +2511,9 @@ void test_chain_cap_reaches_background_diagonal() {
 //       booking is nonzero and is what closes it.
 //   (6) Continuity: a tiny mass changes the parent's rate by a tiny amount.
 void test_massive_daughters(double r_l, double r_phi, bool balanced) {
-  Grid P       = MakeGrid(1e-3, 1e2, 64);
-  Grid F       = MakeGrid(1e-6, 2e2, 80);  // low enough for a daughter emitted near rest
-  Grid B       = MakeGrid(1e-6, 2e2, 80);
+  Grid P       = LogGrid(1e-3, 1e2, 64);
+  Grid F       = LogGrid(1e-6, 2e2, 80);  // low enough for a daughter emitted near rest
+  Grid B       = LogGrid(1e-6, 2e2, 80);
   const int NP = 64;
   const int ND = 80;
 
@@ -2674,15 +2523,9 @@ void test_massive_daughters(double r_l, double r_phi, bool balanced) {
   std::vector<double> fH(NP);
   std::vector<double> fl(ND);
   std::vector<double> fphi(ND);
-  for (auto& x : fH) {
-    x = U(rng);
-  }
-  for (auto& x : fl) {
-    x = U(rng);
-  }
-  for (auto& x : fphi) {
-    x = U(rng);
-  }
+  Fill(fH, U, rng);
+  Fill(fl, U, rng);
+  Fill(fphi, U, rng);
 
   const double a     = 0.5;
   const double m     = 2.0;
@@ -2857,15 +2700,9 @@ void test_massive_daughters(double r_l, double r_phi, bool balanced) {
     std::vector<double> FH(NP);
     std::vector<double> Fl(ND);
     std::vector<double> Fphi(ND);
-    for (auto& x : FH) {
-      x = Upm(rng);
-    }
-    for (auto& x : Fl) {
-      x = Upm(rng);
-    }
-    for (auto& x : Fphi) {
-      x = Upm(rng);
-    }
+    Fill(FH, Upm, rng);
+    Fill(Fl, Upm, rng);
+    Fill(Fphi, Upm, rng);
     K.PrepareTransitions(a, m, Gamma, fH.data(), fl.data(), fphi.data());
     std::vector<double> dH(NP);
     std::vector<double> dl(ND);
@@ -2984,9 +2821,9 @@ void test_massive_daughters(double r_l, double r_phi, bool balanced) {
 // at construction, and every tabulated rule is accepted.
 void test_emission_gauss_range() {
   const int N        = 12;
-  Grid P             = MakeGrid(1e-3, 1e2, N);
-  Grid F             = MakeGrid(1e-4, 2e2, N);
-  Grid B             = MakeGrid(1e-4, 2e2, N);
+  Grid P             = LogGrid(1e-3, 1e2, N);
+  Grid F             = LogGrid(1e-4, 2e2, N);
+  Grid B             = LogGrid(1e-4, 2e2, N);
   const auto refused = [&](int ng) {
     DecayTransitionKernel::Config cfg;
     cfg.emission_gauss = ng;

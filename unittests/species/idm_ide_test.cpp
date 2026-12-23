@@ -35,6 +35,7 @@
 #include "parser.h"
 #include "perturbations_module.h"
 #include "spectra_module.h"
+#include "test_util.h"
 
 namespace {
 
@@ -281,56 +282,15 @@ void CheckGauge() {
     runs.push_back(pt->GetPerturbationTables(pt->index_md_scalars_));
   }
   for (size_t ik = 0; ik < 2; ++ik) {
-    const OutputTable& S  = runs[0][ik];
-    const OutputTable& N  = runs[1][ik];
-    const OutputColumn aS = S.column("a");
-    const OutputColumn aN = N.column("a");
     for (const char* name : {"phi", "delta_idm", "theta_idm", "delta_ide", "theta_ide"}) {
-      const OutputColumn xs = S.column(name);
-      const OutputColumn xn = N.column(name);
-      /* the synchronous rows, converted to Newtonian gauge by AddPerturbationOutput, interpolated
-         linearly in ln a to the Newtonian ones */
-      double d   = 0.;
-      double max = 0.;
-      size_t j   = 1;
-      for (size_t r = 0; r < aN.size(); ++r) {
-        if (aN[r] < 1e-4 || aN[r] < aS[0] || aN[r] > aS[aS.size() - 1]) {
-          continue;
-        }
-        while (j + 1 < aS.size() && aS[j] < aN[r]) {
-          ++j;
-        }
-        const double f = std::log(aN[r] / aS[j - 1]) / std::log(aS[j] / aS[j - 1]);
-        const double x = xs[j - 1] + f * (xs[j] - xs[j - 1]);
-        d              = std::max(d, std::fabs(x - xn[r]));
-        max            = std::max(max, std::fabs(xn[r]));
-      }
+      const double d = MaxGaugeDifference(runs[0][ik], runs[1][ik], name, 1e-4);
       std::printf("xi = -0.3, k = %s: %-9s synchronous - Newtonian %.1e of its maximum\n",
                   ik == 0 ? "0.01" : "0.1 ",
                   name,
-                  d / max);
-      assert(d / max < 1e-4);  // <= 2.5e-5 measured
+                  d);
+      assert(d < 1e-4);  // <= 2.5e-5 measured
     }
   }
-}
-
-template <class E>
-void ExpectThrow(const FileContent& fc, const char* fragment) {
-  try {
-    FileContent copy = fc;
-    copy.set("output", "");
-    Cosmology cosmo(copy);
-  }
-  catch (const E& e) {
-    const std::string what = e.what();
-    if (what.find(fragment) == std::string::npos) {
-      std::printf("unexpected message: %s\n", what.c_str());
-      assert(false);
-    }
-    return;
-  }
-  std::printf("no error for '%s'\n", fragment);
-  assert(false);
 }
 
 /* 6. */

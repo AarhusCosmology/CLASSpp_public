@@ -13,19 +13,10 @@
 #include "background.h"
 #include "background_module.h"
 #include "cosmology.h"
+#include "ncdm_test_util.h"
 #include "parser.h"
 #include "species/dcdm_wdm_species.h"
 #include "species/wdm_decay_product.h"
-
-static NcdmSettings TestSettings() {
-  NcdmSettings s{};
-  s.h           = 0.67;
-  s.T_cmb       = 2.7255;
-  s.tol_ncdm    = 1e-3;
-  s.tol_ncdm_bg = 1e-5;
-  s.tol_M_ncdm  = 1e-8;
-  return s;
-}
 
 static FileContent BaseFc() {
   FileContent fc;
@@ -438,23 +429,12 @@ int main() {
     assert(reserve > 0.01 && reserve < 0.06);
 
     // The full background table.
-    const OutputTable table              = bgm->GetOutputTable();
-    const std::vector<std::string>& cols = table.names();
-    auto col                             = [&](const std::string& nm) {
-      for (size_t i = 0; i < cols.size(); ++i) {
-        if (cols[i] == nm) {
-          return static_cast<int>(i);
-        }
-      }
-      std::printf("column '%s' not found\n", nm.c_str());
-      assert(false);
-      return -1;
-    };
+    const OutputTable table = bgm->GetOutputTable();
 
-    const int ic_z    = col("z");
-    const int ic_tau  = col("conf. time [Mpc]");
-    const int ic_dcdm = col("(.)rho_dcdm_ddm");
-    const int ic_wdm  = col("(.)rho_wdm_ddm");
+    const OutputColumn z        = table.column("z");
+    const OutputColumn tau      = table.column("conf. time [Mpc]");
+    const OutputColumn rho_dcdm = table.column("(.)rho_dcdm_ddm");
+    const OutputColumn rho_wdm  = table.column("(.)rho_wdm_ddm");
 
     // rho_wdm(a) must equal the injection-time integral
     //   Int dtau' a' Gamma rho_dcdm(a') (a'/a)^3 sqrt(eps^2 + (1-eps^2)(a'/a)^2)
@@ -463,37 +443,36 @@ int main() {
     const double eps2  = 1. - v * v;
     const double Gamma = 100. * 1.e3 / _c_;  // same double conversion as the species
     const int n_rows   = bgm->bt_size_;
-    auto row           = [&](int r, int c) { return table.column(c)[r]; };
     // Compare at epochs where rho_wdm is physical (nonzero). The deposit clamps
     // below-grid injection into the bottom bin (Σ W = 1 always), so energy is
     // conserved from the earliest decays.
     auto row_at_z = [&](double z_target) {
       int best = n_rows - 1;
       for (int r = 0; r < n_rows; ++r) {
-        if (std::fabs(row(r, ic_z) - z_target) < std::fabs(row(best, ic_z) - z_target)) {
+        if (std::fabs(z[r] - z_target) < std::fabs(z[best] - z_target)) {
           best = r;
         }
       }
       return best;
     };
     for (int target_row : {row_at_z(9.), row_at_z(3.), n_rows - 1}) {
-      const double a_t = 1. / (1. + row(target_row, ic_z));
+      const double a_t = 1. / (1. + z[target_row]);
       double integral  = 0.;
       for (int r = 1; r <= target_row; ++r) {
-        const double dtau = row(r, ic_tau) - row(r - 1, ic_tau);
+        const double dtau = tau[r] - tau[r - 1];
         auto integrand    = [&](int rr) {
-          const double ap = 1. / (1. + row(rr, ic_z));
+          const double ap = 1. / (1. + z[rr]);
           const double x  = ap / a_t;
           // energy ratio to birth energy m_parent/2: sqrt(eps^2 + (1-eps^2) x^2),
           // mass part eps2 constant, kinetic part (1-eps2) redshifts as x^2
-          return ap * Gamma * row(rr, ic_dcdm) * x * x * x * std::sqrt(eps2 + (1. - eps2) * x * x);
+          return ap * Gamma * rho_dcdm[rr] * x * x * x * std::sqrt(eps2 + (1. - eps2) * x * x);
         };
         integral += 0.5 * (integrand(r - 1) + integrand(r)) * dtau;
       }
-      const double rho_wdm = row(target_row, ic_wdm);
-      if (rho_wdm > 0.) {
-        const double rel = std::fabs(integral - rho_wdm) / rho_wdm;
-        std::printf("energy conservation at z=%.3g: rel. dev. %.2e\n", row(target_row, ic_z), rel);
+      const double rho = rho_wdm[target_row];
+      if (rho > 0.) {
+        const double rel = std::fabs(integral - rho) / rho;
+        std::printf("energy conservation at z=%.3g: rel. dev. %.2e\n", z[target_row], rel);
         assert(rel < 5e-3);
       }
     }

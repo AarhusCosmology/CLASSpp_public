@@ -18,15 +18,9 @@
 #include "perturbations_module.h"
 #include "scalar_field.h"
 #include "species_build_context.h"
+#include "test_util.h"
 
 namespace {
-
-SpeciesBuildContext MakeCtx(FileContent& fc, const background& pba) {
-  SpeciesBuildContext ctx{};
-  ctx.pfc = &fc;
-  ctx.pba = &pba;
-  return ctx;
-}
 
 const ScalarFieldSpecies& Field(const std::vector<Named>& built, const std::string& key) {
   for (const auto& e : built) {
@@ -35,27 +29,6 @@ const ScalarFieldSpecies& Field(const std::vector<Named>& built, const std::stri
     }
   }
   throw std::logic_error("no field '" + key + "'");
-}
-
-FileContent Quiet() {
-  FileContent fc;
-  fc.set("output", "");
-  fc.set("input_verbose", "0");
-  fc.set("background_verbose", "0");
-  fc.set("write warnings", "no");
-  fc.set("write parameters", "no");
-  return fc;
-}
-
-template <class E, class F>
-bool Throws(const F& f) {
-  try {
-    f();
-  }
-  catch (const E&) {
-    return true;
-  }
-  return false;
 }
 
 void test_factory(const background& pba) {
@@ -250,10 +223,6 @@ void test_input_module() {
   }
 }
 
-bool Has(const std::string& haystack, const std::string& needle) {
-  return haystack.find(needle) != std::string::npos;
-}
-
 FileContent WithField(FileContent fc, const std::string& name) {
   fc.set(name + ".type", "scalar_field");
   fc.set(name + ".Omega", "0.02");
@@ -280,9 +249,9 @@ void test_column_titles() {
   {
     std::vector<std::string> notes;
     const std::string titles = BackgroundTitles(WithField(WithField(Quiet(), "q1"), "q2"), &notes);
-    assert(Has(titles, "\tphi_q1\t") && Has(titles, "\tphi_q2\t"));
+    assert(Contains(titles, "\tphi_q1\t") && Contains(titles, "\tphi_q2\t"));
     assert(notes.size() == 1);
-    assert(Has(notes[0], "reduced Planck mass"));
+    assert(Contains(notes[0], "reduced Planck mass"));
   }
   // ── No scalar field, no note ──
   {

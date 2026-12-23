@@ -283,7 +283,7 @@ void LensingModule::lensing_init() {
     wigner::Nodes mu_at_1{};
     mu_at_1.fill(mu[num_mu - 1]);
     std::vector<double> d11_at_1(static_cast<size_t>(l_unlensed_max_ + 1) * wigner::kChunk);
-    wigner::D11(mu_at_1, l_unlensed_max_, d11_at_1.data());
+    wigner::D(1, 1, mu_at_1, l_unlensed_max_, d11_at_1.data());
     for (int l = 2; l <= l_unlensed_max_; l++) {
       Cgl_at_1 += (2. * l + 1.) * l * (l + 1.) * cl_pp[l] *
                   d11_at_1[static_cast<size_t>(l) * wigner::kChunk];
@@ -371,21 +371,21 @@ void LensingModule::lensing_init() {
       }
 
       /** - --> Wigner d-functions of this chunk, computed by recurrence in l */
-      wigner::D00(mu_chunk, l_unlensed_max_, d00);
-      wigner::D11(mu_chunk, l_unlensed_max_, d11);
-      wigner::D1m1(mu_chunk, l_unlensed_max_, d1m1);
-      wigner::D2m2(mu_chunk, l_unlensed_max_, d2m2);
+      wigner::D(0, 0, mu_chunk, l_unlensed_max_, d00);
+      wigner::D(1, 1, mu_chunk, l_unlensed_max_, d11);
+      wigner::D(1, -1, mu_chunk, l_unlensed_max_, d1m1);
+      wigner::D(2, -2, mu_chunk, l_unlensed_max_, d2m2);
       if (has_te_) {
-        wigner::D20(mu_chunk, l_unlensed_max_, d20);
-        wigner::D3m1(mu_chunk, l_unlensed_max_, d3m1);
-        wigner::D4m2(mu_chunk, l_unlensed_max_, d4m2);
+        wigner::D(2, 0, mu_chunk, l_unlensed_max_, d20);
+        wigner::D(3, -1, mu_chunk, l_unlensed_max_, d3m1);
+        wigner::D(4, -2, mu_chunk, l_unlensed_max_, d4m2);
       }
       if (has_ee_ || has_bb_) {
-        wigner::D22(mu_chunk, l_unlensed_max_, d22);
-        wigner::D31(mu_chunk, l_unlensed_max_, d31);
-        wigner::D3m3(mu_chunk, l_unlensed_max_, d3m3);
-        wigner::D40(mu_chunk, l_unlensed_max_, d40);
-        wigner::D4m4(mu_chunk, l_unlensed_max_, d4m4);
+        wigner::D(2, 2, mu_chunk, l_unlensed_max_, d22);
+        wigner::D(3, 1, mu_chunk, l_unlensed_max_, d31);
+        wigner::D(3, -3, mu_chunk, l_unlensed_max_, d3m3);
+        wigner::D(4, 0, mu_chunk, l_unlensed_max_, d40);
+        wigner::D(4, -4, mu_chunk, l_unlensed_max_, d4m4);
       }
 
       /** - --> Cgl(\f$\mu\f$), Cgl2(\f$\mu\f$) and sigma2(\f$\mu\f$) at the nodes of the chunk */

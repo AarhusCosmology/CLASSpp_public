@@ -52,14 +52,12 @@ Statistics accumulate into a named EvolverStats and are handed back
 */
 #include "evolver_ndf15.h"
 
+#include <algorithm>
 #include <limits>
+#include <vector>
 
 #include "common.h"
 #include "nonfinite.h"
-//#include "perturbations.h"
-#include <algorithm>
-#include <vector>
-
 #include "sparse.h"
 
 void evolver_ndf15(EvolverDerivs derivs,
@@ -85,87 +83,16 @@ void evolver_ndf15(EvolverDerivs derivs,
   double alpha[5] = {-37.0 / 200, -1.0 / 9.0, -8.23e-2, -4.15e-2, 0};
   double invGa[5];
   double erconst[5];
-  /* abstol was hardwired here; it is the error-weight floor, so it decides which
-     variables are resolved relatively at all, and the default preserves the old
-     value exactly. */
-  const double abstol = options.abstol;
-  double eps          = 1e-16;
-  double threshold    = abstol;
-  int maxit           = 4;
+  const double abstol = options.abstol; /* the floor of the error weights */
+  const double eps    = 1e-16;
+  const int maxit     = 4;
   /* 0 means "the evolver's own default", which keeps "the caller asked for 5"
      distinguishable from "the caller said nothing". */
   const int maxk = options.max_order > 0 ? options.max_order : 5;
 
-  /* Logicals: */
-  bool Jcurrent;
-  bool havrate;
-  bool done;
-  bool at_hmin;
-  bool nofailed;
-  bool gotynew;
-  bool tooslow;
-  int* interpidx;
-
-  /* Storage: */
-  double* f0;
-  double* y;
-  double* wt;
-  double* ddfddt;
-  double* pred;
-  double* ynew;
-  double* invwt;
-  double* rhs;
-  double* psi;
-  double* difkp1;
-  double* del;
-  double* yinterp;
-  double* tempvec1;
-  double* ypinterp;
-  double** dif;
-  struct jacobian jac;
-  struct numjac_workspace nj_ws;
-
-  /* Method variables: */
-  double t;
-  double t0;
-  double tfinal;
-  double tnew = 0;
-  double rh;
-  double htspan;
-  double absh;
-  double hmin;
-  double hmax;
-  double h;
-  double tdel;
-  double abshlast;
-  double hinvGak;
-  double minnrm;
-  double oldnrm = 0.;
-  double newnrm;
-  double err;
-  double hopt;
-  double errkm1;
-  double hkm1;
-  double errit;
-  double rate = 0.;
-  double temp;
-  double errkp1;
-  double hkp1;
-  double maxtmp;
-  int k;
-  int klast;
-  int nconhk;
-  int iter;
-  int next;
-  int kopt;
-  int tdir;
-
-  /* Misc: */
-  int nfenj;
-  int j;
-  int ii;
-  int jj;
-  int neqp = neq + 1;
+  const double t0     = x_ini;
+  const double tfinal = x_final;
+  const int neqp      = neq + 1;
   EvolverStats counters;
 
   /** Allocate memory . */
@@ -173,38 +100,32 @@ void evolver_ndf15(EvolverDerivs derivs,
   std::vector<double> buffer(14 * neqp, 0.0);
   std::vector<double> dif_data(7 * neq + 1, 0.0);
   std::vector<double*> dif_ptrs(neqp);
+  std::vector<int> interpidx_vec(neqp);
+  struct jacobian jac;
+  struct numjac_workspace nj_ws;
 
-  f0       = buffer.data();
-  wt       = f0 + neqp;
-  ddfddt   = wt + neqp;
-  pred     = ddfddt + neqp;
-  y        = pred + neqp;
-  invwt    = y + neqp;
-  rhs      = invwt + neqp;
-  psi      = rhs + neqp;
-  difkp1   = psi + neqp;
-  del      = difkp1 + neqp;
-  yinterp  = del + neqp;
-  ypinterp = yinterp + neqp;
-  tempvec1 = ypinterp + neqp;
+  double* f0       = buffer.data();
+  double* wt       = f0 + neqp;
+  double* ddfddt   = wt + neqp;
+  double* pred     = ddfddt + neqp;
+  double* y        = pred + neqp;
+  double* invwt    = y + neqp;
+  double* rhs      = invwt + neqp;
+  double* psi      = rhs + neqp;
+  double* difkp1   = psi + neqp;
+  double* del      = difkp1 + neqp;
+  double* yinterp  = del + neqp;
+  double* ypinterp = yinterp + neqp;
+  double* tempvec1 = ypinterp + neqp;
 
-  dif    = dif_ptrs.data();
-  dif[1] = dif_data.data();
-  for (j = 2; j <= neq; j++) {
+  double** dif = dif_ptrs.data();
+  dif[1]       = dif_data.data();
+  for (int j = 2; j <= neq; j++) {
     dif[j] = dif[j - 1] + 7; /* Set row pointers... */
   }
-  dif[0] = nullptr;
-  for (j = 1; j <= neq; j++) {
-    for (ii = 1; ii <= 7; ii++) {
-      dif[j][ii] = 0.;
-    }
-  }
-
-  std::vector<int> interpidx_vec(neqp);
-  interpidx = interpidx_vec.data();
-
-  /*Set pointers:*/
-  ynew = y_inout - 1; /* This way y_inout is always up to date. */
+  dif[0]         = nullptr;
+  int* interpidx = interpidx_vec.data();
+  double* ynew   = y_inout - 1; /* This way y_inout is always up to date. */
 
   /*Initialize the jacobian:*/
   initialize_jacobian(&jac, neq);
@@ -213,92 +134,81 @@ void evolver_ndf15(EvolverDerivs derivs,
   initialize_numjac_workspace(&nj_ws, neq);
 
   /* Initialize some method parameters:*/
-  for (ii = 0; ii < 5; ii++) {
+  for (int ii = 0; ii < 5; ii++) {
     invGa[ii]   = 1.0 / (G[ii] * (1.0 - alpha[ii]));
     erconst[ii] = alpha[ii] * G[ii] + 1.0 / (2.0 + ii);
   }
 
   /* Set the relevant indices which needs to be found by interpolation. */
   /* But if we want to print variables for testing purposes, just interpolate everything.. */
-  for (ii = 1; ii <= neq; ii++) {
-    y[ii] = y_inout[ii - 1];
-    if (!print_variables.has_value()) {
-      interpidx[ii] = used_in_output[ii - 1];
-    }
-    else {
-      interpidx[ii] = 1;
-    }
+  for (int ii = 1; ii <= neq; ii++) {
+    y[ii]         = y_inout[ii - 1];
+    interpidx[ii] = print_variables.has_value() ? 1 : used_in_output[ii - 1];
   }
-  t0     = x_ini;
-  tfinal = x_final;
 
   /* Some CLASS-specific stuff:*/
-  next = 0;
+  int next = 0;
   while (t_vec[next] < t0) {
     next++;
   }
 
-  htspan = fabs(tfinal - t0);
+  const double htspan = fabs(tfinal - t0);
 
   derivs(t0, y + 1, f0 + 1);
   counters.derivs_evaluations += 1;
-  if ((tfinal - t0) < 0.0) {
-    tdir = -1;
-  }
-  else {
-    tdir = 1;
-  }
-  hmax = (tfinal - t0) / 10.0;
-  t    = t0;
+  const int tdir               = (tfinal - t0) < 0.0 ? -1 : 1;
+  const double hmax            = (tfinal - t0) / 10.0;
+  double t                     = t0;
 
-  nfenj = 0;
+  int nfenj = 0;
   numjac(derivs, t, y, f0, &jac, &nj_ws, abstol, neq, &nfenj);
   counters.jacobians          += 1;
   counters.derivs_evaluations += nfenj;
-  Jcurrent                     = true; /* True */
 
-  hmin = 16.0 * eps * fabs(t);
+  bool Jcurrent = true;
+
+  double hmin = 16.0 * eps * fabs(t);
   /*Calculate initial step */
-  rh = 0.0;
+  double rh = 0.0;
 
   /* wt is the error weight and keeps the absolute floor -- it is used throughout the
      integration. The INITIAL-STEP estimate below does not: a component at or below
-     `threshold` has no relative scale yet, so max(|y|,threshold) is a constant
+     abstol has no relative scale yet, so max(|y|,abstol) is a constant
      unrelated to the magnitude it is about to acquire, and it would drive h0 to zero.
      See the corresponding comment in evolver_etd.cpp for the case that motivated
      this (a decay-sourced radiation density starting at exactly 0). */
-  for (jj = 1; jj <= neq; jj++) {
-    wt[jj] = std::max(fabs(y[jj]), threshold);
-    if (fabs(y[jj]) <= threshold) {
+  for (int jj = 1; jj <= neq; jj++) {
+    wt[jj] = std::max(fabs(y[jj]), abstol);
+    if (fabs(y[jj]) <= abstol) {
       continue;
     }
     rh = std::max(rh, 1.25 / sqrt(rtol) * fabs(f0[jj]) / fabs(y[jj]));
   }
 
-  absh = std::min(hmax, htspan);
+  double absh = std::min(hmax, htspan);
   if (absh * rh > 1.0) {
     absh = 1.0 / rh;
   }
 
-  absh = std::max(absh, hmin);
-  h    = tdir * absh;
-  tdel = (t + tdir * std::min(sqrt(eps) * std::max(fabs(t), fabs(t + h)), absh)) - t;
+  absh              = std::max(absh, hmin);
+  double h          = tdir * absh;
+  const double tdel = (t + tdir * std::min(sqrt(eps) * std::max(fabs(t), fabs(t + h)), absh)) - t;
 
   derivs(t + tdel, y + 1, tempvec1 + 1);
   counters.derivs_evaluations += 1;
 
   /*I assume that a full jacobi matrix is always calculated in the beginning...*/
-  for (ii = 1; ii <= neq; ii++) {
+  for (int ii = 1; ii <= neq; ii++) {
     ddfddt[ii] = 0.0;
-    for (jj = 1; jj <= neq; jj++) {
+    for (int jj = 1; jj <= neq; jj++) {
       ddfddt[ii] += (jac.dfdy[ii][jj]) * f0[jj];
     }
   }
 
   rh = 0.0;
-  for (ii = 1; ii <= neq; ii++) {
+  for (int ii = 1; ii <= neq; ii++) {
     ddfddt[ii] += (tempvec1[ii] - f0[ii]) / tdel;
-    if (fabs(y[ii]) <= threshold) {
+    if (fabs(y[ii]) <= abstol) {
       continue; /* same exclusion as above: no relative scale yet */
     }
     rh = std::max(rh, 1.25 * sqrt(0.5 * fabs(ddfddt[ii] / wt[ii]) / rtol));
@@ -312,27 +222,41 @@ void evolver_ndf15(EvolverDerivs derivs,
   h    = tdir * absh;
   /* Done calculating initial step
      Get ready to do the loop:*/
-  k        = 1; /*start at order 1 with BDF1	*/
-  klast    = k;
-  abshlast = absh;
+  int k           = 1; /*start at order 1 with BDF1	*/
+  int klast       = k;
+  double abshlast = absh;
 
-  for (ii = 1; ii <= neq; ii++) {
+  for (int ii = 1; ii <= neq; ii++) {
     dif[ii][1] = h * f0[ii];
   }
 
-  hinvGak = h * invGa[k - 1];
-  nconhk  = 0; /*steps taken with current h and k*/
-  new_linearisation(&jac, hinvGak, neq);
-  counters.lu_decompositions += 1;
-  havrate                     = false; /*false*/
+  double hinvGak = h * invGa[k - 1];
+  int nconhk     = 0;     /* steps taken with the current h and k */
+  double rate    = 0.;    /* convergence rate of Newton's iterations */
+  bool havrate   = false; /* is it known for the current linearisation? */
+
+  /* Factorises the iteration matrix 1 - hinvGak J. */
+  const auto linearise = [&]() {
+    new_linearisation(&jac, hinvGak, neq);
+    counters.lu_decompositions += 1;
+    havrate                     = false;
+  };
+  /* Takes the backward differences and the iteration matrix from the step abshlast to absh. */
+  const auto change_step = [&]() {
+    adjust_stepsize(dif, (absh / abshlast), neq, k);
+    hinvGak = h * invGa[k - 1];
+    nconhk  = 0;
+    linearise();
+  };
+  linearise();
 
   /* Doing main loop: */
-  done    = false;
-  at_hmin = false;
+  bool done    = false;
+  bool at_hmin = false;
+  double tnew  = 0.;
   while (!done) {
-    hmin   = std::numeric_limits<double>::epsilon();
-    maxtmp = std::max(hmin, absh);
-    absh   = std::min(hmax, maxtmp);
+    hmin = std::numeric_limits<double>::epsilon();
+    absh = std::min(hmax, std::max(hmin, absh));
     if (fabs(absh - hmin) < 100 * eps) {
       /* If the stepsize has not changed */
       if (at_hmin) {
@@ -380,17 +304,13 @@ void evolver_ndf15(EvolverDerivs derivs,
       done = true;
     }
     if (((fabs(absh - abshlast) / absh) > 1e-6) || (k != klast)) {
-      adjust_stepsize(dif, (absh / abshlast), neq, k);
-      hinvGak = h * invGa[k - 1];
-      nconhk  = 0;
-      new_linearisation(&jac, hinvGak, neq);
-      counters.lu_decompositions += 1;
-      havrate                     = false;
+      change_step();
     }
     /*		Loop for advancing one step */
-    nofailed = true;
+    bool nofailed = true;
+    double err    = 0.;
     for (;;) {
-      gotynew = false; /* is ynew evaluated yet?*/
+      bool gotynew = false; /* is ynew evaluated yet?*/
       while (!gotynew) {
         /* Predict a solution at t+h. */
         tnew = t + h;
@@ -400,10 +320,10 @@ void evolver_ndf15(EvolverDerivs derivs,
         h = tnew - t; /* Purify h. */
         /* One pass over each dif row for psi = matmul(dif(:,1:k), G(1:k)*invGa(k)),
            pred = y + sum_j dif(:,j) and ynew = pred. */
-        for (ii = 1; ii <= neq; ii++) {
+        for (int ii = 1; ii <= neq; ii++) {
           double pred_ii = y[ii];
           double psi_ii  = 0.0;
-          for (jj = 1; jj <= k; jj++) {
+          for (int jj = 1; jj <= k; jj++) {
             double d  = dif[ii][jj];
             pred_ii  += d;
             psi_ii   += d * G[jj - 1] * invGa[k - 1];
@@ -418,20 +338,19 @@ void evolver_ndf15(EvolverDerivs derivs,
 	  k+1. Initialize to zero for the iteration to compute ynew.
 	*/
 
-        minnrm = 0.0;
-        for (j = 1; j <= neq; j++) {
+        double minnrm = 0.0;
+        for (int j = 1; j <= neq; j++) {
           difkp1[j] = 0.0;
-          maxtmp    = std::max(fabs(ynew[j]), fabs(y[j]));
-          invwt[j]  = 1.0 / std::max(maxtmp, threshold);
-          maxtmp    = 100 * eps * fabs(ynew[j] * invwt[j]);
-          minnrm    = std::max(minnrm, maxtmp);
+          invwt[j]  = 1.0 / std::max({fabs(ynew[j]), fabs(y[j]), abstol});
+          minnrm    = std::max(minnrm, 100 * eps * fabs(ynew[j] * invwt[j]));
         }
         /* Iterate with simplified Newton method. */
-        tooslow = false;
-        for (iter = 1; iter <= maxit; iter++) {
+        bool tooslow  = false;
+        double oldnrm = 0.;
+        for (int iter = 1; iter <= maxit; iter++) {
           derivs(tnew, ynew + 1, f0 + 1);
           counters.derivs_evaluations += 1;
-          for (j = 1; j <= neq; j++) {
+          for (int j = 1; j <= neq; j++) {
             rhs[j] = hinvGak * f0[j] - (psi[j] + difkp1[j]);
           }
 
@@ -440,15 +359,14 @@ void evolver_ndf15(EvolverDerivs derivs,
             sp_lusolve(jac.Numerical.get(), rhs + 1, del + 1);
           }
           else {
-            eqvec(rhs, del, neq);
+            std::copy(rhs + 1, rhs + neqp, del + 1);
             jac.lu.Solve(del + 1);
           }
 
           counters.linear_solves += 1;
-          newnrm                  = 0.0;
-          for (j = 1; j <= neq; j++) {
-            maxtmp     = fabs(del[j] * invwt[j]);
-            newnrm     = std::max(newnrm, maxtmp);
+          double newnrm           = 0.0;
+          for (int j = 1; j <= neq; j++) {
+            newnrm     = std::max(newnrm, fabs(del[j] * invwt[j]));
             difkp1[j] += del[j];
             ynew[j]    = pred[j] + difkp1[j];
           }
@@ -458,7 +376,7 @@ void evolver_ndf15(EvolverDerivs derivs,
           }
           if (iter == 1) {
             if (havrate) {
-              errit = newnrm * rate / (1.0 - rate);
+              const double errit = newnrm * rate / (1.0 - rate);
               if (errit <= 0.05 * rtol) {
                 gotynew = true;
                 break; /* Break Newton Loop*/
@@ -473,9 +391,9 @@ void evolver_ndf15(EvolverDerivs derivs,
             break; /*Break Newton lop */
           }
           else {
-            rate    = std::max(0.9 * rate, newnrm / oldnrm);
-            havrate = true;
-            errit   = newnrm * rate / (1.0 - rate);
+            rate               = std::max(0.9 * rate, newnrm / oldnrm);
+            havrate            = true;
+            const double errit = newnrm * rate / (1.0 - rate);
             if (errit <= 0.5 * rtol) {
               gotynew = true;
               break; /* exit newton */
@@ -516,6 +434,7 @@ void evolver_ndf15(EvolverDerivs derivs,
             counters.jacobians          += 1;
             counters.derivs_evaluations += (nfenj + 1);
             Jcurrent                     = true;
+            linearise();
           }
           else if (absh <= hmin) {
             if (nonfinite >= 0) {
@@ -527,8 +446,7 @@ void evolver_ndf15(EvolverDerivs derivs,
                   nonfinite,
                   ynew[nonfinite + 1]);
             }
-            class_test(absh <= hmin,
-                       "Step size too small: step:%g, minimum:%g, in interval: [%g:%g]\n",
+            class_stop("Step size too small: step:%g, minimum:%g, in interval: [%g:%g]\n",
                        absh,
                        hmin,
                        t0,
@@ -539,46 +457,38 @@ void evolver_ndf15(EvolverDerivs derivs,
             absh     = std::max(0.3 * absh, hmin);
             h        = tdir * absh;
             done     = false;
-            adjust_stepsize(dif, (absh / abshlast), neq, k);
-            hinvGak = h * invGa[k - 1];
-            nconhk  = 0;
+            change_step();
           }
-          /* A new linearisation is needed in both cases */
-          new_linearisation(&jac, hinvGak, neq);
-          counters.lu_decompositions += 1;
-          havrate                     = false;
         }
       }
       /*end of while loop for getting ynew
 	difkp1 is now the backward difference of ynew of order k+1. */
 
       err = 0.0;
-      for (jj = 1; jj <= neq; jj++) {
+      for (int jj = 1; jj <= neq; jj++) {
         err = std::max(err, fabs(difkp1[jj] * invwt[jj]));
       }
       err = err * erconst[k - 1];
       if (err > rtol) {
         /*Step failed */
         counters.steps_rejected += 1;
-        if (absh <= hmin) {
-          class_test(absh <= hmin,
-                     "Step size too small: step:%g, minimum:%g, in interval: [%g:%g]\n",
-                     absh,
-                     hmin,
-                     t0,
-                     tfinal);
-        }
+        class_test(absh <= hmin,
+                   "Step size too small: step:%g, minimum:%g, in interval: [%g:%g]\n",
+                   absh,
+                   hmin,
+                   t0,
+                   tfinal);
         abshlast = absh;
         if (nofailed) {
-          nofailed = false;
-          hopt     = absh * std::max(0.1, 0.833 * pow((rtol / err), (1.0 / (k + 1))));
+          nofailed    = false;
+          double hopt = absh * std::max(0.1, 0.833 * pow((rtol / err), (1.0 / (k + 1))));
           if (k > 1) {
-            errkm1 = 0.0;
-            for (jj = 1; jj <= neq; jj++) {
+            double errkm1 = 0.0;
+            for (int jj = 1; jj <= neq; jj++) {
               errkm1 = std::max(errkm1, fabs((dif[jj][k] + difkp1[jj]) * invwt[jj]));
             }
-            errkm1 = errkm1 * erconst[k - 2];
-            hkm1   = absh * std::max(0.1, 0.769 * pow((rtol / errkm1), (1.0 / k)));
+            errkm1            = errkm1 * erconst[k - 2];
+            const double hkm1 = absh * std::max(0.1, 0.769 * pow((rtol / errkm1), (1.0 / k)));
             if (hkm1 > hopt) {
               hopt = std::min(absh, hkm1); /* don't allow step size increase */
               k    = k - 1;
@@ -593,12 +503,7 @@ void evolver_ndf15(EvolverDerivs derivs,
         if (absh < abshlast) {
           done = false;
         }
-        adjust_stepsize(dif, (absh / abshlast), neq, k);
-        hinvGak = h * invGa[k - 1];
-        nconhk  = 0;
-        new_linearisation(&jac, hinvGak, neq);
-        counters.lu_decompositions += 1;
-        havrate                     = false;
+        change_step();
       }
       else {
         break; /* Succesfull step */
@@ -609,11 +514,11 @@ void evolver_ndf15(EvolverDerivs derivs,
 
     /* Update dif, row by row (dif is row-major): set k+2 and k+1, then the recurrence
        j = k..1. */
-    for (ii = 1; ii <= neq; ii++) {
+    for (int ii = 1; ii <= neq; ii++) {
       double* difi = dif[ii];
       difi[k + 2]  = difkp1[ii] - difi[k + 1];
       difi[k + 1]  = difkp1[ii];
-      for (j = k; j >= 1; j--) {
+      for (int j = k; j >= 1; j--) {
         difi[j] += difi[j + 1];
       }
     }
@@ -639,45 +544,30 @@ void evolver_ndf15(EvolverDerivs derivs,
     abshlast = absh;
     nconhk   = std::min(nconhk + 1, maxk + 2);
     if (nconhk >= k + 2) {
-      temp = 1.2 * pow((err / rtol), (1.0 / (k + 1.0)));
-      if (temp > 0.1) {
-        hopt = absh / temp;
-      }
-      else {
-        hopt = 10 * absh;
-      }
-      kopt = k;
+      /* The step that the error estimate of an order allows, at most ten times this one. */
+      const auto allowed_step = [&](double safety, double error, int order) {
+        const double shrink = safety * pow((error / rtol), (1.0 / (order + 1.0)));
+        return shrink > 0.1 ? absh / shrink : 10 * absh;
+      };
+      double hopt = allowed_step(1.2, err, k);
+      int kopt    = k;
       if (k > 1) {
-        errkm1 = 0.0;
-        for (jj = 1; jj <= neq; jj++) {
+        double errkm1 = 0.0;
+        for (int jj = 1; jj <= neq; jj++) {
           errkm1 = std::max(errkm1, fabs(dif[jj][k] * invwt[jj]));
         }
-        errkm1 = errkm1 * erconst[k - 2];
-        temp   = 1.3 * pow((errkm1 / rtol), (1.0 / k));
-        if (temp > 0.1) {
-          hkm1 = absh / temp;
-        }
-        else {
-          hkm1 = 10 * absh;
-        }
+        const double hkm1 = allowed_step(1.3, errkm1 * erconst[k - 2], k - 1);
         if (hkm1 > hopt) {
           hopt = hkm1;
           kopt = k - 1;
         }
       }
       if (k < maxk) {
-        errkp1 = 0.0;
-        for (jj = 1; jj <= neq; jj++) {
+        double errkp1 = 0.0;
+        for (int jj = 1; jj <= neq; jj++) {
           errkp1 = std::max(errkp1, fabs(dif[jj][k + 2] * invwt[jj]));
         }
-        errkp1 = errkp1 * erconst[k];
-        temp   = 1.4 * pow((errkp1 / rtol), (1.0 / (k + 2.0)));
-        if (temp > 0.1) {
-          hkp1 = absh / temp;
-        }
-        else {
-          hkp1 = 10 * absh;
-        }
+        const double hkp1 = allowed_step(1.4, errkp1 * erconst[k], k + 1);
         if (hkp1 > hopt) {
           hopt = hkp1;
           kopt = k + 1;
@@ -685,14 +575,12 @@ void evolver_ndf15(EvolverDerivs derivs,
       }
       if (hopt > absh) {
         absh = hopt;
-        if (k != kopt) {
-          k = kopt;
-        }
+        k    = kopt;
       }
     }
     /* Advance the integration one step. */
     t = tnew;
-    eqvec(ynew, y, neq);
+    std::copy(ynew + 1, ynew + neqp, y + 1);
     Jcurrent = false;
 
     if (print_variables.has_value()) {
@@ -719,82 +607,44 @@ void evolver_ndf15(EvolverDerivs derivs,
 
 /**********************************************************************/
 /* Here are some small routines used in evolver_ndf15:                */
-/* "interp_from_dif", "eqvec", "adjust_stepsize", "calc_C",           */
+/* "interp_from_dif", "adjust_stepsize", "calc_C",                    */
 /* "new_linearisation".                                               */
 /**********************************************************************/
 
-void eqvec(const double* datavec, double* emptyvec, int n) {
-  for (int i = 1; i <= n; i++) {
-    emptyvec[i] = datavec[i];
+namespace {
+
+/** Appends row to rows[0..count-1] unless it is already there. */
+void AppendIfAbsent(int row, int* rows, int& count) {
+  if (std::find(rows, rows + count, row) == rows + count) {
+    rows[count++] = row;
   }
 }
 
+}  // namespace
+
 void calc_C(struct jacobian* jac) {
-  int nz;
-  int j;
-  int k;
-  int n;
-  int col;
-  int row;
-  bool duplicate;
-  int* Ci;
-  int* Cp;
-  int* Ai;
-  int* Ap;
-  n  = jac->Numerical->n;
-  Ci = jac->Ci.data();
-  Cp = jac->Cp.data();
-  Ai = jac->spJ->Ai.data();
-  Ap = jac->spJ->Ap.data();
+  const int n   = jac->Numerical->n;
+  int* Ci       = jac->Ci.data();
+  int* Cp       = jac->Cp.data();
+  const int* Ai = jac->spJ->Ai.data();
+  const int* Ap = jac->spJ->Ap.data();
   /* Calculate sparse pattern for C = J + J'. We can use jac->Numerical->xi as
      storage, since we can't refactor when jac->repeated_pattern = 0. xi[0..n][0..n].
      At first, Cp[i+1] holds the number of elements in w[i].*/
-  for (j = 0; j <= n; j++) {
-    Cp[j] = 0; /* Clear Cp */
-  }
-  for (j = 0; j < n; j++) {
-    /* Loop over columns */
+  std::fill(Cp, Cp + n + 1, 0);
+  for (int j = 0; j < n; j++) {
     for (int i = Ap[j]; i < Ap[j + 1]; i++) {
-      /* Loop over rows */
       if (Ai[i] != j) {
-        /*Don't consider diagonal entries..*/
-        /* Add (i,j) to sparsity pattern of C, if it does not exist: */
-        duplicate = false;
-        col       = j;
-        row       = Ai[i];
-        for (k = 0; k < Cp[col + 1]; k++) {
-          /* Check for duplicates in column col:*/
-          if (jac->Numerical->xi[col][k] == row) {
-            duplicate = true;
-            break;
-          }
-        }
-        if (!duplicate) {
-          jac->Numerical->xi[col][Cp[col + 1]] = row;
-          Cp[col + 1]++;
-        }
-        /* Add (j,i) to sparsity pattern if it does not exist: */
-        duplicate = false;
-        col       = Ai[i];
-        row       = j;
-        for (k = 0; k < Cp[col + 1]; k++) {
-          /* Check for dublicates in the Ai[i]'th column: */
-          if (jac->Numerical->xi[col][k] == row) {
-            duplicate = true;
-            break;
-          }
-        }
-        if (!duplicate) {
-          jac->Numerical->xi[col][Cp[col + 1]] = row;
-          Cp[col + 1]++;
-        }
+        /* Off the diagonal, both (i,j) and (j,i) are in the pattern of C. */
+        AppendIfAbsent(Ai[i], jac->Numerical->xi[j], Cp[j + 1]);
+        AppendIfAbsent(j, jac->Numerical->xi[Ai[i]], Cp[Ai[i] + 1]);
       }
     }
   }
   /* wi prepared, write sparsity pattern in Ci and Cp:*/
-  nz = 0;
-  for (j = 0; j < n; j++) {
-    for (k = 0; k < Cp[j + 1]; k++) {
+  int nz = 0;
+  for (int j = 0; j < n; j++) {
+    for (int k = 0; k < Cp[j + 1]; k++) {
       Ci[nz] = jac->Numerical->xi[j][k];
       nz++;
     }

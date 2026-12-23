@@ -3,8 +3,6 @@
 // Design: docs/superpowers/specs/2026-11-29-thawing-gravity-design.md
 #include <cassert>
 #include <cmath>
-#include <exception>
-#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -12,30 +10,18 @@
 #include "background.h"
 #include "parser.h"
 #include "species_build_context.h"
+#include "test_util.h"
 #include "thawing_gravity_species.h"
 
 namespace {
 
 constexpr double kClosure = 0.68;
 
-SpeciesBuildContext MakeCtx(FileContent& fc, const background& pba, bool pass2 = true) {
-  SpeciesBuildContext ctx{};
-  ctx.pfc = &fc;
-  ctx.pba = &pba;
-  if (pass2) {
-    ctx.omega0_closure_override = kClosure;
-  }
+// The second construction pass, where the closure fixes the field's density.
+SpeciesBuildContext ClosureCtx(FileContent& fc, const background& pba) {
+  SpeciesBuildContext ctx     = MakeCtx(fc, pba);
+  ctx.omega0_closure_override = kClosure;
   return ctx;
-}
-
-bool Throws(const std::function<void()>& f) {
-  try {
-    f();
-  }
-  catch (const std::exception&) {
-    return true;
-  }
-  return false;
 }
 
 // The World Cup's posterior mean: xi phi_ini^2 = -0.04, phi_ini = -0.2, lambda = 1.4.
@@ -53,7 +39,7 @@ struct Built {
 };
 
 Built Build(FileContent fc, const background& pba) {
-  auto ctx    = MakeCtx(fc, pba);
+  auto ctx    = ClosureCtx(fc, pba);
   auto result = ThawingGravitySpecies::CreateAll(ctx);
   assert(result.size() == 1);
   assert(result[0].key == "ThawingGravity");
@@ -73,10 +59,10 @@ int main() {
   //    the species closes the budget and is built in Pass 2.
   {
     FileContent fc;
-    auto ctx = MakeCtx(fc, pba);
+    auto ctx = ClosureCtx(fc, pba);
     assert(ThawingGravitySpecies::CreateAll(ctx).empty());
     FileContent wc = WorldCup();
-    auto pass1     = MakeCtx(wc, pba, /*pass2=*/false);
+    auto pass1     = MakeCtx(wc, pba);
     assert(ThawingGravitySpecies::CreateAll(pass1).empty());
   }
 
@@ -105,21 +91,21 @@ int main() {
   {
     FileContent both = WorldCup();
     both.set("xi_tg", "-1.");
-    auto c1 = MakeCtx(both, pba);
+    auto c1 = ClosureCtx(both, pba);
     assert(Throws([&] { ThawingGravitySpecies::CreateAll(c1); }));
 
     FileContent at_zero = WorldCup();
     at_zero.set("phi_ini_tg", "0.");
-    auto c2 = MakeCtx(at_zero, pba);
+    auto c2 = ClosureCtx(at_zero, pba);
     assert(Throws([&] { ThawingGravitySpecies::CreateAll(c2); }));
 
     FileContent no_planck_mass = WorldCup();
     no_planck_mass.set("xi_phi_ini2_tg", "-1.");
-    auto c3 = MakeCtx(no_planck_mass, pba);
+    auto c3 = ClosureCtx(no_planck_mass, pba);
     assert(Throws([&] { ThawingGravitySpecies::CreateAll(c3); }));
 
     FileContent fc             = WorldCup();
-    auto c4                    = MakeCtx(fc, pba);
+    auto c4                    = ClosureCtx(fc, pba);
     c4.omega0_closure_override = -0.1;
     assert(Throws([&] { ThawingGravitySpecies::CreateAll(c4); }));
 
@@ -131,7 +117,7 @@ int main() {
     for (const auto& [key, value] : refused) {
       FileContent bad = WorldCup();
       bad.set(key, value);
-      auto ctx = MakeCtx(bad, pba);
+      auto ctx = ClosureCtx(bad, pba);
       assert(Throws([&] { ThawingGravitySpecies::CreateAll(ctx); }));
     }
   }
@@ -149,7 +135,7 @@ int main() {
     std::vector<double> guess;
     std::vector<double> dxdy;
     FileContent fc = WorldCup();
-    auto ctx       = MakeCtx(fc, pba);
+    auto ctx       = ClosureCtx(fc, pba);
     b.tg->ComputeShootingGuess(ctx, guess, dxdy);
     assert(guess.size() == 1 && dxdy.size() == 1);
     assert(std::fabs(guess[0] - kClosure * std::exp(1.4 * -0.2)) < 1e-15);

@@ -88,13 +88,6 @@ enum class EvolverFeature {
   ErrorNorm,     /**< error_norm */
 };
 
-/** How the weighted local errors of the components are combined into the one number that
- *  the step control compares with rtol (EvolverOptions::error_norm). */
-enum class EvolverErrorNorm {
-  max_norm, /**< the largest, as in ndf15 (MATLAB's ode15s) */
-  rms_norm  /**< the root mean square, as in Hairer and Wanner's RADAU5 and SciPy's Radau */
-};
-
 struct EvolverOptions {
   /* ---- honoured by every evolver ---------------------------------------- */
 

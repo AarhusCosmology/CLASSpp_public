@@ -14,22 +14,13 @@
 
 #include "background.h"
 #include "decay_transition_kernel.h"  // Statistics
+#include "ncdm_test_util.h"
 #include "parser.h"
 #include "species/background_ic_context.h"
 #include "species/dr_psd_species.h"
 #include "species/ncdm_base_species.h"
 #include "species/perturb_source_context.h"
 #include "species/species_build_context.h"
-
-static NcdmSettings TestSettings() {
-  NcdmSettings s{};
-  s.h           = 0.67;
-  s.T_cmb       = 2.7255;
-  s.tol_ncdm    = 1e-3;
-  s.tol_ncdm_bg = 1e-5;
-  s.tol_M_ncdm  = 1e-8;
-  return s;
-}
 
 // Construct a standalone dr_psd directly (bypasses the factory) for plumbing
 // checks; `extra`-keyed FileContent lets a caller add e.g. an abundance key.
@@ -48,15 +39,6 @@ static FileContent BaseFc() {
 // Distinct nonzero marker per (iq, l) slot (mirrors dncdm_switch_copy_test.cpp).
 static double Marker(int iq, int l) {
   return 1. + 100. * iq + l;
-}
-
-static void FillNcdmLayout(NCDMBaseSpecies::PerturbLayout& l, int q_size, int l_max, int idx0) {
-  l.q_size = q_size;
-  l.l_max  = l_max;
-  l.index_per_q.clear();
-  for (int iq = 0; iq < q_size; ++iq) {
-    l.index_per_q.push_back(idx0 + iq * (l_max + 1));
-  }
 }
 
 int main() {

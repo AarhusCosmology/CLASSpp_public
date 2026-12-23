@@ -1,43 +1,25 @@
 #include "bbn_rates.h"
 
-#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <sstream>
 
+#include "arrays.h"
+#include "bbn_plasma.h"
 #include "constants.h"
+#include "cubic_spline.h"
 #include "errors.h"
 
 namespace {
 
-/** hbar*c in MeV cm. Converts natural-unit number densities (MeV^3) to cm^-3,
- *  which is what the REACLIB rate units expect. */
-constexpr double kHbarCMeVcm = 1.973269804e-11;
-
-/** (1 MeV)^3 expressed in cm^-3. */
-const double kMeV3ToInvCm3 = 1.0 / (kHbarCMeVcm * kHbarCMeVcm * kHbarCMeVcm);
-
 constexpr double kAvogadro = 6.02214076e23;
 
-/** Temperature-independent part of the thermal number-density scale: the full
- *  scale is this times T^{3/2}.
- *
- *  It is the factor in the Maxwell-Boltzmann equilibrium density
- *  n^eq = g (m T / 2 pi hbar^2)^{3/2} exp((mu - m)/T), and it is where the
- *  NUCLEAR rather than atomic mass is required: the atomic electrons take no part
- *  in the reaction, and unlike in the Q-value these factors do not cancel between
- *  the two sides when the two sides have different particle counts.
- *
- *  Split off the temperature so that the whole detailed-balance constant can be
- *  formed once in the constructor. Re-forming it per nuclide per reaction on
- *  every right-hand side was a pow() call per nuclide, for a number that never
- *  changes. */
-double ThermalScaleConstant(const BbnNuclide& nuc) {
-  const double theta = NuclearMassMeV(nuc) / (2.0 * _PI_);
-  return std::pow(theta, 1.5) * kMeV3ToInvCm3;
-}
-
 }  // namespace
+
+double ThermalScale(const BbnNuclide& nuc, double T_mev) {
+  const double theta = NuclearMassMeV(nuc) * T_mev / (2.0 * _PI_);
+  return std::pow(theta, 1.5) / BbnPlasma::InvCm3ToMeV3();
+}
 
 BbnRates::BbnRates(const std::string& rates_file) : source_file_(rates_file) {
   sets_.resize(kBbnNumReactions);
@@ -164,24 +146,13 @@ BbnRates::BbnRates(const std::string& rates_file) : source_file_(rates_file) {
                       std::exp(table.ln_t9.back()),
                       kReaclibT9Max);
 
-    /* The natural cubic spline through the points: the tridiagonal system for the
-       second derivatives, solved by elimination. */
-    const std::vector<double>& x = table.ln_t9;
-    const std::vector<double>& y = table.ln_rate;
-    std::vector<double> upper(n, 0.0);
-    table.dd.assign(n, 0.0);
-    for (int i = 1; i < n - 1; ++i) {
-      const double h_lo  = x[i] - x[i - 1];
-      const double h_hi  = x[i + 1] - x[i];
-      const double sigma = h_lo / (h_lo + h_hi);
-      const double pivot = sigma * upper[i - 1] + 2.0;
-      const double slope = (y[i + 1] - y[i]) / h_hi - (y[i] - y[i - 1]) / h_lo;
-      upper[i]           = (sigma - 1.0) / pivot;
-      table.dd[i]        = (6.0 * slope / (h_lo + h_hi) - sigma * table.dd[i - 1]) / pivot;
-    }
-    for (int i = n - 2; i > 0; --i) {
-      table.dd[i] += upper[i] * table.dd[i + 1];
-    }
+    table.dd.resize(n);
+    array_spline_table_columns(table.ln_t9.data(),
+                               n,
+                               table.ln_rate.data(),
+                               1,
+                               table.dd.data(),
+                               _SPLINE_NATURAL_);
   }
 
   /* Detailed balance, precomputed. At equilibrium the two directions have equal
@@ -199,11 +170,11 @@ BbnRates::BbnRates(const std::string& rates_file) : source_file_(rates_file) {
                   ReactionPrefactor(rxn.products, rxn.n_products);
     for (int i = 0; i < rxn.n_reactants; ++i) {
       const BbnNuclide& nuc  = kNuclides[rxn.reactants[i]];
-      db.constant           *= nuc.g * ThermalScaleConstant(nuc);
+      db.constant           *= nuc.g * ThermalScale(nuc, 1.0);
     }
     for (int i = 0; i < rxn.n_products; ++i) {
       const BbnNuclide& nuc  = kNuclides[rxn.products[i]];
-      db.constant           /= nuc.g * ThermalScaleConstant(nuc);
+      db.constant           /= nuc.g * ThermalScale(nuc, 1.0);
     }
     db.q_mev   = ReactionQValueMeV(rxn);
     db.surplus = rxn.n_reactants - rxn.n_products;
@@ -245,7 +216,10 @@ double BbnRates::Forward(int reaction, double T9) const {
                       source_file_.c_str(),
                       std::exp(table.ln_t9.front()),
                       T9);
-    return std::exp(TableAt(table, log_t9)) / kAvogadro;
+    const int lo = SplineInterval(table.ln_t9, log_t9);
+    return std::exp(
+               SplineAt(table.ln_t9, table.ln_rate.data(), table.dd.data(), 1, 0, lo, log_t9)) /
+           kAvogadro;
   }
 
   double rate            = 0.0;
@@ -263,21 +237,6 @@ double BbnRates::Forward(int reaction, double T9) const {
 
   /* The file carries N_A<sigma v>; the network works in number densities. */
   return rate / kAvogadro;
-}
-
-double BbnRates::TableAt(const Table& table, double ln_t9) {
-  const std::vector<double>& x = table.ln_t9;
-  const int n                  = static_cast<int>(x.size());
-
-  int hi = static_cast<int>(std::upper_bound(x.begin(), x.end(), ln_t9) - x.begin());
-  hi     = std::min(std::max(hi, 1), n - 1);
-
-  const int lo   = hi - 1;
-  const double h = x[hi] - x[lo];
-  const double a = (x[hi] - ln_t9) / h;
-  const double b = 1.0 - a;
-  const double c = ((a * a * a - a) * table.dd[lo] + (b * b * b - b) * table.dd[hi]) * h * h / 6.0;
-  return a * table.ln_rate[lo] + b * table.ln_rate[hi] + c;
 }
 
 double BbnRates::ReverseOverForward(int reaction, double T9) const {

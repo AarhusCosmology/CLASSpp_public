@@ -9,6 +9,11 @@
 
 namespace {
 
+/** The values of PhiFuncs: e0 = e^z and phi_1..phi_3. */
+struct PhiValues {
+  double e0, p1, p2, p3;
+};
+
 /** phi_k(z) = sum_{j>=0} z^j / (j+k)!, i.e.
  *      phi0 = e^z,  phi1 = (e^z-1)/z,  phi2 = (e^z-1-z)/z^2,
  *      phi3 = (e^z-1-z-z^2/2)/z^3,
@@ -27,26 +32,22 @@ namespace {
  *  error controller is left to reject rather than being handed an inf it cannot
  *  compare (`errtemp > errmax` is false for NaN, which would silently accept).
  */
-inline void PhiFuncs(double z, double& e0, double& p1, double& p2, double& p3) {
+PhiValues PhiFuncs(double z) {
   constexpr double kSeries = 0.5;
   constexpr double kZMax   = 500.0;  // exp(500) is finite; exp(710) is not
   // Exactly zero is the common case, not a corner: only the interacting species report
   // a diagonal at all, so in a standard CLASS run nearly every component takes this
   // branch on every stage and every dense-output sample.
   if (z == 0.) {
-    e0 = 1.;
-    p1 = 1.;
-    p2 = 0.5;
-    p3 = 1.0 / 6.0;
-    return;
+    return {1., 1., 0.5, 1.0 / 6.0};
   }
   z = std::min(z, kZMax);
   if (std::fabs(z) < kSeries) {
     // phi_k = sum_j z^j/(j+k)!. The coefficient at term j is 1/(j+k)!, so advancing
     // j divides it by (j+k) -- which is why the three divisors differ.
-    p1        = 0.;
-    p2        = 0.;
-    p3        = 0.;
+    double p1 = 0.;
+    double p2 = 0.;
+    double p3 = 0.;
     double f1 = 1.0;
     double f2 = 0.5;
     double f3 = 1.0 / 6.0;
@@ -62,15 +63,11 @@ inline void PhiFuncs(double z, double& e0, double& p1, double& p2, double& p3) {
       p2 += f2 * zp;
       p3 += f3 * zp;
     }
-    e0 = std::exp(z);
-    return;
+    return {std::exp(z), p1, p2, p3};
   }
-  e0              = std::exp(z);
   const double e  = std::expm1(z);
   const double z2 = z * z;
-  p1              = e / z;
-  p2              = (e - z) / z2;
-  p3              = (e - z - 0.5 * z2) / (z2 * z);
+  return {std::exp(z), e / z, (e - z) / z2, (e - z - 0.5 * z2) / (z2 * z)};
 }
 
 }  // namespace
@@ -229,49 +226,33 @@ void evolver_etd(EvolverDerivs derivs,
       // constant, which is the late-time collision: a fixed relaxation rate onto a
       // slowly-drifting attractor.
       for (int k = 0; k < neq; k++) {
-        double e0;
-        double p1;
-        double p2;
-        double p3;
-        PhiFuncs(0.5 * hh * diag[k], e0, p1, p2, p3);
-        N1[k] = fin[k] - diag[k] * yin[k];
-        U2[k] = e0 * yin[k] + 0.5 * hh * p1 * N1[k];
+        const auto [e0, p1, p2, p3] = PhiFuncs(0.5 * hh * diag[k]);
+        N1[k]                       = fin[k] - diag[k] * yin[k];
+        U2[k]                       = e0 * yin[k] + 0.5 * hh * p1 * N1[k];
       }
       ++counters.derivs_evaluations;
       derivs(tin + 0.5 * hh, U2, tmp);
       for (int k = 0; k < neq; k++) {
-        double e0;
-        double p1;
-        double p2;
-        double p3;
-        PhiFuncs(0.5 * hh * diag[k], e0, p1, p2, p3);
-        N2[k] = tmp[k] - diag[k] * U2[k];
-        U3[k] = e0 * yin[k] + 0.5 * hh * p1 * N2[k];
+        const auto [e0, p1, p2, p3] = PhiFuncs(0.5 * hh * diag[k]);
+        N2[k]                       = tmp[k] - diag[k] * U2[k];
+        U3[k]                       = e0 * yin[k] + 0.5 * hh * p1 * N2[k];
       }
       ++counters.derivs_evaluations;
       derivs(tin + 0.5 * hh, U3, tmp);
       for (int k = 0; k < neq; k++) {
-        double e0;
-        double p1;
-        double p2;
-        double p3;
-        PhiFuncs(0.5 * hh * diag[k], e0, p1, p2, p3);
-        N3[k] = tmp[k] - diag[k] * U3[k];
-        U4[k] = e0 * U2[k] + 0.5 * hh * p1 * (2. * N3[k] - N1[k]);
+        const auto [e0, p1, p2, p3] = PhiFuncs(0.5 * hh * diag[k]);
+        N3[k]                       = tmp[k] - diag[k] * U3[k];
+        U4[k]                       = e0 * U2[k] + 0.5 * hh * p1 * (2. * N3[k] - N1[k]);
       }
       ++counters.derivs_evaluations;
       derivs(tin + hh, U4, tmp);
       for (int k = 0; k < neq; k++) {
-        double e0;
-        double p1;
-        double p2;
-        double p3;
-        PhiFuncs(hh * diag[k], e0, p1, p2, p3);
-        N4[k]           = tmp[k] - diag[k] * U4[k];
-        const double c1 = p1 - 3. * p2 + 4. * p3;
-        const double c2 = 2. * p2 - 4. * p3;
-        const double c4 = -p2 + 4. * p3;
-        yout[k]         = e0 * yin[k] + hh * (c1 * N1[k] + c2 * (N2[k] + N3[k]) + c4 * N4[k]);
+        const auto [e0, p1, p2, p3] = PhiFuncs(hh * diag[k]);
+        N4[k]                       = tmp[k] - diag[k] * U4[k];
+        const double c1             = p1 - 3. * p2 + 4. * p3;
+        const double c2             = 2. * p2 - 4. * p3;
+        const double c4             = -p2 + 4. * p3;
+        yout[k] = e0 * yin[k] + hh * (c1 * N1[k] + c2 * (N2[k] + N3[k]) + c4 * N4[k]);
       }
     };
 
@@ -291,36 +272,19 @@ void evolver_etd(EvolverDerivs derivs,
     {
       const double* N4 = scratch.data() + 3 * neq;
       for (int k = 0; k < neq; k++) {
-        double e0;
-        double p1;
-        double p2;
-        double p3;
-        PhiFuncs(h * diag[k], e0, p1, p2, p3);
-        const double c4 = -p2 + 4. * p3;
-        const double N5 = fnew[k] - diag[k] * ynew[k];
-        err[k]          = h * c4 * (N4[k] - N5);
+        const auto [e0, p1, p2, p3] = PhiFuncs(h * diag[k]);
+        const double c4             = -p2 + 4. * p3;
+        const double N5             = fnew[k] - diag[k] * ynew[k];
+        err[k]                      = h * c4 * (N4[k] - N5);
       }
     }
 
-    /* Same accumulate-inside-the-reduction discipline as rkdp45: `errtemp > errmax`
-       is FALSE for NaN, so a NaN component would leave errmax at 0 and the step
-       would be ACCEPTED, completing the run silently with a poisoned state. */
-    double errmax = 0.0;
-    int nonfinite = 0;
-    for (int k = 0; k < neq; k++) {
-      const double errtemp  = std::fabs(err[k] / std::max(threshold, std::fabs(ynew[k])));
-      nonfinite            |= static_cast<int>(IsNonFinite(ynew[k]) || IsNonFinite(err[k]));
-      errmax                = std::max(errmax, errtemp);
-    }
-
-    if (nonfinite != 0) {
-      int kbad = 0;
-      for (int k = 0; k < neq; k++) {
-        if (IsNonFinite(ynew[k]) || IsNonFinite(err[k])) {
-          kbad = k;
-          break;
-        }
-      }
+    /* Tested before the error norm: std::max can pass over a NaN, which would leave errmax at 0
+       and the step would be accepted with a poisoned state. */
+    const int bad_y   = FirstNonFinite(ynew.data(), neq);
+    const int bad_err = FirstNonFinite(err.data(), neq);
+    if (bad_y >= 0 || bad_err >= 0) {
+      const int kbad = bad_y >= 0 ? bad_y : bad_err;
       class_stop(
           "etd: non-finite state at x=%e (h=%e): y[%d]=%e, err[%d]=%e, diag[%d]=%e. "
           "A non-finite DIAGONAL points at the species' BackgroundDerivsDiagonal "
@@ -333,6 +297,11 @@ void evolver_etd(EvolverDerivs derivs,
           err[kbad],
           kbad,
           diag[kbad]);
+    }
+
+    double errmax = 0.0;
+    for (int k = 0; k < neq; k++) {
+      errmax = std::max(errmax, std::fabs(err[k] / std::max(threshold, std::fabs(ynew[k]))));
     }
 
     if (errmax > rtol) {
@@ -400,17 +369,13 @@ void evolver_etd(EvolverDerivs derivs,
           if (used_in_output[k] == 0) {
             continue;
           }
-          double e0;
-          double p1;
-          double p2;
-          double p3;
-          PhiFuncs(th * h * diag[k], e0, p1, p2, p3);
-          const double mid = N2[k] + N3[k];
-          const double A   = N1[k];
-          const double B   = -3. * N1[k] + 2. * mid - N4[k];
-          const double C   = 2. * N1[k] - 2. * mid + 2. * N4[k];
-          yinterp[k]       = e0 * y[k] + th * h * (A * p1 + B * th * p2 + 2. * C * th2 * p3);
-          dyinterp[k]      = diag[k] * yinterp[k] + (A + B * th + C * th2);
+          const auto [e0, p1, p2, p3] = PhiFuncs(th * h * diag[k]);
+          const double mid            = N2[k] + N3[k];
+          const double A              = N1[k];
+          const double B              = -3. * N1[k] + 2. * mid - N4[k];
+          const double C              = 2. * N1[k] - 2. * mid + 2. * N4[k];
+          yinterp[k]  = e0 * y[k] + th * h * (A * p1 + B * th * p2 + 2. * C * th2 * p3);
+          dyinterp[k] = diag[k] * yinterp[k] + (A + B * th + C * th2);
         }
         output(ti, yinterp.data(), dyinterp.data(), idx);
       }

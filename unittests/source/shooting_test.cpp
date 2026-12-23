@@ -7,7 +7,6 @@
 
 #include <cmath>
 #include <cstdio>
-#include <exception>
 #include <stdexcept>
 #include <string>
 
@@ -15,30 +14,10 @@
 #include "cosmology.h"
 #include "dcdm_dr_species.h"
 #include "input_module.h"
+#include "test_util.h"
 #include "thermodynamics_module.h"
 
 namespace {
-
-int failures = 0;
-
-void expect(bool ok, const char* what) {
-  if (!ok) {
-    ++failures;
-    std::printf("  FAILED: %s\n", what);
-  }
-}
-
-template <class F>
-void run(const char* name, const F& test) {
-  std::printf("%s\n", name);
-  try {
-    test();
-  }
-  catch (const std::exception& e) {
-    ++failures;
-    std::printf("  FAILED: threw: %s\n", e.what());
-  }
-}
 
 FileContent quiet() {
   FileContent fc;

@@ -16,11 +16,8 @@ namespace {
 constexpr int kChunk = wigner::kChunk;
 constexpr int kLmax  = 3000;
 
-using Recurrence = void (*)(const std::array<double, kChunk>&, int, double*);
-
 struct Case {
   const char* name;
-  Recurrence d;
   int m;
   int mp;
 };
@@ -40,22 +37,22 @@ int main() {
   mu[3]  = 1.;
   mu[20] = -1.;
 
-  const std::array<Case, 12> cases{{{"d00", wigner::D00, 0, 0},
-                                    {"d11", wigner::D11, 1, 1},
-                                    {"d1m1", wigner::D1m1, 1, -1},
-                                    {"d2m2", wigner::D2m2, 2, -2},
-                                    {"d22", wigner::D22, 2, 2},
-                                    {"d20", wigner::D20, 2, 0},
-                                    {"d31", wigner::D31, 3, 1},
-                                    {"d3m1", wigner::D3m1, 3, -1},
-                                    {"d3m3", wigner::D3m3, 3, -3},
-                                    {"d40", wigner::D40, 4, 0},
-                                    {"d4m2", wigner::D4m2, 4, -2},
-                                    {"d4m4", wigner::D4m4, 4, -4}}};
+  const std::array<Case, 12> cases{{{"d00", 0, 0},
+                                    {"d11", 1, 1},
+                                    {"d1m1", 1, -1},
+                                    {"d2m2", 2, -2},
+                                    {"d22", 2, 2},
+                                    {"d20", 2, 0},
+                                    {"d31", 3, 1},
+                                    {"d3m1", 3, -1},
+                                    {"d3m3", 3, -3},
+                                    {"d40", 4, 0},
+                                    {"d4m2", 4, -2},
+                                    {"d4m4", 4, -4}}};
 
   std::vector<double> d(static_cast<size_t>(kLmax + 1) * kChunk);
   for (const Case& c : cases) {
-    c.d(mu, kLmax, d.data());
+    wigner::D(c.m, c.mp, mu, kLmax, d.data());
     double worst = 0.;
     for (int l = std::max(std::abs(c.m), std::abs(c.mp)); l <= kLmax; l++) {
       const double at_0  = (c.m == c.mp) ? 1. : 0.;
@@ -70,7 +67,7 @@ int main() {
   }
 
   /* d^l_00 = P_l at every node */
-  wigner::D00(mu, kLmax, d.data());
+  wigner::D(0, 0, mu, kLmax, d.data());
   for (int j = 0; j < kChunk; j++) {
     double p_lm1 = 1.;
     double p_l   = mu[j];

@@ -13,6 +13,7 @@
 
 #include "background.h"
 #include "decay_transition_kernel.h"
+#include "ncdm_test_util.h"
 #include "parser.h"
 #include "species/background_ic_context.h"
 #include "species/dncdm_inv_species.h"
@@ -22,16 +23,6 @@
 #include "species/perturb_source_context.h"
 #include "species/shooting_target.h"
 #include "species/species_build_context.h"
-
-static NcdmSettings TestSettings() {
-  NcdmSettings s{};
-  s.h           = 0.67;
-  s.T_cmb       = 2.7255;
-  s.tol_ncdm    = 1e-3;
-  s.tol_ncdm_bg = 1e-5;
-  s.tol_M_ncdm  = 1e-8;
-  return s;
-}
 
 // Common inverse-decay instance: single-grid parent (manual quadrature, equal
 // bins) + a daughter grid wide enough to cover the decay bands (no clamping).
@@ -45,13 +36,6 @@ static void SetInvBase(FileContent& fc) {
   fc.set("dncdm1.dr_q_min", "1e-4");
   fc.set("dncdm1.dr_q_max", "300");
   fc.set("dncdm1.dr_N_q", "100");
-}
-
-static background MakeBackground() {
-  background pba{};
-  pba.H0       = 2.2e-4;
-  pba.Omega0_g = 5.4e-5;  // finite radiation so the ctor's k_rad guess is regular
-  return pba;
 }
 
 static std::unique_ptr<DNCDMInvSpecies> BuildComposite(FileContent& fc,
@@ -98,17 +82,93 @@ static double Scale3(double a, double b, double c) {
   return m > 1e-300 ? m : 1e-300;
 }
 
-static void FillNcdmLayout(NCDMBaseSpecies::PerturbLayout& l, int q_size, int l_max, int idx0) {
-  l.q_size = q_size;
-  l.l_max  = l_max;
-  l.index_per_q.clear();
-  for (int iq = 0; iq < q_size; ++iq) {
-    l.index_per_q.push_back(idx0 + iq * (l_max + 1));
-  }
-}
 static double Marker(int child, int iq, int l) {
   return 1. + 1e4 * child + 100. * iq + l;
 }
+
+// Put a positive occupation on the integration slots of all three species. The parent's
+// f-slot is an INTEGRATION variable and carries kFScale (see DNCDMSpecies::kFScale); the
+// published ln f column does not.
+static void SeedSmoothState(DNCDMInvSpecies& comp, std::vector<double>& bi) {
+  const auto& parent = comp.parent();
+  const auto& ferm   = comp.fermion();
+  const auto& bos    = comp.boson();
+  for (int i = 0; i < parent.q_size(); ++i) {
+    bi[parent.bi_f_parent_index() + i] = DNCDMSpecies::kFScale * 0.5 /
+                                         (1. + parent.GetQ()[i] * parent.GetQ()[i]);
+  }
+  for (int i = 0; i < static_cast<int>(ferm.q_bg().size()); ++i) {
+    bi[ferm.bi_f_index() + i] = 0.3 / (1. + ferm.q_bg()[i]);
+  }
+  for (int i = 0; i < static_cast<int>(bos.q_bg().size()); ++i) {
+    bi[bos.bi_f_index() + i] = 0.2 / (1. + bos.q_bg()[i]);
+  }
+}
+
+// The same slots, with a random occupation in [0.1, 1] per bin.
+static void SeedRandomState(DNCDMInvSpecies& comp, unsigned s, std::vector<double>& y) {
+  auto rnd = [&]() {
+    s = s * 1664525U + 1013904223U;
+    return 0.1 + 0.9 * (((s >> 8) & 0xffffU) / 65535.0);
+  };
+  for (int i = 0; i < comp.parent().q_size(); ++i) {
+    y[comp.parent().bi_f_parent_index() + i] = DNCDMSpecies::kFScale * rnd();
+  }
+  for (int i = 0; i < static_cast<int>(comp.fermion().q_bg().size()); ++i) {
+    y[comp.fermion().bi_f_index() + i] = rnd();
+  }
+  for (int i = 0; i < static_cast<int>(comp.boson().q_bg().size()); ++i) {
+    y[comp.boson().bi_f_index() + i] = rnd();
+  }
+}
+
+// What the perturbation blocks start from: a smooth background f, the layouts of the
+// three hierarchies one after the other, and a random y in [-1, 1]. The layouts are
+// PT-sized; the background columns stay BG-sized (filled in full).
+struct PerturbState {
+  std::vector<double> bg;
+  std::unique_ptr<BaseSpecies::PerturbLayout> layout;
+  NCDMBaseSpecies::PerturbLayout& pL;
+  NCDMBaseSpecies::PerturbLayout& fL;
+  NCDMBaseSpecies::PerturbLayout& bL;
+  std::vector<double> y;
+
+  PerturbState(DNCDMInvSpecies& comp, int l_max, unsigned s)
+      : layout(comp.CreatePerturbLayout()), pL(Child(0)), fL(Child(1)), bL(Child(2)) {
+    const auto& parent = comp.parent();
+    const auto& ferm   = comp.fermion();
+    const auto& bos    = comp.boson();
+    int index_bg       = 0;
+    comp.RegisterBackgroundIndices(index_bg);
+    bg.assign(index_bg, 0.);
+    for (int i = 0; i < parent.q_size(); ++i) {
+      bg[parent.bg_lnf_index() + i] = std::log(0.5 / (1. + parent.GetQ()[i] * parent.GetQ()[i]));
+    }
+    for (int j = 0; j < static_cast<int>(ferm.q_bg().size()); ++j) {
+      bg[ferm.bg_f_index() + j] = 0.3 / (1. + ferm.q_bg()[j]);
+    }
+    for (int k = 0; k < static_cast<int>(bos.q_bg().size()); ++k) {
+      bg[bos.bg_f_index() + k] = 0.2 / (1. + bos.q_bg()[k]);
+    }
+
+    const int nf = parent.q_size() * (l_max + 1);
+    const int nb = nf + ferm.q_size() * (l_max + 1);
+    FillNcdmLayout(pL, parent.q_size(), l_max, 0);
+    FillNcdmLayout(fL, ferm.q_size(), l_max, nf);
+    FillNcdmLayout(bL, bos.q_size(), l_max, nb);
+    y.resize(nb + bos.q_size() * (l_max + 1));
+    for (double& x : y) {
+      s = s * 1664525U + 1013904223U;
+      x = -1.0 + 2.0 * (((s >> 9) & 0xffffU) / 65535.0);
+    }
+  }
+
+ private:
+  NCDMBaseSpecies::PerturbLayout& Child(int i) const {
+    auto& children = static_cast<CompositeSpecies::PerturbLayout&>(*layout).child_layouts;
+    return static_cast<NCDMBaseSpecies::PerturbLayout&>(*children[i]);
+  }
+};
 
 int main() {
   background pba        = MakeBackground();
@@ -187,22 +247,10 @@ int main() {
     icc.a_ini                = 1e-14;
     icc.pvecback_integration = bi.data();
     comp->SetBackgroundInitialConditions(icc);
-    // Seed a synthetic positive f-state on all three species.
     auto& parent = comp->parent();
     auto& ferm   = comp->fermion();
     auto& bos    = comp->boson();
-    for (int i = 0; i < parent.q_size(); ++i) {
-      // The parent's f-slot is an INTEGRATION variable and carries kFScale (see
-      // DNCDMSpecies::kFScale); the published ln f column does not.
-      bi[parent.bi_f_parent_index() + i] = DNCDMSpecies::kFScale * 0.5 /
-                                           (1. + parent.GetQ()[i] * parent.GetQ()[i]);
-    }
-    for (int i = 0; i < static_cast<int>(ferm.q_bg().size()); ++i) {
-      bi[ferm.bi_f_index() + i] = 0.3 / (1. + ferm.q_bg()[i]);
-    }
-    for (int i = 0; i < static_cast<int>(bos.q_bg().size()); ++i) {
-      bi[bos.bi_f_index() + i] = 0.2 / (1. + bos.q_bg()[i]);
-    }
+    SeedSmoothState(*comp, bi);
 
     const double a = 1e-3;
     comp->ComputeBackground(a, bi.data(), bg.data());
@@ -230,23 +278,7 @@ int main() {
     std::vector<double> y(index_bi, 0.);
     std::vector<double> dy(index_bi, 0.);
 
-    auto& parent = comp->parent();
-    auto& ferm   = comp->fermion();
-    auto& bos    = comp->boson();
-    unsigned s   = 0x1234567U;
-    auto rnd     = [&]() {
-      s = s * 1664525U + 1013904223U;
-      return 0.1 + 0.9 * (((s >> 8) & 0xffffU) / 65535.0);
-    };
-    for (int i = 0; i < parent.q_size(); ++i) {
-      y[parent.bi_f_parent_index() + i] = DNCDMSpecies::kFScale * rnd();
-    }
-    for (int i = 0; i < static_cast<int>(ferm.q_bg().size()); ++i) {
-      y[ferm.bi_f_index() + i] = rnd();
-    }
-    for (int i = 0; i < static_cast<int>(bos.q_bg().size()); ++i) {
-      y[bos.bi_f_index() + i] = rnd();
-    }
+    SeedRandomState(*comp, 0x1234567U, y);
 
     const double a = 1e-3;
     comp->ApplyKernelBackgroundDerivs(a, y.data(), dy.data());
@@ -317,18 +349,7 @@ int main() {
     auto& parent = comp->parent();
     auto& ferm   = comp->fermion();
     auto& bos    = comp->boson();
-    for (int i = 0; i < parent.q_size(); ++i) {
-      // The parent's f-slot is an INTEGRATION variable and carries kFScale (see
-      // DNCDMSpecies::kFScale); the published ln f column does not.
-      bi[parent.bi_f_parent_index() + i] = DNCDMSpecies::kFScale * 0.5 /
-                                           (1. + parent.GetQ()[i] * parent.GetQ()[i]);
-    }
-    for (int i = 0; i < static_cast<int>(ferm.q_bg().size()); ++i) {
-      bi[ferm.bi_f_index() + i] = 0.3 / (1. + ferm.q_bg()[i]);
-    }
-    for (int i = 0; i < static_cast<int>(bos.q_bg().size()); ++i) {
-      bi[bos.bi_f_index() + i] = 0.2 / (1. + bos.q_bg()[i]);
-    }
+    SeedSmoothState(*comp, bi);
     comp->ComputeBackground(1.0, bi.data(), bg.data());  // a = 1 (today)
 
     const double combined = (parent.Rho(bg.data()) + ferm.Rho(bg.data()) + bos.Rho(bg.data())) /
@@ -436,59 +457,13 @@ int main() {
       assert(ferm.refine() == refine);
       assert(ferm.q_size() == (static_cast<int>(ferm.q_bg().size()) - 1) / refine + 1);
 
-      int index_bg = 0;
-      comp->RegisterBackgroundIndices(index_bg);
-      std::vector<double> bg(index_bg, 0.);
-      const int qp = parent.q_size();
-      // Layouts are PT-sized; the background columns stay BG-sized (filled in full).
-      const int qf = ferm.q_size();
-      const int qb = bos.q_size();
-      for (int i = 0; i < qp; ++i) {
-        bg[parent.bg_lnf_index() + i] = std::log(0.5 / (1. + parent.GetQ()[i] * parent.GetQ()[i]));
-      }
-      for (int j = 0; j < static_cast<int>(ferm.q_bg().size()); ++j) {
-        bg[ferm.bg_f_index() + j] = 0.3 / (1. + ferm.q_bg()[j]);
-      }
-      for (int k = 0; k < static_cast<int>(bos.q_bg().size()); ++k) {
-        bg[bos.bg_f_index() + k] = 0.2 / (1. + bos.q_bg()[k]);
-      }
-
+      const int qp    = parent.q_size();
+      const int qf    = ferm.q_size();
+      const int qb    = bos.q_size();
       const int l_max = 4;
-      auto base       = comp->CreatePerturbLayout();
-      auto& cl        = static_cast<CompositeSpecies::PerturbLayout&>(*base);
-      auto& pL        = static_cast<NCDMBaseSpecies::PerturbLayout&>(*cl.child_layouts[0]);
-      auto& fL        = static_cast<NCDMBaseSpecies::PerturbLayout&>(*cl.child_layouts[1]);
-      auto& bL        = static_cast<NCDMBaseSpecies::PerturbLayout&>(*cl.child_layouts[2]);
-      int off         = 0;
-      FillNcdmLayout(pL, qp, l_max, off);
-      off += qp * (l_max + 1);
-      FillNcdmLayout(fL, qf, l_max, off);
-      off += qf * (l_max + 1);
-      FillNcdmLayout(bL, qb, l_max, off);
-      off += qb * (l_max + 1);
-
-      std::vector<double> y(off, 0.);
-      std::vector<double> dy(off, 0.);
-      unsigned s = 0xBEEF01U;
-      auto rnd   = [&]() {
-        s = s * 1664525U + 1013904223U;
-        return -1.0 + 2.0 * (((s >> 9) & 0xffffU) / 65535.0);
-      };
-      for (int iq = 0; iq < qp; ++iq) {
-        for (int l = 0; l <= l_max; ++l) {
-          y[pL.index_per_q[iq] + l] = rnd();
-        }
-      }
-      for (int iq = 0; iq < qf; ++iq) {
-        for (int l = 0; l <= l_max; ++l) {
-          y[fL.index_per_q[iq] + l] = rnd();
-        }
-      }
-      for (int iq = 0; iq < qb; ++iq) {
-        for (int l = 0; l <= l_max; ++l) {
-          y[bL.index_per_q[iq] + l] = rnd();
-        }
-      }
+      PerturbState state(*comp, l_max, 0xBEEF01U);
+      const auto& [bg, layout, pL, fL, bL, y] = state;
+      std::vector<double> dy(y.size(), 0.);
 
       const double a = 1e-3;
       // Per-k scratch: the composite's perturbation kernel and gather buffers now
@@ -560,58 +535,13 @@ int main() {
       auto& ferm   = comp->fermion();
       auto& bos    = comp->boson();
 
-      int index_bg = 0;
-      comp->RegisterBackgroundIndices(index_bg);
-      std::vector<double> bg(index_bg, 0.);
-      const int qp = parent.q_size();
-      const int qf = ferm.q_size();
-      const int qb = bos.q_size();
-      for (int i = 0; i < qp; ++i) {
-        bg[parent.bg_lnf_index() + i] = std::log(0.5 / (1. + parent.GetQ()[i] * parent.GetQ()[i]));
-      }
-      for (int j = 0; j < static_cast<int>(ferm.q_bg().size()); ++j) {
-        bg[ferm.bg_f_index() + j] = 0.3 / (1. + ferm.q_bg()[j]);
-      }
-      for (int k = 0; k < static_cast<int>(bos.q_bg().size()); ++k) {
-        bg[bos.bg_f_index() + k] = 0.2 / (1. + bos.q_bg()[k]);
-      }
-
+      const int qp    = parent.q_size();
+      const int qf    = ferm.q_size();
+      const int qb    = bos.q_size();
       const int l_max = 4;
-      auto base       = comp->CreatePerturbLayout();
-      auto& cl        = static_cast<CompositeSpecies::PerturbLayout&>(*base);
-      auto& pL        = static_cast<NCDMBaseSpecies::PerturbLayout&>(*cl.child_layouts[0]);
-      auto& fL        = static_cast<NCDMBaseSpecies::PerturbLayout&>(*cl.child_layouts[1]);
-      auto& bL        = static_cast<NCDMBaseSpecies::PerturbLayout&>(*cl.child_layouts[2]);
-      int off         = 0;
-      FillNcdmLayout(pL, qp, l_max, off);
-      off += qp * (l_max + 1);
-      FillNcdmLayout(fL, qf, l_max, off);
-      off += qf * (l_max + 1);
-      FillNcdmLayout(bL, qb, l_max, off);
-      off += qb * (l_max + 1);
-
-      std::vector<double> y(off, 0.);
-      std::vector<double> dy(off, 0.);
-      unsigned s = 0x51A7EU;
-      auto rnd   = [&]() {
-        s = s * 1664525U + 1013904223U;
-        return -1.0 + 2.0 * (((s >> 9) & 0xffffU) / 65535.0);
-      };
-      for (int iq = 0; iq < qp; ++iq) {
-        for (int l = 0; l <= l_max; ++l) {
-          y[pL.index_per_q[iq] + l] = rnd();
-        }
-      }
-      for (int iq = 0; iq < qf; ++iq) {
-        for (int l = 0; l <= l_max; ++l) {
-          y[fL.index_per_q[iq] + l] = rnd();
-        }
-      }
-      for (int iq = 0; iq < qb; ++iq) {
-        for (int l = 0; l <= l_max; ++l) {
-          y[bL.index_per_q[iq] + l] = rnd();
-        }
-      }
+      PerturbState state(*comp, l_max, 0x51A7EU);
+      const auto& [bg, layout, pL, fL, bL, y] = state;
+      std::vector<double> dy(y.size(), 0.);
 
       const double a = 1e-3;
       // Per-k scratch: the composite's perturbation kernel and gather buffers now
@@ -718,38 +648,14 @@ int main() {
       auto& ferm   = comp->fermion();
       auto& bos    = comp->boson();
 
-      int index_bg = 0;
-      comp->RegisterBackgroundIndices(index_bg);
-      std::vector<double> bg(index_bg, 0.);
-      const int qp = parent.q_size();
-      const int qf = ferm.q_size();
-      const int qb = bos.q_size();
-      for (int i = 0; i < qp; ++i) {
-        bg[parent.bg_lnf_index() + i] = std::log(0.5 / (1. + parent.GetQ()[i] * parent.GetQ()[i]));
-      }
-      for (int j = 0; j < static_cast<int>(ferm.q_bg().size()); ++j) {
-        bg[ferm.bg_f_index() + j] = 0.3 / (1. + ferm.q_bg()[j]);
-      }
-      for (int k = 0; k < static_cast<int>(bos.q_bg().size()); ++k) {
-        bg[bos.bg_f_index() + k] = 0.2 / (1. + bos.q_bg()[k]);
-      }
-
+      const int qp        = parent.q_size();
+      const int qf        = ferm.q_size();
+      const int qb        = bos.q_size();
       const int l_max     = 4;
       const int l_max_col = 2;
-      auto base           = comp->CreatePerturbLayout();
-      auto& cl            = static_cast<CompositeSpecies::PerturbLayout&>(*base);
-      auto& pL            = static_cast<NCDMBaseSpecies::PerturbLayout&>(*cl.child_layouts[0]);
-      auto& fL            = static_cast<NCDMBaseSpecies::PerturbLayout&>(*cl.child_layouts[1]);
-      auto& bL            = static_cast<NCDMBaseSpecies::PerturbLayout&>(*cl.child_layouts[2]);
-      int off             = 0;
-      FillNcdmLayout(pL, qp, l_max, off);
-      off += qp * (l_max + 1);
-      FillNcdmLayout(fL, qf, l_max, off);
-      off += qf * (l_max + 1);
-      FillNcdmLayout(bL, qb, l_max, off);
-      off += qb * (l_max + 1);
-
-      std::vector<double> diag(off, 0.);
+      PerturbState state(*comp, l_max, 0U);
+      const auto& [bg, layout, pL, fL, bL, y] = state;
+      std::vector<double> diag(y.size(), 0.);
 
       const double a     = 1e-3;
       auto scratch_owner = comp->CreatePerturbScratch();
@@ -891,20 +797,7 @@ int main() {
     auto& parent = comp->parent();
     auto& ferm   = comp->fermion();
     auto& bos    = comp->boson();
-    unsigned s   = 0x9E3779B9U;
-    auto rnd     = [&]() {
-      s = s * 1664525U + 1013904223U;
-      return 0.1 + 0.9 * (((s >> 8) & 0xffffU) / 65535.0);
-    };
-    for (int i = 0; i < parent.q_size(); ++i) {
-      y[parent.bi_f_parent_index() + i] = DNCDMSpecies::kFScale * rnd();
-    }
-    for (int i = 0; i < static_cast<int>(ferm.q_bg().size()); ++i) {
-      y[ferm.bi_f_index() + i] = rnd();
-    }
-    for (int i = 0; i < static_cast<int>(bos.q_bg().size()); ++i) {
-      y[bos.bi_f_index() + i] = rnd();
-    }
+    SeedRandomState(*comp, 0x9E3779B9U, y);
 
     const double a = 1e-3;
     comp->ApplyKernelBackgroundDerivs(a, y.data(), dy.data());

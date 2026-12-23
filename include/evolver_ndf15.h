@@ -74,7 +74,6 @@ void interp_from_dif(double tinterp,
                      int neq);
 void new_linearisation(struct jacobian* jac, double hinvGak, int neq);
 void adjust_stepsize(double** dif, double abshdivabshlast, int neq, int k);
-void eqvec(const double* datavec, double* emptyvec, int n);
 void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
                   double* x_inout,
                   const double* dxdF,

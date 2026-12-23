@@ -274,7 +274,7 @@ void evolver_erk_run(EvolverDerivs derivs,
        is a second reduction rather than a modification of the first so that the
        max-norm path keeps its exact historical arithmetic. */
     double errnorm = errmax;
-    if (cfg.norm == ErkErrorNorm::rms_norm) {
+    if (cfg.norm == EvolverErrorNorm::rms_norm) {
       double acc = 0.0;
       for (int n = 0; n < neq; n++) {
         const double e_n  = err[n] / std::max(threshold, fabs(ynew[n]));
