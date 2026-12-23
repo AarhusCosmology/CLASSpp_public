@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <exception>
+#include <limits>
 #include <stdexcept>
 
 #include "constants.h"
@@ -124,6 +125,20 @@ void no_root_is_a_computation_error() {
 
 // A residual that jumps across zero without a root (a field's phase today decides H(0), as at
 // another point of door 21): refused, not returned as a root with |F| = 1.
+// A NaN is a refused trial point too. The library is built with -ffast-math, where std::isfinite is
+// always true, and a NaN with a positive F(guess) read as a sign change.
+void a_nan_is_backed_off() {
+  for (const double sign : {1., -1.}) {
+    int fevals    = 0;
+    auto residual = [sign](double x) {
+      return x > 0.5 ? std::numeric_limits<double>::quiet_NaN() : sign * (0.4 - x);
+    };
+    const double x = fzero_Brent(residual, 0., -sign, kTolF, &fevals);
+    std::printf("  x = %.8f, %d evaluations\n", x, fevals);
+    expect(std::fabs(x - 0.4) <= kTolF, "std::fabs(x - 0.4) <= kTolF");
+  }
+}
+
 void a_jump_is_not_a_root() {
   int fevals   = 0;
   bool refused = false;
@@ -148,6 +163,7 @@ int main() {
   run("a root near zero is found", a_root_near_zero_is_found);
   run("guess on target costs one evaluation", guess_on_target_costs_one_evaluation);
   run("refused trial points are backed off", refused_trial_points_are_backed_off);
+  run("a NaN is backed off", a_nan_is_backed_off);
   run("no root is a computation error", no_root_is_a_computation_error);
   run("a jump is not a root", a_jump_is_not_a_root);
   std::printf(failures ? "fzero_brent_test: %d FAILED\n" : "fzero_brent_test: all passed\n",

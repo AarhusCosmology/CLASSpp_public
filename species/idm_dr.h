@@ -45,6 +45,10 @@ class IDM_DRSpecies : public BaseSpecies {
   double P(const double* /*pvecback*/) const override {
     return 0.;
   }
+  /** Pressureless. The base formula divides by Rho, which is zero for dark radiation alone. */
+  double RhoPrimeOverRho(const double* /*pvecback*/, double a_prime_over_a) const override {
+    return -3. * a_prime_over_a;
+  }
 
   // ── PerturbLayout ──────────────────────────────────────────────────────────
 

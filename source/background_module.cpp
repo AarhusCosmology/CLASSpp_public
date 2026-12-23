@@ -15,7 +15,7 @@
 #include "../species/background_ic_context.h"
 #include "../species/composite_species.h"
 #include "../species/dcdm_dr_species.h"
-#include "../species/dncdm_dr_species.h"
+#include "../species/dncdm_sector.h"
 #include "../species/fluid.h"
 #include "../species/idm_drmd_idr_drmd_species.h"
 #include "../species/modified_gravity.h"
@@ -27,7 +27,7 @@
 
 /**
  * Return all NCDMBaseSpecies pointers from all_species_ in deterministic order.
- * For DNCDM_DR_Species composites, returns the wrapped DNCDMSpecies.
+ * For the decaying sectors, returns the parent DNCDMSpecies.
  * Since all_species_ is a std::map (sorted by key), "NCDM_0" < "NCDM_1" < ...
  * so the order is automatically deterministic.
  */
@@ -37,8 +37,8 @@ static std::vector<NCDMBaseSpecies*> GetNcdmSpecies(const SpeciesCollection& all
     if (auto* ncdm = dynamic_cast<NCDMBaseSpecies*>(sp.get())) {
       result.push_back(ncdm);
     }
-    else if (auto* dncdm_dr = dynamic_cast<DNCDM_DR_Species*>(sp.get())) {
-      result.push_back(&dncdm_dr->dncdm());
+    else if (auto* sector = dynamic_cast<DNCDMSector*>(sp.get())) {
+      result.push_back(&sector->parent());
     }
   }
   return result;
@@ -965,8 +965,8 @@ void BackgroundModule::background_solve_evolver() {
      The DNCDM density is not an evolved bi_ variable, so read it from the today table row. */
   const double* bg_today = background_table_.data() + (bt_size_ - 1) * bg_size_;
   for (const auto& [key, sp] : all_species_) {
-    if (auto* dncdm_dr = dynamic_cast<DNCDM_DR_Species*>(sp.get())) {
-      dncdm_dr->dncdm().BackfillOmega0FromToday(bg_today, pba->H0, pba->h);
+    if (auto* sector = dynamic_cast<DNCDMSector*>(sp.get())) {
+      sector->parent().BackfillOmega0FromToday(bg_today, pba->H0, pba->h);
     }
   }
 }

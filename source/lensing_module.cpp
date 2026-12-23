@@ -42,9 +42,15 @@ std::map<std::string, std::vector<double>> LensingModule::cl_output(int lmax) co
                     "Error: lmax = %d is outside the allowed range [0, %d]\n",
                     lmax,
                     l_lensed_max_);
-  std::vector<int> l_values(lmax + 1 - 2);
+  std::vector<int> l_values(std::max(lmax - 1, 0));
   std::iota(l_values.begin(), l_values.end(), 2);
-  return cl_output_at_l_values(l_values);
+  auto output = cl_output_at_l_values(l_values);
+  if (lmax == 0) {
+    for (auto& [name, values] : output) {
+      values.resize(1); /* the columns always start with l = 0 and 1 */
+    }
+  }
+  return output;
 }
 
 std::map<std::string, std::vector<double>> LensingModule::cl_output_computed() const {
@@ -729,11 +735,8 @@ void LensingModule::lensing_indices() {
     ;
   }
 
-  if (index_l < spectra_module_->l_size_max_) {
-    index_l++; /* one more point in order to be able to interpolate till l_lensed_max_ */
-  }
-
-  l_size_ = index_l + 1;
+  /* two more points where there are any, in order to be able to interpolate till l_lensed_max_ */
+  l_size_ = std::min(index_l + 2, spectra_module_->l_size_max_);
 
   l_.resize(l_size_);
 

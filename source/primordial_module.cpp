@@ -130,10 +130,7 @@ void PrimordialModule::primordial_spectrum_at_k(
     /* if mode==linear, output is already in the correct format. Otherwise, apply necessary transformation. */
 
     if (mode == logarithmic) {
-      for (index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
-        index_ic1_ic2         = index_symmetric_matrix(index_ic1, index_ic1, ic_size_[index_md]);
-        output[index_ic1_ic2] = log(output[index_ic1_ic2]);
-      }
+      /* the correlations first: they need the auto-spectra, not their logarithms */
       for (index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
         for (index_ic2 = index_ic1 + 1; index_ic2 < ic_size_[index_md]; index_ic2++) {
           index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic2, ic_size_[index_md]);
@@ -143,6 +140,10 @@ void PrimordialModule::primordial_spectrum_at_k(
                 output[index_symmetric_matrix(index_ic2, index_ic2, ic_size_[index_md])]);
           }
         }
+      }
+      for (index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
+        index_ic1_ic2         = index_symmetric_matrix(index_ic1, index_ic1, ic_size_[index_md]);
+        output[index_ic1_ic2] = log(output[index_ic1_ic2]);
       }
     }
   }
@@ -2147,13 +2148,16 @@ void PrimordialModule::primordial_inflation_find_phi_pivot(double* y, double* dy
   double phi_left;
   double phi_right;
   double phi_mid;
-  double phi_small_epsilon;
+  double phi_start; /* where epsilon is small, and the search for phi_pivot starts */
   double phi_stop;
-  double dphidt_small_epsilon;
-  double H_small_epsilon;
-  double aH_ratio_after_small_epsilon = 0.;
-  double a_ratio_after_small_epsilon  = 0.;
-  double target                       = 0.;
+  double dphidt_start;
+  double H_start;
+  double
+      aH_ratio_after_start; /* aH and a at the end of inflation, over their values at phi_start */
+  double a_ratio_after_start;
+  target_quantity end_quantity; /* what marks the end of inflation, for the background integrator */
+  double end_value;
+  double target = 0.;
   double a_pivot;
   double aH_pivot;
 
@@ -2202,353 +2206,226 @@ void PrimordialModule::primordial_inflation_find_phi_pivot(double* y, double* dy
     } while (fabs(epsilon - ppr->primordial_inflation_small_epsilon) >
              ppr->primordial_inflation_small_epsilon_tol);
 
-    /** - --> value found and stored as phi_small_epsilon */
-    phi_small_epsilon = phi_mid;
+    /** - --> value found and stored as phi_start */
+    phi_start = phi_mid;
 
-    /** - --> find inflationary attractor in phi_small_epsilon (should exist since epsilon<<1 there) */
-    primordial_inflation_find_attractor(phi_small_epsilon,
+    /** - --> find inflationary attractor in phi_start (should exist since epsilon<<1 there) */
+    primordial_inflation_find_attractor(phi_start,
                                         ppr->primordial_inflation_attractor_precision_initial,
                                         y,
                                         dy,
-                                        &H_small_epsilon,
-                                        &dphidt_small_epsilon);
+                                        &H_start,
+                                        &dphidt_start);
 
-    /** - --> compute amount of inflation between this phi_small_epsilon and the end of inflation */
+    /** - --> compute amount of inflation between this phi_start and the end of inflation */
     y[index_in_a_]    = 1.;
-    y[index_in_phi_]  = phi_small_epsilon;
-    y[index_in_dphi_] = y[index_in_a_] * dphidt_small_epsilon;
+    y[index_in_phi_]  = phi_start;
+    y[index_in_dphi_] = y[index_in_a_] * dphidt_start;
 
-    primordial_inflation_evolve_background(y, dy, _end_inflation_, 0., false, forward, conformal);
+    end_quantity = _end_inflation_;
+    end_value    = 0.;
+    primordial_inflation_evolve_background(y,
+                                           dy,
+                                           end_quantity,
+                                           end_value,
+                                           false,
+                                           forward,
+                                           conformal);
 
     // we have used here conformal time, so aH = dy[a]/y[a]
-    aH_ratio_after_small_epsilon = dy[index_in_a_] / y[index_in_a_] / H_small_epsilon;
-    a_ratio_after_small_epsilon  = y[index_in_a_];
-
-    switch (ppm->phi_pivot_method) {
-      case ln_aH_ratio_auto:
-
-        /* get the target value of ln_aH_ratio */
-
-        rho_end = 2. / 8. / _PI_ * pow(dy[index_in_a_] / y[index_in_a_], 2);
-        rho_end = 8 * _PI_ / 3. * rho_end / (_G_ * _h_P_ / pow(_c_, 3)) * pow(_Mpc_over_m_, 2);
-        h       = 0.7;
-        H0      = h * 1.e5 / _c_;
-        rho_c0  = pow(H0, 2);
-
-        sigma_B  = 2. * pow(_PI_, 5) * pow(_k_B_, 4) / 15. / pow(_h_P_, 3) / pow(_c_, 2);
-        Omega_g0 = (4. * sigma_B / _c_ * pow(2.726, 4.)) /
-                   (3. * _c_ * _c_ * 1.e10 * h * h / _Mpc_over_m_ / _Mpc_over_m_ / 8. / _PI_ / _G_);
-        Omega_r0 = 3.046 * 7. / 8. * pow(4. / 11., 4. / 3.) * Omega_g0;
-
-        target = log(H0 / 0.05 * pow(Omega_r0, 0.5) * pow(2. / 100., 1. / 12.) *
-                     pow(rho_end / rho_c0, 0.25));
-
-        //fprintf(stderr,"auto: log(aH_end/aH_*)=%e\n",target);
-        break;
-
-      /* phi_pivot_target holds log(aH_end/aH_*) or log(a_end/a_*), as the method says */
-      case ln_aH_ratio:
-      case N_star:
-
-        target = ppm->phi_pivot_target;
-        break;
-    }
-
-    /** - --> by starting from phi_small_epsilon and integrating an approximate
-        solution backward in time, try to estimate roughly a value close
-        to phi_pivot but a bit smaller. This is done by trying to reach
-        an amount of inflation equal to the requested one, minus the
-        amount after phi_small_epsilon, and plus
-        primordial_inflation_extra_efolds efolds (default: two). Note
-        that it is not aggressive to require two extra e-folds of
-        inflation before the pivot, since the calculation of the spectrum
-        in the observable range will require even more. */
-
-    y[index_in_a_]   = 1.;
-    y[index_in_phi_] = phi_small_epsilon;
-
-    switch (ppm->phi_pivot_method) {
-      case ln_aH_ratio_auto:
-      case ln_aH_ratio:
-
-        primordial_inflation_evolve_background(y,
-                                               dy,
-                                               _aH_,
-                                               H_small_epsilon /
-                                                   exp(target +
-                                                       ppr->primordial_inflation_extra_efolds) *
-                                                   aH_ratio_after_small_epsilon,
-                                               true,
-                                               backward,
-                                               conformal);
-        break;
-
-      case N_star:
-
-        primordial_inflation_evolve_background(y,
-                                               dy,
-                                               _a_,
-                                               1. /
-                                                   exp(target +
-                                                       ppr->primordial_inflation_extra_efolds) *
-                                                   a_ratio_after_small_epsilon,
-                                               true,
-                                               backward,
-                                               conformal);
-        break;
-    }
-
-    /* we now have a value phi_try believed to be close to and slightly smaller than phi_pivot */
-
-    phi_try = y[index_in_phi_];
-
-    /** - --> find attractor in phi_try */
-
-    primordial_inflation_find_attractor(phi_try,
-                                        ppr->primordial_inflation_attractor_precision_initial,
-                                        y,
-                                        dy,
-                                        &H_try,
-                                        &dphidt_try);
-
-    /** - --> check the total amount of inflation between phi_try and the end of inflation */
-
-    y[index_in_a_]    = 1.;
-    y[index_in_phi_]  = phi_try;
-    y[index_in_dphi_] = dphidt_try;
-
-    primordial_inflation_evolve_background(y, dy, _end_inflation_, 0., false, forward, proper);
-
-    switch (ppm->phi_pivot_method) {
-      case ln_aH_ratio_auto:
-      case ln_aH_ratio:
-
-        // aH_ratio (we have used here proper time, so aH = dy[a])
-        ratio_try = dy[index_in_a_] / H_try;
-        break;
-
-      case N_star:
-
-        // a_ratio
-        ratio_try = y[index_in_a_];
-        break;
-    }
-
-    class_test(log(ratio_try) < target,
-               "phi_try not small enough, log(aH_stop/aH_try) or log(a_stop/a_try) (depending on "
-               "what you asked) is equal to %e instead of requested %e; must write here a loop to "
-               "deal automatically with this situation (by decreasing phi_try iteratively), or "
-               "must increase precision parameter primordial_inflation_extra_efolds",
-               log(ratio_try),
-               target);
-
-    phi_stop = y[1];
-
-    if (ppm->primordial_verbose > 1) {
-      printf(" (inflation stops in phi_stop = %e)\n", phi_stop);
-    }
-
-    /** - --> go back to phi_try, and now find phi_pivot such that the amount
-        of inflation between phi_pivot and the end of inflation is
-        exactly the one requested. */
-    y[index_in_a_]    = 1.;
-    y[index_in_phi_]  = phi_try;
-    y[index_in_dphi_] = dphidt_try;
-
-    switch (ppm->phi_pivot_method) {
-      case ln_aH_ratio_auto:
-      case ln_aH_ratio:
-
-        primordial_inflation_evolve_background(y,
-                                               dy,
-                                               _aH_,
-                                               H_try * ratio_try / exp(target),
-                                               false,
-                                               forward,
-                                               proper);
-        break;
-
-      case N_star:
-
-        primordial_inflation_evolve_background(y,
-                                               dy,
-                                               _a_,
-                                               ratio_try / exp(target),
-                                               false,
-                                               forward,
-                                               proper);
-        break;
-    }
-
-    phi_pivot_ = y[1];
-
-    if (ppm->primordial_verbose > 1) {
-      printf(" (reached phi_pivot=%e)\n", phi_pivot_);
-
-      /* - --> In verbose mode, check that phi_pivot is correct. Done by
-         restarting from phi_pivot and going again till the end of
-         inflation. */
-
-      aH_pivot = dy[0];
-      a_pivot  = y[0];
-      primordial_inflation_evolve_background(y, dy, _end_inflation_, 0., false, forward, proper);
-      printf(" (from phi_pivot till the end, ln(aH_2/aH_1) = %e, ln(a_2/a_1) = %e)\n",
-             log(dy[0] / aH_pivot),
-             log(y[0] / a_pivot));
-    }
+    aH_ratio_after_start = dy[index_in_a_] / y[index_in_a_] / H_start;
+    a_ratio_after_start  = y[index_in_a_];
   }
-  /** - case in which epsilon<1: */
+
+  /** - case in which epsilon<1: inflation is still going on at phi_end and is stopped there by
+      hand, like in hybrid models. No inflation is left after phi_start = phi_end */
   else {
-    /** - --> find inflationary attractor in phi_small_epsilon (should exist since epsilon<1 there) */
-    primordial_inflation_find_attractor(ppm->phi_end,
+    phi_start = ppm->phi_end;
+
+    primordial_inflation_find_attractor(phi_start,
                                         ppr->primordial_inflation_attractor_precision_initial,
                                         y,
                                         dy,
-                                        &H_small_epsilon,
-                                        &dphidt_small_epsilon);
+                                        &H_start,
+                                        &dphidt_start);
 
-    /** - --> by starting from phi_end and integrating an approximate
-        solution backward in time, try to estimate roughly a value close
-        to phi_pivot but a bit smaller. This is done by trying to reach
-        an amount of inflation equal to the requested one, minus the
-        amount after phi_small_epsilon, and plus
-        primordial_inflation_extra_efolds efolds (default: two). Note
-        that it is not aggressive to require two extra e-folds of
-        inflation before the pivot, since the calculation of the spectrum
-        in the observable range will require even more. */
+    end_quantity         = _phi_;
+    end_value            = ppm->phi_end;
+    aH_ratio_after_start = 1.;
+    a_ratio_after_start  = 1.;
+  }
 
-    y[index_in_a_]   = 1.;
-    y[index_in_phi_] = ppm->phi_end;
+  switch (ppm->phi_pivot_method) {
+    case ln_aH_ratio_auto:
 
-    switch (ppm->phi_pivot_method) {
-      case ln_aH_ratio_auto:
-      case ln_aH_ratio:
+      /* get the target value of ln_aH_ratio */
 
-        primordial_inflation_evolve_background(y,
-                                               dy,
-                                               _aH_,
-                                               H_small_epsilon /
-                                                   exp(target +
-                                                       ppr->primordial_inflation_extra_efolds) *
-                                                   aH_ratio_after_small_epsilon,
-                                               true,
-                                               backward,
-                                               conformal);
-        break;
+      rho_end = 2. / 8. / _PI_ * pow(aH_ratio_after_start * H_start, 2);
+      rho_end = 8 * _PI_ / 3. * rho_end / (_G_ * _h_P_ / pow(_c_, 3)) * pow(_Mpc_over_m_, 2);
+      h       = 0.7;
+      H0      = h * 1.e5 / _c_;
+      rho_c0  = pow(H0, 2);
 
-      case N_star:
+      sigma_B  = 2. * pow(_PI_, 5) * pow(_k_B_, 4) / 15. / pow(_h_P_, 3) / pow(_c_, 2);
+      Omega_g0 = (4. * sigma_B / _c_ * pow(2.726, 4.)) /
+                 (3. * _c_ * _c_ * 1.e10 * h * h / _Mpc_over_m_ / _Mpc_over_m_ / 8. / _PI_ / _G_);
+      Omega_r0 = 3.046 * 7. / 8. * pow(4. / 11., 4. / 3.) * Omega_g0;
 
-        primordial_inflation_evolve_background(y,
-                                               dy,
-                                               _a_,
-                                               1. /
-                                                   exp(target +
-                                                       ppr->primordial_inflation_extra_efolds) *
-                                                   a_ratio_after_small_epsilon,
-                                               true,
-                                               backward,
-                                               conformal);
-        break;
-    }
+      target = log(H0 / 0.05 * pow(Omega_r0, 0.5) * pow(2. / 100., 1. / 12.) *
+                   pow(rho_end / rho_c0, 0.25));
 
-    /** - --> we now have a value phi_try believed to be close to and slightly smaller than phi_pivot */
+      //fprintf(stderr,"auto: log(aH_end/aH_*)=%e\n",target);
+      break;
 
-    phi_try = y[index_in_phi_];
+    /* phi_pivot_target holds log(aH_end/aH_*) or log(a_end/a_*), as the method says */
+    case ln_aH_ratio:
+    case N_star:
 
-    /** - --> find attractor in phi_try */
+      target = ppm->phi_pivot_target;
+      break;
+  }
 
-    primordial_inflation_find_attractor(phi_try,
-                                        ppr->primordial_inflation_attractor_precision_initial,
-                                        y,
-                                        dy,
-                                        &H_try,
-                                        &dphidt_try);
+  /** - --> by starting from phi_start and integrating an approximate
+      solution backward in time, try to estimate roughly a value close
+      to phi_pivot but a bit smaller. This is done by trying to reach
+      an amount of inflation equal to the requested one, minus the
+      amount after phi_start, and plus
+      primordial_inflation_extra_efolds efolds (default: two). Note
+      that it is not aggressive to require two extra e-folds of
+      inflation before the pivot, since the calculation of the spectrum
+      in the observable range will require even more. */
 
-    /** - --> check the total amount of inflation between phi_try and the end of inflation */
+  y[index_in_a_]   = 1.;
+  y[index_in_phi_] = phi_start;
 
-    y[index_in_a_]    = 1.;
-    y[index_in_phi_]  = phi_try;
-    y[index_in_dphi_] = dphidt_try;
+  switch (ppm->phi_pivot_method) {
+    case ln_aH_ratio_auto:
+    case ln_aH_ratio:
 
-    primordial_inflation_evolve_background(y, dy, _phi_, ppm->phi_end, false, forward, proper);
+      primordial_inflation_evolve_background(y,
+                                             dy,
+                                             _aH_,
+                                             H_start /
+                                                 exp(target +
+                                                     ppr->primordial_inflation_extra_efolds) *
+                                                 aH_ratio_after_start,
+                                             true,
+                                             backward,
+                                             conformal);
+      break;
 
-    switch (ppm->phi_pivot_method) {
-      case ln_aH_ratio_auto:
-      case ln_aH_ratio:
+    case N_star:
 
-        // aH_ratio (we have used here proper time, so aH = dy[a])
-        ratio_try = dy[index_in_a_] / H_try;
-        break;
+      primordial_inflation_evolve_background(y,
+                                             dy,
+                                             _a_,
+                                             1. /
+                                                 exp(target +
+                                                     ppr->primordial_inflation_extra_efolds) *
+                                                 a_ratio_after_start,
+                                             true,
+                                             backward,
+                                             conformal);
+      break;
+  }
 
-      case N_star:
+  /* we now have a value phi_try believed to be close to and slightly smaller than phi_pivot */
 
-        // a_ratio
-        ratio_try = y[index_in_a_];
-        break;
-    }
+  phi_try = y[index_in_phi_];
 
-    class_test(log(ratio_try) < target,
-               "phi_try not small enough, log(aH_stop/aH_try) or log(a_stop/a_try) (depending on "
-               "what you asked) is equal to %e instead of requested %e; must write here a loop to "
-               "deal automatically with this situation (by decreasing phi_try iteratively), or "
-               "must increase precision parameter primordial_inflation_extra_efolds",
-               log(ratio_try),
-               target);
+  /** - --> find attractor in phi_try */
 
-    phi_stop = y[1];
+  primordial_inflation_find_attractor(phi_try,
+                                      ppr->primordial_inflation_attractor_precision_initial,
+                                      y,
+                                      dy,
+                                      &H_try,
+                                      &dphidt_try);
 
-    if (ppm->primordial_verbose > 1) {
-      printf(" (inflation stops in phi_stop = %e)\n", phi_stop);
-    }
+  /** - --> check the total amount of inflation between phi_try and the end of inflation */
 
-    /** - --> go back to phi_try, and now find phi_pivot such that the amount
-        of inflation between phi_pivot and the end of inflation is
-        exactly the one requested. */
-    y[index_in_a_]    = 1.;
-    y[index_in_phi_]  = phi_try;
-    y[index_in_dphi_] = dphidt_try;
+  y[index_in_a_]    = 1.;
+  y[index_in_phi_]  = phi_try;
+  y[index_in_dphi_] = dphidt_try;
 
-    switch (ppm->phi_pivot_method) {
-      case ln_aH_ratio_auto:
-      case ln_aH_ratio:
+  primordial_inflation_evolve_background(y, dy, end_quantity, end_value, false, forward, proper);
 
-        primordial_inflation_evolve_background(y,
-                                               dy,
-                                               _aH_,
-                                               H_try * ratio_try / exp(target),
-                                               false,
-                                               forward,
-                                               proper);
-        break;
+  switch (ppm->phi_pivot_method) {
+    case ln_aH_ratio_auto:
+    case ln_aH_ratio:
 
-      case N_star:
+      // aH_ratio (we have used here proper time, so aH = dy[a])
+      ratio_try = dy[index_in_a_] / H_try;
+      break;
 
-        primordial_inflation_evolve_background(y,
-                                               dy,
-                                               _a_,
-                                               ratio_try / exp(target),
-                                               false,
-                                               forward,
-                                               proper);
-        break;
-    }
+    case N_star:
 
-    phi_pivot_ = y[1];
+      // a_ratio
+      ratio_try = y[index_in_a_];
+      break;
+  }
 
-    if (ppm->primordial_verbose > 1) {
-      printf(" (reached phi_pivot=%e)\n", phi_pivot_);
+  class_test(log(ratio_try) < target,
+             "phi_try not small enough, log(aH_stop/aH_try) or log(a_stop/a_try) (depending on "
+             "what you asked) is equal to %e instead of requested %e; must write here a loop to "
+             "deal automatically with this situation (by decreasing phi_try iteratively), or "
+             "must increase precision parameter primordial_inflation_extra_efolds",
+             log(ratio_try),
+             target);
 
-      /** - --> In verbose mode, check that phi_pivot is correct. Done by
-          restarting from phi_pivot and going again till the end of
-          inflation. */
+  phi_stop = y[1];
 
-      aH_pivot = dy[0];
-      a_pivot  = y[0];
-      primordial_inflation_evolve_background(y, dy, _phi_, ppm->phi_end, false, forward, proper);
-      printf(" (from phi_pivot till the end, ln(aH_2/aH_1) = %e, ln(a_2/a_1) = %e)\n",
-             log(dy[0] / aH_pivot),
-             log(y[0] / a_pivot));
-    }
+  if (ppm->primordial_verbose > 1) {
+    printf(" (inflation stops in phi_stop = %e)\n", phi_stop);
+  }
+
+  /** - --> go back to phi_try, and now find phi_pivot such that the amount
+      of inflation between phi_pivot and the end of inflation is
+      exactly the one requested. */
+  y[index_in_a_]    = 1.;
+  y[index_in_phi_]  = phi_try;
+  y[index_in_dphi_] = dphidt_try;
+
+  switch (ppm->phi_pivot_method) {
+    case ln_aH_ratio_auto:
+    case ln_aH_ratio:
+
+      primordial_inflation_evolve_background(y,
+                                             dy,
+                                             _aH_,
+                                             H_try * ratio_try / exp(target),
+                                             false,
+                                             forward,
+                                             proper);
+      break;
+
+    case N_star:
+
+      primordial_inflation_evolve_background(y,
+                                             dy,
+                                             _a_,
+                                             ratio_try / exp(target),
+                                             false,
+                                             forward,
+                                             proper);
+      break;
+  }
+
+  phi_pivot_ = y[1];
+
+  if (ppm->primordial_verbose > 1) {
+    printf(" (reached phi_pivot=%e)\n", phi_pivot_);
+
+    /* - --> In verbose mode, check that phi_pivot is correct. Done by
+       restarting from phi_pivot and going again till the end of
+       inflation. */
+
+    aH_pivot = dy[0];
+    a_pivot  = y[0];
+    primordial_inflation_evolve_background(y, dy, end_quantity, end_value, false, forward, proper);
+    printf(" (from phi_pivot till the end, ln(aH_2/aH_1) = %e, ln(a_2/a_1) = %e)\n",
+           log(dy[0] / aH_pivot),
+           log(y[0] / a_pivot));
   }
 }
 
@@ -2811,12 +2688,12 @@ void PrimordialModule::primordial_external_spectrum_init() {
   /* Read output and store it */
   std::string line;
   while (read_line(process, line)) {
-    if (ppt->has_tensors) {
-      sscanf(line.c_str(), "%lf %lf %lf", &this_k, &this_pks, &this_pkt);
-    }
-    else {
-      sscanf(line.c_str(), "%lf %lf", &this_k, &this_pks);
-    }
+    const int columns = ppt->has_tensors ? 3 : 2;
+    class_test(sscanf(line.c_str(), "%lf %lf %lf", &this_k, &this_pks, &this_pkt) < columns,
+               "line %d of the external primordial spectrum should hold %d numbers, but reads '%s'",
+               n_data + 1,
+               columns,
+               line.c_str());
     /* Store */
     k.push_back(this_k);
     pks.push_back(this_pks);
@@ -2836,6 +2713,10 @@ void PrimordialModule::primordial_external_spectrum_init() {
   class_test(status != 0.,
              "The attempt to launch the external command was unsuccessful. "
              "Try doing it by hand to check for errors.");
+  class_test(n_data < 2,
+             "The external command printed %d points of the primordial spectrum; at least 2 are "
+             "needed.",
+             n_data);
   /* Test limits of the k's */
   class_test(k[1] > perturbations_module_->k_min_,
              "Your table for the primordial spectrum does not have "

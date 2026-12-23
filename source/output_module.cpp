@@ -52,7 +52,7 @@ void OutputModule::output_init() {
   if ((!ppt->has_cls) && (!ppt->has_pk_matter) && (!ppt->has_density_transfers) &&
       (!ppt->has_velocity_transfers) && (!ppt->has_vector_velocity_transfers) &&
       (!pop->write_background) && (!pop->write_thermodynamics) && (!pop->write_bbn) &&
-      (!pop->write_primordial)) {
+      (!pop->write_bbn_neutrinos) && (!pop->write_perturbations) && (!pop->write_primordial)) {
     if (pop->output_verbose > 0) {
       printf("No output files requested. Output module skipped.\n");
     }

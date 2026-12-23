@@ -7,6 +7,7 @@
 #include "background_module.h"
 #include "bisection.h"
 #include "errors.h"
+#include "nonfinite.h"
 #include "parser.h"
 #include "perturbations.h"
 #include "perturbations_module.h"
@@ -292,7 +293,7 @@ std::vector<Named> NEDESpecies::CreateAll(const SpeciesBuildContext& ctx) {
       const double ratio      = rho_target / trigger.rho_today;
       const double H_star_old = H_star;
       const double ln_old     = ln_a_star;
-      class_test(!(ratio > 0.) || !std::isfinite(ratio),
+      class_test(!(ratio > 0.) || IsNonFinite(ratio),
                  "NEDE's trigger has density %g today",
                  trigger.rho_today);
       place(&trigger);

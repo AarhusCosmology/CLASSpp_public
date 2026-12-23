@@ -18,6 +18,7 @@ endfunction()
 
 class_unit_test(test-tca-ic-guard source/tca_ic_guard_test.cpp)
 class_unit_test(test-shooting source/shooting_test.cpp)
+class_unit_test(test-input-combinations source/input_combinations_test.cpp)
 class_unit_test(test-unread-parameters source/unread_parameters_test.cpp)
 class_unit_test(test-bbn-output source/bbn_output_test.cpp)
 class_unit_test(test-bbn-neutrino-stage source/bbn_neutrino_stage_test.cpp)

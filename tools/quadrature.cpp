@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <limits>
+
+#include "nonfinite.h"
 #define _N_COMB_LAG_ 16
 
 namespace {
@@ -829,7 +831,7 @@ bool compute_FermiDirac(double* x, double* w, int N) {
     moments[n] = (n % 2 == 0 ? factorial : -factorial) * fermi_dirac_modified_moment(n);
   }
 
-  if (!(moments[0] > 0.) || !std::isfinite(moments[0])) {
+  if (!(moments[0] > 0.) || IsNonFinite(moments[0])) {
     return false;
   }
 
@@ -850,14 +852,14 @@ bool compute_FermiDirac(double* x, double* w, int N) {
 
     const double previous = sigma[n - 1][n - 1];
     const double current  = sigma[n][n];
-    if (previous == 0. || current == 0. || !std::isfinite(previous) || !std::isfinite(current)) {
+    if (previous == 0. || current == 0. || IsNonFinite(previous) || IsNonFinite(current)) {
       return false;
     }
 
     diagonal[n] = (2. * n + 1.) - sigma[n - 1][n] / previous + sigma[n][n + 1] / current;
     off_diagonal_squared[n] = current / previous;
-    if (!(off_diagonal_squared[n] > 0.) || !std::isfinite(diagonal[n]) ||
-        !std::isfinite(off_diagonal_squared[n])) {
+    if (!(off_diagonal_squared[n] > 0.) || IsNonFinite(diagonal[n]) ||
+        IsNonFinite(off_diagonal_squared[n])) {
       return false;
     }
   }
@@ -878,7 +880,7 @@ bool compute_FermiDirac(double* x, double* w, int N) {
   for (int n = 0; n < N; ++n) {
     x[n] = diagonal[n];
     w[n] = moments[0] * eigenvectors[n] * eigenvectors[n];
-    if (!(x[n] > 0.) || !(w[n] > 0.) || !std::isfinite(x[n]) || !std::isfinite(w[n])) {
+    if (!(x[n] > 0.) || !(w[n] > 0.) || IsNonFinite(x[n]) || IsNonFinite(w[n])) {
       return false;
     }
   }

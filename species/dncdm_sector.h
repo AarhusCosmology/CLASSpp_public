@@ -38,6 +38,11 @@ class DNCDMSector : public CompositeSpecies {
   double ComputeShootingResidual(const ShootingResidualContext& ctx,
                                  const ShootingTarget& target) const override;
 
+  /** The decaying species. */
+  DNCDMSpecies& parent() const {
+    return *sector_parent_;
+  }
+
  protected:
   explicit DNCDMSector(DNCDMSpecies* parent);
 

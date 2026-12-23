@@ -649,12 +649,14 @@ void PerturbationsModule::perturb_init() {
                       sp->name().c_str());
   }
 
-  bool has_dncdm_dr = false;
+  bool has_decaying_ncdm = false;
   /* An explicit l_max_dr_col must stay within both hierarchies of every decaying ncdm,
      whose l_max are per species since #137 (the default -1 follows them by itself). */
   for (const auto& sp : all_species_) {
+    if (dynamic_cast<const DNCDMSector*>(sp.get()) != nullptr) {
+      has_decaying_ncdm = true;
+    }
     if (const auto* d = dynamic_cast<const DNCDM_DR_Species*>(sp.get())) {
-      has_dncdm_dr = true;
       if (ppr->l_max_dr_col >= 0) {
         class_test(ppr->l_max_dr_col > d->dr().LMax(ppr),
                    "l_max_dr_col = %d exceeds the l_max = %d of the decay radiation of '%s' "
@@ -687,7 +689,7 @@ void PerturbationsModule::perturb_init() {
       case vm_exact:
         evolve_vector_ur_ = !resolved_.ur.empty();
         if (all_species_.has_ncdm()) {
-          class_test(has_dncdm_dr, "Cannot evolve vector modes with decaying NCDM species.");
+          class_test(has_decaying_ncdm, "Cannot evolve vector modes with decaying NCDM species.");
           evolve_vector_ncdm_ = true;
         }
         break;
@@ -720,9 +722,9 @@ void PerturbationsModule::perturb_init() {
         }
         if (all_species_.has_ncdm()) {
           // The exact tensor-NCDM path only handles plain NCDMSpecies; the
-          // decaying composite (DNCDM_DR_Species, a CompositeSpecies) would be
+          // decaying composites (DNCDMSector) would be
           // silently skipped by the tensor loops, so reject it up front.
-          class_test(has_dncdm_dr, "Cannot evolve tensor modes with decaying NCDM species.");
+          class_test(has_decaying_ncdm, "Cannot evolve tensor modes with decaying NCDM species.");
           evolve_tensor_ncdm_ = true;
         }
         break;
@@ -5453,8 +5455,10 @@ void PerturbationsModule::perturb_sources(
     double theta_over_k2;
     double theta_shift;
     if (ppt->has_Nbody_gauge_transfers) {
-      theta_over_k2 = ppw->rho_plus_p_theta / (pvecback[background_module_->index_bg_rho_tot_] +
-                                               pvecback[background_module_->index_bg_p_tot_]);
+      theta_over_k2 = ppw->rho_plus_p_theta /
+                      (pvecback[background_module_->index_bg_rho_tot_] +
+                       pvecback[background_module_->index_bg_p_tot_]) /
+                      (k * k);
       theta_shift   = H_T_Nb_prime;
       if (ppt->gauge == possible_gauges::synchronous) {
         theta_shift += pvecmetric[ppw->index_mt_alpha] * k * k;

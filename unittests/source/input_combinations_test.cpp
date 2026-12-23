@@ -1,0 +1,198 @@
+// Combinations of inputs that each work alone and used to fail together. Every case compares with
+// a run that reaches the same physics by another way, or with a formula.
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <initializer_list>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "constants.h"
+#include "cosmology.h"
+#include "lensing_module.h"
+#include "perturbations_module.h"
+#include "primordial_module.h"
+#include "spectra_module.h"
+#include "thermodynamics_module.h"
+
+namespace {
+
+constexpr int kLmax = 2500;  // the default
+
+using Inputs = std::initializer_list<std::pair<const char*, const char*>>;
+
+FileContent With(Inputs inputs) {
+  FileContent fc;
+  fc.set("write warnings", "no");
+  fc.set("write parameters", "no");
+  for (const auto& [name, value] : inputs) {
+    fc.set(name, value);
+  }
+  return fc;
+}
+
+/* max |a/b - 1| over l = 2..lmax */
+double MaxDeviation(const std::vector<double>& a, const std::vector<double>& b, int lmax) {
+  double worst = 0.;
+  for (int l = 2; l <= lmax; ++l) {
+    worst = std::max(worst, std::fabs(a[l] / b[l] - 1.));
+  }
+  return worst;
+}
+
+/* HMcode's baryonic feedback has to reach the modes beyond the last computed one, which C_L^phiphi
+   uses. Their buffers were too short (a heap overflow), and the response stopped at the last mode. */
+void CheckFeedbackInLensing() {
+  std::vector<std::vector<double>> pp;
+  for (const char* solve_to : {"2", "70"}) {
+    FileContent fc = With({{"output", "tCl,lCl"},
+                           {"lensing", "yes"},
+                           {"non_linear", "hmcode"},
+                           {"hmcode_version", "2020_baryonic_feedback"},
+                           {"log10T_heat_hmcode", "8.3"},
+                           {"nonlinear_min_k_max", solve_to}});
+    Cosmology cosmology{fc};
+    pp.push_back(cosmology.GetSpectraModule()->cl_output(kLmax).at("pp"));
+  }
+  const double d = MaxDeviation(pp[0], pp[1], kLmax);
+  std::printf("HMcode feedback, C_L^phiphi against modes solved to 70/Mpc: %.1e\n", d);
+  assert(d < 5e-4);  // 5e-5 measured
+}
+
+/* The lensed spectra up to the last computed multipole, or close to it: the grid of l was read
+   past its end. */
+void CheckLensingMargin() {
+  std::vector<std::vector<double>> tt;
+  for (const char* margin : {"0", "20", "1000"}) {
+    FileContent fc = With({{"output", "tCl,lCl"}, {"lensing", "yes"}, {"delta_l_max", margin}});
+    Cosmology cosmology{fc};
+    const auto& lensing = cosmology.GetLensingModule();
+    assert(lensing->cl_output(0).at("tt").size() == 1);
+    tt.push_back(lensing->cl_output(kLmax).at("tt"));
+  }
+  /* without a margin the lensed spectrum is inaccurate near its end, by construction */
+  const double d = std::max(MaxDeviation(tt[0], tt[2], 1500), MaxDeviation(tt[1], tt[2], 1500));
+  std::printf("lensed TT to l = 1500 with a margin of 0 or 20 against 1000: %.1e\n", d);
+  assert(d < 2e-3);
+}
+
+/* Dark radiation without idm_dr: the gauge shift of the absent component was 0/0. */
+void CheckDarkRadiationGauge() {
+  std::vector<std::vector<double>> tt;
+  for (const char* gauge : {"synchronous", "newtonian"}) {
+    FileContent fc = With({{"output", "tCl"}, {"N_idr", "0.3"}, {"gauge", gauge}});
+    Cosmology cosmology{fc};
+    tt.push_back(cosmology.GetSpectraModule()->cl_output(kLmax).at("tt"));
+  }
+  const double d = MaxDeviation(tt[0], tt[1], kLmax);
+  std::printf("N_idr = 0.3, synchronous against Newtonian TT: %.1e\n", d);
+  assert(d < 2e-3);  // 5e-4 measured
+}
+
+/* reio_half_tanh from an optical depth: the history started above z_reio, where the half tanh is
+   negative, and the run never came back. */
+void CheckHalfTanhFromTau() {
+  FileContent fc_tau = With(
+      {{"output", ""}, {"reio_parametrization", "reio_half_tanh"}, {"tau_reio", "0.0544"}});
+  Cosmology from_tau{fc_tau};
+  const double z   = from_tau.GetThermodynamicsModule()->z_reionization_;
+  FileContent fc_z = With({{"output", ""},
+                           {"reio_parametrization", "reio_half_tanh"},
+                           {"z_reio", std::to_string(z).c_str()}});
+  Cosmology from_z{fc_z};
+  const double tau = from_z.GetThermodynamicsModule()->tau_reionization_;
+  std::printf("reio_half_tanh: tau_reio = 0.0544 gives z_reio = %.4f, which gives %.6f\n", z, tau);
+  assert(std::fabs(tau / 0.0544 - 1.) < 1e-3);
+}
+
+/* Inflation still going on at phi_end, stopped there by hand: the pivot has to lie N_star e-folds
+   before phi_end. With V = V_0 + V_1 phi slow roll puts it at phi = -N |V_1| / (8 pi V_0), and
+   A_s = 128 pi/3 V^3/V'^2, which depends on N through V there. */
+void CheckInflationStoppedByHand() {
+  const double V0 = 1e-12;
+  const double V1 = -9e-14;
+  for (const char* efolds : {"40", "60"}) {
+    FileContent fc = With({{"output", "tCl"},
+                           {"modes", "s,t"},
+                           {"P_k_ini type", "inflation_V_end"},
+                           {"full_potential", "polynomial"},
+                           {"phi_end", "0"},
+                           {"Vparam0", "1e-12"},
+                           {"Vparam1", "-9e-14"},
+                           {"Vparam2", "0"},
+                           {"Vparam3", "0"},
+                           {"Vparam4", "0"},
+                           {"N_star", efolds}});
+    Cosmology cosmology{fc};
+    const double V   = V0 + V1 * (std::stod(efolds) * V1 / (8. * _PI_ * V0));
+    const double A_s = 128. * _PI_ / 3. * V * V * V / (V1 * V1);
+    const double got = cosmology.GetPrimordialModule()->A_s_;
+    std::printf("inflation_V_end, N = %s: A_s = %.5e, slow roll %.5e\n", efolds, got, A_s);
+    assert(std::fabs(got / A_s - 1.) < 3e-3);  // 5e-4 measured at N = 60, 3% between the two N
+  }
+}
+
+/* The densities in the N-body gauge do not depend on the gauge the run was made in, and neither does
+   delta_scf of the k_output_values files, which is given in the Newtonian gauge. The shift to the
+   N-body gauge lacked its 1/k^2 for every species, and the scalar field had both shifts wrong. */
+void CheckGaugeOfTheOutput() {
+  std::vector<std::vector<OutputTable>> nbody;
+  std::vector<double> newtonian;
+  for (const char* gauge : {"synchronous", "newtonian"}) {
+    FileContent fc = With({{"output", "dTk,vTk"},
+                           {"gauge", gauge},
+                           {"Omega_scf", "0.1"},
+                           {"scf_parameters", "10, 0, 0, 0"},
+                           {"Nbody gauge transfer functions", "yes"},
+                           {"z_pk", "20"},
+                           {"k_output_values", "0.001"},
+                           {"P_k_max_1/Mpc", "0.1"},
+                           {"tol_perturb_integration", "1e-7"}});
+    Cosmology cosmology{fc};
+    const auto& pt = cosmology.GetPerturbationsModule();
+    nbody.push_back(pt->GetTransferTables(file_format::class_format, 20.));
+    const auto tables        = pt->GetPerturbationTables(pt->index_md_scalars_);
+    const OutputColumn a     = tables.at(0).column("a");
+    const OutputColumn delta = tables.at(0).column("delta_scf");
+    size_t r                 = 0;
+    while (a[r] < 0.05) {
+      ++r;
+    }
+    const double f = (0.05 - a[r - 1]) / (a[r] - a[r - 1]);
+    newtonian.push_back(delta[r - 1] + f * (delta[r] - delta[r - 1]));
+  }
+  for (const char* name : {"d_b", "d_cdm", "d_g", "d_scf"}) {
+    const OutputColumn s = nbody[0].at(0).column(name);
+    const OutputColumn n = nbody[1].at(0).column(name);
+    double difference    = 0.;
+    double largest       = 0.;
+    for (size_t r = 0; r < s.size(); ++r) {
+      difference = std::max(difference, std::fabs(s[r] - n[r]));
+      largest    = std::max(largest, std::fabs(s[r]));
+    }
+    std::printf("%-5s in the N-body gauge, synchronous - Newtonian run: %.1e of its maximum\n",
+                name,
+                difference / largest);
+    assert(difference < 5e-3 * largest);  // 1.2e-3 measured for d_scf, 8e-4 for d_g
+  }
+  std::printf("delta_scf in the Newtonian gauge at a = 0.05: %.6e and %.6e\n",
+              newtonian[0],
+              newtonian[1]);
+  assert(std::fabs(newtonian[0] / newtonian[1] - 1.) < 1e-3);
+}
+
+}  // namespace
+
+int main() {
+  CheckFeedbackInLensing();
+  CheckLensingMargin();
+  CheckDarkRadiationGauge();
+  CheckHalfTanhFromTau();
+  CheckInflationStoppedByHand();
+  CheckGaugeOfTheOutput();
+  std::printf("input_combinations_test passed\n");
+  return 0;
+}

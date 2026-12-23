@@ -11,6 +11,7 @@
 #include "bisection.h"
 #include "constants.h"
 #include "errors.h"
+#include "nonfinite.h"
 #include "parser.h"
 #include "perturbations.h"
 #include "perturbations_module.h"
@@ -429,7 +430,7 @@ UlaSolution UltraLightAxionSpecies::Shoot(UlaProblem problem, double Omega_targe
   for (int iteration = 0; iteration < kMaxShootingSteps; ++iteration) {
     UlaSolution sol    = SolveUla(problem);
     const double ratio = rho_target / sol.rho_today;
-    class_test(!(ratio > 0.) || !std::isfinite(ratio),
+    class_test(!(ratio > 0.) || IsNonFinite(ratio),
                "the ultra-light axion's density today is %g",
                sol.rho_today);
     if (std::fabs(ratio - 1.) < kShootingTol) {

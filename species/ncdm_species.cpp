@@ -434,7 +434,7 @@ void NCDMSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
       // l=3..lmax-1
       ppw->streaming.Derivs(qk_div_epsilon, 3, lmax, y + idx, dy + idx);
       // l=lmax (truncation)
-      dy[idx + lmax] = qk_div_epsilon * y[idx + lmax - 1] -
+      dy[idx + lmax] = qk_div_epsilon * s_l[lmax] * y[idx + lmax - 1] -
                        (1. + lmax) * k * cotKgen * y[idx + lmax];
     }
   }

@@ -309,24 +309,23 @@ void ScalarFieldSpecies::FillSources(const BaseSpecies::PerturbLayout& base,
     double delta_rho_scf;
     if (ppt->gauge == possible_gauges::synchronous) {
       delta_rho_scf = 1. / 3. *
-                          (1. / a2 * phi_prime_bg * delta_phi_prime + dV_bg * y[layout.idx_phi]) +
-                      3. * ctx.a_prime_over_a * (1. + p_scf / rho_scf) *
-                          ctx.theta_over_k2;  // N-body gauge correction
+                      ((1. - 2. * beta_) / a2 * phi_prime_bg * delta_phi_prime +
+                       dV_bg * y[layout.idx_phi]);
     }
     else {
       delta_rho_scf = 1. / 3. *
-                          (1. / a2 * phi_prime_bg * delta_phi_prime + dV_bg * y[layout.idx_phi] -
-                           1. / a2 * phi_prime_bg * phi_prime_bg *
-                               ppw->pvecmetric[ppw->index_mt_psi]) +
-                      3. * ctx.a_prime_over_a * (1. + p_scf / rho_scf) *
-                          ctx.theta_over_k2;  // N-body gauge correction
+                      ((1. - 2. * beta_) / a2 * phi_prime_bg * delta_phi_prime +
+                       dV_bg * y[layout.idx_phi] -
+                       1. / a2 * phi_prime_bg * phi_prime_bg * ppw->pvecmetric[ppw->index_mt_psi]);
     }
     p_mod->SetSourceValue(ctx.index_md,
                           ctx.index_ic,
                           index_tp_delta_,
                           ctx.index_tau,
                           ctx.index_k,
-                          delta_rho_scf / rho_scf);
+                          delta_rho_scf / rho_scf -
+                              RhoPrimeOverRho(pvecback, ctx.a_prime_over_a) *
+                                  ctx.theta_over_k2);  // N-body gauge correction
   }
 
   // ── theta_scf ─────────────────────────────────────────────────────────────
@@ -412,6 +411,7 @@ void ScalarFieldSpecies::AddPerturbationOutput(OutputTable& row,
   const double* pvecmetric = ppw->pvecmetric.data();
   const double k           = ppw->scalar_ctx.k;
   const double H           = pvecback[mod.GetBackgroundModule()->index_bg_H_];
+  const double a           = pvecback[mod.GetBackgroundModule()->index_bg_a_];
   const double a2          = ppw->scalar_ctx.a2;
   const perturbs* ppt      = mod.GetPerturbs();
 
@@ -452,7 +452,7 @@ void ScalarFieldSpecies::AddPerturbationOutput(OutputTable& row,
   if (ppt->gauge == possible_gauges::synchronous) {
     const double alpha  = pvecmetric[ppw->index_mt_alpha];
     const double w_scf  = p_scf / rho_scf;
-    delta_scf          += alpha * (-3. * H * (1. + w_scf));
+    delta_scf          += alpha * (-3. * a * H * (1. + w_scf));
     theta_scf          += k * k * alpha;
   }
 

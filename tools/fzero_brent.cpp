@@ -4,6 +4,7 @@
 #include <exception>
 
 #include "errors.h"
+#include "nonfinite.h"
 
 namespace {
 
@@ -99,7 +100,7 @@ double Brent(FunctionRef<double(double x)> func,
     b  += (std::fabs(d) > tol) ? d : std::copysign(tol, m);
     fb  = func(b);
     ++*fevals;
-    class_test(!std::isfinite(fb), "the residual is %g at x = %.17g inside the bracket", fb, b);
+    class_test(IsNonFinite(fb), "the residual is %g at x = %.17g inside the bracket", fb, b);
     if (std::fabs(fb) <= tolF) {
       return b;
     }
@@ -118,13 +119,13 @@ double fzero_Brent(
   double x1 = x_guess;
   double f1 = func(x1);
   ++*fevals;
-  class_test(!std::isfinite(f1), "the residual is %g at the guess x = %.17g", f1, x1);
+  class_test(IsNonFinite(f1), "the residual is %g at the guess x = %.17g", f1, x1);
   if (std::fabs(f1) <= tolF) {
     return x1;
   }
 
   double dx = 1.5 * f1 * dxdF;
-  class_test(!std::isfinite(dx) || dx == 0.,
+  class_test(IsNonFinite(dx) || dx == 0.,
              "no first step from the guess x = %.17g: residual %g, seed slope dx/dF = %g",
              x1,
              f1,
@@ -146,7 +147,7 @@ double fzero_Brent(
       refused = true;
     }
     ++*fevals;
-    if (refused || !std::isfinite(f2)) {
+    if (refused || IsNonFinite(f2)) {
       dx *= 0.5;  // back off towards the last good point
       continue;
     }

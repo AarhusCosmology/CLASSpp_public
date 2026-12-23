@@ -874,7 +874,7 @@ void NCDMBaseSpecies::PerturbTensorDerivs(const BaseSpecies::PerturbLayout& base
 
     ppw->streaming.Derivs(qk_div_epsilon, 1, lmax, y + ncdm_idx, dy + ncdm_idx);
 
-    dy[ncdm_idx + lmax] = qk_div_epsilon * y[ncdm_idx + lmax - 1] -
+    dy[ncdm_idx + lmax] = qk_div_epsilon * ppw->s_l[lmax] * y[ncdm_idx + lmax - 1] -
                           (1. + lmax) * k * cotKgen * y[ncdm_idx + lmax];
   }
 }

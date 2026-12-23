@@ -302,7 +302,10 @@ class DrPsdSpecies : public NCDMBaseSpecies {
                                          int& /*index_pt*/,
                                          const perturb_workspace* /*ppw*/,
                                          int /*gauge*/) override {}
-  /** Synchronous gauge only (guarded by the composite / standalone factory). */
+  /** Synchronous gauge only. The composites guard their own daughters. */
+  bool SupportsNewtonianGauge() const override {
+    return false;
+  }
   void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& /*layout*/,
                                      double* /*y*/,
                                      const PerturbIcContext& /*ctx*/) override {}

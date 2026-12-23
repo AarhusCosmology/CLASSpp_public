@@ -2592,7 +2592,7 @@ void NonlinearModule::nonlinear_halofit(int index_pk,
 
   class_test(sigma > 1.,
              "Your input value for the precision parameter halofit_min_k_nonlinear=%e is too "
-             "large, such that sigma(R=1/halofit_min_k_nonlinear)=% > 1. For self-consistency, it "
+             "large, such that sigma(R=1/halofit_min_k_nonlinear)=%e > 1. For self-consistency, it "
              "should have been <1. Decrease halofit_min_k_nonlinear",
              ppr->halofit_min_k_nonlinear,
              sigma);
@@ -2817,8 +2817,9 @@ void NonlinearModule::nonlinear_hmcode(int index_pk,
     return;
   }
 
-  std::vector<double> pk_2020(k_size_);
-  std::vector<double> pk_unfitted(k_size_);
+  /* like pk_nl, up to k_size_nl_: past the last mode the correction is kept for lensing */
+  std::vector<double> pk_2020(k_size_nl_);
+  std::vector<double> pk_unfitted(k_size_nl_);
   for (auto [v, pk] : {std::pair{HMcodeVersion::v2020, pk_2020.data()},
                        std::pair{HMcodeVersion::v2020_unfitted, pk_unfitted.data()}}) {
     nonlinear_hmcode_compute(v,
@@ -2832,7 +2833,7 @@ void NonlinearModule::nonlinear_hmcode(int index_pk,
                              pnw,
                              pntw);
   }
-  for (int index_k = 0; index_k < k_size_; index_k++) {
+  for (int index_k = 0; index_k < k_size_nl_; index_k++) {
     pk_nl[index_k] *= pk_2020[index_k] / pk_unfitted[index_k];
   }
 }
@@ -4228,6 +4229,7 @@ void NonlinearModule::prepare_pk_eq() {
   Cosmology cosmology{std::move(input)};
   BackgroundModulePtr background_module         = cosmology.GetBackgroundModule();
   ThermodynamicsModulePtr thermodynamics_module = cosmology.GetThermodynamicsModule();
+  const double tau_rec = thermodynamics_module->tau_rec_; /* of the true model */
 
   for (index_pk_eq_z = 0; index_pk_eq_z < pk_eq_tau_size_; index_pk_eq_z++) {
     z[index_pk_eq_z] = exp(log(1. + ppr->pk_eq_z_max) / (pk_eq_tau_size_ - 1) * index_pk_eq_z) - 1.;
@@ -4252,7 +4254,7 @@ void NonlinearModule::prepare_pk_eq() {
     }
 
     /* get chi = (tau[z_i] - tau_rec) in true model */
-    delta_tau = pk_eq_tau_[index_pk_eq_z] - thermodynamics_module->tau_rec_;
+    delta_tau = pk_eq_tau_[index_pk_eq_z] - tau_rec;
 
     /* launch iterations in order to coverge to effective model with wa=0 but the same chi = (tau[z_i] - tau_rec) */
 

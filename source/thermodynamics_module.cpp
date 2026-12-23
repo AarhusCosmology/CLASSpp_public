@@ -2264,44 +2264,38 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
     class_test(preio->reionization_parameters[preio->index_helium_fullreio_width] == 0,
                "stop to avoid division by zero");
 
-    /** - --> if reionization redshift given as an input, initialize the remaining values and fill reionization table*/
+    /** - --> redshift at which the history leaves recombination's, for a given reionization redshift */
+
+    auto z_start = [&](double z_reio) {
+      if (pth->reio_parametrization == reio_half_tanh) {
+        return z_reio; /* the half tanh is zero there, and negative above */
+      }
+      /* the helium value is the larger one only in unrealistic models */
+      return std::max(z_reio + ppr->reionization_start_factor * pth->reionization_width,
+                      pth->helium_fullreio_redshift +
+                          ppr->reionization_start_factor * pth->helium_fullreio_width);
+    };
+
+    /** - --> set the remaining values and fill the reionization table */
+
+    auto sample = [&](double z_reio, double z_reio_start) {
+      class_test(z_reio_start > ppr->reionization_z_start_max,
+                 "starting redshift for reionization > reionization_z_start_max = %e",
+                 ppr->reionization_z_start_max);
+      preio->reionization_parameters[preio->index_reio_redshift] = z_reio;
+      preio->reionization_parameters[preio->index_reio_start]    = z_reio_start;
+      /* infer xe_before_reio */
+      thermodynamics_get_xe_before_reionization(preco,
+                                                z_reio_start,
+                                                &(preio->reionization_parameters
+                                                      [preio->index_reio_xe_before]));
+      thermodynamics_reionization_sample(preco, preio, pvecback);
+    };
+
+    /** - --> if reionization redshift given as an input, one table is enough */
 
     if (pth->reio_z_or_tau == reio_z) {
-      /* reionization redshift */
-      preio->reionization_parameters[preio->index_reio_redshift] = z_reionization_;
-
-      /* infer starting redshift for hydrogen */
-
-      if (pth->reio_parametrization == reio_camb) {
-        preio->reionization_parameters[preio->index_reio_start] =
-            preio->reionization_parameters[preio->index_reio_redshift] +
-            ppr->reionization_start_factor * pth->reionization_width;
-
-        /* if starting redshift for helium is larger, take that one
-           (does not happen in realistic models) */
-        preio->reionization_parameters[preio->index_reio_start] =
-            std::max(preio->reionization_parameters[preio->index_reio_start],
-                     pth->helium_fullreio_redshift +
-                         ppr->reionization_start_factor * pth->helium_fullreio_width);
-      }
-      else {
-        preio->reionization_parameters[preio->index_reio_start] = z_reionization_;
-      }
-
-      class_test(preio->reionization_parameters[preio->index_reio_start] >
-                     ppr->reionization_z_start_max,
-                 "starting redshift for reionization > reionization_z_start_max = %e\n",
-                 ppr->reionization_z_start_max);
-
-      /* infer xe_before_reio */
-      thermodynamics_get_xe_before_reionization(
-          preco,
-          preio->reionization_parameters[preio->index_reio_start],
-          &(preio->reionization_parameters[preio->index_reio_xe_before]));
-
-      /* fill reionization table */
-      thermodynamics_reionization_sample(preco, preio, pvecback);
-
+      sample(z_reionization_, z_start(z_reionization_));
       tau_reionization_ = preio->reionization_optical_depth;
     }
 
@@ -2310,24 +2304,16 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
     if (pth->reio_z_or_tau == reio_tau) {
       /* upper value */
 
-      z_sup = ppr->reionization_z_start_max -
-              ppr->reionization_start_factor * pth->reionization_width;
+      z_sup = ppr->reionization_z_start_max;
+      if (pth->reio_parametrization == reio_camb) {
+        z_sup -= ppr->reionization_start_factor * pth->reionization_width;
+      }
       class_test(z_sup < 0.,
                  "parameters are such that reionization cannot take place before today while "
                  "starting after z_start_max; need to increase z_start_max");
 
-      /* maximum possible reionization redshift */
-      preio->reionization_parameters[preio->index_reio_redshift] = z_sup;
-      /* maximum possible starting redshift */
-      preio->reionization_parameters[preio->index_reio_start] = ppr->reionization_z_start_max;
-      /* infer xe_before_reio */
-      thermodynamics_get_xe_before_reionization(
-          preco,
-          preio->reionization_parameters[preio->index_reio_start],
-          &(preio->reionization_parameters[preio->index_reio_xe_before]));
-
-      /* fill reionization table */
-      thermodynamics_reionization_sample(preco, preio, pvecback);
+      /* maximum possible reionization redshift and starting redshift */
+      sample(z_sup, ppr->reionization_z_start_max);
 
       tau_sup = preio->reionization_optical_depth;
 
@@ -2353,34 +2339,7 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
       double tau_error = tau_sup - tau_reionization_;
       while (fabs(tau_error) > tau_reionization_ * ppr->reionization_optical_depth_tol) {
         double z_mid = (z_inf * f_sup - z_sup * f_inf) / (f_sup - f_inf);
-
-        /* reionization redshift */
-        preio->reionization_parameters[preio->index_reio_redshift] = z_mid;
-        /* infer starting redshift for hygrogen */
-        preio->reionization_parameters[preio->index_reio_start] =
-            preio->reionization_parameters[preio->index_reio_redshift] +
-            ppr->reionization_start_factor * pth->reionization_width;
-        /* if starting redshift for helium is larger, take that one
-           (does not happen in realistic models) */
-        preio->reionization_parameters[preio->index_reio_start] =
-            std::max(preio->reionization_parameters[preio->index_reio_start],
-                     pth->helium_fullreio_redshift +
-                         ppr->reionization_start_factor * pth->helium_fullreio_width);
-
-        class_test(preio->reionization_parameters[preio->index_reio_start] >
-                       ppr->reionization_z_start_max,
-                   "starting redshift for reionization > reionization_z_start_max = %e",
-                   ppr->reionization_z_start_max);
-
-        /* infer xe_before_reio */
-        thermodynamics_get_xe_before_reionization(
-            preco,
-            preio->reionization_parameters[preio->index_reio_start],
-            &(preio->reionization_parameters[preio->index_reio_xe_before]));
-
-        /* clean and fill reionization table */
-
-        thermodynamics_reionization_sample(preco, preio, pvecback);
+        sample(z_mid, z_start(z_mid));
 
         double tau_mid = preio->reionization_optical_depth;
         tau_error      = tau_mid - tau_reionization_;

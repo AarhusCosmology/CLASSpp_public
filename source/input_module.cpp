@@ -2707,7 +2707,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
         pfc->get<double>("s_bias").has_value(),
         "the input parameter 's_bias' is obsolete, because you can now pass an independent "
         "magnitude bias for each bin/selection function. The new input name is "
-        "'selection_magnitude_bias'. It can be set to a single number (common magnitude "
+        "'selection_magnification_bias'. It can be set to a single number (common magnitude "
         "bias for all bins) or as many numbers as the number of bins");
   }
   /* end of selection function section */
@@ -2981,18 +2981,18 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
     class_test(ppr->idr_streaming_trigger_tau_over_tau_k ==
                    ppr->radiation_streaming_trigger_tau_over_tau_k,
                "please choose different values for precision parameters "
-               "dark_radiation_trigger_tau_over_tau_k and "
+               "idr_streaming_trigger_tau_over_tau_k and "
                "radiation_streaming_trigger_tau_over_tau_k, in order to avoid switching two "
                "approximation schemes at the same time");
 
     class_test(ppr->idr_streaming_trigger_tau_over_tau_k == ppr->ur_fluid_trigger_tau_over_tau_k,
                "please choose different values for precision parameters "
-               "dark_radiation_trigger_tau_over_tau_k and ur_fluid_trigger_tau_over_tau_k, in "
+               "idr_streaming_trigger_tau_over_tau_k and ur_fluid_trigger_tau_over_tau_k, in "
                "order to avoid switching two approximation schemes at the same time");
 
     class_test(ppr->idr_streaming_trigger_tau_over_tau_k == ppr->ncdm_fluid_trigger_tau_over_tau_k,
                "please choose different values for precision parameters "
-               "dark_radiation_trigger_tau_over_tau_k and ncdm_fluid_trigger_tau_over_tau_k, in "
+               "idr_streaming_trigger_tau_over_tau_k and ncdm_fluid_trigger_tau_over_tau_k, in "
                "order to avoid switching two approximation schemes at the same time");
   }
 

@@ -649,7 +649,7 @@ void WdmDecayProductSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& bas
     // gets the OPPOSITE answer on the same code shape:
     // docs/superpowers/specs/2026-09-09-massive-daughter-limber-closure-design.md §3.1
     dy[idx + lmax] = qk_div_epsilon *
-                     (y[idx + lmax - 1] - (1. + lmax) * closure_cot * y[idx + lmax]);
+                     (s_l[lmax] * y[idx + lmax - 1] - (1. + lmax) * closure_cot * y[idx + lmax]);
   }
 }
 
