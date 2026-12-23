@@ -18,6 +18,16 @@ class OutputModule : public BaseModule {
                LensingModulePtr lensing_module);
 
  private:
+  /** A pair of initial conditions in the output files: "ad" or "ad_cdi" in the file name,
+   *  "adiabatic (AD)" or "cross ADxCDI" in the header. */
+  struct IcPairName {
+    std::string suffix;
+    std::string title;
+  };
+  IcPairName ic_pair_name(int index_md, int index_ic1, int index_ic2) const;
+  /** "scalar", "vector" or "tensor"; its first letter names the mode in the file names. */
+  std::string mode_name(int index_md) const;
+
   void output_init();
   void output_cl();
   void output_pk(enum pk_outputs pk_output);

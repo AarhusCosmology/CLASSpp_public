@@ -21,6 +21,7 @@
 #include "../species/modified_gravity.h"
 #include "../species/ultra_relativistic.h"
 #include "bisection.h"
+#include "curvature.h"
 #include "evolver_erk.h"
 #include "evolver_options.h"
 
@@ -113,14 +114,7 @@ double BackgroundModule::GetAngularDistanceFromTo(double z1, double z2) const {
   }
   const double chi1 = GetBackgroundAtZ(z1)[index_bg_conf_distance_];
   const double chi2 = GetBackgroundAtZ(z2)[index_bg_conf_distance_];
-  const double K    = pba->K;
-  if (K == 0.) {
-    return (chi2 - chi1) / (1 + z2);
-  }
-  if (K > 0.) {
-    return std::sin(std::sqrt(K) * (chi2 - chi1)) / std::sqrt(K) / (1 + z2);
-  }
-  return std::sinh(std::sqrt(-K) * (chi2 - chi1)) / std::sqrt(-K) / (1 + z2);
+  return SinK(chi2 - chi1, pba->K) / (1 + z2);
 }
 
 std::optional<double> BackgroundModule::PeakEnergyFraction(const BaseSpecies& species,
@@ -831,13 +825,7 @@ void BackgroundModule::background_solve_evolver() {
     /** Set cosmological distances */
     double conformal_distance             = conformal_age_ - tau_table_[i];
     bg_table_row[index_bg_conf_distance_] = conformal_distance;
-    double comoving_radius                = conformal_distance;
-    if (pba->sgnK > 0) {
-      comoving_radius = sin(sqrt(pba->K) * conformal_distance) / sqrt(pba->K);
-    }
-    else if (pba->sgnK < 0) {
-      comoving_radius = sinh(sqrt(-pba->K) * conformal_distance) / sqrt(-pba->K);
-    }
+    const double comoving_radius          = SinK(conformal_distance, pba->K);
 
     bg_table_row[index_bg_ang_distance_] = comoving_radius / (1. + z_table_[i]);
     bg_table_row[index_bg_lum_distance_] = comoving_radius * (1. + z_table_[i]);

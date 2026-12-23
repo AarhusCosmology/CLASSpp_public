@@ -276,7 +276,6 @@ struct recombination {
   double CK_He   = 0.0; /**< defined as in RECFAST */
   double CL_He   = 0.0; /**< defined as in RECFAST */
   double fu      = 0.0; /**< defined as in RECFAST */
-  double H_frac  = 0.0; /**< defined as in RECFAST */
   double Tnow    = 0.0; /**< defined as in RECFAST */
   double Nnow    = 0.0; /**< defined as in RECFAST */
   double Bfact   = 0.0; /**< defined as in RECFAST */
@@ -285,43 +284,6 @@ struct recombination {
   double CB1_He2 = 0.0; /**< defined as in RECFAST */
   double H0      = 0.0; /**< defined as in RECFAST */
   double YHe     = 0.0; /**< defined as in RECFAST */
-
-  /* parameters for energy injection */
-
-  double annihilation =
-      0.0; /**< parameter describing CDM annihilation (f <sigma*v> / m_cdm, see e.g. 0905.0003) */
-
-  bool has_on_the_spot =
-      false; /**< flag to specify if we want to use the on-the-spot approximation **/
-
-  double decay = 0.0; /**< parameter describing CDM decay (f/tau, see e.g. 1109.6322)*/
-
-  double annihilation_variation = 0.0; /**< if this parameter is non-zero,
-				     the function F(z)=(f <sigma*v> /
-				     m_cdm)(z) will be a parabola in
-				     log-log scale between zmin and
-				     zmax, with a curvature given by
-				     annihlation_variation (must be
-				     negative), and with a maximum in
-				     zmax; it will be constant outside
-				     this range */
-
-  double annihilation_z = 0.0; /**< if annihilation_variation is non-zero,
-			     this is the value of z at which the
-			     parameter annihilation is defined, i.e.
-			     F(annihilation_z)=annihilation */
-
-  double annihilation_zmax = 0.0; /**< if annihilation_variation is non-zero,
-				redshift above which annihilation rate
-				is maximal */
-
-  double annihilation_zmin = 0.0; /**< if annihilation_variation is non-zero,
-				redshift below which annihilation rate
-				is constant */
-
-  double annihilation_f_halo =
-      0.0; /**< takes the contribution of DM annihilation in halos into account*/
-  double annihilation_z_halo = 0.0; /**< characteristic redshift for DM annihilation in halos*/
 
   //@}
 };

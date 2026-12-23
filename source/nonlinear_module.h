@@ -27,13 +27,13 @@ class NonlinearModule : public BaseModule {
                                int index_pk,
                                double* out_pk,
                                double* out_pk_ic) const;
-  void nonlinear_pks_at_kvec_and_zvec(enum pk_outputs pk_output,
-                                      const double* kvec,
-                                      int kvec_size,
-                                      const double* zvec,
-                                      int zvec_size,
-                                      double* out_pk,
-                                      double* out_pk_cb) const;
+  void nonlinear_pk_at_kvec_and_zvec(enum pk_outputs pk_output,
+                                     int index_pk,
+                                     const double* kvec,
+                                     int kvec_size,
+                                     const double* zvec,
+                                     int zvec_size,
+                                     double* out_pk) const;
   /* Hand back the stored P(k,z) table on CLASS's own k sampling, so that a
      caller (the Python wrapper) never has to know this module's array layout.
      These are the tabulated nodes, not an interpolation.

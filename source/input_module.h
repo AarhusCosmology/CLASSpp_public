@@ -100,6 +100,10 @@ class InputModule {
   };
   static void ShootingResidual(const double* x, int x_size, double* output, ShootingWorkspace* w);
 
+  NcdmSettings MakeNcdmSettings() const;
+  /** What the species factories and shooting guesses read of this module. It points to
+   *  ncdm_settings and to the module, which must outlive it. */
+  SpeciesBuildContext MakeSpeciesBuildContext(const NcdmSettings& ncdm_settings) const;
   void ConstructSpecies();
 
   /** Parse the coupled-species cluster (CDM, IDM_DR/IDR, IDM_DRMD/IDR_DRMD,

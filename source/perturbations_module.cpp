@@ -9,6 +9,7 @@
 #include <cassert>
 #include <iterator>
 #include <optional>
+#include <utility>
 
 #include "../species/baryons.h"
 #include "../species/cdm.h"
@@ -1022,6 +1023,12 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
                         "or 'extra metric transfer functions') assume General Relativity; they "
                         "cannot be combined with a species that modifies gravity");
 
+      /* h = -2 delta_cdm holds for cold dark matter that only falls freely */
+      class_test_severe(has_source_h_ && !all_species_.contains("CDM"),
+                        "the metric potential h ('extra metric transfer functions' in synchronous "
+                        "gauge) is read from the density of uncoupled cold dark matter, which this "
+                        "model does not have");
+
       index_type = index_type_common;
       class_define_index(index_tp_t0_, has_source_t_, index_type, 1);
       class_define_index(index_tp_t1_, has_source_t_, index_type, 1);
@@ -1175,34 +1182,39 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
       temperature and ionization fraction perturbations (delta_T = 1/3
       delta_b, delta_x_e) are not valid]. */
 
-  int first_index_back;
-  int first_index_thermo;
+  int last_index_back;
+  int last_index_thermo;
   double tau_ini;
+
+  auto tables_at = [&](double tau) {
+    background_module_->background_at_tau(tau,
+                                          pba->short_info,
+                                          pba->inter_normal,
+                                          &last_index_back,
+                                          pvecback.data());
+
+    thermodynamics_module_->thermodynamics_at_z(1. / pvecback[background_module_->index_bg_a_] -
+                                                    1., /* redshift z=1/a-1 */
+                                                thermodynamics_module_->inter_normal_,
+                                                &last_index_thermo,
+                                                pvecback.data(),
+                                                pvecthermo.data());
+  };
 
   if ((has_cmb_) || (ppt->has_perturbed_recombination)) {
     /* using bisection, search time tau such that the ratio of thermo
        to Hubble time scales tau_c/tau_h=aH/kappa' is equal to
        start_sources_at_tau_c_over_tau_h */
 
+    auto tau_c_over_tau_h = [&](double tau) {
+      tables_at(tau);
+      return pvecback[background_module_->index_bg_a_] * pvecback[background_module_->index_bg_H_] /
+             pvecthermo[thermodynamics_module_->index_th_dkappa_];
+    };
+
     double tau_lower = thermodynamics_module_->tau_ini_;
 
-    background_module_->background_at_tau(tau_lower,
-                                          pba->short_info,
-                                          pba->inter_normal,
-                                          &first_index_back,
-                                          pvecback.data());
-
-    thermodynamics_module_->thermodynamics_at_z(1. / pvecback[background_module_->index_bg_a_] -
-                                                    1., /* redshift z=1/a-1 */
-                                                thermodynamics_module_->inter_normal_,
-                                                &first_index_thermo,
-                                                pvecback.data(),
-                                                pvecthermo.data());
-
-    class_test(pvecback[background_module_->index_bg_a_] *
-                       pvecback[background_module_->index_bg_H_] /
-                       pvecthermo[thermodynamics_module_->index_th_dkappa_] >
-                   ppr->start_sources_at_tau_c_over_tau_h,
+    class_test(tau_c_over_tau_h(tau_lower) > ppr->start_sources_at_tau_c_over_tau_h,
                "your choice of initial time for computing sources is inappropriate: it corresponds "
                "to an earlier time than the one at which the integration of thermodynamical "
                "variables started (tau=%g). You should increase either "
@@ -1211,44 +1223,13 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
 
     double tau_upper = thermodynamics_module_->tau_rec_;
 
-    background_module_->background_at_tau(tau_upper,
-                                          pba->short_info,
-                                          pba->inter_normal,
-                                          &first_index_back,
-                                          pvecback.data());
-
-    thermodynamics_module_->thermodynamics_at_z(1. / pvecback[background_module_->index_bg_a_] -
-                                                    1., /* redshift z=1/a-1 */
-                                                thermodynamics_module_->inter_normal_,
-                                                &first_index_thermo,
-                                                pvecback.data(),
-                                                pvecthermo.data());
-
-    class_test(pvecback[background_module_->index_bg_a_] *
-                       pvecback[background_module_->index_bg_H_] /
-                       pvecthermo[thermodynamics_module_->index_th_dkappa_] <
-                   ppr->start_sources_at_tau_c_over_tau_h,
+    class_test(tau_c_over_tau_h(tau_upper) < ppr->start_sources_at_tau_c_over_tau_h,
                "your choice of initial time for computing sources is inappropriate: it corresponds "
                "to a time after recombination. You should decrease "
                "'start_sources_at_tau_c_over_tau_h'\n");
 
     tau_ini = bisect_value(tau_lower, tau_upper, ppr->tol_tau_approx, [&](double tau_mid) {
-      background_module_->background_at_tau(tau_mid,
-                                            pba->short_info,
-                                            pba->inter_normal,
-                                            &first_index_back,
-                                            pvecback.data());
-
-      thermodynamics_module_->thermodynamics_at_z(1. / pvecback[background_module_->index_bg_a_] -
-                                                      1., /* redshift z=1/a-1 */
-                                                  thermodynamics_module_->inter_normal_,
-                                                  &first_index_thermo,
-                                                  pvecback.data(),
-                                                  pvecthermo.data());
-
-      return pvecback[background_module_->index_bg_a_] * pvecback[background_module_->index_bg_H_] /
-                 pvecthermo[thermodynamics_module_->index_th_dkappa_] >
-             ppr->start_sources_at_tau_c_over_tau_h;
+      return tau_c_over_tau_h(tau_mid) > ppr->start_sources_at_tau_c_over_tau_h;
     });
   }
   else {
@@ -1264,19 +1245,8 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
                              thermodynamics_module_->tau_rec_);
     }
 
-    /* set values of first_index_back/thermo */
-    background_module_->background_at_tau(tau_ini,
-                                          pba->short_info,
-                                          pba->inter_normal,
-                                          &first_index_back,
-                                          pvecback.data());
-
-    thermodynamics_module_->thermodynamics_at_z(1. / pvecback[background_module_->index_bg_a_] -
-                                                    1., /* redshift z=1/a-1 */
-                                                thermodynamics_module_->inter_normal_,
-                                                &first_index_thermo,
-                                                pvecback.data(),
-                                                pvecthermo.data());
+    /* set values of last_index_back/thermo */
+    tables_at(tau_ini);
   }
 
   /** - (b) next sampling point = previous + ppr->perturb_sampling_stepsize * timescale_source, where:
@@ -1288,9 +1258,7 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
       timescale_source = 1/aH; repeat till today.
   */
 
-  int last_index_back   = first_index_back;
-  int last_index_thermo = first_index_thermo;
-  double tau            = tau_ini;
+  double tau = tau_ini;
 
   tau_sampling_.clear();
   tau_sampling_.push_back(tau_ini);
@@ -1405,18 +1373,7 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
                "somewhere");
 
     /* whenever possible, take a few more values in to avoid boundary effects in the interpolation */
-    if (index_tau > 0) {
-      index_tau--;
-    }
-    if (index_tau > 0) {
-      index_tau--;
-    }
-    if (index_tau > 0) {
-      index_tau--;
-    }
-    if (index_tau > 0) {
-      index_tau--;
-    }
+    index_tau    = std::max(index_tau - 4, 0);
     ln_tau_size_ = tau_size_ - index_tau;
 
     /* allocate and fill array of log(tau) */
@@ -1459,7 +1416,6 @@ void PerturbationsModule::perturb_get_k_list() {
   int index_mode;
   double k;
   double k_min = 0.;
-  double k_rec;
   double step;
   double tau1;
   std::vector<double> k_max_cmb;
@@ -1467,8 +1423,57 @@ void PerturbationsModule::perturb_get_k_list() {
   double k_max = 0.;
   double scale2;
 
-  auto append_linear_k_values = [&](int index_md, double k_rec, double k_max_cmb) {
-    while (k < k_max_cmb) {
+  /** Summary: */
+
+  class_test(ppr->k_step_transition == 0., "stop to avoid division by zero");
+
+  class_test(thermodynamics_module_->rs_rec_ == 0., "stop to avoid division by zero");
+
+  /** - allocate arrays related to k list for each mode */
+
+  k_size_cmb_.resize(md_size_);
+  k_size_cl_.resize(md_size_);
+  k_size_.resize(md_size_);
+  k_.resize(md_size_);
+
+  k_max_cmb.assign(md_size_, 0.0);
+  k_max_cl.assign(md_size_, 0.0);
+
+  /* comoving wavenumber corresponding to the sound horizon at recombination */
+  const double k_rec = 2. * _PI_ / thermodynamics_module_->rs_rec_;
+
+  /* The first value of k, with m = 0, 1, 2 for scalars, vectors and tensors.
+
+     For K>0 the transfer functions are calculated for the integer values nu=3,4,5,... of
+     nu=sqrt(k2+(1+m)K), but this module is free to choose any k: the transfer module interpolates
+     to the k of integer nu. So the sampling is the same for K=0, K<0 and K>0, apart from k_min and
+     the step size in its vicinity. */
+  auto first_k = [&](int m) {
+    if (pba->sgnK > 0) {
+      /* K>0 (closed): start from q=sqrt(k2+(1+m)K) equal to 3sqrt(K), i.e. k=sqrt((8-m)K) */
+      return sqrt((8. - m - 1.e-4) * pba->K);
+    }
+    if (pba->sgnK < 0) {
+      /* K<0 (open)  : start close to sqrt(-K)
+         (in transfer modules, for scalars, this will correspond to q close to zero;
+         for vectors and tensors, this value is even smaller than the minimum necessary value) */
+      return sqrt(-pba->K + pow(ppr->k_min_tau0 / background_module_->conformal_age_ /
+                                    thermodynamics_module_->angular_rescaling_,
+                                2));
+    }
+    /* K=0 (flat)  : start close to zero */
+    return ppr->k_min_tau0 / background_module_->conformal_age_;
+  };
+
+  /* a wavelength on the last scattering surface seen today under an angle smaller than pi/lmax,
+     i.e. k_max*[comoving.ang.diameter.distance] > l_max, and at least l_max + margin */
+  auto k_max_for_cmb = [&](double l_max, double margin) {
+    return std::max(ppr->k_max_tau0_over_l_max * l_max, l_max + margin) /
+           background_module_->conformal_age_ / thermodynamics_module_->angular_rescaling_;
+  };
+
+  auto append_linear_k_values = [&](int index_md) {
+    while (k < k_max_cmb[index_md]) {
       /* the linear step is not constant, it has a step-like shape,
          centered around the characteristic scale set by the sound
          horizon at recombination (associated to the comoving wavenumber
@@ -1507,71 +1512,36 @@ void PerturbationsModule::perturb_get_k_list() {
     }
   };
 
-  /** Summary: */
-
-  class_test(ppr->k_step_transition == 0., "stop to avoid division by zero");
-
-  class_test(thermodynamics_module_->rs_rec_ == 0., "stop to avoid division by zero");
-
-  /** - allocate arrays related to k list for each mode */
-
-  k_size_cmb_.resize(md_size_);
-  k_size_cl_.resize(md_size_);
-  k_size_.resize(md_size_);
-  k_.resize(md_size_);
-
-  k_max_cmb.assign(md_size_, 0.0);
-  k_max_cl.assign(md_size_, 0.0);
+  auto append_logarithmic_k_values = [&](int index_md, double k_per_decade, double k_end) {
+    while (k < k_end) {
+      k *= pow(10.,
+               1. / (k_per_decade + (ppr->k_per_decade_for_bao - k_per_decade) *
+                                        (1. - tanh(pow((log(k) - log(ppr->k_bao_center * k_rec)) /
+                                                           log(ppr->k_bao_width),
+                                                       4)))));
+      k_[index_md].push_back(k);
+    }
+  };
 
   /** - scalar modes */
 
   if (ppt->has_scalars) {
-    /* first value */
-    if (pba->sgnK == 0) {
-      /* K<0 (flat)  : start close to zero */
-      k_min = ppr->k_min_tau0 / background_module_->conformal_age_;
-    }
-    else if (pba->sgnK == -1) {
-      /* K<0 (open)  : start close to sqrt(-K)
-         (in transfer modules, for scalars, this will correspond to q close to zero;
-         for vectors and tensors, this value is even smaller than the minimum necessary value) */
-      k_min = sqrt(-pba->K + pow(ppr->k_min_tau0 / background_module_->conformal_age_ /
-                                     thermodynamics_module_->angular_rescaling_,
-                                 2));
-    }
-    else if (pba->sgnK == 1) {
-      /* K>0 (closed): start from q=sqrt(k2+(1+m)K) equal to 3sqrt(K), i.e. k=sqrt((8-m)K) */
-      k_min = sqrt((8. - 1.e-4) * pba->K);
-    }
+    k_min = first_k(0);
 
     /** - --> find k_max (as well as k_max_cmb[index_md_scalars_], k_max_cl[index_md_scalars_]) */
-
-    k_rec = 2. * _PI_ /
-            thermodynamics_module_
-                ->rs_rec_; /* comoving scale corresponding to sound horizon at recombination */
 
     k_max_cmb[index_md_scalars_] = k_min;
     k_max_cl[index_md_scalars_]  = k_min;
     k_max                        = k_min;
 
     if (ppt->has_cls) {
-      /* find k_max_cmb[index_md_scalars_] : */
-
-      /* choose a k_max_cmb[index_md_scalars_] corresponding to a wavelength on the last
-         scattering surface seen today under an angle smaller than
-         pi/lmax: this is equivalent to
-         k_max_cl[index_md_scalars_]*[comvoving.ang.diameter.distance] > l_max */
-
       /* k_max follows the multipoles asked for, not the lensing margin above them: those only
          reach the lensed C_l's through the lensing convolution, and resolving them in k cost 7% of
          a lensed run at l_max_scalars = 3000 for no change in the C_l's. Below l_max ~ 3000 the
          transfer functions still carry power above k tau_0 = 1.8 l_max, so k_max tau_0 is at least
          l_max + k_max_tau0_above_l_max. (docs/superpowers/specs/2026-10-27-cmb-k-range-design.md) */
       const double l_max_asked     = ppt->l_scalar_max - ppt->l_scalar_max_lensing_margin;
-      k_max_cmb[index_md_scalars_] = std::max(ppr->k_max_tau0_over_l_max * l_max_asked,
-                                              l_max_asked + ppr->k_max_tau0_above_l_max) /
-                                     background_module_->conformal_age_ /
-                                     thermodynamics_module_->angular_rescaling_;
+      k_max_cmb[index_md_scalars_] = k_max_for_cmb(l_max_asked, ppr->k_max_tau0_above_l_max);
       k_max_cl[index_md_scalars_]  = k_max_cmb[index_md_scalars_];
       k_max                        = k_max_cmb[index_md_scalars_];
 
@@ -1657,22 +1627,6 @@ void PerturbationsModule::perturb_get_k_list() {
 
     class_test(k_max < k_min, "buggy definition of k_min and/or k_max");
 
-    /* if K>0, the transfer function will be calculated for discrete
-       integer values of nu=3,4,5,... where nu=sqrt(k2+(1+m)K) and
-       m=0,1,2 for scalars/vectors/tensors. However we are free to
-       define in the perturbation module some arbitrary values of k:
-       later on, the transfer module will interpolate at values of k
-       corresponding exactly to integer values of nu. Hence, apart
-       from the value of k_min and the step size in the vicinity of
-       k_min, we define exactly the same sampling in the three cases
-       K=0, K<0, K>0 */
-
-    /* the following is a boost on k_per_decade_for_pk for the interacting idm-idr cases (relevant for large k and a_idm_dr) */
-    const double idmdr_nindex = resolved_.idm_dr_idr
-                                    ? resolved_.idm_dr_idr->idm_dr().nindex_idm_dr()
-                                    : 0.;
-    k_[index_md_scalars_].clear();
-
     /* first value */
 
     k = k_min;
@@ -1680,219 +1634,57 @@ void PerturbationsModule::perturb_get_k_list() {
 
     /* values until k_max_cmb[index_md_scalars_] */
 
-    append_linear_k_values(index_md_scalars_, k_rec, k_max_cmb[index_md_scalars_]);
+    append_linear_k_values(index_md_scalars_);
 
     k_size_cmb_[index_md_scalars_] = static_cast<int>(k_[index_md_scalars_].size());
 
     /* values until k_max_cl[index_md_scalars_] */
 
-    while (k < k_max_cl[index_md_scalars_]) {
-      k *= pow(10.,
-               1. / (ppr->k_per_decade_for_pk +
-                     (ppr->k_per_decade_for_bao - ppr->k_per_decade_for_pk) *
-                         (1. - tanh(pow((log(k) - log(ppr->k_bao_center * k_rec)) /
-                                            log(ppr->k_bao_width),
-                                        4)))));
-
-      k_[index_md_scalars_].push_back(k);
-    }
+    append_logarithmic_k_values(index_md_scalars_,
+                                ppr->k_per_decade_for_pk,
+                                k_max_cl[index_md_scalars_]);
 
     k_size_cl_[index_md_scalars_] = static_cast<int>(k_[index_md_scalars_].size());
 
-    /* values until k_max */
+    /* values until k_max, with more of them for the interacting idm-idr cases (relevant for large k
+       and a_idm_dr) */
 
-    while (k < k_max) {
-      if (resolved_.idm_dr_idr && (idmdr_nindex >= 2)) {
-        k *= pow(10.,
-                 1. / (ppr->k_per_decade_for_pk * ppr->idmdr_boost_k_per_decade_for_pk *
-                           idmdr_nindex +
-                       (ppr->k_per_decade_for_bao - ppr->k_per_decade_for_pk *
-                                                        ppr->idmdr_boost_k_per_decade_for_pk *
-                                                        idmdr_nindex) *
-                           (1. - tanh(pow((log(k) - log(ppr->k_bao_center * k_rec)) /
-                                              log(ppr->k_bao_width),
-                                          4)))));
-      }
-      else {
-        k *= pow(10.,
-                 1. / (ppr->k_per_decade_for_pk +
-                       (ppr->k_per_decade_for_bao - ppr->k_per_decade_for_pk) *
-                           (1. - tanh(pow((log(k) - log(ppr->k_bao_center * k_rec)) /
-                                              log(ppr->k_bao_width),
-                                          4)))));
-      }
-
-      k_[index_md_scalars_].push_back(k);
+    double k_per_decade = ppr->k_per_decade_for_pk;
+    if (resolved_.idm_dr_idr && (resolved_.idm_dr_idr->idm_dr().nindex_idm_dr() >= 2)) {
+      k_per_decade *= ppr->idmdr_boost_k_per_decade_for_pk *
+                      resolved_.idm_dr_idr->idm_dr().nindex_idm_dr();
     }
+    append_logarithmic_k_values(index_md_scalars_, k_per_decade, k_max);
 
     k_size_[index_md_scalars_] = static_cast<int>(k_[index_md_scalars_].size());
   }
 
-  /** - vector modes */
+  /** - vector and tensor modes: only the k needed for the CMB. As for the scalars, k_max tau_0 is at
+      least l_max + a margin: the Bessel tail above l carries power, for tensors up to the cut of the
+      B transfer function since the gravitational-wave source is not damped
+      (docs/superpowers/specs/2026-11-27-tensor-vector-k-range-design.md) */
+
+  auto add_cmb_only_mode = [&](int index_md, int m, double l_max, double margin) {
+    k                   = first_k(m);
+    k_max_cmb[index_md] = ppt->has_cls ? k_max_for_cmb(l_max, margin) : k;
+    k_max_cl[index_md]  = k_max_cmb[index_md];
+
+    class_test(k_max_cmb[index_md] < k, "buggy definition of k_min and/or k_max");
+
+    k_[index_md].push_back(k);
+    append_linear_k_values(index_md);
+
+    k_size_[index_md]     = static_cast<int>(k_[index_md].size());
+    k_size_cmb_[index_md] = k_size_[index_md];
+    k_size_cl_[index_md]  = k_size_[index_md];
+  };
 
   if (ppt->has_vectors) {
-    /* first value */
-    if (pba->sgnK == 0) {
-      /* K<0 (flat)  : start close to zero */
-      k_min = ppr->k_min_tau0 / background_module_->conformal_age_;
-    }
-    else if (pba->sgnK == -1) {
-      /* K<0 (open)  : start close to sqrt(-K)
-         (in transfer modules, for scalars, this will correspond to q close to zero;
-         for vectors and tensors, this value is even smaller than the minimum necessary value) */
-      k_min = sqrt(-pba->K + pow(ppr->k_min_tau0 / background_module_->conformal_age_ /
-                                     thermodynamics_module_->angular_rescaling_,
-                                 2));
-    }
-    else if (pba->sgnK == 1) {
-      /* K>0 (closed): start from q=sqrt(k2+(1+m)K) equal to 3sqrt(K), i.e. k=sqrt((8-m)K) */
-      k_min = sqrt((7. - 1.e-4) * pba->K);
-    }
-
-    /** - --> find k_max (as well as k_max_cmb[index_md_vectors_], k_max_cl[index_md_vectors_]) */
-
-    k_rec = 2. * _PI_ /
-            thermodynamics_module_
-                ->rs_rec_; /* comoving scale corresponding to sound horizon at recombination */
-
-    k_max_cmb[index_md_vectors_] = k_min;
-    k_max_cl[index_md_vectors_]  = k_min;
-    k_max                        = k_min;
-
-    if (ppt->has_cls) {
-      /* find k_max_cmb: */
-
-      /* choose a k_max_cmb corresponding to a wavelength on the last
-         scattering surface seen today under an angle smaller than
-         pi/lmax: this is equivalent to
-         k_max_cl*[comvoving.ang.diameter.distance] > l_max */
-
-      /* as for the scalars, at least l_max + a margin: the Bessel tail above l carries power
-         (docs/superpowers/specs/2026-11-27-tensor-vector-k-range-design.md) */
-      k_max_cmb[index_md_vectors_] =
-          std::max(ppr->k_max_tau0_over_l_max * ppt->l_vector_max,
-                   ppt->l_vector_max + ppr->k_max_tau0_above_l_max_vectors) /
-          background_module_->conformal_age_ / thermodynamics_module_->angular_rescaling_;
-      k_max_cl[index_md_vectors_] = k_max_cmb[index_md_vectors_];
-      k_max                       = k_max_cmb[index_md_vectors_];
-    }
-
-    /** - --> test that result for k_min, k_max make sense */
-
-    class_test(k_min < 0., "buggy definition of k_min");
-
-    class_test(k_max < 0., "buggy definition of k_max");
-
-    class_test(k_max < k_min, "buggy definition of k_min and/or k_max");
-
-    /* if K>0, the transfer function will be calculated for discrete
-       integer values of nu=3,4,5,... where nu=sqrt(k2+(1+m)K) and
-       m=0,1,2 for scalars/vectors/tensors. However we are free to
-       define in the perturbation module some arbitrary values of k:
-       later on, the transfer module will interpolate at values of k
-       corresponding exactly to integer values of nu. Hence, apart
-       from the value of k_min and the step size in the vicinity of
-       k_min, we define exactly the same sampling in the three cases
-       K=0, K<0, K>0 */
-
-    k_[index_md_vectors_].clear();
-
-    /* first value */
-
-    k = k_min;
-    k_[index_md_vectors_].push_back(k);
-
-    /* values until k_max_cmb[index_md_vectors_] */
-
-    append_linear_k_values(index_md_vectors_, k_rec, k_max_cmb[index_md_vectors_]);
-
-    k_size_cmb_[index_md_vectors_] = static_cast<int>(k_[index_md_vectors_].size());
-    k_size_cl_[index_md_vectors_]  = static_cast<int>(k_[index_md_vectors_].size());
-    k_size_[index_md_vectors_]     = static_cast<int>(k_[index_md_vectors_].size());
+    add_cmb_only_mode(index_md_vectors_, 1, ppt->l_vector_max, ppr->k_max_tau0_above_l_max_vectors);
   }
 
-  /** - tensor modes */
-
   if (ppt->has_tensors) {
-    /* first value */
-    if (pba->sgnK == 0) {
-      /* K<0 (flat)  : start close to zero */
-      k_min = ppr->k_min_tau0 / background_module_->conformal_age_;
-    }
-    else if (pba->sgnK == -1) {
-      /* K<0 (open)  : start close to sqrt(-K)
-         (in transfer modules, for scalars, this will correspond to q close to zero;
-         for vectors and tensors, this value is even smaller than the minimum necessary value) */
-      k_min = sqrt(-pba->K + pow(ppr->k_min_tau0 / background_module_->conformal_age_ /
-                                     thermodynamics_module_->angular_rescaling_,
-                                 2));
-    }
-    else if (pba->sgnK == 1) {
-      /* K>0 (closed): start from q=sqrt(k2+(1+m)K) equal to 3sqrt(K), i.e. k=sqrt((8-m)K) */
-      k_min = sqrt((6. - 1.e-4) * pba->K);
-    }
-
-    /** - --> find k_max (as well as k_max_cmb[index_md_tensors_], k_max_cl[index_md_tensors_]) */
-
-    k_rec = 2. * _PI_ /
-            thermodynamics_module_
-                ->rs_rec_; /* comoving scale corresponding to sound horizon at recombination */
-
-    k_max_cmb[index_md_tensors_] = k_min;
-    k_max_cl[index_md_tensors_]  = k_min;
-    k_max                        = k_min;
-
-    if (ppt->has_cls) {
-      /* find k_max_cmb[index_md_tensors_]: */
-
-      /* choose a k_max_cmb[index_md_tensors_] corresponding to a wavelength on the last
-         scattering surface seen today under an angle smaller than
-         pi/lmax: this is equivalent to
-         k_max_cl[index_md_tensors_]*[comvoving.ang.diameter.distance] > l_max */
-
-      /* as for the scalars, at least l_max + a margin: the gravitational-wave source is not
-         damped, so the Bessel tail above l carries power up to the cut of the B transfer
-         function (docs/superpowers/specs/2026-11-27-tensor-vector-k-range-design.md) */
-      k_max_cmb[index_md_tensors_] =
-          std::max(ppr->k_max_tau0_over_l_max * ppt->l_tensor_max,
-                   ppt->l_tensor_max + ppr->k_max_tau0_above_l_max_tensors) /
-          background_module_->conformal_age_ / thermodynamics_module_->angular_rescaling_;
-      k_max_cl[index_md_tensors_] = k_max_cmb[index_md_tensors_];
-      k_max                       = k_max_cmb[index_md_tensors_];
-    }
-
-    /** - --> test that result for k_min, k_max make sense */
-
-    class_test(k_min < 0., "buggy definition of k_min");
-
-    class_test(k_max < 0., "buggy definition of k_max");
-
-    class_test(k_max < k_min, "buggy definition of k_min and/or k_max");
-
-    /* if K>0, the transfer function will be calculated for discrete
-       integer values of nu=3,4,5,... where nu=sqrt(k2+(1+m)K) and
-       m=0,1,2 for scalars/vectors/tensors. However we are free to
-       define in the perturbation module some arbitrary values of k:
-       later on, the transfer module will interpolate at values of k
-       corresponding exactly to integer values of nu. Hence, apart
-       from the value of k_min and the step size in the vicinity of
-       k_min, we define exactly the same sampling in the three cases
-       K=0, K<0, K>0 */
-
-    k_[index_md_tensors_].clear();
-
-    /* first value */
-
-    k = k_min;
-    k_[index_md_tensors_].push_back(k);
-
-    /* values until k_max_cmb[index_md_tensors_] */
-
-    append_linear_k_values(index_md_tensors_, k_rec, k_max_cmb[index_md_tensors_]);
-
-    k_size_cmb_[index_md_tensors_] = static_cast<int>(k_[index_md_tensors_].size());
-    k_size_cl_[index_md_tensors_]  = static_cast<int>(k_[index_md_tensors_].size());
-    k_size_[index_md_tensors_]     = static_cast<int>(k_[index_md_tensors_].size());
+    add_cmb_only_mode(index_md_tensors_, 2, ppt->l_tensor_max, ppr->k_max_tau0_above_l_max_tensors);
   }
 
   /** - If user asked for k_output_values, add those to all k lists: */
@@ -1933,39 +1725,14 @@ void PerturbationsModule::perturb_get_k_list() {
     }
   }
 
-  /** - finally, find the global k_min and k_max for the ensemble of all modes 9scalars, vectors, tensors) */
+  /** - finally, find the global k_min and k_max for the ensemble of all modes (scalars, vectors, tensors) */
 
   k_min_ = _HUGE_;
   k_max_ = 0.;
-  if (ppt->has_scalars) {
-    k_min_ =
-        std::min(k_min_,
-                 k_[index_md_scalars_][0]); /* first value, inferred from perturbations structure */
-    k_max_ =
-        std::max(k_max_,
-                 k_[index_md_scalars_][k_size_[index_md_scalars_] -
-                                       1]); /* last value, inferred from perturbations structure */
+  for (const auto& k_list : k_) {
+    k_min_ = std::min(k_min_, k_list.front());
+    k_max_ = std::max(k_max_, k_list.back());
   }
-  if (ppt->has_vectors) {
-    k_min_ =
-        std::min(k_min_,
-                 k_[index_md_vectors_][0]); /* first value, inferred from perturbations structure */
-    k_max_ =
-        std::max(k_max_,
-                 k_[index_md_vectors_][k_size_[index_md_vectors_] -
-                                       1]); /* last value, inferred from perturbations structure */
-  }
-  if (ppt->has_tensors) {
-    k_min_ =
-        std::min(k_min_,
-                 k_[index_md_tensors_][0]); /* first value, inferred from perturbations structure */
-    k_max_ =
-        std::max(k_max_,
-                 k_[index_md_tensors_][k_size_[index_md_tensors_] -
-                                       1]); /* last value, inferred from perturbations structure */
-  }
-
-  /* RAII: k_max_cmb and k_max_cl cleaned up automatically */
 }
 
 /**
@@ -2696,10 +2463,10 @@ void PerturbationsModule::perturb_find_approximation_switches(
 
   /** - if there are switches, consider approximations one after each
       other.  Find switching time by bisection. Store all switches in
-      arbitrary order in array unsorted_tau_switch[ ] */
+      array tau_switch[ ], sorted in the end */
 
   else {
-    std::vector<double> unsorted_tau_switch(interval_number - 1);
+    std::vector<double> tau_switch(interval_number - 1);
 
     index_switch_tot = 0;
 
@@ -2717,7 +2484,7 @@ void PerturbationsModule::perturb_find_approximation_switches(
             return ppw->approx[index_ap] > flag_ini + index_switch;
           });
 
-          unsorted_tau_switch[index_switch_tot] = mid;
+          tau_switch[index_switch_tot] = mid;
           index_switch_tot++;
 
           tau_min = mid;
@@ -2732,21 +2499,9 @@ void PerturbationsModule::perturb_find_approximation_switches(
 
     /** - now sort interval limits in correct order */
 
-    index_switch_tot = 1;
-
-    while (index_switch_tot < interval_number) {
-      double next_tau_switch = tau_end;
-      for (index_switch = 0; index_switch < interval_number - 1; index_switch++) {
-        if ((unsorted_tau_switch[index_switch] > interval_limit[index_switch_tot - 1]) &&
-            (unsorted_tau_switch[index_switch] < next_tau_switch)) {
-          next_tau_switch = unsorted_tau_switch[index_switch];
-        }
-      }
-      interval_limit[index_switch_tot] = next_tau_switch;
-      index_switch_tot++;
-    }
-
-    interval_limit[index_switch_tot] = tau_end;
+    std::sort(tau_switch.begin(), tau_switch.end());
+    std::copy(tau_switch.begin(), tau_switch.end(), interval_limit + 1);
+    interval_limit[interval_number] = tau_end;
 
     /** - store each approximation in chronological order */
 
@@ -2792,110 +2547,40 @@ void PerturbationsModule::perturb_find_approximation_switches(
                  num_switching_at_given_time);
 
       if (ppt->perturbations_verbose > 2) {
+        /* the approximations of the module (index -1 if absent), each with its only switch */
+        const std::pair<int, const char*> approximations[] = {
+            {ppw->index_ap_tca, "switch off tight-coupling approximation"},
+            {ppw->index_ap_rsa, "switch on radiation streaming approximation"},
+            {ppw->index_ap_rsa_idr, "switch on dark radiation streaming approximation"},
+            {ppw->index_ap_tca_idm_dr, "switch off dark tight-coupling approximation"},
+            {ppw->index_ap_ufa, "switch on ur fluid approximation"},
+            {ppw->index_ap_ncdmfa, "switch on ncdm fluid approximation"},
+        };
+        const char* mode = _scalars_ ? "" : (_vectors_ ? " for vectors" : " for tensors");
+        for (const auto& [index, what] : approximations) {
+          if ((index >= 0) &&
+              (interval_approx[index_switch][index] != interval_approx[index_switch - 1][index])) {
+            printf("Mode k=%e: will %s%s at tau=%e\n", k, what, mode, interval_limit[index_switch]);
+          }
+        }
+
         if (_scalars_) {
-          if ((interval_approx[index_switch - 1][ppw->index_ap_tca] == static_cast<int>(tca_on)) &&
-              (interval_approx[index_switch][ppw->index_ap_tca] == static_cast<int>(tca_off))) {
-            fprintf(stdout,
-                    "Mode k=%e: will switch off tight-coupling approximation at tau=%e\n",
-                    k,
-                    interval_limit[index_switch]);
-          }
-          //fprintf(stderr,"Mode k=%e: will switch off tight-coupling approximation at tau=%e\n",k,interval_limit[index_switch]);  //TBC
-
-          if ((interval_approx[index_switch - 1][ppw->index_ap_rsa] == static_cast<int>(rsa_off)) &&
-              (interval_approx[index_switch][ppw->index_ap_rsa] == static_cast<int>(rsa_on))) {
-            fprintf(stdout,
-                    "Mode k=%e: will switch on radiation streaming approximation at tau=%e\n",
-                    k,
-                    interval_limit[index_switch]);
-          }
-
-          if (resolved_.idm_dr_idr) {
-            if ((interval_approx[index_switch - 1][ppw->index_ap_rsa_idr] ==
-                 static_cast<int>(rsa_idr_off)) &&
-                (interval_approx[index_switch][ppw->index_ap_rsa_idr] ==
-                 static_cast<int>(rsa_idr_on))) {
-              fprintf(stdout,
-                      "Mode k=%e: will switch on dark radiation streaming approximation at "
-                      "tau=%e\n",
-                      k,
-                      interval_limit[index_switch]);
-            }
-          }
-
-          if (resolved_.idm_dr_idr) {
-            if ((interval_approx[index_switch - 1][ppw->index_ap_tca_idm_dr] ==
-                 static_cast<int>(tca_idm_dr_on)) &&
-                (interval_approx[index_switch][ppw->index_ap_tca_idm_dr] ==
-                 static_cast<int>(tca_idm_dr_off))) {
-              fprintf(stdout,
-                      "Mode k=%e: will switch off dark tight-coupling approximation at tau=%e\n",
-                      k,
-                      interval_limit[index_switch]);
-            }
-          }
-
           for (size_t i = 0; i < all_species_.size(); ++i) {
             for (int which = 0; which < all_species_[i]->ApproximationCount(); ++which) {
               const int slot = ppw->species_approx_index[i] + which;
               if (interval_approx[index_switch][slot] != interval_approx[index_switch - 1][slot]) {
-                fprintf(stdout,
-                        "Mode k=%e: %s will switch its approximation %d to regime %d at tau=%e\n",
-                        k,
-                        all_species_[i]->name().c_str(),
-                        which,
-                        interval_approx[index_switch][slot],
-                        interval_limit[index_switch]);
+                printf("Mode k=%e: %s will switch its approximation %d to regime %d at tau=%e\n",
+                       k,
+                       all_species_[i]->name().c_str(),
+                       which,
+                       interval_approx[index_switch][slot],
+                       interval_limit[index_switch]);
               }
             }
-          }
-
-          if (!resolved_.ur.empty()) {
-            if ((interval_approx[index_switch - 1][ppw->index_ap_ufa] ==
-                 static_cast<int>(ufa_off)) &&
-                (interval_approx[index_switch][ppw->index_ap_ufa] == static_cast<int>(ufa_on))) {
-              fprintf(stdout,
-                      "Mode k=%e: will switch on ur fluid approximation at tau=%e\n",
-                      k,
-                      interval_limit[index_switch]);
-            }
-          }
-          if (all_species_.has_ncdm()) {
-            if ((interval_approx[index_switch - 1][ppw->index_ap_ncdmfa] ==
-                 static_cast<int>(ncdmfa_off)) &&
-                (interval_approx[index_switch][ppw->index_ap_ncdmfa] ==
-                 static_cast<int>(ncdmfa_on))) {
-              fprintf(stdout,
-                      "Mode k=%e: will switch on ncdm fluid approximation at tau=%e\n",
-                      k,
-                      interval_limit[index_switch]);
-            }
-          }
-        }
-
-        if (_tensors_) {
-          if ((interval_approx[index_switch - 1][ppw->index_ap_tca] == static_cast<int>(tca_on)) &&
-              (interval_approx[index_switch][ppw->index_ap_tca] == static_cast<int>(tca_off))) {
-            fprintf(stdout,
-                    "Mode k=%e: will switch off tight-coupling approximation for tensors at "
-                    "tau=%e\n",
-                    k,
-                    interval_limit[index_switch]);
-          }
-
-          if ((interval_approx[index_switch - 1][ppw->index_ap_rsa] == static_cast<int>(rsa_off)) &&
-              (interval_approx[index_switch][ppw->index_ap_rsa] == static_cast<int>(rsa_on))) {
-            fprintf(stdout,
-                    "Mode k=%e: will switch on radiation streaming approximation for tensors at "
-                    "tau=%e\n",
-                    k,
-                    interval_limit[index_switch]);
           }
         }
       }
     }
-
-    /* RAII: unsorted_tau_switch cleaned up automatically */
 
     perturb_approximations(index_md, k, tau_end, ppw);
   }
@@ -3276,10 +2961,6 @@ void PerturbationsModule::perturb_vector_init(
 
       if ((pa_old[ppw->index_ap_tca] == static_cast<int>(tca_on)) &&
           (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_off))) {
-        if (ppt->perturbations_verbose > 2) {
-          fprintf(stdout, "Mode k=%e: switch off tight-coupling approximation at tau=%e\n", k, tau);
-        }
-
         const auto& new_g_lay = static_cast<const PhotonsSpecies::PerturbLayout&>(
             *ppv->photon_layout);
         resolved_.photons
@@ -3313,60 +2994,11 @@ void PerturbationsModule::perturb_vector_init(
             ppw->pv->y[ppw->pv->index_pt_perturbed_recombination_delta_chi];
       }
 
-      /* -- case of switching on radiation streaming
-         approximation. Provide correct initial conditions to new set
-         of variables */
-
-      if ((pa_old[ppw->index_ap_rsa] == static_cast<int>(rsa_off)) &&
-          (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on))) {
-        if (ppt->perturbations_verbose > 2) {
-          fprintf(stdout,
-                  "Mode k=%e: switch on radiation streaming approximation at tau=%e with "
-                  "Omega_r=%g\n",
-                  k,
-                  tau,
-                  ppw->pvecback[background_module_->index_bg_Omega_r_]);
-        }
-      }
-
-      /* -- case of switching on ur fluid
-         approximation. Provide correct initial conditions to new set
-         of variables */
-
-      if (!resolved_.ur.empty()) {
-        if ((pa_old[ppw->index_ap_ufa] == static_cast<int>(ufa_off)) &&
-            (ppw->approx[ppw->index_ap_ufa] == static_cast<int>(ufa_on))) {
-          if (ppt->perturbations_verbose > 2) {
-            fprintf(stdout, "Mode k=%e: switch on ur fluid approximation at tau=%e\n", k, tau);
-          }
-        }
-      }
-
-      /* Case of switching on rsa for interacting dark radiation */
-      if (resolved_.idm_dr_idr) {
-        if ((pa_old[ppw->index_ap_rsa_idr] == static_cast<int>(rsa_idr_off)) &&
-            (ppw->approx[ppw->index_ap_rsa_idr] == static_cast<int>(rsa_idr_on))) {
-          if (ppt->perturbations_verbose > 2) {
-            fprintf(stdout,
-                    "Mode k=%e: switch on dark radiation approximation at tau=%e\n",
-                    k,
-                    tau);
-          }
-        }
-      }
-
       if (resolved_.idm_dr_idr) {
         /* Case of switching off interacting dark radiation tight coupling approximation */
 
         if ((pa_old[ppw->index_ap_tca_idm_dr] == static_cast<int>(tca_idm_dr_on)) &&
             (ppw->approx[ppw->index_ap_tca_idm_dr] == static_cast<int>(tca_idm_dr_off))) {
-          if (ppt->perturbations_verbose > 2) {
-            fprintf(stdout,
-                    "Mode k=%e: switch off dark tight coupling approximation at tau=%e\n",
-                    k,
-                    tau);
-          }
-
           /* idr is always free streaming if tca_idm_dr is on */
           const auto& idm_dr_idr = *resolved_.idm_dr_idr;
           if (resolved_.idr_nature == idr_free_streaming) {
@@ -3381,19 +3013,6 @@ void PerturbationsModule::perturb_vector_init(
                 6. / 7. * k * ppv->y[new_idr_lay.idx_shear] /
                 ppw->pvecthermo[thermodynamics_module_->index_th_dmu_idm_dr_] /
                 idm_dr_idr.idr().alpha_idm_dr()[1];
-          }
-        }
-      }
-
-      /* -- case of switching on ncdm fluid
-         approximation. Provide correct initial conditions to new set
-         of variables */
-
-      if (all_species_.has_ncdm()) {
-        if ((pa_old[ppw->index_ap_ncdmfa] == static_cast<int>(ncdmfa_off)) &&
-            (ppw->approx[ppw->index_ap_ncdmfa] == static_cast<int>(ncdmfa_on))) {
-          if (ppt->perturbations_verbose > 2) {
-            fprintf(stdout, "Mode k=%e: switch on ncdm fluid approximation at tau=%e\n", k, tau);
           }
         }
       }
@@ -3437,12 +3056,6 @@ void PerturbationsModule::perturb_vector_init(
 
       if ((pa_old[ppw->index_ap_tca] == static_cast<int>(tca_on)) &&
           (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_off))) {
-        if (ppt->perturbations_verbose > 2) {
-          fprintf(stdout,
-                  "Mode k=%e: switch off tight-coupling approximation at tau=%e for vector modes\n",
-                  k,
-                  tau);
-        }
         background_module_->background_at_tau(tau,
                                               pba->normal_info,
                                               pba->inter_normal,
@@ -3459,21 +3072,6 @@ void PerturbationsModule::perturb_vector_init(
                                                 PhotonsSpecies::VectorState{v_fl -
                                                                                 R / (1. + R) * slip,
                                                                             ppw->tca_T2_vector});
-      }
-
-      /* -- case of switching on radiation streaming approximation: the photons and the ur
-         hierarchy are no longer evolved, nothing to hand over */
-
-      if ((pa_old[ppw->index_ap_rsa] == static_cast<int>(rsa_off)) &&
-          (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on))) {
-        if (ppt->perturbations_verbose > 2) {
-          fprintf(stdout,
-                  "Mode k=%e: switch on radiation streaming approximation at tau=%e with "
-                  "Omega_r=%g\n",
-                  k,
-                  tau,
-                  ppw->pvecback[background_module_->index_bg_Omega_r_]);
-        }
       }
     }
 
@@ -3518,10 +3116,6 @@ void PerturbationsModule::perturb_vector_init(
 
       if ((pa_old[ppw->index_ap_tca] == static_cast<int>(tca_on)) &&
           (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_off))) {
-        if (ppt->perturbations_verbose > 2) {
-          fprintf(stdout, "Mode k=%e: switch off tight-coupling approximation at tau=%e\n", k, tau);
-        }
-
         /* Hand the exact hierarchy the state tight coupling was standing in for. */
         /* gw'' from the last Einstein evaluation, which is at (or within one
            rejected step of) this switch time. It only enters the first-order
@@ -3539,22 +3133,6 @@ void PerturbationsModule::perturb_vector_init(
                                                     *ppv->photon_layout),
                                                 ppv->y.data(),
                                                 tca);
-      }
-
-      /* -- case of switching on radiation streaming
-         approximation. Provide correct initial conditions to new set
-         of variables */
-
-      if ((pa_old[ppw->index_ap_rsa] == static_cast<int>(rsa_off)) &&
-          (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on))) {
-        if (ppt->perturbations_verbose > 2) {
-          fprintf(stdout,
-                  "Mode k=%e: switch on radiation streaming approximation at tau=%e with "
-                  "Omega_r=%g\n",
-                  k,
-                  tau,
-                  ppw->pvecback[background_module_->index_bg_Omega_r_]);
-        }
       }
     }
 
@@ -3832,13 +3410,17 @@ void PerturbationsModule::perturb_initial_conditions(
        l3_ur. Since om*tau is the leading order of these modes, they
        start no later than om*tau = start_isocurvature_at_omega_tau. */
 
-    /** - --> (b.2.) Cold dark matter Isocurvature */
+    /** - --> (b.2.) Cold dark matter and baryon Isocurvature */
 
-    if ((ppt->has_cdi) && (index_ic == index_ic_cdi_)) {
-      class_test(resolved_.cdm == nullptr, "not consistent to ask for CDI in absence of CDM!");
+    const bool is_cdi = (ppt->has_cdi) && (index_ic == index_ic_cdi_);
+    const bool is_bi  = (ppt->has_bi) && (index_ic == index_ic_bi_);
+    if (is_cdi || is_bi) {
+      const double frac = is_cdi ? fraccdm : fracb;
+      class_test(is_cdi && resolved_.cdm == nullptr,
+                 "not consistent to ask for CDI in absence of CDM!");
 
-      ic_ctx.delta_g_ic = ppr->entropy_ini * fraccdm * om * tau * (-2. / 3. + om * tau / 4.);
-      ic_ctx.theta_g_ic = -ppr->entropy_ini * fraccdm * om * ktau_two / 12.;
+      ic_ctx.delta_g_ic = ppr->entropy_ini * frac * om * tau * (-2. / 3. + om * tau / 4.);
+      ic_ctx.theta_g_ic = -ppr->entropy_ini * frac * om * ktau_two / 12.;
       ic_ctx.delta_ur   = 0.;
       ic_ctx.theta_ur   = 0.;
       ic_ctx.shear_ur   = 0.;
@@ -3847,36 +3429,14 @@ void PerturbationsModule::perturb_initial_conditions(
       if (!resolved_.ur.empty() || (all_species_.has_ncdm())) {
         ic_ctx.delta_ur = ic_ctx.delta_g_ic;
         ic_ctx.theta_ur = ic_ctx.theta_g_ic;
-        ic_ctx.shear_ur = -ppr->entropy_ini * fraccdm * ktau_two * tau * om / 6. /
-                          (2. * fracnu + 15.);
+        ic_ctx.shear_ur = -ppr->entropy_ini * frac * ktau_two * tau * om / 6. / (2. * fracnu + 15.);
       }
 
-      ic_ctx.eta = -ppr->entropy_ini * fraccdm * om * tau * (1. / 6. - om * tau / 16.);
+      ic_ctx.eta = -ppr->entropy_ini * frac * om * tau * (1. / 6. - om * tau / 16.);
       dispatch_species_ic();
     }
 
-    /** - --> (b.3.) Baryon Isocurvature */
-
-    if ((ppt->has_bi) && (index_ic == index_ic_bi_)) {
-      ic_ctx.delta_g_ic = ppr->entropy_ini * fracb * om * tau * (-2. / 3. + om * tau / 4.);
-      ic_ctx.theta_g_ic = -ppr->entropy_ini * fracb * om * ktau_two / 12.;
-      ic_ctx.delta_ur   = 0.;
-      ic_ctx.theta_ur   = 0.;
-      ic_ctx.shear_ur   = 0.;
-      ic_ctx.l3_ur      = 0.;
-
-      if (!resolved_.ur.empty() || (all_species_.has_ncdm())) {
-        ic_ctx.delta_ur = ic_ctx.delta_g_ic;
-        ic_ctx.theta_ur = ic_ctx.theta_g_ic;
-        ic_ctx.shear_ur = -ppr->entropy_ini * fracb * ktau_two * tau * om / 6. /
-                          (2. * fracnu + 15.);
-      }
-
-      ic_ctx.eta = -ppr->entropy_ini * fracb * om * tau * (1. / 6. - om * tau / 16.);
-      dispatch_species_ic();
-    }
-
-    /** - --> (b.4.) Neutrino density Isocurvature */
+    /** - --> (b.3.) Neutrino density Isocurvature */
 
     if ((ppt->has_nid) && (index_ic == index_ic_nid_)) {
       class_test(resolved_.ur.empty() && !all_species_.has_ncdm(),
@@ -3894,7 +3454,7 @@ void PerturbationsModule::perturb_initial_conditions(
       dispatch_species_ic();
     }
 
-    /** - --> (b.5.) Neutrino velocity Isocurvature */
+    /** - --> (b.4.) Neutrino velocity Isocurvature */
 
     if ((ppt->has_niv) && (index_ic == index_ic_niv_)) {
       class_test(resolved_.ur.empty() && !all_species_.has_ncdm(),
@@ -4374,52 +3934,64 @@ void PerturbationsModule::perturb_approximations(int index_md,
   tau_h = 1. / (ppw->pvecback[background_module_->index_bg_H_] *
                 ppw->pvecback[background_module_->index_bg_a_]);
 
-  /** - for scalar modes: */
+  /** - evaluate thermodynamical quantities with thermodynamics_module_->thermodynamics_at_z() */
+
+  thermodynamics_module_->thermodynamics_at_z(1. / ppw->pvecback[background_module_->index_bg_a_] -
+                                                  1., /* redshift z=1/a-1 */
+                                              ppw->inter_mode,
+                                              &(ppw->last_index_thermo),
+                                              ppw->pvecback.data(),
+                                              ppw->pvecthermo.data());
+
+  /** - tight-coupling approximation: off if \f$ \kappa'=0 \f$ (recombination is finished), otherwise
+      on as long as the recombination time scale \f$ \tau_{\gamma} = 1/ \kappa' \f$ is short enough,
+      by the triggers of the mode */
+
+  ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_off);
+
+  if (ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_] != 0.) {
+    tau_c = 1. / ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_];
+
+    class_test(tau_c < 0.,
+               "tau_c = 1/kappa' should always be positive unless there is something wrong in "
+               "the thermodynamics module. However you have here tau_c=%e at z=%e, conformal "
+               "time=%e x_e=%e. (This could come from the interpolation of a too poorly sampled "
+               "reionisation history?).\n",
+               tau_c,
+               1. / ppw->pvecback[background_module_->index_bg_a_] - 1.,
+               tau,
+               ppw->pvecthermo[thermodynamics_module_->index_th_xe_]);
+
+    double trigger_tau_h = ppr->tight_coupling_trigger_tau_c_over_tau_h;
+    double trigger_tau_k = ppr->tight_coupling_trigger_tau_c_over_tau_k;
+    if (_vectors_) {
+      trigger_tau_h = ppr->tight_coupling_trigger_tau_c_over_tau_h_vec;
+      trigger_tau_k = ppr->tight_coupling_trigger_tau_c_over_tau_k_vec;
+    }
+    if (_tensors_) {
+      trigger_tau_h = ppr->tight_coupling_trigger_tau_c_over_tau_h_ten;
+      trigger_tau_k = ppr->tight_coupling_trigger_tau_c_over_tau_k_ten;
+    }
+
+    if ((tau_c / tau_h < trigger_tau_h) && (tau_c / tau_k < trigger_tau_k)) {
+      ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_on);
+    }
+  }
+
+  /** - radiation streaming approximation */
+
+  if ((tau / tau_k > ppr->radiation_streaming_trigger_tau_over_tau_k) &&
+      (tau > thermodynamics_module_->tau_free_streaming_) &&
+      (ppr->radiation_streaming_approximation != static_cast<int>(rsa_method::rsa_none))) {
+    ppw->approx[ppw->index_ap_rsa] = static_cast<int>(rsa_on);
+  }
+  else {
+    ppw->approx[ppw->index_ap_rsa] = static_cast<int>(rsa_off);
+  }
+
+  /** - for scalar modes, the approximations of the other species: */
 
   if (_scalars_) {
-    /** - --> (a) evaluate thermodynamical quantities with thermodynamics_module_->thermodynamics_at_z() */
-
-    thermodynamics_module_
-        ->thermodynamics_at_z(1. / ppw->pvecback[background_module_->index_bg_a_] -
-                                  1., /* redshift z=1/a-1 */
-                              ppw->inter_mode,
-                              &(ppw->last_index_thermo),
-                              ppw->pvecback.data(),
-                              ppw->pvecthermo.data());
-
-    /** - ---> (b.1.) if \f$ \kappa'=0 \f$, recombination is finished; tight-coupling approximation must be off */
-
-    if (ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_] == 0.) {
-      ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_off);
-    }
-
-    /** - ---> (b.2.) if \f$ \kappa' \neq 0 \f$, recombination is not finished: check tight-coupling approximation */
-
-    else {
-      /** - ----> (b.2.a) compute recombination time scale for photons, \f$ \tau_{\gamma} = 1/ \kappa' \f$ */
-      tau_c = 1. / ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_];
-
-      class_test(tau_c < 0.,
-                 "tau_c = 1/kappa' should always be positive unless there is something wrong in "
-                 "the thermodynamics module. However you have here tau_c=%e at z=%e, conformal "
-                 "time=%e x_e=%e. (This could come from the interpolation of a too poorly sampled "
-                 "reionisation history?).\n",
-                 tau_c,
-                 1. / ppw->pvecback[background_module_->index_bg_a_] - 1.,
-                 tau,
-                 ppw->pvecthermo[thermodynamics_module_->index_th_xe_]);
-
-      /** - ----> (b.2.b) check whether tight-coupling approximation should be on */
-
-      if ((tau_c / tau_h < ppr->tight_coupling_trigger_tau_c_over_tau_h) &&
-          (tau_c / tau_k < ppr->tight_coupling_trigger_tau_c_over_tau_k)) {
-        ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_on);
-      }
-      else {
-        ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_off);
-      }
-    }
-
     if (resolved_.idm_dr_idr) {
       const auto& idm_dr_idr = *resolved_.idm_dr_idr;
       if (ppw->pvecthermo[thermodynamics_module_->index_th_dmu_idm_dr_] == 0.) {
@@ -4444,17 +4016,6 @@ void PerturbationsModule::perturb_approximations(int index_md,
           ppw->approx[ppw->index_ap_tca_idm_dr] = static_cast<int>(tca_idm_dr_off);
         }
       }
-    }
-
-    /** - --> (c) free-streaming approximations */
-
-    if ((tau / tau_k > ppr->radiation_streaming_trigger_tau_over_tau_k) &&
-        (tau > thermodynamics_module_->tau_free_streaming_) &&
-        (ppr->radiation_streaming_approximation != static_cast<int>(rsa_method::rsa_none))) {
-      ppw->approx[ppw->index_ap_rsa] = static_cast<int>(rsa_on);
-    }
-    else {
-      ppw->approx[ppw->index_ap_rsa] = static_cast<int>(rsa_off);
     }
 
     /* interacting dark radiation free streaming approximation*/
@@ -4494,92 +4055,12 @@ void PerturbationsModule::perturb_approximations(int index_md,
       }
     }
 
-    /** - --> (d) approximations owned by species */
+    /* approximations owned by species */
     for (size_t i = 0; i < all_species_.size(); ++i) {
       for (int which = 0; which < all_species_[i]->ApproximationCount(); ++which) {
         ppw->approx[ppw->species_approx_index[i] + which] =
             all_species_[i]->ApproximationRegimeAt(which, k, ppw->pvecback.data());
       }
-    }
-  }
-
-  /** - for vector modes: as for tensors, with the vector triggers */
-
-  if (_vectors_) {
-    thermodynamics_module_
-        ->thermodynamics_at_z(1. / ppw->pvecback[background_module_->index_bg_a_] -
-                                  1., /* redshift z=1/a-1 */
-                              ppw->inter_mode,
-                              &(ppw->last_index_thermo),
-                              ppw->pvecback.data(),
-                              ppw->pvecthermo.data());
-
-    if (ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_] == 0.) {
-      ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_off);
-    }
-    else {
-      tau_c = 1. / ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_];
-      if ((tau_c / tau_h < ppr->tight_coupling_trigger_tau_c_over_tau_h_vec) &&
-          (tau_c / tau_k < ppr->tight_coupling_trigger_tau_c_over_tau_k_vec)) {
-        ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_on);
-      }
-      else {
-        ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_off);
-      }
-    }
-
-    if ((tau / tau_k > ppr->radiation_streaming_trigger_tau_over_tau_k) &&
-        (tau > thermodynamics_module_->tau_free_streaming_) &&
-        (ppr->radiation_streaming_approximation != static_cast<int>(rsa_method::rsa_none))) {
-      ppw->approx[ppw->index_ap_rsa] = static_cast<int>(rsa_on);
-    }
-    else {
-      ppw->approx[ppw->index_ap_rsa] = static_cast<int>(rsa_off);
-    }
-  }
-
-  /** - for tensor modes: */
-
-  if (_tensors_) {
-    /** - --> (a) evaluate thermodynamical quantities with thermodynamics_module_->thermodynamics_at_z() */
-
-    thermodynamics_module_
-        ->thermodynamics_at_z(1. / ppw->pvecback[background_module_->index_bg_a_] -
-                                  1., /* redshift z=1/a-1 */
-                              ppw->inter_mode,
-                              &(ppw->last_index_thermo),
-                              ppw->pvecback.data(),
-                              ppw->pvecthermo.data());
-
-    /** - ---> (b.1.) if \f$ \kappa'=0 \f$, recombination is finished; tight-coupling approximation must be off */
-
-    if (ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_] == 0.) {
-      ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_off);
-    }
-
-    /** - ---> (b.2.) if \f$ \kappa' \neq 0 \f$, recombination is not finished: check tight-coupling approximation */
-
-    else {
-      /** - ----> (b.2.a) compute recombination time scale for photons, \f$ \tau_{\gamma} = 1/ \kappa' \f$ */
-      tau_c = 1. / ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_];
-
-      /** - ----> (b.2.b) check whether tight-coupling approximation should be on */
-      if ((tau_c / tau_h < ppr->tight_coupling_trigger_tau_c_over_tau_h_ten) &&
-          (tau_c / tau_k < ppr->tight_coupling_trigger_tau_c_over_tau_k_ten)) {
-        ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_on);
-      }
-      else {
-        ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_off);
-      }
-    }
-
-    if ((tau / tau_k > ppr->radiation_streaming_trigger_tau_over_tau_k) &&
-        (tau > thermodynamics_module_->tau_free_streaming_) &&
-        (ppr->radiation_streaming_approximation != static_cast<int>(rsa_method::rsa_none))) {
-      ppw->approx[ppw->index_ap_rsa] = static_cast<int>(rsa_on);
-    }
-    else {
-      ppw->approx[ppw->index_ap_rsa] = static_cast<int>(rsa_off);
     }
   }
 }
@@ -5475,7 +4956,7 @@ void PerturbationsModule::perturb_print_variables(double tau,
 
   double delta_temp = 0.;
   double delta_chi  = 0.;
-  if ((ppt->has_perturbed_recombination) &&
+  if (_scalars_ && (ppt->has_perturbed_recombination) &&
       (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_off))) {
     delta_temp = y[ppw->pv->index_pt_perturbed_recombination_delta_temp];
     delta_chi  = y[ppw->pv->index_pt_perturbed_recombination_delta_chi];
@@ -5760,20 +5241,6 @@ void PerturbationsModule::perturb_derivs(double tau,
     double metric_shear      = 0.;
     double metric_ufa_class  = 0.;
 
-    /* perturbed recombination (just to simplify the notation) */
-    double H0              = 0.;
-    double Nnow            = 0.;
-    double n_H             = 0.;
-    double fHe             = 0.;
-    double delta_temp      = 0.;
-    double delta_chi       = 0.;
-    double chi             = 0.;
-    double alpha_rec       = 0.;
-    double delta_alpha_rec = 0.;
-    double a_rad           = 0.;
-    double Compton_CR      = 0.;
-    double Tb_in_K         = 0.;
-
     /** - --> (a) define short-cut notations for the scalar perturbations */
     const auto& g_dr_lay = static_cast<const PhotonsSpecies::PerturbLayout&>(*pv->photon_layout);
     if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_off)) {
@@ -5785,48 +5252,7 @@ void PerturbationsModule::perturb_derivs(double tau,
     double delta_b       = y[b_dr_lay.idx_delta];
     double theta_b       = y[b_dr_lay.idx_theta];
 
-    /** - --> (b) perturbed recombination **/
-
-    if ((ppt->has_perturbed_recombination) &&
-        (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_off))) {
-      delta_temp = y[ppw->pv->index_pt_perturbed_recombination_delta_temp];
-
-      delta_chi = y[ppw->pv->index_pt_perturbed_recombination_delta_chi];
-      chi       = pvecthermo[thermodynamics_module_->index_th_xe_];
-
-      // Conversion of H0 in inverse seconds (pba->H0 is [H0/c] in inverse Mpcs)
-      H0 = pba->H0 * _c_ / _Mpc_over_m_;
-
-      //Computation of Nnow in SI units
-      Nnow = 3. * H0 * H0 * pba->Omega0_b * (1. - thermodynamics_module_->YHe_) /
-             (8. * _PI_ * _G_ * _m_H_);
-
-      // total amount of hydrogen today
-      n_H = Nnow / (a * a * a);
-
-      // Helium-to-hydrogen ratio
-      fHe = thermodynamics_module_->YHe_ / (_not4_ * (1 - thermodynamics_module_->YHe_));
-
-      // The constant such that rho_gamma = a_rad * T^4
-      a_rad = 8. / 15. * pow(_PI_, 5) * pow(_k_B_, 4) / pow(_c_ * _h_P_, 3);
-
-      // Compton cooling rate in Mpc^(-1)
-      Compton_CR = 8. / 3. * _sigma_ * a_rad / (_m_e_ * _c_ * _c_) * _Mpc_over_m_;
-
-      // Temperature is already in Kelvin
-      Tb_in_K = pvecthermo[thermodynamics_module_->index_th_Tb_];
-
-      // Alpha in m^3/s, cf. Recfast paper
-      alpha_rec = 1.14 * 4.309e-19 * pow((Tb_in_K * 1e-4), -0.6166) /
-                  (1 + 0.6703 * pow((Tb_in_K * 1e-4), 0.53));
-
-      // delta alpha, dimensionless
-      delta_alpha_rec = (-0.6166 + 0.6703 * pow((Tb_in_K * 1e-4), 0.53) * (-0.6166 - 0.53)) /
-                        (1 + 0.6703 * pow((Tb_in_K * 1e-4), 0.53)) * delta_temp;
-
-    }  // end of perturbed recombination related quantities
-
-    /** - --> (c) compute metric-related quantities (depending on gauge; additional gauges can be coded below)
+    /** - --> (b) compute metric-related quantities (depending on gauge; additional gauges can be coded below)
 
         - Each continuity equation contains a term in (theta+metric_continuity) with
         metric_continuity = (h_prime/2) in synchronous gauge, (-3 phi_prime) in newtonian gauge
@@ -5837,8 +5263,6 @@ void PerturbationsModule::perturb_derivs(double tau,
         - Each shear derivative equation contains a source term metric_shear equal to
         metric_shear = (h_prime+6eta_prime)/2 in synchronous gauge, 0 in newtonian gauge
 
-        - metric_shear_prime is the derivative of metric_shear
-
         - In the ufa_class approximation, the leading-order source term is (h_prime/2) in synchronous gauge,
         (-3 (phi_prime+psi_prime)) in newtonian gauge: we approximate the later by (-6 phi_prime) */
 
@@ -5846,26 +5270,24 @@ void PerturbationsModule::perturb_derivs(double tau,
       metric_continuity = pvecmetric[ppw->index_mt_h_prime] / 2.;
       metric_euler      = 0.;
       metric_shear      = k2 * pvecmetric[ppw->index_mt_alpha];
-      //metric_shear_prime = k2 * pvecmetric[ppw->index_mt_alpha_prime];
-      metric_ufa_class = pvecmetric[ppw->index_mt_h_prime] / 2.;
+      metric_ufa_class  = pvecmetric[ppw->index_mt_h_prime] / 2.;
     }
 
     if (ppt->gauge == possible_gauges::newtonian) {
       metric_continuity = -3. * pvecmetric[ppw->index_mt_phi_prime];
       metric_euler      = k2 * pvecmetric[ppw->index_mt_psi];
       metric_shear      = 0.;
-      //metric_shear_prime = 0.;
-      metric_ufa_class = -6. * pvecmetric[ppw->index_mt_phi_prime];
+      metric_ufa_class  = -6. * pvecmetric[ppw->index_mt_phi_prime];
     }
 
-    /** - --> (d) if some approximation schemes are turned on, enforce a few y[] values computed in perturb_einstein */
+    /** - --> (c) if some approximation schemes are turned on, enforce a few y[] values computed in perturb_einstein */
 
     if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on)) {
       delta_g = ppw->rsa_delta_g;
       theta_g = ppw->rsa_theta_g;
     }
 
-    /** - --> (e-pre) populate scalar context for species PerturbDerivs */
+    /** - --> (d) populate scalar context for species PerturbDerivs */
     {
       auto& ctx             = ppw->scalar_ctx;
       ctx.k                 = k;
@@ -5910,18 +5332,42 @@ void PerturbationsModule::perturb_derivs(double tau,
        after the species loop because it reads dy[baryon.idx_delta]. */
     if ((ppt->has_perturbed_recombination) &&
         (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_off))) {
+      const double delta_temp = y[pv->index_pt_perturbed_recombination_delta_temp];
+      const double delta_chi  = y[pv->index_pt_perturbed_recombination_delta_chi];
+      const double chi        = pvecthermo[thermodynamics_module_->index_th_xe_];
+      const double Tb         = pvecthermo[thermodynamics_module_->index_th_Tb_]; /* in K */
+
+      // number density of hydrogen in SI units
+      const double n_H = thermodynamics_module_->n_e_ / (a * a * a);
+
+      // Helium-to-hydrogen ratio
+      const double fHe = thermodynamics_module_->YHe_ /
+                         (_not4_ * (1 - thermodynamics_module_->YHe_));
+
+      // The constant such that rho_gamma = a_rad * T^4
+      const double a_rad = 8. / 15. * pow(_PI_, 5) * pow(_k_B_, 4) / pow(_c_ * _h_P_, 3);
+
+      // Compton cooling rate in Mpc^(-1)
+      const double Compton_CR = 8. / 3. * _sigma_ * a_rad / (_m_e_ * _c_ * _c_) * _Mpc_over_m_;
+
+      // Case-B recombination coefficient in m^3/s, cf. Recfast paper, and its relative perturbation
+      const double T4              = Tb * 1e-4;
+      const double alpha_rec       = 1.14 * _a_PPB_ * 1.e-19 * pow(T4, _b_PPB_) /
+                                     (1 + _c_PPB_ * pow(T4, _d_PPB_));
+      const double delta_alpha_rec = (_b_PPB_ + _c_PPB_ * pow(T4, _d_PPB_) * (_b_PPB_ - _d_PPB_)) /
+                                     (1 + _c_PPB_ * pow(T4, _d_PPB_)) * delta_temp;
+
       /* alpha * n_H is in inverse seconds, so we have to multiply it by Mpc_in_sec */
-      dy[ppw->pv->index_pt_perturbed_recombination_delta_chi] =
-          -alpha_rec * a * chi * n_H * (delta_alpha_rec + delta_chi + delta_b) * _Mpc_over_m_ / _c_;
+      dy[pv->index_pt_perturbed_recombination_delta_chi] = -alpha_rec * a * chi * n_H *
+                                                           (delta_alpha_rec + delta_chi + delta_b) *
+                                                           _Mpc_over_m_ / _c_;
 
       /* see the documentation for this formula */
-      dy[ppw->pv->index_pt_perturbed_recombination_delta_temp] =
+      dy[pv->index_pt_perturbed_recombination_delta_temp] =
           2. / 3. * dy[b_dr_lay.idx_delta] -
           a * Compton_CR * pow(pba->T_cmb / a, 4) * chi / (1. + chi + fHe) *
-              ((1. - pba->T_cmb / a / pvecthermo[thermodynamics_module_->index_th_Tb_]) *
-                   (delta_g + delta_chi * (1. + fHe) / (1. + chi + fHe)) +
-               pba->T_cmb / a / pvecthermo[thermodynamics_module_->index_th_Tb_] *
-                   (delta_temp - 1. / 4. * delta_g));
+              ((1. - pba->T_cmb / a / Tb) * (delta_g + delta_chi * (1. + fHe) / (1. + chi + fHe)) +
+               pba->T_cmb / a / Tb * (delta_temp - 1. / 4. * delta_g));
     }
 
     /** - --> metric */
@@ -6049,7 +5495,8 @@ void PerturbationsModule::perturb_derivs(double tau,
 
 /**
  * Compute the baryon-photon slip (theta_g - theta_b)' and the photon
- * shear in the tight-coupling approximation
+ * shear in the tight-coupling approximation.
+ * Reads what perturb_derivs has put in ppw->scalar_ctx for the same time.
  *
  * @param y                        Input: vector of perturbations
  * @param pppaw Input/Output: in input, fixed parameters (e.g. indices); in output, slip and shear
@@ -6061,9 +5508,6 @@ void PerturbationsModule::perturb_tca_slip_and_shear(const double* y,
 
   /** - rename the fields of the input structure (just to avoid heavy notations) */
 
-  double k  = pppaw->k;
-  double k2 = k * k;
-
   struct perturb_workspace* ppw = pppaw->ppw;
 
   double* pvecback          = ppw->pvecback.data();
@@ -6071,32 +5515,34 @@ void PerturbationsModule::perturb_tca_slip_and_shear(const double* y,
   double* pvecmetric        = ppw->pvecmetric.data();
   struct perturb_vector* pv = ppw->pv.get();
 
-  /** - compute related background quantities */
+  /** - quantities that perturb_derivs has just computed */
 
-  double a                   = pvecback[background_module_->index_bg_a_];
-  double a_prime_over_a      = pvecback[background_module_->index_bg_H_] * a;
-  double a_primeprime_over_a = pvecback[background_module_->index_bg_H_prime_] * a +
-                               2. * a_prime_over_a * a_prime_over_a;
-  double R = 4. / 3. * all_species_.photons().Rho(pvecback) / all_species_.baryons().Rho(pvecback);
-  double s2_squared = 1. - 3. * pba->K / k2;
-
-  /** - --> (a) define short-cut notations for the scalar perturbations */
-  const auto& g_tca_lay = static_cast<const PhotonsSpecies::PerturbLayout&>(*pv->photon_layout);
-  const auto& b_tca_lay = static_cast<const BaryonsSpecies::PerturbLayout&>(*pv->baryon_layout);
-  double delta_g        = 0.;
-  double theta_g        = 0.;
-  if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_off)) {
-    delta_g = y[g_tca_lay.idx_delta];
-    theta_g = y[g_tca_lay.idx_theta];
-  }
-  double delta_b = y[b_tca_lay.idx_delta];
-  double theta_b = y[b_tca_lay.idx_theta];
-  double cb2     = pvecthermo[thermodynamics_module_->index_th_cb2_];
+  const PerturbScalarContext& ctx = ppw->scalar_ctx;
+  const double k2                 = ctx.k2;
+  const double a_prime_over_a     = ctx.a_prime_over_a;
+  const double R                  = ctx.R;
+  const double s2_squared         = ctx.s2_squared;
+  const double metric_continuity  = ctx.metric_continuity;
+  const double metric_euler       = ctx.metric_euler;
+  const double metric_shear       = ctx.metric_shear;
+  const double delta_g            = ctx.delta_g;
+  const double theta_g            = ctx.theta_g;
+  const double delta_b            = ctx.delta_b;
+  const double theta_b            = ctx.theta_b;
+  const double cb2                = ppw->pvecthermo[thermodynamics_module_->index_th_cb2_];
   /* during TCA one can show that sound speed = adiabatic sound speed,
      so no need to take into account corrections from perturbed
      recombination here */
 
-  /** - --> (b) define short-cut notations used only in tight-coupling approximation */
+  /** - only used here: a''/a, and the derivative of metric_shear (zero in newtonian gauge) */
+
+  const double a_primeprime_over_a = pvecback[background_module_->index_bg_H_prime_] * ctx.a +
+                                     2. * a_prime_over_a * a_prime_over_a;
+  const double metric_shear_prime  = (ppt->gauge == possible_gauges::synchronous)
+                                         ? k2 * pvecmetric[ppw->index_mt_alpha_prime]
+                                         : 0.;
+
+  /** - define short-cut notations used only in tight-coupling approximation */
   double tau_c = 1. / pvecthermo[thermodynamics_module_->index_th_dkappa_]; /* inverse of opacity */
   double dtau_c        = -pvecthermo[thermodynamics_module_->index_th_ddkappa_] * tau_c *
                          tau_c;           /* its first derivative wrt conformal time */
@@ -6120,48 +5566,6 @@ void PerturbationsModule::perturb_tca_slip_and_shear(const double* y,
                            2. * a_prime_over_a * a_prime_over_a * R / (1 + R)) *
                           R / (1 + R) / (1 + R);
     }
-  }
-
-  /** - --> (c) compute metric-related quantities (depending on gauge; additional gauges can be coded below)
-
-      - Each continuity equation contains a term in (theta+metric_continuity) with
-      metric_continuity = (h_prime/2) in synchronous gauge, (-3 phi_prime) in newtonian gauge
-
-      - Each Euler equation contains a source term metric_euler with
-      metric_euler = 0 in synchronous gauge, (k2 psi) in newtonian gauge
-
-      - Each shear derivative equation contains a source term metric_shear equal to
-      metric_shear = (h_prime+6eta_prime)/2 in synchronous gauge, 0 in newtonian gauge
-
-      - metric_shear_prime is the derivative of metric_shear
-
-      - In the ufa_class approximation, the leading-order source term is (h_prime/2) in synchronous gauge,
-      (-3 (phi_prime+psi_prime)) in newtonian gauge: we approximate the later by (-6 phi_prime) */
-
-  double metric_continuity  = 0.;
-  double metric_euler       = 0.;
-  double metric_shear       = 0.;
-  double metric_shear_prime = 0.;
-
-  if (ppt->gauge == possible_gauges::synchronous) {
-    metric_continuity  = pvecmetric[ppw->index_mt_h_prime] / 2.;
-    metric_euler       = 0.;
-    metric_shear       = k2 * pvecmetric[ppw->index_mt_alpha];
-    metric_shear_prime = k2 * pvecmetric[ppw->index_mt_alpha_prime];
-  }
-
-  if (ppt->gauge == possible_gauges::newtonian) {
-    metric_continuity  = -3. * pvecmetric[ppw->index_mt_phi_prime];
-    metric_euler       = k2 * pvecmetric[ppw->index_mt_psi];
-    metric_shear       = 0.;
-    metric_shear_prime = 0.;
-  }
-
-  /** - --> (d) if some approximation schemes are turned on, enforce a few y[ ] values computed in perturb_einstein */
-
-  /* free-streaming photon velocity */
-  if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on)) {
-    theta_g = ppw->rsa_theta_g;
   }
 
   /** - ---> like Ma & Bertschinger */

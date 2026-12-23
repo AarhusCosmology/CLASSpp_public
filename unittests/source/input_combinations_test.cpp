@@ -187,6 +187,22 @@ void CheckClosedModes() {
   }
 }
 
+/* Modes that stop at different k share one list of q: vectors to l = 200 beside tensors to l = 500
+   were refused, since the list was compared with the k of the first mode alone. */
+void CheckVectorsBesideTensors() {
+  std::vector<std::vector<double>> tt;
+  for (const char* modes : {"v", "v,t"}) {
+    FileContent fc = With({{"output", "tCl"}, {"modes", modes}, {"l_max_vectors", "200"}});
+    Cosmology cosmology{fc};
+    tt.push_back(cosmology.GetSpectraModule()
+                     ->cl_output(200, cosmology.GetPerturbationsModule()->index_md_vectors_)
+                     .at("tt"));
+  }
+  const double d = MaxDeviation(tt[0], tt[1], 150);
+  std::printf("vector TT alone and beside tensors: %.1e\n", d);
+  assert(d < 1e-4);  // 5e-6 measured
+}
+
 /* The densities in the N-body gauge do not depend on the gauge the run was made in, and neither does
    delta_scf of the k_output_values files, which is given in the Newtonian gauge. The shift to the
    N-body gauge lacked its 1/k^2 for every species, and the scalar field had both shifts wrong. */
@@ -246,6 +262,7 @@ int main() {
   CheckHalfTanhFromTau();
   CheckInflationStoppedByHand();
   CheckClosedModes();
+  CheckVectorsBesideTensors();
   CheckGaugeOfTheOutput();
   std::printf("input_combinations_test passed\n");
   return 0;

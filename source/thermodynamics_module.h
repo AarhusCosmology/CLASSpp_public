@@ -177,10 +177,8 @@ class ThermodynamicsModule : public BaseModule {
   double thermodynamics_delta_neff_at_bbn();
   void thermodynamics_helium_from_bbn();
   void thermodynamics_helium_from_bbn_network();
-  void thermodynamics_onthespot_energy_injection(recombination* preco,
-                                                 double z,
-                                                 double* energy_rate);
-  void thermodynamics_energy_injection(recombination* preco, double z, double* energy_rate);
+  void thermodynamics_onthespot_energy_injection(double z, double* energy_rate);
+  void thermodynamics_energy_injection(double z, double* energy_rate);
   void thermodynamics_reionization_function(double z, reionization* preio, double* xe);
   void thermodynamics_reionization(recombination* preco, reionization* preio, double* pvecback);
   void thermodynamics_reionization_sample(recombination* preco,

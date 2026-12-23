@@ -53,29 +53,35 @@ std::map<std::string, int> SpectraModule::cl_output_index_map() const {
   }
 
   int index = static_cast<int>(index_map.size());
+  for (const std::string& name : binned_cl_names()) {
+    index_map[name] = index++;
+  }
+  return index_map;
+}
+
+std::vector<std::string> SpectraModule::binned_cl_names() const {
+  auto dens = [](int index_d) { return "dens[" + std::to_string(index_d + 1) + "]"; };
+  auto lens = [](int index_d) { return "lens[" + std::to_string(index_d + 1) + "]"; };
+
+  std::vector<std::string> names;
   if (has_dd_) {
     for (int index_d1 = 0; index_d1 < d_size_; index_d1++) {
       for (int index_d2 = index_d1; index_d2 <= std::min(index_d1 + psp->non_diag, d_size_ - 1);
            index_d2++) {
-        std::string key = "dens[" + std::to_string(index_d1 + 1) + "]-dens[" +
-                          std::to_string(index_d2 + 1) + "]";
-        index_map[key]  = index++;
+        names.push_back(dens(index_d1) + "-" + dens(index_d2));
       }
     }
   }
   if (has_pd_) {
     for (int index_d1 = 0; index_d1 < d_size_; index_d1++) {
-      std::string key = "phi-dens[" + std::to_string(index_d1 + 1) + "]";
-      index_map[key]  = index++;
+      names.push_back("phi-" + dens(index_d1));
     }
   }
   if (has_ll_) {
     for (int index_d1 = 0; index_d1 < d_size_; index_d1++) {
       for (int index_d2 = index_d1; index_d2 <= std::min(index_d1 + psp->non_diag, d_size_ - 1);
            index_d2++) {
-        std::string key = "lens[" + std::to_string(index_d1 + 1) + "]-lens[" +
-                          std::to_string(index_d2 + 1) + "]";
-        index_map[key]  = index++;
+        names.push_back(lens(index_d1) + "-" + lens(index_d2));
       }
     }
   }
@@ -84,13 +90,11 @@ std::map<std::string, int> SpectraModule::cl_output_index_map() const {
       for (int index_d2 = std::max(index_d1 - psp->non_diag, 0);
            index_d2 <= std::min(index_d1 + psp->non_diag, d_size_ - 1);
            index_d2++) {
-        std::string key = "dens[" + std::to_string(index_d1 + 1) + "]-lens[" +
-                          std::to_string(index_d2 + 1) + "]";
-        index_map[key]  = index++;
+        names.push_back(dens(index_d1) + "-" + lens(index_d2));
       }
     }
   }
-  return index_map;
+  return names;
 }
 
 std::map<std::string, std::vector<double>> SpectraModule::cl_output(int lmax, int index_md) const {
@@ -105,39 +109,12 @@ std::map<std::string, std::vector<double>> SpectraModule::cl_output(int lmax, in
                     lmax,
                     l_max_tot_);
 
-  std::vector<double*> cl_md(md_size_);
-  std::vector<double> cl_md_data(md_size_ * ct_size_);
-  for (int index_md = 0; index_md < md_size_; index_md++) {
-    cl_md[index_md] = &(cl_md_data[index_md * ct_size_]);
-  }
-
-  // Room for the C_l of every pair of initial conditions, in each mode that has several.
-  // Also with a single mode: sizing this only when md_size_ > 1 left it empty for scalars
-  // with two initial conditions, and spectra_cl_at_l wrote past it (classy crashed, until
-  // 2026-11-20).
-  int cl_md_ic_size = 0;
-  for (int index_md = 0; index_md < md_size_; index_md++) {
-    if (perturbations_module_->ic_size_[index_md] > 1) {
-      cl_md_ic_size += ic_ic_size_[index_md] * ct_size_;
-    }
-  }
-  std::vector<double*> cl_md_ic(md_size_);
-  std::vector<double> cl_md_ic_data(cl_md_ic_size);
-  int cl_md_ic_index = 0;
-  for (int index_md = 0; index_md < md_size_; index_md++) {
-    if (perturbations_module_->ic_size_[index_md] > 1) {
-      cl_md_ic[index_md]  = &cl_md_ic_data[cl_md_ic_index];
-      cl_md_ic_index     += ic_ic_size_[index_md] * ct_size_;
-    }
-  }
-
   // One vector per C_l type, zero at l = 0 and 1.
   std::vector<std::vector<double>> cl(ct_size_, std::vector<double>(lmax + 1, 0.0));
-  std::vector<double> cl_tot(ct_size_);
+  ClAtL cl_at_l;
   for (int l = 2; l <= lmax; l++) {
-    spectra_cl_at_l(l, cl_tot.data(), cl_md.data(), cl_md_ic.data());
-    /* spectra_cl_at_l fills cl_md only with several modes; one mode alone is the total */
-    const double* cl_l = (index_md < 0 || md_size_ == 1) ? cl_tot.data() : cl_md[index_md];
+    spectra_cl_at_l(l, cl_at_l);
+    const std::vector<double>& cl_l = (index_md < 0) ? cl_at_l.total : cl_at_l.by_mode[index_md];
     for (int index_ct = 0; index_ct < ct_size_; ++index_ct) {
       cl[index_ct][l] = cl_l[index_ct];
     }
@@ -160,221 +137,58 @@ std::map<std::string, std::vector<double>> SpectraModule::cl_output(int lmax, in
  * This function can be called from whatever module at whatever time,
  * valid for the lifetime of the module instance.
  *
- * @param l          Input: multipole number
- * @param cl_tot     Output: total \f$C_l\f$'s for all types (TT, TE, EE, etc..)
- * @param cl_md      Output: \f$C_l\f$'s for all types (TT, TE, EE, etc..) decomposed mode by mode (scalar, tensor, ...) when relevant
- * @param cl_md_ic   Output: \f$C_l\f$'s for all types (TT, TE, EE, etc..) decomposed by pairs of initial conditions (adiabatic, isocurvatures) for each mode (usually, only for the scalar mode) when relevant
+ * @param l   Input: multipole number
+ * @param cl  Output: \f$C_l\f$'s for all types (TT, TE, EE, etc..), sized here
  */
 
-void SpectraModule::spectra_cl_at_l(
-    double l,
-    double* cl_tot, /* array with argument cl_tot[index_ct] (must be already allocated) */
-    double**
-        cl_md, /* array with argument cl_md[index_md][index_ct] (must be already allocated only if several modes) */
-    double**
-        cl_md_ic /* array with argument cl_md_ic[index_md][index_ic1_ic2*ct_size_+index_ct] (must be already allocated for a given mode only if several ic's) */
-) const {
-  /** Summary: */
+void SpectraModule::spectra_cl_at_l(double l, ClAtL& cl) const {
+  const int l_int = static_cast<int>(l);
 
-  /** - define local variables */
+  cl.total.assign(ct_size_, 0.);
+  cl.by_mode.resize(md_size_);
+  cl.by_ic.resize(md_size_);
 
-  int last_index;
-  int index_md;
-  int index_ic1;
-  int index_ic2;
-  int index_ic1_ic2;
-  int index_ct;
+  for (int index_md = 0; index_md < md_size_; index_md++) {
+    std::vector<double>& cl_mode = cl.by_mode[index_md];
+    std::vector<double>& cl_ic   = cl.by_ic[index_md];
+    const int row_size           = ic_ic_size_[index_md] * ct_size_;
+    cl_mode.assign(ct_size_, 0.);
+    cl_ic.assign(row_size, 0.);
 
-  /** - (a) treat case in which there is only one mode and one initial condition.
-      Then, only cl_tot needs to be filled. */
-
-  if ((md_size_ == 1) && (ic_size_[0] == 1)) {
-    index_md = 0;
-    if (static_cast<int>(l) <= l_[l_size_[index_md] - 1]) {
-      /* interpolate at l */
+    /** - interpolate all pairs of initial conditions and types at l; zero beyond the table */
+    if (l_int <= l_[l_size_[index_md] - 1]) {
+      int last_index;
       array_interpolate_spline(l_.data(),
                                l_size_[index_md],
                                cl_[index_md].data(),
                                ddcl_[index_md].data(),
-                               ct_size_,
+                               row_size,
                                l,
                                &last_index,
-                               cl_tot,
-                               ct_size_);
-      spectra_acoustic_at_l(index_md, l, cl_tot);
+                               cl_ic.data(),
+                               row_size);
+      spectra_acoustic_at_l(index_md, l, cl_ic.data());
+    }
 
-      /* set to zero for the types such that l<l_max */
-      for (index_ct = 0; index_ct < ct_size_; index_ct++) {
-        if (static_cast<int>(l) > l_max_ct_[index_md][index_ct]) {
-          cl_tot[index_ct] = 0.;
+    for (int index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
+      for (int index_ic2 = index_ic1; index_ic2 < ic_size_[index_md]; index_ic2++) {
+        const int index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic2, ic_size_[index_md]);
+        const double weight     = (index_ic1 == index_ic2) ? 1. : 2.;
+        for (int index_ct = 0; index_ct < ct_size_; index_ct++) {
+          double& cl_pair = cl_ic[index_ic1_ic2 * ct_size_ + index_ct];
+          /** - set to zero the types not computed up to l, and the uncorrelated pairs */
+          if ((l_int > l_max_ct_[index_md][index_ct]) || !is_non_zero_[index_md][index_ic1_ic2]) {
+            cl_pair = 0.;
+          }
+          /** - sum over the pairs of initial conditions */
+          cl_mode[index_ct] += weight * cl_pair;
         }
       }
     }
-    else {
-      for (index_ct = 0; index_ct < ct_size_; index_ct++) {
-        cl_tot[index_ct] = 0.;
-      }
-    }
-  }
 
-  /** - (b) treat case in which there is only one mode
-      with several initial condition.
-      Fill cl_md_ic[index_md=0] and sum it to get cl_tot. */
-
-  if ((md_size_ == 1) && (ic_size_[0] > 1)) {
-    index_md = 0;
-    for (index_ct = 0; index_ct < ct_size_; index_ct++) {
-      cl_tot[index_ct] = 0.;
-    }
-    for (index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
-      for (index_ic2 = index_ic1; index_ic2 < ic_size_[index_md]; index_ic2++) {
-        index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic2, ic_size_[index_md]);
-        if ((static_cast<int>(l) <= l_[l_size_[index_md] - 1]) &&
-            (is_non_zero_[index_md][index_ic1_ic2])) {
-          array_interpolate_spline(l_.data(),
-                                   l_size_[index_md],
-                                   cl_[index_md].data(),
-                                   ddcl_[index_md].data(),
-                                   ic_ic_size_[index_md] * ct_size_,
-                                   l,
-                                   &last_index,
-                                   cl_md_ic[index_md],
-                                   ic_ic_size_[index_md] * ct_size_);
-          spectra_acoustic_at_l(index_md, l, cl_md_ic[index_md]);
-
-          for (index_ct = 0; index_ct < ct_size_; index_ct++) {
-            if (static_cast<int>(l) > l_max_ct_[index_md][index_ct]) {
-              cl_md_ic[index_md][index_ic1_ic2 * ct_size_ + index_ct] = 0.;
-            }
-          }
-        }
-        else {
-          for (index_ct = 0; index_ct < ct_size_; index_ct++) {
-            cl_md_ic[index_md][index_ic1_ic2 * ct_size_ + index_ct] = 0.;
-          }
-        }
-
-        /* compute cl_tot by summing over cl_md_ic */
-        for (index_ct = 0; index_ct < ct_size_; index_ct++) {
-          if (index_ic1 == index_ic2) {
-            cl_tot[index_ct] += cl_md_ic[index_md][index_ic1_ic2 * ct_size_ + index_ct];
-          }
-          else {
-            cl_tot[index_ct] += 2. * cl_md_ic[index_md][index_ic1_ic2 * ct_size_ + index_ct];
-          }
-        }
-      }
-    }
-  }
-
-  /** - (c) loop over modes */
-
-  if (md_size_ > 1) {
-    for (index_ct = 0; index_ct < ct_size_; index_ct++) {
-      cl_tot[index_ct] = 0.;
-    }
-
-    for (index_md = 0; index_md < md_size_; index_md++) {
-      /** - --> (c.1.) treat case in which the mode under consideration
-          has only one initial condition.
-          Fill cl_md[index_md]. */
-
-      if (ic_size_[index_md] == 1) {
-        if (static_cast<int>(l) <= l_[l_size_[index_md] - 1]) {
-          array_interpolate_spline(l_.data(),
-                                   l_size_[index_md],
-                                   cl_[index_md].data(),
-                                   ddcl_[index_md].data(),
-                                   ct_size_,
-                                   l,
-                                   &last_index,
-                                   cl_md[index_md],
-                                   ct_size_);
-          spectra_acoustic_at_l(index_md, l, cl_md[index_md]);
-
-          for (index_ct = 0; index_ct < ct_size_; index_ct++) {
-            if (static_cast<int>(l) > l_max_ct_[index_md][index_ct]) {
-              cl_md[index_md][index_ct] = 0.;
-            }
-          }
-        }
-        else {
-          for (index_ct = 0; index_ct < ct_size_; index_ct++) {
-            cl_md[index_md][index_ct] = 0.;
-          }
-        }
-      }
-
-      /** - --> (c.2.) treat case in which the mode under consideration
-          has several initial conditions.
-          Fill cl_md_ic[index_md] and sum it to get cl_md[index_md] */
-
-      if (ic_size_[index_md] > 1) {
-        if (static_cast<int>(l) <= l_[l_size_[index_md] - 1]) {
-          /* interpolate all ic and ct */
-          array_interpolate_spline(l_.data(),
-                                   l_size_[index_md],
-                                   cl_[index_md].data(),
-                                   ddcl_[index_md].data(),
-                                   ic_ic_size_[index_md] * ct_size_,
-                                   l,
-                                   &last_index,
-                                   cl_md_ic[index_md],
-                                   ic_ic_size_[index_md] * ct_size_);
-          spectra_acoustic_at_l(index_md, l, cl_md_ic[index_md]);
-
-          /* set to zero some of the components */
-          for (index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
-            for (index_ic2 = index_ic1; index_ic2 < ic_size_[index_md]; index_ic2++) {
-              index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic2, ic_size_[index_md]);
-              for (index_ct = 0; index_ct < ct_size_; index_ct++) {
-                if ((static_cast<int>(l) > l_max_ct_[index_md][index_ct]) ||
-                    (!is_non_zero_[index_md][index_ic1_ic2])) {
-                  cl_md_ic[index_md][index_ic1_ic2 * ct_size_ + index_ct] = 0.;
-                }
-              }
-            }
-          }
-        }
-        /* if l was too big, set anyway all components to zero */
-        else {
-          for (index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
-            for (index_ic2 = index_ic1; index_ic2 < ic_size_[index_md]; index_ic2++) {
-              index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic2, ic_size_[index_md]);
-              for (index_ct = 0; index_ct < ct_size_; index_ct++) {
-                cl_md_ic[index_md][index_ic1_ic2 * ct_size_ + index_ct] = 0.;
-              }
-            }
-          }
-        }
-
-        /* sum up all ic for each mode */
-
-        for (index_ct = 0; index_ct < ct_size_; index_ct++) {
-          cl_md[index_md][index_ct] = 0.;
-
-          for (index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
-            for (index_ic2 = index_ic1; index_ic2 < ic_size_[index_md]; index_ic2++) {
-              index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic2, ic_size_[index_md]);
-
-              if (index_ic1 == index_ic2) {
-                cl_md[index_md][index_ct] +=
-                    cl_md_ic[index_md][index_ic1_ic2 * ct_size_ + index_ct];
-              }
-              else {
-                cl_md[index_md][index_ct] +=
-                    2. * cl_md_ic[index_md][index_ic1_ic2 * ct_size_ + index_ct];
-              }
-            }
-          }
-        }
-      }
-
-      /** - --> (c.3.) add contribution of cl_md[index_md] to cl_tot */
-
-      for (index_ct = 0; index_ct < ct_size_; index_ct++) {
-        cl_tot[index_ct] += cl_md[index_md][index_ct];
-      }
+    /** - sum over the modes */
+    for (int index_ct = 0; index_ct < ct_size_; index_ct++) {
+      cl.total[index_ct] += cl_mode[index_ct];
     }
   }
 }
@@ -427,7 +241,10 @@ void SpectraModule::spectra_indices() {
   if (scalar_density || scalar_potential) {
     d_size_ = ppt->selection_num;
   }
-  const int num_missing_pairs = (d_size_ - psp->non_diag) * (d_size_ - 1 - psp->non_diag);
+  /* pairs of bins at most non_diag apart: unordered (dd, ll) and ordered (dl) */
+  const int num_far_pairs     = (d_size_ - psp->non_diag) * (d_size_ - 1 - psp->non_diag);
+  const int num_pairs         = (d_size_ * (d_size_ + 1) - num_far_pairs) / 2;
+  const int num_ordered_pairs = d_size_ * d_size_ - num_far_pairs;
 
   int index_ct = 0;
 
@@ -451,19 +268,13 @@ void SpectraModule::spectra_indices() {
   has_ep_ = polarization && scalar_lcmb;
   class_define_index(index_ct_ep_, has_ep_, index_ct, 1);
   has_dd_ = scalar_density;
-  class_define_index(index_ct_dd_,
-                     has_dd_,
-                     index_ct,
-                     (d_size_ * (d_size_ + 1) - num_missing_pairs) / 2);
+  class_define_index(index_ct_dd_, has_dd_, index_ct, num_pairs);
   has_pd_ = scalar_lcmb && scalar_density;
   class_define_index(index_ct_pd_, has_pd_, index_ct, d_size_);
   has_ll_ = scalar_potential;
-  class_define_index(index_ct_ll_,
-                     has_ll_,
-                     index_ct,
-                     (d_size_ * (d_size_ + 1) - num_missing_pairs) / 2);
+  class_define_index(index_ct_ll_, has_ll_, index_ct, num_pairs);
   has_dl_ = scalar_density && scalar_potential;
-  class_define_index(index_ct_dl_, has_dl_, index_ct, d_size_ * d_size_ - num_missing_pairs);
+  class_define_index(index_ct_dl_, has_dl_, index_ct, num_ordered_pairs);
 
   ct_size_ = index_ct;
 
@@ -477,96 +288,29 @@ void SpectraModule::spectra_indices() {
     l_max_ct_[index_md].assign(ct_size_, 0);
   }
 
+  /* `number` types from index_ct on; an absent type has index -1 */
+  auto set_l_max = [this](int index_md, int index_ct, int number, int l_max) {
+    for (int i = 0; (index_ct >= 0) && (i < number); i++) {
+      l_max_ct_[index_md][index_ct + i] = l_max;
+    }
+  };
   if (ppt->has_scalars) {
-    /* spectra computed up to l_scalar_max */
-
-    if (has_tt_) {
-      l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_tt_] = ppt->l_scalar_max;
+    const int index_md = perturbations_module_->index_md_scalars_;
+    for (const int index_cmb :
+         {index_ct_tt_, index_ct_ee_, index_ct_te_, index_ct_pp_, index_ct_tp_, index_ct_ep_}) {
+      set_l_max(index_md, index_cmb, 1, ppt->l_scalar_max);
     }
-    if (has_ee_) {
-      l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_ee_] = ppt->l_scalar_max;
-    }
-    if (has_te_) {
-      l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_te_] = ppt->l_scalar_max;
-    }
-    if (has_pp_) {
-      l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_pp_] = ppt->l_scalar_max;
-    }
-    if (has_tp_) {
-      l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_tp_] = ppt->l_scalar_max;
-    }
-    if (has_ep_) {
-      l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_ep_] = ppt->l_scalar_max;
-    }
-
-    /* spectra computed up to l_lss_max */
-
-    if (has_dd_) {
-      for (index_ct = index_ct_dd_;
-           index_ct < index_ct_dd_ + (d_size_ * (d_size_ + 1) -
-                                      (d_size_ - psp->non_diag) * (d_size_ - 1 - psp->non_diag)) /
-                                         2;
-           index_ct++) {
-        l_max_ct_[perturbations_module_->index_md_scalars_][index_ct] = ppt->l_lss_max;
-      }
-    }
-
-    if (has_pd_) {
-      for (index_ct = index_ct_pd_; index_ct < index_ct_pd_ + d_size_; index_ct++) {
-        l_max_ct_[perturbations_module_->index_md_scalars_][index_ct] = std::min(ppt->l_scalar_max,
-                                                                                 ppt->l_lss_max);
-      }
-    }
-
-    if (has_ll_) {
-      for (index_ct = index_ct_ll_;
-           index_ct < index_ct_ll_ + (d_size_ * (d_size_ + 1) -
-                                      (d_size_ - psp->non_diag) * (d_size_ - 1 - psp->non_diag)) /
-                                         2;
-           index_ct++) {
-        l_max_ct_[perturbations_module_->index_md_scalars_][index_ct] = ppt->l_lss_max;
-      }
-    }
-
-    if (has_dl_) {
-      for (index_ct = index_ct_dl_;
-           index_ct < index_ct_dl_ + (d_size_ * d_size_ -
-                                      (d_size_ - psp->non_diag) * (d_size_ - 1 - psp->non_diag));
-           index_ct++) {
-        l_max_ct_[perturbations_module_->index_md_scalars_][index_ct] = ppt->l_lss_max;
-      }
-    }
+    set_l_max(index_md, index_ct_dd_, num_pairs, ppt->l_lss_max);
+    set_l_max(index_md, index_ct_pd_, d_size_, std::min(ppt->l_scalar_max, ppt->l_lss_max));
+    set_l_max(index_md, index_ct_ll_, num_pairs, ppt->l_lss_max);
+    set_l_max(index_md, index_ct_dl_, num_ordered_pairs, ppt->l_lss_max);
   }
-  if (ppt->has_vectors) {
-    /* spectra computed up to l_vector_max */
-    const int md = perturbations_module_->index_md_vectors_;
-    if (has_tt_) {
-      l_max_ct_[md][index_ct_tt_] = ppt->l_vector_max;
+  for (const int index_cmb : {index_ct_tt_, index_ct_ee_, index_ct_te_, index_ct_bb_}) {
+    if (ppt->has_vectors) {
+      set_l_max(perturbations_module_->index_md_vectors_, index_cmb, 1, ppt->l_vector_max);
     }
-    if (has_ee_) {
-      l_max_ct_[md][index_ct_ee_] = ppt->l_vector_max;
-    }
-    if (has_te_) {
-      l_max_ct_[md][index_ct_te_] = ppt->l_vector_max;
-    }
-    if (has_bb_) {
-      l_max_ct_[md][index_ct_bb_] = ppt->l_vector_max;
-    }
-  }
-  if (ppt->has_tensors) {
-    /* spectra computed up to l_tensor_max */
-
-    if (has_tt_) {
-      l_max_ct_[perturbations_module_->index_md_tensors_][index_ct_tt_] = ppt->l_tensor_max;
-    }
-    if (has_ee_) {
-      l_max_ct_[perturbations_module_->index_md_tensors_][index_ct_ee_] = ppt->l_tensor_max;
-    }
-    if (has_te_) {
-      l_max_ct_[perturbations_module_->index_md_tensors_][index_ct_te_] = ppt->l_tensor_max;
-    }
-    if (has_bb_) {
-      l_max_ct_[perturbations_module_->index_md_tensors_][index_ct_bb_] = ppt->l_tensor_max;
+    if (ppt->has_tensors) {
+      set_l_max(perturbations_module_->index_md_tensors_, index_cmb, 1, ppt->l_tensor_max);
     }
   }
 

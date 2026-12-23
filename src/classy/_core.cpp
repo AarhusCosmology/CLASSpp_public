@@ -201,6 +201,11 @@ class PyCosmology {
     return nl().method == nl_none ? pk_linear : pk_nonlinear;
   }
 
+  int PkIndex(bool cb) {
+    const NonlinearModule& module = nonlinear_module();
+    return cb ? module.index_pk_cluster_ : module.index_pk_m_;
+  }
+
   double Pk(double k, double z, int index_pk, pk_outputs output) {
     double pk = 0.;
     cosmo().GetNonlinearModule()->nonlinear_pk_at_k_and_z(output, k, z, index_pk, &pk, nullptr);
@@ -347,22 +352,24 @@ class PyCosmology {
     if (k_size > k.shape(0) || z_size > z.shape(0)) {
       throw nb::value_error("k_size and z_size must not exceed the lengths of k and z");
     }
-    std::vector<double> pk(k_size * z_size);
-    std::vector<double> pk_cb(pk.size());
     const auto module = cosmo().GetNonlinearModule();
-    // An empty request is answered here, without asking the module for no k or no z.
-    if (!pk.empty()) {
-      module->nonlinear_pks_at_kvec_and_zvec(nonlinear ? pk_nonlinear : pk_linear,
-                                             k.data(),
-                                             static_cast<int>(k_size),
-                                             z.data(),
-                                             static_cast<int>(z_size),
-                                             pk.data(),
-                                             pk_cb.data());
-    }
-    nb::object pk_array = ToArray(std::move(pk));
+    auto pk_grid      = [&](int index_pk) {
+      std::vector<double> pk(k_size * z_size);
+      // An empty request is answered here, without asking the module for no k or no z.
+      if (!pk.empty()) {
+        module->nonlinear_pk_at_kvec_and_zvec(nonlinear ? pk_nonlinear : pk_linear,
+                                              index_pk,
+                                              k.data(),
+                                              static_cast<int>(k_size),
+                                              z.data(),
+                                              static_cast<int>(z_size),
+                                              pk.data());
+      }
+      return ToArray(std::move(pk));
+    };
+    nb::object pk_array = pk_grid(module->index_pk_m_);
     // The module stores P_cb apart only when it differs from P_m.
-    nb::object pk_cb_array = module->has_pk_cb_ ? ToArray(std::move(pk_cb)) : pk_array;
+    nb::object pk_cb_array = module->has_pk_cb_ ? pk_grid(module->index_pk_cb_) : pk_array;
     return {pk_array, pk_cb_array};
   }
 
@@ -554,6 +561,50 @@ NB_MODULE(_core, m) {  // NOLINT(cppcoreguidelines-pro-type-cstyle-cast): nanobi
                               "C++ call. classy.Class "
                               "subclasses it.");
 
+  // pk, pk_cb, pk_lin and pk_cb_lin, and get_pk... of each: of all matter or cdm+baryons, and
+  // non-linear if the run is, or always linear.
+  for (const bool cb : {false, true}) {
+    for (const bool linear : {false, true}) {
+      const std::string suffix   = std::string(cb ? "_cb" : "") + (linear ? "_lin" : "");
+      const std::string spectrum = std::string(linear ? "linear " : "") +
+                                   (cb ? "cdm+b" : "total matter") + " pk";
+      const std::string when =
+          linear ? "" : " (will be non linear if requested to Class, linear otherwise)";
+      const std::string doc_pk     = "Gives the " + spectrum +
+                                     " (in Mpc**3) for a given k (in 1/Mpc) and z" + when;
+      const std::string doc_get_pk = "Fast function to get the " + spectrum +
+                                     " (in Mpc**3) on a k (in 1/Mpc) and z array" + when;
+      cls.def(("pk" + suffix).c_str(),
+              [cb, linear](PyCosmology& self, double k, double z) {
+                return self.Pk(k, z, self.PkIndex(cb), linear ? pk_linear : self.DefaultPkOutput());
+              },
+              "k"_a,
+              "z"_a,
+              doc_pk.c_str());
+      cls.def(("get_pk" + suffix).c_str(),
+              [cb, linear](PyCosmology& self,
+                           const Vector3d& k,
+                           const Vector1d& z,
+                           size_t k_size,
+                           size_t z_size,
+                           size_t mu_size) {
+                return self.GetPk(k,
+                                  z,
+                                  k_size,
+                                  z_size,
+                                  mu_size,
+                                  self.PkIndex(cb),
+                                  linear ? pk_linear : self.DefaultPkOutput());
+              },
+              "k"_a,
+              "z"_a,
+              "k_size"_a,
+              "z_size"_a,
+              "mu_size"_a,
+              doc_get_pk.c_str());
+    }
+  }
+
   cls.def(nb::init<Input>(),
           "input"_a,
           "A Cosmology from (name, value) strings, as from an input file; classy.Class takes a "
@@ -615,146 +666,6 @@ with 'ell'. mode = 'total' sums the modes; 'scalar', 'vector' or 'tensor' gives 
           "z"_a,
           R"doc(luminosity_distance(z))doc")
       .def(
-          "pk",
-          [](PyCosmology& self, double k, double z) {
-            return self.Pk(k, z, self.nonlinear_module().index_pk_m_, self.DefaultPkOutput());
-          },
-          "k"_a,
-          "z"_a,
-          R"doc(Gives the total matter pk (in Mpc**3) for a given k (in 1/Mpc) and z (will be non linear if requested to Class, linear otherwise)
-
-.. note::
-
-    there is an additional check that output contains `mPk`,
-    because otherwise a segfault will occur)doc")
-      .def(
-          "pk_cb",
-          [](PyCosmology& self, double k, double z) {
-            return self.Pk(k, z, self.nonlinear_module().index_pk_cluster_, self.DefaultPkOutput());
-          },
-          "k"_a,
-          "z"_a,
-          R"doc(Gives the cdm+b pk (in Mpc**3) for a given k (in 1/Mpc) and z (will be non linear if requested to Class, linear otherwise)
-
-.. note::
-
-    there is an additional check that output contains `mPk`,
-    because otherwise a segfault will occur)doc")
-      .def(
-          "pk_lin",
-          [](PyCosmology& self, double k, double z) {
-            return self.Pk(k, z, self.nonlinear_module().index_pk_m_, pk_linear);
-          },
-          "k"_a,
-          "z"_a,
-          R"doc(Gives the linear total matter pk (in Mpc**3) for a given k (in 1/Mpc) and z
-
-.. note::
-
-    there is an additional check that output contains `mPk`,
-    because otherwise a segfault will occur)doc")
-      .def(
-          "pk_cb_lin",
-          [](PyCosmology& self, double k, double z) {
-            return self.Pk(k, z, self.nonlinear_module().index_pk_cluster_, pk_linear);
-          },
-          "k"_a,
-          "z"_a,
-          R"doc(Gives the linear cdm+b pk (in Mpc**3) for a given k (in 1/Mpc) and z
-
-.. note::
-
-    there is an additional check that output contains `mPk`,
-    because otherwise a segfault will occur)doc")
-      .def(
-          "get_pk",
-          [](PyCosmology& self,
-             const Vector3d& k,
-             const Vector1d& z,
-             size_t k_size,
-             size_t z_size,
-             size_t mu_size) {
-            return self.GetPk(k,
-                              z,
-                              k_size,
-                              z_size,
-                              mu_size,
-                              self.nonlinear_module().index_pk_m_,
-                              self.DefaultPkOutput());
-          },
-          "k"_a,
-          "z"_a,
-          "k_size"_a,
-          "z_size"_a,
-          "mu_size"_a,
-          R"doc(Fast function to get the power spectrum on a k and z array )doc")
-      .def(
-          "get_pk_cb",
-          [](PyCosmology& self,
-             const Vector3d& k,
-             const Vector1d& z,
-             size_t k_size,
-             size_t z_size,
-             size_t mu_size) {
-            return self.GetPk(k,
-                              z,
-                              k_size,
-                              z_size,
-                              mu_size,
-                              self.nonlinear_module().index_pk_cluster_,
-                              self.DefaultPkOutput());
-          },
-          "k"_a,
-          "z"_a,
-          "k_size"_a,
-          "z_size"_a,
-          "mu_size"_a,
-          R"doc(Fast function to get the power spectrum on a k and z array )doc")
-      .def(
-          "get_pk_lin",
-          [](PyCosmology& self,
-             const Vector3d& k,
-             const Vector1d& z,
-             size_t k_size,
-             size_t z_size,
-             size_t mu_size) {
-            return self.GetPk(k,
-                              z,
-                              k_size,
-                              z_size,
-                              mu_size,
-                              self.nonlinear_module().index_pk_m_,
-                              pk_linear);
-          },
-          "k"_a,
-          "z"_a,
-          "k_size"_a,
-          "z_size"_a,
-          "mu_size"_a,
-          R"doc(Fast function to get the linear power spectrum on a k and z array )doc")
-      .def(
-          "get_pk_cb_lin",
-          [](PyCosmology& self,
-             const Vector3d& k,
-             const Vector1d& z,
-             size_t k_size,
-             size_t z_size,
-             size_t mu_size) {
-            return self.GetPk(k,
-                              z,
-                              k_size,
-                              z_size,
-                              mu_size,
-                              self.nonlinear_module().index_pk_cluster_,
-                              pk_linear);
-          },
-          "k"_a,
-          "z"_a,
-          "k_size"_a,
-          "z_size"_a,
-          "mu_size"_a,
-          R"doc(Fast function to get the linear power spectrum on a k and z array )doc")
-      .def(
           "_z_grid_for_output",
           [](PyCosmology& self) { return ToArray(self.perturbations().GetLateTimeRedshifts()); },
           R"doc(The redshifts P(k,z) and T_i(k,z) are tabulated at, decreasing to 0.
@@ -770,8 +681,7 @@ construction rather than by coincidence.)doc")
             std::vector<double> k;
             std::vector<double> pk;
             module.GetPkGrid(nonlinear ? pk_nonlinear : pk_linear,
-                             only_clustering_species ? module.index_pk_cluster_
-                                                     : module.index_pk_m_,
+                             self.PkIndex(only_clustering_species),
                              k,
                              pk);
             return nb::make_tuple(ToArray(std::move(pk)), ToArray(std::move(k)));
@@ -794,8 +704,7 @@ construction rather than by coincidence.)doc")
       .def(
           "_sigma",
           [](PyCosmology& self, double R, double z, bool cb) {
-            const NonlinearModule& module = self.nonlinear_module();
-            return module.GetSigma(R, z, cb ? module.index_pk_cluster_ : module.index_pk_m_);
+            return self.nonlinear_module().GetSigma(R, z, self.PkIndex(cb));
           },
           "R"_a,
           "z"_a,

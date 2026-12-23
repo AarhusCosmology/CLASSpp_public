@@ -92,6 +92,11 @@ void hmcode_growth_derivs(double a,
   dy[1] = 1.5 * Om * y[0] / (a * a) - (2. + AH / H2) * y[1] / a;
 }
 
+/* the Fourier transform of a sphere of radius R, at x = kR; its series for small x */
+inline double top_hat_window(double x) {
+  return (x < 0.01) ? 1. - x * x / 10. : 3. / x / x / x * (sin(x) - x * cos(x));
+}
+
 }  // namespace
 
 NonlinearModule::NonlinearModule(InputModulePtr input_module,
@@ -158,13 +163,10 @@ void NonlinearModule::nonlinear_pk_at_z(
     double* out_pk,    // array out_pk[index_k]
     double* out_pk_ic  // array out_pk_ic[index_k * ic_ic_size_ + index_ic1_ic2]
 ) const {
-  double tau;
-  double ln_tau;
   int index_ic1;
   int index_ic2;
   int index_ic1_ic1;
   int index_ic2_ic2;
-  int last_index;
   bool do_ic = false;
 
   /* ln_pk_nl_ is allocated only when a non-linear method runs */
@@ -178,27 +180,14 @@ void NonlinearModule::nonlinear_pk_at_z(
     do_ic = true;
   }
 
-  /** - case z=0 requiring no interpolation in z */
+  /** - find z in the table: at z=0, and within rounding of its first and last times, the values of
+        that time are copied; otherwise interpolate in ln(tau) */
+  int index_tau_copy = -1;
+  double ln_tau      = 0.;
+
   if (z == 0) {
-    for (int index_k = 0; index_k < k_size_; index_k++) {
-      if (pk_output == pk_linear) {
-        out_pk[index_k] = ln_pk_l_[index_pk][(ln_tau_size_ - 1) * k_size_ + index_k];
-
-        if (do_ic) {
-          for (int index_ic1_ic2 = 0; index_ic1_ic2 < ic_ic_size_; index_ic1_ic2++) {
-            out_pk_ic[index_k * ic_ic_size_ + index_ic1_ic2] =
-                ln_pk_ic_l_[index_pk]
-                           [((ln_tau_size_ - 1) * k_size_ + index_k) * ic_ic_size_ + index_ic1_ic2];
-          }
-        }
-      }
-      else {
-        out_pk[index_k] = ln_pk_nl_[index_pk][(ln_tau_size_ - 1) * k_size_ + index_k];
-      }
-    }
+    index_tau_copy = ln_tau_size_ - 1;
   }
-
-  /** - interpolation in z */
   else {
     class_test(ln_tau_size_ == 1,
                "You are asking for the matter power spectrum at z=%e but the code was asked to "
@@ -206,107 +195,62 @@ void NonlinearModule::nonlinear_pk_at_z(
                "(see explanatory.ini)",
                z);
 
-    /** --> get value of contormal time tau */
+    double tau;
     background_module_->background_tau_of_z(z, &tau);
+    ln_tau = log(tau);
 
-    ln_tau     = log(tau);
-    last_index = ln_tau_size_ - 1;
-
-    /** -> check that tau is in pre-computed table */
+    class_test(ln_tau < ln_tau_[0] - 100. * _EPSILON_,
+               "requested z was not inside of tau tabulation range (Requested ln(tau_=%.10e, Min "
+               "%.10e). Solution might be to increase input parameter z_max_pk (see "
+               "explanatory.ini)",
+               ln_tau,
+               ln_tau_[0]);
+    class_test(ln_tau > ln_tau_[ln_tau_size_ - 1] + 100. * _EPSILON_,
+               "requested z was not inside of tau tabulation range (Requested ln(tau_=%.10e, Max "
+               "%.10e) ",
+               ln_tau,
+               ln_tau_[ln_tau_size_ - 1]);
 
     if (ln_tau <= ln_tau_[0]) {
-      /** --> if ln(tau) much too small, raise an error */
-      class_test(ln_tau < ln_tau_[0] - 100. * _EPSILON_,
-                 "requested z was not inside of tau tabulation range (Requested ln(tau_=%.10e, Min "
-                 "%.10e). Solution might be to increase input parameter z_max_pk (see "
-                 "explanatory.ini)",
-                 ln_tau,
-                 ln_tau_[0]);
-
-      /** --> if ln(tau) too small but within tolerance, round it and get right values without interpolating */
-
-      for (int index_k = 0; index_k < k_size_; index_k++) {
-        if (pk_output == pk_linear) {
-          out_pk[index_k] = ln_pk_l_[index_pk][index_k];
-          if (do_ic) {
-            for (int index_ic1_ic2 = 0; index_ic1_ic2 < ic_ic_size_; index_ic1_ic2++) {
-              out_pk_ic[index_k * ic_ic_size_ + index_ic1_ic2] =
-                  ln_pk_ic_l_[index_pk][index_k * ic_ic_size_ + index_ic1_ic2];
-            }
-          }
-        }
-        else {
-          out_pk[index_k] = ln_pk_nl_[index_pk][index_k];
-        }
-      }
+      index_tau_copy = 0;
     }
-
     else if (ln_tau >= ln_tau_[ln_tau_size_ - 1]) {
-      /** --> if ln(tau) much too large, raise an error */
-      class_test(ln_tau > ln_tau_[ln_tau_size_ - 1] + 100. * _EPSILON_,
-                 "requested z was not inside of tau tabulation range (Requested ln(tau_=%.10e, Max "
-                 "%.10e) ",
-                 ln_tau,
-                 ln_tau_[ln_tau_size_ - 1]);
-
-      /** --> if ln(tau) too large but within tolerance, round it and get right values without interpolating */
-
-      for (int index_k = 0; index_k < k_size_; index_k++) {
-        if (pk_output == pk_linear) {
-          out_pk[index_k] = ln_pk_l_[index_pk][(ln_tau_size_ - 1) * k_size_ + index_k];
-          if (do_ic) {
-            for (int index_ic1_ic2 = 0; index_ic1_ic2 < ic_ic_size_; index_ic1_ic2++) {
-              out_pk_ic[index_k * ic_ic_size_ + index_ic1_ic2] =
-                  ln_pk_ic_l_[index_pk][((ln_tau_size_ - 1) * k_size_ + index_k) * ic_ic_size_ +
-                                        index_ic1_ic2];
-            }
-          }
-        }
-        else {
-          out_pk[index_k] = ln_pk_nl_[index_pk][(ln_tau_size_ - 1) * k_size_ + index_k];
-        }
-      }
+      index_tau_copy = ln_tau_size_ - 1;
     }
+  }
 
-    /** -> tau is in pre-computed table: interpolate */
-    else {
-      if (pk_output == pk_linear) {
-        /** --> interpolate P_l(k) at tau from pre-computed array */
-        array_interpolate_spline(ln_tau_.data(),
-                                 ln_tau_size_,
-                                 ln_pk_l_[index_pk].data(),
-                                 ddln_pk_l_[index_pk].data(),
-                                 k_size_,
-                                 ln_tau,
-                                 &last_index,
-                                 out_pk,
-                                 k_size_);
+  const bool is_linear             = (pk_output == pk_linear);
+  const std::vector<double>& ln_pk = is_linear ? ln_pk_l_[index_pk] : ln_pk_nl_[index_pk];
 
-        /** --> interpolate P_ic_l(k) at tau from pre-computed array */
-        if (do_ic) {
-          array_interpolate_spline(ln_tau_.data(),
-                                   ln_tau_size_,
-                                   ln_pk_ic_l_[index_pk].data(),
-                                   ddln_pk_ic_l_[index_pk].data(),
-                                   k_size_ * ic_ic_size_,
-                                   ln_tau,
-                                   &last_index,
-                                   out_pk_ic,
-                                   k_size_ * ic_ic_size_);
-        }
-      }
-      else {
-        /** --> interpolate P_nl(k) at tau from pre-computed array */
-        array_interpolate_spline(ln_tau_.data(),
-                                 ln_tau_size_,
-                                 ln_pk_nl_[index_pk].data(),
-                                 ddln_pk_nl_[index_pk].data(),
-                                 k_size_,
-                                 ln_tau,
-                                 &last_index,
-                                 out_pk,
-                                 k_size_);
-      }
+  if (index_tau_copy >= 0) {
+    std::copy_n(ln_pk.begin() + index_tau_copy * k_size_, k_size_, out_pk);
+    if (do_ic) {
+      const int row_size = k_size_ * ic_ic_size_;
+      std::copy_n(ln_pk_ic_l_[index_pk].begin() + index_tau_copy * row_size, row_size, out_pk_ic);
+    }
+  }
+  else {
+    const std::vector<double>& ddln_pk = is_linear ? ddln_pk_l_[index_pk] : ddln_pk_nl_[index_pk];
+    int last_index;
+    array_interpolate_spline(ln_tau_.data(),
+                             ln_tau_size_,
+                             ln_pk.data(),
+                             ddln_pk.data(),
+                             k_size_,
+                             ln_tau,
+                             &last_index,
+                             out_pk,
+                             k_size_);
+    if (do_ic) {
+      array_interpolate_spline(ln_tau_.data(),
+                               ln_tau_size_,
+                               ln_pk_ic_l_[index_pk].data(),
+                               ddln_pk_ic_l_[index_pk].data(),
+                               k_size_ * ic_ic_size_,
+                               ln_tau,
+                               &last_index,
+                               out_pk_ic,
+                               k_size_ * ic_ic_size_);
     }
   }
 
@@ -558,8 +502,7 @@ void NonlinearModule::nonlinear_pk_at_k_and_z(enum pk_outputs pk_output,
 }
 
 /**
- * Return the P(k,z) for a grid of (k_i,z_j) passed in input,
- * for all available pk types (_m, _cb),
+ * Return the P(k,z) of one pk type (_m, _cb) for a grid of (k_i,z_j) passed in input,
  * either linear or nonlinear depending on input.
  *
  * If there are several initial conditions, this function is not
@@ -570,117 +513,64 @@ void NonlinearModule::nonlinear_pk_at_k_and_z(enum pk_outputs pk_output,
  * input k_i falls outside the pre-computed range [kmin,kmax]: in that
  * case, it just returns P(k,z)=0 for such a k_i
  *
+ * @param pk_output      Input: linear or nonlinear
+ * @param index_pk       Input: index of pk type (_m, _cb)
  * @param kvec           Input: array of wavenumbers in ascending order (in 1/Mpc)
  * @param kvec_size      Input: size of array of wavenumbers
  * @param zvec           Input: array of redshifts in arbitrary order
  * @param zvec_size      Input: size of array of redshifts
- * @param out_pk         Output: P(k_i,z_j) for total matter (if available) in Mpc**3
- * @param out_pk_cb      Output: P_cb(k_i,z_j) for cdm+baryons (if available) in Mpc**3
+ * @param out_pk         Output: P(k_i,z_j) in Mpc**3
  */
 
-void NonlinearModule::nonlinear_pks_at_kvec_and_zvec(
+void NonlinearModule::nonlinear_pk_at_kvec_and_zvec(
     enum pk_outputs pk_output,
+    int index_pk,
     const double* kvec,  // kvec[index_kvec]
     int kvec_size,
     const double* zvec,  // zvec[index_zvec]
     int zvec_size,
-    double* out_pk,    // output_pk[index_zvec*kvec_size+index_kvec] already allocated or nullptr
-    double* out_pk_cb  // output_pk[index_zvec*kvec_size+index_kvec] already allocated or nullptr
+    double* out_pk  // out_pk[index_zvec*kvec_size+index_kvec] already allocated
 ) const {
   /** Summary: */
-
-  /** - define local variables */
-
-  int index_kvec;
-  std::vector<double> ln_kvec;
-  std::vector<double> ln_pk_table;
-  std::vector<double> ddln_pk_table;
-  std::vector<double> ln_pk_cb_table;
-  std::vector<double> ddln_pk_cb_table;
-  double h;
-  double a;
-  double b;
 
   class_test_severe(!ppt->has_pk_matter,
                     "No power spectrum was computed. Add 'mPk' to the list of outputs.");
 
-  /** - Allocate arrays */
-
-  ln_kvec.resize(kvec_size);
-
-  if (has_pk_m_) {
-    ln_pk_table.resize(k_size_ * zvec_size);
-    ddln_pk_table.resize(k_size_ * zvec_size);
-  }
-  if (has_pk_cb_) {
-    ln_pk_cb_table.resize(k_size_ * zvec_size);
-    ddln_pk_cb_table.resize(k_size_ * zvec_size);
-  }
-
   /** - Construct table of log(P(k_n,z_j)) for pre-computed wavenumbers but requested redshifts: */
 
+  std::vector<double> ln_pk_table(k_size_ * zvec_size);
+  std::vector<double> ddln_pk_table(k_size_ * zvec_size);
+
   for (int index_zvec = 0; index_zvec < zvec_size; index_zvec++) {
-    if (has_pk_m_) {
-      nonlinear_pk_at_z(logarithmic,
-                        pk_output,
-                        zvec[index_zvec],
-                        index_pk_m_,
-                        &ln_pk_table[index_zvec * k_size_],
-                        nullptr);
-    }
-    if (has_pk_cb_) {
-      nonlinear_pk_at_z(logarithmic,
-                        pk_output,
-                        zvec[index_zvec],
-                        index_pk_cb_,
-                        &ln_pk_cb_table[index_zvec * k_size_],
-                        nullptr);
-    }
+    nonlinear_pk_at_z(logarithmic,
+                      pk_output,
+                      zvec[index_zvec],
+                      index_pk,
+                      &ln_pk_table[index_zvec * k_size_],
+                      nullptr);
   }
 
   /** - Spline it for interpolation along k */
 
-  if (has_pk_m_) {
-    array_spline_table_columns(ln_k_.data(),
-                               k_size_,
-                               ln_pk_table.data(),
-                               zvec_size,
-                               ddln_pk_table.data(),
-                               _SPLINE_NATURAL_);
-  }
-  if (has_pk_cb_) {
-    array_spline_table_columns(ln_k_.data(),
-                               k_size_,
-                               ln_pk_cb_table.data(),
-                               zvec_size,
-                               ddln_pk_cb_table.data(),
-                               _SPLINE_NATURAL_);
-  }
+  array_spline_table_columns(ln_k_.data(),
+                             k_size_,
+                             ln_pk_table.data(),
+                             zvec_size,
+                             ddln_pk_table.data(),
+                             _SPLINE_NATURAL_);
 
-  /** - Construct ln(kvec): */
+  /** - Outside [kmin,kmax], P is zero (if needed, one could add some extrapolation here) */
 
-  for (index_kvec = 0; index_kvec < kvec_size; index_kvec++) {
+  std::fill_n(out_pk, kvec_size * zvec_size, 0.);
+
+  std::vector<double> ln_kvec(kvec_size);
+  for (int index_kvec = 0; index_kvec < kvec_size; index_kvec++) {
     ln_kvec[index_kvec] = log(kvec[index_kvec]);
   }
 
-  /** - Loop over first k values. If k<kmin, fill output with zeros. If not, go to next step. */
-
-  for (index_kvec = 0; index_kvec < kvec_size; index_kvec++) {
-    /* check whether one should go to next step */
-    if (ln_kvec[index_kvec] >= ln_k_[0]) {
-      break;
-    }
-
-    /* deal with k<k_min */
-    for (int index_zvec = 0; index_zvec < zvec_size; index_zvec++) {
-      if (has_pk_m_) {
-        out_pk[index_zvec * kvec_size + index_kvec] = 0.;
-      }
-      if (has_pk_cb_) {
-        out_pk_cb[index_zvec * kvec_size + index_kvec] = 0.;
-      }
-      /* (If needed, one could add instead some extrapolation here) */
-    }
+  int index_kvec = 0;
+  while ((index_kvec < kvec_size) && (ln_kvec[index_kvec] < ln_k_[0])) {
+    index_kvec++;
   }
 
   /** - Deal with case kmin<=k<=kmax. For better performance, do not
@@ -689,48 +579,22 @@ void NonlinearModule::nonlinear_pks_at_kvec_and_zvec(
   for (int index_k = 0; index_k < (k_size_ - 1); index_k++) {
     /** --> Loop through k_i's that fall in interval [k_n,k_n+1] */
 
-    while ((index_kvec < kvec_size) && (ln_kvec[index_kvec] <= ln_k_[index_k + 1])) {
-      /** --> for each of them, perform spine interpolation */
+    for (; (index_kvec < kvec_size) && (ln_kvec[index_kvec] <= ln_k_[index_k + 1]); index_kvec++) {
+      /** --> for each of them, perform spline interpolation */
 
-      h = ln_k_[index_k + 1] - ln_k_[index_k];
-      b = (ln_kvec[index_kvec] - ln_k_[index_k]) / h;
-      a = 1. - b;
+      const double h = ln_k_[index_k + 1] - ln_k_[index_k];
+      const double b = (ln_kvec[index_kvec] - ln_k_[index_k]) / h;
+      const double a = 1. - b;
 
       for (int index_zvec = 0; index_zvec < zvec_size; index_zvec++) {
-        if (has_pk_m_) {
-          out_pk[index_zvec * kvec_size + index_kvec] = exp(
-              a * ln_pk_table[index_zvec * k_size_ + index_k] +
-              b * ln_pk_table[index_zvec * k_size_ + index_k + 1] +
-              ((a * a * a - a) * ddln_pk_table[index_zvec * k_size_ + index_k] +
-               (b * b * b - b) * ddln_pk_table[index_zvec * k_size_ + index_k + 1]) *
-                  h * h / 6.0);
-        }
-        if (has_pk_cb_) {
-          out_pk_cb[index_zvec * kvec_size + index_kvec] = exp(
-              a * ln_pk_cb_table[index_zvec * k_size_ + index_k] +
-              b * ln_pk_cb_table[index_zvec * k_size_ + index_k + 1] +
-              ((a * a * a - a) * ddln_pk_cb_table[index_zvec * k_size_ + index_k] +
-               (b * b * b - b) * ddln_pk_cb_table[index_zvec * k_size_ + index_k + 1]) *
-                  h * h / 6.0);
-        }
+        out_pk[index_zvec * kvec_size + index_kvec] = exp(
+            a * ln_pk_table[index_zvec * k_size_ + index_k] +
+            b * ln_pk_table[index_zvec * k_size_ + index_k + 1] +
+            ((a * a * a - a) * ddln_pk_table[index_zvec * k_size_ + index_k] +
+             (b * b * b - b) * ddln_pk_table[index_zvec * k_size_ + index_k + 1]) *
+                h * h / 6.0);
       }
-      index_kvec++;
     }
-  }
-
-  /** - Loop over possible remaining k values with k > kmax, to fill output with zeros. */
-
-  while (index_kvec < kvec_size) {
-    for (int index_zvec = 0; index_zvec < zvec_size; index_zvec++) {
-      if (has_pk_m_) {
-        out_pk[index_zvec * kvec_size + index_kvec] = 0.;
-      }
-      if (has_pk_cb_) {
-        out_pk_cb[index_zvec * kvec_size + index_kvec] = 0.;
-      }
-      /* (If needed, one could add instead some extrapolation here) */
-    }
-    index_kvec++;
   }
 }
 
@@ -1087,26 +951,26 @@ void NonlinearModule::nonlinear_init() {
                           k_size_,
                           ln_pk_l_[index_pk].data() + index_tau * k_size_,
                           ln_pk_ic_l_[index_pk].data() + index_tau * k_size_ * ic_ic_size_);
+    }
+  }
 
-      /** --> if interpolation of \f$P(k,\tau)\f$ will be needed (as a
-     function of tau), compute array of second derivatives in view of
-     spline interpolation */
+  /** - if interpolation of \f$P(k,\tau)\f$ will be needed (as a function of tau), compute the
+        second derivatives in view of spline interpolation */
 
-      if (ln_tau_size_ > 1) {
-        array_spline_table_lines(ln_tau_.data(),
-                                 ln_tau_size_,
-                                 ln_pk_l_[index_pk].data(),
-                                 k_size_,
-                                 ddln_pk_l_[index_pk].data(),
-                                 _SPLINE_EST_DERIV_);
-
-        array_spline_table_lines(ln_tau_.data(),
-                                 ln_tau_size_,
-                                 ln_pk_ic_l_[index_pk].data(),
-                                 k_size_ * ic_ic_size_,
-                                 ddln_pk_ic_l_[index_pk].data(),
-                                 _SPLINE_EST_DERIV_);
-      }
+  if (ln_tau_size_ > 1) {
+    for (index_pk = 0; index_pk < pk_size_; index_pk++) {
+      array_spline_table_lines(ln_tau_.data(),
+                               ln_tau_size_,
+                               ln_pk_l_[index_pk].data(),
+                               k_size_,
+                               ddln_pk_l_[index_pk].data(),
+                               _SPLINE_EST_DERIV_);
+      array_spline_table_lines(ln_tau_.data(),
+                               ln_tau_size_,
+                               ln_pk_ic_l_[index_pk].data(),
+                               k_size_ * ic_ic_size_,
+                               ddln_pk_ic_l_[index_pk].data(),
+                               _SPLINE_EST_DERIV_);
     }
   }
 
@@ -1860,7 +1724,7 @@ void NonlinearModule::nonlinear_pk_linear(
   std::vector<double> primordial_pk;
   double pk;
   std::vector<double> pk_ic;
-  double source_ic1;
+  std::vector<double> source(ic_size_); /* of each initial condition, at one k */
 
   /** - allocate temporary vector where the primordial spectrum will be stored */
 
@@ -1957,10 +1821,10 @@ void NonlinearModule::nonlinear_pk_linear(
                            index_tp,
                            index_tau,
                            perturbations_module_->sources_[index_md_scalars_],
-                           &source_ic1);
+                           &source[index_ic1]);
 
-      pk_ic[index_ic1_ic1] = 2. * _PI_ * _PI_ / exp(3. * ln_k_[index_k]) * source_ic1 * source_ic1 *
-                             exp(primordial_pk[index_ic1_ic1]);
+      pk_ic[index_ic1_ic1] = 2. * _PI_ * _PI_ / exp(3. * ln_k_[index_k]) * source[index_ic1] *
+                             source[index_ic1] * exp(primordial_pk[index_ic1_ic1]);
 
       pk += pk_ic[index_ic1_ic1];
 
@@ -1977,25 +1841,9 @@ void NonlinearModule::nonlinear_pk_linear(
         index_ic2_ic2 = index_symmetric_matrix(index_ic2, index_ic2, ic_size_);
 
         if (is_non_zero_[index_ic1_ic2]) {
-          double source_ic2;
-
-          nonlinear_get_source(index_k,
-                               index_ic1,
-                               index_tp,
-                               index_tau,
-                               perturbations_module_->sources_[index_md_scalars_],
-                               &source_ic1);
-
-          nonlinear_get_source(index_k,
-                               index_ic2,
-                               index_tp,
-                               index_tau,
-                               perturbations_module_->sources_[index_md_scalars_],
-                               &source_ic2);
-
           double cosine_correlation = primordial_pk[index_ic1_ic2] *
-                                      std::copysign(1.0, source_ic1) *
-                                      std::copysign(1.0, source_ic2);
+                                      std::copysign(1.0, source[index_ic1]) *
+                                      std::copysign(1.0, source[index_ic2]);
 
           pk_ic[index_ic1_ic2] = cosine_correlation *
                                  sqrt(pk_ic[index_ic1_ic1] * pk_ic[index_ic2_ic2]);
@@ -2054,7 +1902,6 @@ void NonlinearModule::nonlinear_sigmas(double R,
   int last_index = 0;
 
   double k;
-  double W;
   double W_prime;
   double x;
   double t;
@@ -2097,43 +1944,26 @@ void NonlinearModule::nonlinear_sigmas(double R,
     }
     x = k * R;
 
+    const double W = top_hat_window(x);
+
+    double* row = &array_for_sigma[(integrand_size - 1 - i) * index_num];
+
     switch (sigma_output) {
       case out_sigma:
-        if (x < 0.01) {
-          W = 1. - x * x / 10.;
-        }
-        else {
-          W = 3. / x / x / x * (sin(x) - x * cos(x));
-        }
-        array_for_sigma[(integrand_size - 1 - i) * index_num + index_x] = t;
-        array_for_sigma[(integrand_size - 1 - i) * index_num + index_y] = k * k * k * pk * W * W /
-                                                                          (t * (1. - t));
+        row[index_x] = t;
+        row[index_y] = k * k * k * pk * W * W / (t * (1. - t));
         break;
 
       case out_sigma_prime:
-        if (x < 0.01) {
-          W       = 1. - x * x / 10.;
-          W_prime = -0.2 * x;
-        }
-        else {
-          W       = 3. / x / x / x * (sin(x) - x * cos(x));
-          W_prime = 3. / x / x * sin(x) - 9. / x / x / x / x * (sin(x) - x * cos(x));
-        }
-        array_for_sigma[(integrand_size - 1 - i) * index_num + index_x] = t;
-        array_for_sigma[(integrand_size - 1 - i) * index_num + index_y] = k * k * k * pk * 2. * k *
-                                                                          W * W_prime /
-                                                                          (t * (1. - t));
+        W_prime = (x < 0.01) ? -0.2 * x
+                             : 3. / x / x * sin(x) - 9. / x / x / x / x * (sin(x) - x * cos(x));
+        row[index_x] = t;
+        row[index_y] = k * k * k * pk * 2. * k * W * W_prime / (t * (1. - t));
         break;
 
       case out_sigma_disp:
-        if (x < 0.01) {
-          W = 1. - x * x / 10.;
-        }
-        else {
-          W = 3. / x / x / x * (sin(x) - x * cos(x));
-        }
-        array_for_sigma[(integrand_size - 1 - i) * index_num + index_x] = k;
-        array_for_sigma[(integrand_size - 1 - i) * index_num + index_y] = -pk * W * W;
+        row[index_x] = k;
+        row[index_y] = -pk * W * W;
         break;
     }
   }
@@ -2746,19 +2576,14 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
 
   /* integers */
   int index_mass;
-  int i;
   int ng;
   int nsig;
-  int index_ncol;
   int last_index = 0;
   int index_pk_cb;
   int counter;
   int index_nl;
 
-  int index_nu;
   int index_cut;
-  int index_y;
-  int index_ddy;
 
   /* Background parameters */
   double Omega_m;
@@ -2825,8 +2650,6 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
   std::vector<double> r_real;
   std::vector<double> nu_arr;
   std::vector<double> window_factor; /* HMcode 2020 with feedback: mass fraction in haloes */
-
-  std::vector<double> p1h_integrand;
 
   /** include precision parameters that control the number of entries in the growth and sigma tables */
   ng   = ppr->n_hmcode_tables;
@@ -3222,30 +3045,29 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
     index_cut = ppr->nsteps_for_p1h_integral;
   }
 
-  i        = 0;
-  index_nu = i;
-  i++;
-  index_y = i;
-  i++;
-  index_ddy = i;
-  i++;
-  index_ncol = i;
+  /* what the integrand has at every k: nu^eta, which rescales k in the window, and the mass times
+     the halo mass function */
+  std::vector<double> nu_to_eta(index_cut);
+  std::vector<double> mass_times_hmf(index_cut);
+  for (index_mass = 0; index_mass < index_cut; index_mass++) {
+    nu_to_eta[index_mass] = pow(nu_arr[index_mass], eta);
+    nonlinear_hmcode_halomassfunction(nu_arr[index_mass], &gst);
+    mass_times_hmf[index_mass] = mass[index_mass] * gst;
+  }
 
   for (int index_k = 0; index_k < k_size_nl_; index_k++) {
     const double k = k_[index_k];
-    p1h_integrand.resize(index_cut * index_ncol);
 
     pk_lin = exp(lnpk_l[index_pk][index_k]) * pow(k, 3) * anorm;  //convert P_k to Delta_k^2
 
-    for (index_mass = 0; index_mass < index_cut;
-         index_mass++) {  //Calculates the integrand for the ph1 integral at all nu values
-      //get the nu^eta-value of the window
-      nonlinear_hmcode_window_nfw(pow(nu_arr[index_mass], eta) * k,
+    /* the 1-halo integral over nu, with the trapezoidal rule */
+    pk_1h                     = 0.;
+    double integrand_previous = 0.;
+    for (index_mass = 0; index_mass < index_cut; index_mass++) {
+      nonlinear_hmcode_window_nfw(nu_to_eta[index_mass] * k,
                                   r_virial[index_mass],
                                   conc[index_mass],
                                   &window_nfw);
-      //get the value of the halo mass function
-      nonlinear_hmcode_halomassfunction(nu_arr[index_mass], &gst);
 
       /* HMcode 2020: haloes contain the cold matter only; with feedback, the gas expelled from
          and the stars added to haloes */
@@ -3256,27 +3078,13 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
         window_nfw *= (1. - fnu);
       }
 
-      p1h_integrand[index_mass * index_ncol + index_nu] = nu_arr[index_mass];
-
-      p1h_integrand[index_mass * index_ncol + index_y] = mass[index_mass] * gst *
-                                                         pow(window_nfw, 2.);
+      const double integrand = mass_times_hmf[index_mass] * pow(window_nfw, 2.);
+      if (index_mass > 0) {
+        pk_1h += (nu_arr[index_mass] - nu_arr[index_mass - 1]) * (integrand_previous + integrand) /
+                 2.;
+      }
+      integrand_previous = integrand;
     }
-    array_spline(p1h_integrand.data(),
-                 index_ncol,
-                 index_cut,
-                 index_nu,
-                 index_y,
-                 index_ddy,
-                 _SPLINE_EST_DERIV_);
-
-    array_integrate_all_trapzd_or_spline(p1h_integrand.data(),
-                                         index_ncol,
-                                         index_cut,
-                                         index_cut - 1,  //0 or n-1
-                                         index_nu,
-                                         index_y,
-                                         index_ddy,
-                                         &pk_1h);
 
     /* damping of the 1-halo term at large scales */
     if (!hm2020) {

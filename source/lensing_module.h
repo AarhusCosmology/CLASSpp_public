@@ -25,9 +25,6 @@ class LensingModule : public BaseModule {
   void lensing_indices();
   std::map<std::string, std::vector<double>> cl_output_at_l_values(
       const std::vector<int>& l_values) const;
-  void lensing_addback_cl_tt(const double* cl_tt);
-  void lensing_addback_cl_te(const double* cl_te);
-  void lensing_addback_cl_ee_bb(const double* cl_ee, const double* cl_bb);
 
   /** @name - information on number of type of C_l's (TT, TE...) */
 

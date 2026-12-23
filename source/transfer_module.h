@@ -156,6 +156,7 @@ class TransferModule : public BaseModule {
       std::vector<std::vector<double*>>& sources_spline_ptrs,
       std::vector<std::vector<std::vector<double>>>& sources_spline_storage);
   void transfer_get_l_list();
+  double transfer_get_q_max(const std::vector<int>& k_size, double K, int sgnK) const;
   void transfer_get_q_list(double q_period, double K, int sgnK);
   void transfer_get_q_limber_list(double K, int sgnK);
   void transfer_get_k_list(double K);

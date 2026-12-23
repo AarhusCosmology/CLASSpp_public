@@ -10,6 +10,7 @@
 #include "perturbations.h"
 #include "perturbations_module.h"
 #include "species_input.h"
+#include "two_column_file.h"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constructors + BuildQuadratureAndMass
@@ -129,37 +130,9 @@ void NCDMBaseSpecies::InitQuadrature(const NcdmSettings& settings) {
 
   // If file-based PSD, read file and build spline table
   if (got_file_) {
-    FILE* psdfile = fopen(psd_file_.c_str(), "r");
-    class_test(psdfile == nullptr, "Could not open file %s!", psd_file_.c_str());
-    double tmp1;
-    double tmp2;
-    int row    = 0;
-    int status = fscanf(psdfile, "%lf %lf", &tmp1, &tmp2);
-    while (status == 2) {
-      ++row;
-      status = fscanf(psdfile, "%lf %lf", &tmp1, &tmp2);
-    }
-    // A line that is not two numbers is an error, not the end of the table.
-    class_test(status != EOF,
-               "Line %d of PSD file '%s' is not two numbers",
-               row + 1,
-               psd_file_.c_str());
-    rewind(psdfile);
-    pbadist.tablesize = row;
-    class_test(pbadist.tablesize < 2,
-               "PSD file '%s' has %d data row(s); need at least 2 for spline interpolation",
-               psd_file_.c_str(),
-               row);
-
-    pbadist.q.resize(pbadist.tablesize);
-    pbadist.f0.resize(pbadist.tablesize);
+    ReadTwoColumns(psd_file_, pbadist.q, pbadist.f0);
+    pbadist.tablesize = static_cast<int>(pbadist.q.size());
     pbadist.d2f0.resize(pbadist.tablesize);
-    status = 2;
-    for (row = 0; row < pbadist.tablesize && status == 2; row++) {
-      status = fscanf(psdfile, "%lf %lf", &pbadist.q[row], &pbadist.f0[row]);
-    }
-    fclose(psdfile);
-    class_test(status != 2, "Could not read line %d of PSD file '%s'", row, psd_file_.c_str());
     array_spline_table_lines(pbadist.q.data(),
                              pbadist.tablesize,
                              pbadist.f0.data(),

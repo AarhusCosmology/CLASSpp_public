@@ -215,7 +215,6 @@ void LensingModule::lensing_init() {
   }
 
   /** - Locally store unlensed temperature \f$ cl_{tt}\f$ and potential \f$ cl_{pp}\f$ spectra **/
-  std::vector<double> cl_unlensed(spectra_module_->ct_size_);
   std::vector<double> cl_tt(l_unlensed_max_ + 1);
   std::vector<double> cl_te;
   if (has_te_) {
@@ -229,26 +228,10 @@ void LensingModule::lensing_init() {
   }
   std::vector<double> cl_pp(l_unlensed_max_ + 1);
 
-  std::vector<std::vector<double>> cl_md_ic_storage(spectra_module_->md_size_);
-  std::vector<std::vector<double>> cl_md_storage(spectra_module_->md_size_);
-  std::vector<double*> cl_md(spectra_module_->md_size_, nullptr);
-  std::vector<double*> cl_md_ic(spectra_module_->md_size_, nullptr);
-
-  for (int index_md = 0; index_md < spectra_module_->md_size_; index_md++) {
-    if (spectra_module_->md_size_ > 1) {
-      cl_md_storage[index_md].resize(spectra_module_->ct_size_);
-      cl_md[index_md] = cl_md_storage[index_md].data();
-    }
-
-    if (spectra_module_->ic_size_[index_md] > 1) {
-      cl_md_ic_storage[index_md].resize(spectra_module_->ic_ic_size_[index_md] *
-                                        spectra_module_->ct_size_);
-      cl_md_ic[index_md] = cl_md_ic_storage[index_md].data();
-    }
-  }
-
+  SpectraModule::ClAtL cl_at_l;
   for (int l = 2; l <= l_unlensed_max_; l++) {
-    spectra_module_->spectra_cl_at_l(l, cl_unlensed.data(), cl_md.data(), cl_md_ic.data());
+    spectra_module_->spectra_cl_at_l(l, cl_at_l);
+    const std::vector<double>& cl_unlensed = cl_at_l.total;
     /* lensed EE and BB can be requested without TT (output = pCl,lCl): index_lt_tt_ is then unset */
     if (has_tt_) {
       cl_tt[l] = cl_unlensed[index_lt_tt_];
@@ -576,27 +559,20 @@ void LensingModule::lensing_init() {
         clm += partial_m[index];
       }
     }
+    /* the fast mode transforms the difference with the unlensed correlation functions: add the
+       unlensed spectra back */
+    const int l           = static_cast<int>(l_[index_l]);
+    const double unlensed = ppr->accurate_lensing ? 0. : 1.;
+    double* cl_lens_at_l  = &cl_lens_[index_l * lt_size_];
     if (has_tt_) {
-      cl_lens_[index_l * lt_size_ + index_lt_tt_] = cltt * 2.0 * _PI_;
+      cl_lens_at_l[index_lt_tt_] = cltt * 2.0 * _PI_ + unlensed * cl_tt[l];
     }
     if (has_te_) {
-      cl_lens_[index_l * lt_size_ + index_lt_te_] = clte * 2.0 * _PI_;
+      cl_lens_at_l[index_lt_te_] = clte * 2.0 * _PI_ + unlensed * cl_te[l];
     }
     if (has_ee_ || has_bb_) {
-      cl_lens_[index_l * lt_size_ + index_lt_ee_] = (clp + clm) * _PI_;
-      cl_lens_[index_l * lt_size_ + index_lt_bb_] = (clp - clm) * _PI_;
-    }
-  }
-
-  if (!ppr->accurate_lensing) {
-    if (has_tt_) {
-      lensing_addback_cl_tt(cl_tt.data());
-    }
-    if (has_te_) {
-      lensing_addback_cl_te(cl_te.data());
-    }
-    if (has_ee_ || has_bb_) {
-      lensing_addback_cl_ee_bb(cl_ee.data(), cl_bb.data());
+      cl_lens_at_l[index_lt_ee_] = (clp + clm) * _PI_ + unlensed * cl_ee[l];
+      cl_lens_at_l[index_lt_bb_] = (clp - clm) * _PI_ + unlensed * cl_bb[l];
     }
   }
 
@@ -681,29 +657,10 @@ void LensingModule::lensing_indices() {
 
   /* fill with unlensed cls */
 
-  std::vector<std::vector<double>> cl_md_ic_storage(spectra_module_->md_size_);
-  std::vector<std::vector<double>> cl_md_storage(spectra_module_->md_size_);
-  std::vector<double*> cl_md_ptrs(spectra_module_->md_size_, nullptr);
-  std::vector<double*> cl_md_ic_ptrs(spectra_module_->md_size_, nullptr);
-
-  for (int index_md = 0; index_md < spectra_module_->md_size_; index_md++) {
-    if (spectra_module_->md_size_ > 1) {
-      cl_md_storage[index_md].resize(spectra_module_->ct_size_);
-      cl_md_ptrs[index_md] = cl_md_storage[index_md].data();
-    }
-
-    if (spectra_module_->ic_size_[index_md] > 1) {
-      cl_md_ic_storage[index_md].resize(spectra_module_->ic_ic_size_[index_md] *
-                                        spectra_module_->ct_size_);
-      cl_md_ic_ptrs[index_md] = cl_md_ic_storage[index_md].data();
-    }
-  }
-
+  SpectraModule::ClAtL cl_at_l;
   for (index_l = 0; index_l < l_size_; index_l++) {
-    spectra_module_->spectra_cl_at_l(l_[index_l],
-                                     &(cl_lens_[index_l * lt_size_]),
-                                     cl_md_ptrs.data(),
-                                     cl_md_ic_ptrs.data());
+    spectra_module_->spectra_cl_at_l(l_[index_l], cl_at_l);
+    std::copy(cl_at_l.total.begin(), cl_at_l.total.end(), cl_lens_.begin() + index_l * lt_size_);
   }
 
   /* we want to output Cl_lensed up to the same l_max as Cl_unlensed
@@ -725,50 +682,5 @@ void LensingModule::lensing_indices() {
                                        spectra_module_->l_max_ct_[index_md][index_lt_ee_]);
       }
     }
-  }
-}
-
-/**
- * This routine adds back the unlensed \f$ cl_{tt}\f$ power spectrum
- * Used in case of fast (and BB inaccurate) integration of
- * correlation functions.
- */
-
-void LensingModule::lensing_addback_cl_tt(const double* cl_tt) {
-  for (int index_l = 0; index_l < l_size_; index_l++) {
-    int l                                        = static_cast<int>(l_[index_l]);
-    cl_lens_[index_l * lt_size_ + index_lt_tt_] += cl_tt[l];
-  }
-}
-
-/**
- * This routine adds back the unlensed \f$ cl_{te}\f$ power spectrum
- * Used in case of fast (and BB inaccurate) integration of
- * correlation functions.
- *
- * @param cl_te Input: Array of unlensed power spectrum
- */
-
-void LensingModule::lensing_addback_cl_te(const double* cl_te) {
-  for (int index_l = 0; index_l < l_size_; index_l++) {
-    int l                                        = static_cast<int>(l_[index_l]);
-    cl_lens_[index_l * lt_size_ + index_lt_te_] += cl_te[l];
-  }
-}
-
-/**
- * This routine adds back the unlensed \f$ cl_{ee}\f$, \f$ cl_{bb}\f$ power spectra
- * Used in case of fast (and BB inaccurate) integration of
- * correlation functions.
- *
- * @param cl_ee Input: Array of unlensed power spectrum
- * @param cl_bb Input: Array of unlensed power spectrum
- */
-
-void LensingModule::lensing_addback_cl_ee_bb(const double* cl_ee, const double* cl_bb) {
-  for (int index_l = 0; index_l < l_size_; index_l++) {
-    int l                                        = static_cast<int>(l_[index_l]);
-    cl_lens_[index_l * lt_size_ + index_lt_ee_] += cl_ee[l];
-    cl_lens_[index_l * lt_size_ + index_lt_bb_] += cl_bb[l];
   }
 }

@@ -17,8 +17,18 @@ class SpectraModule : public BaseModule {
                 NonlinearModulePtr nonlinear_module,
                 TransferModulePtr transfer_module);
   ~SpectraModule();
-  void spectra_cl_at_l(double l, double* cl, double** cl_md, double** cl_md_ic) const;
+  /** The C_l of all types at one l. */
+  struct ClAtL {
+    std::vector<double> total;                /**< [index_ct], summed over the modes */
+    std::vector<std::vector<double>> by_mode; /**< [index_md][index_ct] */
+    std::vector<std::vector<double>>
+        by_ic; /**< [index_md][index_ic1_ic2 * ct_size_ + index_ct], by pair of initial conditions */
+  };
+  void spectra_cl_at_l(double l, ClAtL& cl) const;
   std::map<std::string, int> cl_output_index_map() const;
+  /** Names of the types with number counts or galaxy lensing in bins, in the order of index_ct:
+      they follow the CMB types. */
+  std::vector<std::string> binned_cl_names() const;
   /** The C_l to lmax by type, summed over modes, or of one mode (index_md >= 0) alone. */
   std::map<std::string, std::vector<double>> cl_output(int lmax, int index_md = -1) const;
 

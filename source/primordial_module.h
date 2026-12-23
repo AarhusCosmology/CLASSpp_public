@@ -48,6 +48,11 @@ class PrimordialModule : public BaseModule {
   double alpha_t_ = 0.0;
 
  private:
+  /** Whether inflation is given by its potential V(phi), rather than by H(phi). */
+  bool has_potential() const {
+    return (ppm->primordial_spec_type == inflation_V) ||
+           (ppm->primordial_spec_type == inflation_V_end);
+  }
   void primordial_init();
   void primordial_indices();
   void primordial_get_lnk_list(double kmin, double kmax, double k_per_decade);

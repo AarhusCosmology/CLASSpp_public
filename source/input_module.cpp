@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <initializer_list>
 #include <iomanip>
 #include <mutex>
 #include <sstream>
@@ -44,20 +45,19 @@ bool file_exists(const std::string& name) {
   return std::ifstream(name).good();
 }
 
-void readDoubleList(FileContent* pfc, const char* name, std::vector<double>& values, bool* found) {
-  if (auto l = pfc->get<std::vector<double>>(name)) {
-    values = *l;
-    *found = true;
-  }
-  else {
-    *found = false;
-  }
-}
-
 // Number of the given optionals that hold a value.
 template <class... Opt>
 int n_present(const Opt&... opts) {
   return (0 + ... + (opts.has_value() ? 1 : 0));
+}
+
+// True if the text contains one of the spellings.
+bool contains_any(const std::string& text, std::initializer_list<const char*> spellings) {
+  bool found = false;
+  for (const char* spelling : spellings) {
+    found = found || (text.find(spelling) != std::string::npos);
+  }
+  return found;
 }
 
 // Value of whichever of two names is present; error if BOTH present; nullopt if neither.
@@ -67,6 +67,53 @@ std::optional<T> read_one_of(const FileContent& fc, const char* n1, const char* 
   auto b = fc.get<T>(n2);
   class_test_severe(a && b, "In input file, you can only enter one of %s, %s, choose one", n1, n2);
   return a ? a : b;
+}
+
+// A list that must be given, with `size` entries.
+std::vector<double> read_list_of_size(const FileContent& fc, const char* name, int size) {
+  const auto list = fc.get<std::vector<double>>(name);
+  class_test_severe(!list || (static_cast<int>(list->size()) != size),
+                    "Number of entries in %s does not match expected number, %d.",
+                    name,
+                    size);
+  return *list;
+}
+
+// A quantity of each redshift bin: one value for all bins, or one per bin. Left unchanged if absent.
+void read_per_bin(const FileContent& fc, const char* name, int num_bins, double* values) {
+  const auto list = fc.get<std::vector<double>>(name);
+  if (!list || list->empty()) {
+    return;
+  }
+  const int size = static_cast<int>(list->size());
+  class_test_severe((size != 1) && (size != num_bins),
+                    "you asked for %d redshift bins and passed %d values of %s: pass one value, "
+                    "common to all bins, or %d values",
+                    num_bins,
+                    size,
+                    name,
+                    num_bins);
+  for (int bin = 0; bin < num_bins; bin++) {
+    values[bin] = (size == 1) ? (*list)[0] : (*list)[bin];
+  }
+}
+
+// Correlation, tilt and running of a pair of initial conditions, whose names may come in either
+// order (c_ad_bi or c_bi_ad); left unchanged where absent.
+void read_ic_pair(const FileContent& fc,
+                  const std::string& ic1,
+                  const std::string& ic2,
+                  double& correlation,
+                  double& tilt,
+                  double& running) {
+  auto read = [&](const std::string& name, double& value) {
+    const std::string n1 = name + "_" + ic1 + "_" + ic2;
+    const std::string n2 = name + "_" + ic2 + "_" + ic1;
+    value                = read_one_of<double>(fc, n1.c_str(), n2.c_str()).value_or(value);
+  };
+  read("c", correlation);
+  read("n", tilt);
+  read("alpha", running);
 }
 
 // Shape of V(phi) for the inflation_V / inflation_V_end spectra. Shared by the
@@ -263,10 +310,9 @@ void InputModule::file_content_from_arguments(int argc, char** argv, FileContent
 
   std::string input_file;
   std::string precision_file;
-  std::string tmp_file;
+  std::string root;
   std::string extension;
   std::string inifilename;
-  int filenum;
   bool root_set = false;
 
   pfc_input = &fc_input;
@@ -319,51 +365,16 @@ void InputModule::file_content_from_arguments(int argc, char** argv, FileContent
 
     if (!root_set) {
       inifilename = input_file.substr(0, input_file.size() - 4);
-      for (filenum = 0; filenum < 100; filenum++) {
-        {
-          std::ostringstream oss;
-          oss << "output/" << inifilename << std::setw(2) << std::setfill('0') << filenum
-              << "_cl.dat";
-          tmp_file = oss.str();
-        }
-        if (file_exists(tmp_file)) {
-          continue;
-        }
-        {
-          std::ostringstream oss;
-          oss << "output/" << inifilename << std::setw(2) << std::setfill('0') << filenum
-              << "_pk.dat";
-          tmp_file = oss.str();
-        }
-        if (file_exists(tmp_file)) {
-          continue;
-        }
-        {
-          std::ostringstream oss;
-          oss << "output/" << inifilename << std::setw(2) << std::setfill('0') << filenum
-              << "_tk.dat";
-          tmp_file = oss.str();
-        }
-        if (file_exists(tmp_file)) {
-          continue;
-        }
-        {
-          std::ostringstream oss;
-          oss << "output/" << inifilename << std::setw(2) << std::setfill('0') << filenum
-              << "_parameters.ini";
-          tmp_file = oss.str();
-        }
-        if (file_exists(tmp_file)) {
-          continue;
-        }
-        break;
-      }
-      {
+      for (int filenum = 0; filenum <= 100; filenum++) {
         std::ostringstream oss;
         oss << "output/" << inifilename << std::setw(2) << std::setfill('0') << filenum << "_";
-        tmp_file = oss.str();
+        root = oss.str();
+        if (!file_exists(root + "cl.dat") && !file_exists(root + "pk.dat") &&
+            !file_exists(root + "tk.dat") && !file_exists(root + "parameters.ini")) {
+          break;
+        }
       }
-      fc_root.set("root", tmp_file);
+      fc_root.set("root", root);
       fc_inputroot = fc_input + fc_root;
       pfc_input    = &fc_inputroot;
     }
@@ -472,12 +483,10 @@ void InputModule::SelectPerturbationEvolver() {
   }
 }
 
-void InputModule::ConstructSpecies() {
-  background* pba = &background_;  // need non-const to write closure Omega
-
+NcdmSettings InputModule::MakeNcdmSettings() const {
   NcdmSettings ncdm_settings{};
-  ncdm_settings.h     = pba->h;
-  ncdm_settings.T_cmb = pba->T_cmb;
+  ncdm_settings.h     = background_.h;
+  ncdm_settings.T_cmb = background_.T_cmb;
   // The ncdm perturbation momentum grid is gauge-dependent: synchronous gauge
   // converges with far fewer q-bins than Newtonian (synchronous reaches sub-0.1%
   // P(k) at ~5 bins, Newtonian needs ~11). Use the gauge-appropriate tolerance.
@@ -487,17 +496,26 @@ void InputModule::ConstructSpecies() {
   ncdm_settings.tol_ncdm_bg       = precision_.tol_ncdm_bg;
   ncdm_settings.tol_M_ncdm        = precision_.tol_M_ncdm;
   ncdm_settings.normalise_drivers = (precision_.ncdm_driver_normalisation != 0);
+  return ncdm_settings;
+}
 
-  SpeciesBuildContext ctx{
-      /*pfc=*/&file_content_,
-      /*pba=*/pba,
-      /*ppr=*/&precision_,
-      /*ncdm_settings=*/&ncdm_settings,
-      /*bgm=*/nullptr,
-      /*all_species=*/&all_species_,
-      /*omega_budget=*/&omega_budget_,
-  };
+SpeciesBuildContext InputModule::MakeSpeciesBuildContext(const NcdmSettings& ncdm_settings) const {
+  SpeciesBuildContext ctx;
+  ctx.pfc            = &file_content_;
+  ctx.pba            = &background_;
+  ctx.ppr            = &precision_;
+  ctx.ncdm_settings  = &ncdm_settings;
+  ctx.all_species    = &all_species_;
+  ctx.omega_budget   = &omega_budget_;
   ctx.coupled_inputs = &coupled_inputs_;
+  return ctx;
+}
+
+void InputModule::ConstructSpecies() {
+  const background* pba = &background_;
+
+  const NcdmSettings ncdm_settings = MakeNcdmSettings();
+  SpeciesBuildContext ctx          = MakeSpeciesBuildContext(ncdm_settings);
 
   // Read input_verbose for the closure verbose message.
   int input_verbose = file_content_.get_or("input_verbose", 0);
@@ -956,15 +974,11 @@ void InputModule::ReadContext() {
       sampling in momentum space for non-cold dark matter) */
 
   if (auto gauge = pfc->get<std::string>("gauge")) {
-    if ((gauge->find("newtonian") != std::string::npos) ||
-        (gauge->find("Newtonian") != std::string::npos) ||
-        (gauge->find("new") != std::string::npos)) {
+    if (contains_any(*gauge, {"newtonian", "Newtonian", "new"})) {
       ppt->gauge = possible_gauges::newtonian;
     }
 
-    if ((gauge->find("synchronous") != std::string::npos) ||
-        (gauge->find("sync") != std::string::npos) ||
-        (gauge->find("Synchronous") != std::string::npos)) {
+    if (contains_any(*gauge, {"synchronous", "sync", "Synchronous"})) {
       ppt->gauge = possible_gauges::synchronous;
     }
   }
@@ -1265,10 +1279,10 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
     /* "network" is tested FIRST because its natural spellings -- "BBN network",
        "bbn_network" -- also contain "bbn", and the table branch would otherwise
        swallow them. */
-    if (mode.find("network") != std::string::npos) {
+    if (contains_any(mode, {"network"})) {
       pth->YHe = _BBN_NETWORK_;
     }
-    else if (mode.find("bbn") != std::string::npos) {
+    else if (contains_any(mode, {"bbn"})) {
       pth->YHe = _BBN_;
     }
     else {
@@ -1335,9 +1349,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
   /** - recombination parameters */
   if (auto recombination = pfc->get<std::string>("recombination")) {
-    if ((recombination->find("HYREC") != std::string::npos) ||
-        (recombination->find("hyrec") != std::string::npos) ||
-        (recombination->find("HyRec") != std::string::npos)) {
+    if (contains_any(*recombination, {"HYREC", "hyrec", "HyRec"})) {
       pth->recombination = hyrec;
     }
   }
@@ -1409,48 +1421,26 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
   /** - reionization parameters if reio_parametrization=reio_bins_tanh */
   if (pth->reio_parametrization == reio_bins_tanh) {
-    bool found;
     pth->binned_reio_num = pfc->get_or("binned_reio_num", pth->binned_reio_num);
-    readDoubleList(pfc, "binned_reio_z", pth->binned_reio_z, &found);
-    class_test_severe(!found || static_cast<int>(pth->binned_reio_z.size()) != pth->binned_reio_num,
-                      "Number of entries in binned_reio_z does not match expected number, %d.",
-                      pth->binned_reio_num);
-    readDoubleList(pfc, "binned_reio_xe", pth->binned_reio_xe, &found);
-    class_test_severe(!found ||
-                          static_cast<int>(pth->binned_reio_xe.size()) != pth->binned_reio_num,
-                      "Number of entries in binned_reio_xe does not match expected number, %d.",
-                      pth->binned_reio_num);
+    pth->binned_reio_z   = read_list_of_size(*pfc, "binned_reio_z", pth->binned_reio_num);
+    pth->binned_reio_xe  = read_list_of_size(*pfc, "binned_reio_xe", pth->binned_reio_num);
     pth->binned_reio_step_sharpness = pfc->get_or("binned_reio_step_sharpness",
                                                   pth->binned_reio_step_sharpness);
   }
 
   /** - reionization parameters if reio_parametrization=reio_many_tanh */
   if (pth->reio_parametrization == reio_many_tanh) {
-    bool found;
-    pth->many_tanh_num = pfc->get_or("many_tanh_num", pth->many_tanh_num);
-    readDoubleList(pfc, "many_tanh_z", pth->many_tanh_z, &found);
-    class_test_severe(!found || static_cast<int>(pth->many_tanh_z.size()) != pth->many_tanh_num,
-                      "Number of entries in many_tanh_z does not match expected number, %d.",
-                      pth->many_tanh_num);
-    readDoubleList(pfc, "many_tanh_xe", pth->many_tanh_xe, &found);
-    class_test_severe(!found || static_cast<int>(pth->many_tanh_xe.size()) != pth->many_tanh_num,
-                      "Number of entries in many_tanh_xe does not match expected number, %d.",
-                      pth->many_tanh_num);
+    pth->many_tanh_num   = pfc->get_or("many_tanh_num", pth->many_tanh_num);
+    pth->many_tanh_z     = read_list_of_size(*pfc, "many_tanh_z", pth->many_tanh_num);
+    pth->many_tanh_xe    = read_list_of_size(*pfc, "many_tanh_xe", pth->many_tanh_num);
     pth->many_tanh_width = pfc->get_or("many_tanh_width", pth->many_tanh_width);
   }
 
-  /** - reionization parameters if reio_parametrization=reio_many_tanh */
+  /** - reionization parameters if reio_parametrization=reio_inter */
   if (pth->reio_parametrization == reio_inter) {
-    bool found;
     pth->reio_inter_num = pfc->get_or("reio_inter_num", pth->reio_inter_num);
-    readDoubleList(pfc, "reio_inter_z", pth->reio_inter_z, &found);
-    class_test_severe(!found || static_cast<int>(pth->reio_inter_z.size()) != pth->reio_inter_num,
-                      "Number of entries in reio_inter_z does not match expected number, %d.",
-                      pth->reio_inter_num);
-    readDoubleList(pfc, "reio_inter_xe", pth->reio_inter_xe, &found);
-    class_test_severe(!found || static_cast<int>(pth->reio_inter_xe.size()) != pth->reio_inter_num,
-                      "Number of entries in reio_inter_xe does not match expected number, %d.",
-                      pth->reio_inter_num);
+    pth->reio_inter_z   = read_list_of_size(*pfc, "reio_inter_z", pth->reio_inter_num);
+    pth->reio_inter_xe  = read_list_of_size(*pfc, "reio_inter_xe", pth->reio_inter_num);
   }
 
   /** - energy injection parameters from CDM annihilation/decay */
@@ -1480,64 +1470,53 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   ppt->has_cls           = false;
 
   if (auto output = pfc->get<std::string>("output")) {
-    if ((output->find("tCl") != std::string::npos) || (output->find("TCl") != std::string::npos) ||
-        (output->find("TCL") != std::string::npos)) {
+    if (contains_any(*output, {"tCl", "TCl", "TCL"})) {
       ppt->has_cl_cmb_temperature = true;
       ppt->has_perturbations      = true;
       ppt->has_cls                = true;
     }
 
-    if ((output->find("pCl") != std::string::npos) || (output->find("PCl") != std::string::npos) ||
-        (output->find("PCL") != std::string::npos)) {
+    if (contains_any(*output, {"pCl", "PCl", "PCL"})) {
       ppt->has_cl_cmb_polarization = true;
       ppt->has_perturbations       = true;
       ppt->has_cls                 = true;
     }
 
-    if ((output->find("lCl") != std::string::npos) || (output->find("LCl") != std::string::npos) ||
-        (output->find("LCL") != std::string::npos)) {
+    if (contains_any(*output, {"lCl", "LCl", "LCL"})) {
       ppt->has_cl_cmb_lensing_potential = true;
       ppt->has_perturbations            = true;
       ppt->has_cls                      = true;
     }
 
-    if ((output->find("nCl") != std::string::npos) || (output->find("NCl") != std::string::npos) ||
-        (output->find("NCL") != std::string::npos) || (output->find("dCl") != std::string::npos) ||
-        (output->find("DCl") != std::string::npos) || (output->find("DCL") != std::string::npos)) {
+    if (contains_any(*output, {"nCl", "NCl", "NCL", "dCl", "DCl", "DCL"})) {
       ppt->has_cl_number_count = true;
       ppt->has_perturbations   = true;
       ppt->has_cls             = true;
     }
 
-    if ((output->find("sCl") != std::string::npos) || (output->find("SCl") != std::string::npos) ||
-        (output->find("SCL") != std::string::npos)) {
+    if (contains_any(*output, {"sCl", "SCl", "SCL"})) {
       ppt->has_cl_lensing_potential = true;
       ppt->has_perturbations        = true;
       ppt->has_cls                  = true;
     }
 
-    if ((output->find("mPk") != std::string::npos) || (output->find("MPk") != std::string::npos) ||
-        (output->find("MPK") != std::string::npos)) {
+    if (contains_any(*output, {"mPk", "MPk", "MPK"})) {
       ppt->has_pk_matter     = true;
       ppt->has_perturbations = true;
     }
 
-    if ((output->find("mTk") != std::string::npos) || (output->find("MTk") != std::string::npos) ||
-        (output->find("MTK") != std::string::npos) || (output->find("dTk") != std::string::npos) ||
-        (output->find("DTk") != std::string::npos) || (output->find("DTK") != std::string::npos)) {
+    if (contains_any(*output, {"mTk", "MTk", "MTK", "dTk", "DTk", "DTK"})) {
       ppt->has_density_transfers = true;
       ppt->has_perturbations     = true;
     }
 
-    if ((output->find("vTk") != std::string::npos) || (output->find("VTk") != std::string::npos) ||
-        (output->find("VTK") != std::string::npos)) {
+    if (contains_any(*output, {"vTk", "VTk", "VTK"})) {
       ppt->has_velocity_transfers = true;
       ppt->has_perturbations      = true;
     }
 
     /* w for vorticity: the vector-mode velocities and V */
-    if ((output->find("wTk") != std::string::npos) || (output->find("WTk") != std::string::npos) ||
-        (output->find("WTK") != std::string::npos)) {
+    if (contains_any(*output, {"wTk", "WTk", "WTK"})) {
       ppt->has_vector_velocity_transfers = true;
       ppt->has_perturbations             = true;
     }
@@ -1558,19 +1537,19 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
       ppt->switch_dop       = 0;
       ppt->switch_pol       = 0;
 
-      if ((tc.find("tsw") != std::string::npos) || (tc.find("TSW") != std::string::npos)) {
+      if (contains_any(tc, {"tsw", "TSW"})) {
         ppt->switch_sw = 1;
       }
-      if ((tc.find("eisw") != std::string::npos) || (tc.find("EISW") != std::string::npos)) {
+      if (contains_any(tc, {"eisw", "EISW"})) {
         ppt->switch_eisw = 1;
       }
-      if ((tc.find("lisw") != std::string::npos) || (tc.find("LISW") != std::string::npos)) {
+      if (contains_any(tc, {"lisw", "LISW"})) {
         ppt->switch_lisw = 1;
       }
-      if ((tc.find("dop") != std::string::npos) || (tc.find("Dop") != std::string::npos)) {
+      if (contains_any(tc, {"dop", "Dop"})) {
         ppt->switch_dop = 1;
       }
-      if ((tc.find("pol") != std::string::npos) || (tc.find("Pol") != std::string::npos)) {
+      if (contains_any(tc, {"pol", "Pol"})) {
         ppt->switch_pol = 1;
       }
 
@@ -1587,16 +1566,16 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   if (ppt->has_cl_number_count) {
     if (auto number_count_contributions = pfc->get<std::string>("number count contributions")) {
       const std::string& ncc = *number_count_contributions;
-      if (ncc.find("density") != std::string::npos) {
+      if (contains_any(ncc, {"density"})) {
         ppt->has_nc_density = true;
       }
-      if (ncc.find("rsd") != std::string::npos) {
+      if (contains_any(ncc, {"rsd"})) {
         ppt->has_nc_rsd = true;
       }
-      if (ncc.find("lensing") != std::string::npos) {
+      if (contains_any(ncc, {"lensing"})) {
         ppt->has_nc_lens = true;
       }
-      if (ncc.find("gr") != std::string::npos) {
+      if (contains_any(ncc, {"gr"})) {
         ppt->has_nc_gr = true;
       }
 
@@ -1629,15 +1608,15 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
          but if they are specified we should reset has_scalars to false before reading */
       ppt->has_scalars = false;
 
-      if ((modes->find("s") != std::string::npos) || (modes->find("S") != std::string::npos)) {
+      if (contains_any(*modes, {"s", "S"})) {
         ppt->has_scalars = true;
       }
 
-      if ((modes->find("v") != std::string::npos) || (modes->find("V") != std::string::npos)) {
+      if (contains_any(*modes, {"v", "V"})) {
         ppt->has_vectors = true;
       }
 
-      if ((modes->find("t") != std::string::npos) || (modes->find("T") != std::string::npos)) {
+      if (contains_any(*modes, {"t", "T"})) {
         ppt->has_tensors = true;
       }
 
@@ -1654,23 +1633,23 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
            but if they are specified we should reset has_ad to false before reading */
         ppt->has_ad = false;
 
-        if ((ic->find("ad") != std::string::npos) || (ic->find("AD") != std::string::npos)) {
+        if (contains_any(*ic, {"ad", "AD"})) {
           ppt->has_ad = true;
         }
 
-        if ((ic->find("bi") != std::string::npos) || (ic->find("BI") != std::string::npos)) {
+        if (contains_any(*ic, {"bi", "BI"})) {
           ppt->has_bi = true;
         }
 
-        if ((ic->find("cdi") != std::string::npos) || (ic->find("CDI") != std::string::npos)) {
+        if (contains_any(*ic, {"cdi", "CDI"})) {
           ppt->has_cdi = true;
         }
 
-        if ((ic->find("nid") != std::string::npos) || (ic->find("NID") != std::string::npos)) {
+        if (contains_any(*ic, {"nid", "NID"})) {
           ppt->has_nid = true;
         }
 
-        if ((ic->find("niv") != std::string::npos) || (ic->find("NIV") != std::string::npos)) {
+        if (contains_any(*ic, {"niv", "NIV"})) {
           ppt->has_niv = true;
         }
 
@@ -1689,6 +1668,10 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
       class_test_severe(ppt->has_pk_matter,
                         "Inconsistency: you want P(k) of matter, but no scalar modes\n");
+
+      class_test_severe(ppt->has_density_transfers || ppt->has_velocity_transfers,
+                        "Inconsistency: you want density or velocity transfer functions, but no "
+                        "scalar modes\n");
     }
 
     if (ppt->has_vectors) {
@@ -1700,10 +1683,8 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
       /* initial conditions of the vector modes, 2410.03612 section 3 */
       if (auto ic_v = pfc->get<std::string>("ic_v")) {
-        ppt->has_iso_v = (ic_v->find("iso") != std::string::npos) ||
-                         (ic_v->find("ISO") != std::string::npos);
-        ppt->has_oct_v = (ic_v->find("oct") != std::string::npos) ||
-                         (ic_v->find("OCT") != std::string::npos);
+        ppt->has_iso_v = contains_any(*ic_v, {"iso", "ISO"});
+        ppt->has_oct_v = contains_any(*ic_v, {"oct", "OCT"});
         class_test_severe(!ppt->has_iso_v && !ppt->has_oct_v,
                           "You wrote: ic_v='%s'. Could not identify any of the vector initial "
                           "conditions ('iso', 'oct') in such input",
@@ -1712,10 +1693,10 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
       /* ncdm in the vector modes: as massless ur in the ur hierarchy, or its own hierarchy */
       if (auto vector_method = read_one_of<std::string>(*pfc, "vector_method", "vector method")) {
-        if (vector_method->find("massless") != std::string::npos) {
+        if (contains_any(*vector_method, {"massless"})) {
           ppt->vector_method = vm_massless_approximation;
         }
-        else if (vector_method->find("exact") != std::string::npos) {
+        else if (contains_any(*vector_method, {"exact"})) {
           ppt->vector_method = vm_exact;
         }
         else {
@@ -1784,19 +1765,19 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
         auto special_iso = pfc->get<std::string>("special iso");
 
         /* axion case, only one iso parameter: piir1  */
-        if (special_iso && (special_iso->find("axion") != std::string::npos)) {
+        if (special_iso && contains_any(*special_iso, {"axion"})) {
           n_iso = 1.;
           n_cor = 0.;
           c_cor = 0.;
         }
         /* curvaton case, only one iso parameter: piir1  */
-        else if (special_iso && (special_iso->find("anticurvaton") != std::string::npos)) {
+        else if (special_iso && contains_any(*special_iso, {"anticurvaton"})) {
           n_iso = ppm->n_s;
           n_cor = 0.;
           c_cor = 1.;
         }
         /* inverted-correlation-curvaton case, only one iso parameter: piir1  */
-        else if (special_iso && (special_iso->find("curvaton") != std::string::npos)) {
+        else if (special_iso && contains_any(*special_iso, {"curvaton"})) {
           n_iso = ppm->n_s;
           n_cor = 0.;
           c_cor = -1.;
@@ -1922,123 +1903,34 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
       }
 
       if ((ppt->has_ad) && (ppt->has_bi)) {
-        if (auto v = read_one_of<double>(*pfc, "c_ad_bi", "c_bi_ad")) {
-          ppm->c_ad_bi = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "n_ad_bi", "n_bi_ad")) {
-          ppm->n_ad_bi = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "alpha_ad_bi", "alpha_bi_ad")) {
-          ppm->alpha_ad_bi = *v;
-        }
+        read_ic_pair(*pfc, "ad", "bi", ppm->c_ad_bi, ppm->n_ad_bi, ppm->alpha_ad_bi);
       }
-
       if ((ppt->has_ad) && (ppt->has_cdi)) {
-        if (auto v = read_one_of<double>(*pfc, "c_ad_cdi", "c_cdi_ad")) {
-          ppm->c_ad_cdi = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "n_ad_cdi", "n_cdi_ad")) {
-          ppm->n_ad_cdi = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "alpha_ad_cdi", "alpha_cdi_ad")) {
-          ppm->alpha_ad_cdi = *v;
-        }
+        read_ic_pair(*pfc, "ad", "cdi", ppm->c_ad_cdi, ppm->n_ad_cdi, ppm->alpha_ad_cdi);
       }
-
       if ((ppt->has_ad) && (ppt->has_nid)) {
-        if (auto v = read_one_of<double>(*pfc, "c_ad_nid", "c_nid_ad")) {
-          ppm->c_ad_nid = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "n_ad_nid", "n_nid_ad")) {
-          ppm->n_ad_nid = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "alpha_ad_nid", "alpha_nid_ad")) {
-          ppm->alpha_ad_nid = *v;
-        }
+        read_ic_pair(*pfc, "ad", "nid", ppm->c_ad_nid, ppm->n_ad_nid, ppm->alpha_ad_nid);
       }
-
       if ((ppt->has_ad) && (ppt->has_niv)) {
-        if (auto v = read_one_of<double>(*pfc, "c_ad_niv", "c_niv_ad")) {
-          ppm->c_ad_niv = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "n_ad_niv", "n_niv_ad")) {
-          ppm->n_ad_niv = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "alpha_ad_niv", "alpha_niv_ad")) {
-          ppm->alpha_ad_niv = *v;
-        }
+        read_ic_pair(*pfc, "ad", "niv", ppm->c_ad_niv, ppm->n_ad_niv, ppm->alpha_ad_niv);
       }
-
       if ((ppt->has_bi) && (ppt->has_cdi)) {
-        if (auto v = read_one_of<double>(*pfc, "c_bi_cdi", "c_cdi_bi")) {
-          ppm->c_bi_cdi = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "n_bi_cdi", "n_cdi_bi")) {
-          ppm->n_bi_cdi = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "alpha_bi_cdi", "alpha_cdi_bi")) {
-          ppm->alpha_bi_cdi = *v;
-        }
+        read_ic_pair(*pfc, "bi", "cdi", ppm->c_bi_cdi, ppm->n_bi_cdi, ppm->alpha_bi_cdi);
       }
-
       if ((ppt->has_bi) && (ppt->has_nid)) {
-        if (auto v = read_one_of<double>(*pfc, "c_bi_nid", "c_nid_bi")) {
-          ppm->c_bi_nid = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "n_bi_nid", "n_nid_bi")) {
-          ppm->n_bi_nid = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "alpha_bi_nid", "alpha_nid_bi")) {
-          ppm->alpha_bi_nid = *v;
-        }
+        read_ic_pair(*pfc, "bi", "nid", ppm->c_bi_nid, ppm->n_bi_nid, ppm->alpha_bi_nid);
       }
-
       if ((ppt->has_bi) && (ppt->has_niv)) {
-        if (auto v = read_one_of<double>(*pfc, "c_bi_niv", "c_niv_bi")) {
-          ppm->c_bi_niv = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "n_bi_niv", "n_niv_bi")) {
-          ppm->n_bi_niv = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "alpha_bi_niv", "alpha_niv_bi")) {
-          ppm->alpha_bi_niv = *v;
-        }
+        read_ic_pair(*pfc, "bi", "niv", ppm->c_bi_niv, ppm->n_bi_niv, ppm->alpha_bi_niv);
       }
-
       if ((ppt->has_cdi) && (ppt->has_nid)) {
-        if (auto v = read_one_of<double>(*pfc, "c_cdi_nid", "c_nid_cdi")) {
-          ppm->c_cdi_nid = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "n_cdi_nid", "n_nid_cdi")) {
-          ppm->n_cdi_nid = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "alpha_cdi_nid", "alpha_nid_cdi")) {
-          ppm->alpha_cdi_nid = *v;
-        }
+        read_ic_pair(*pfc, "cdi", "nid", ppm->c_cdi_nid, ppm->n_cdi_nid, ppm->alpha_cdi_nid);
       }
-
       if ((ppt->has_cdi) && (ppt->has_niv)) {
-        if (auto v = read_one_of<double>(*pfc, "c_cdi_niv", "c_niv_cdi")) {
-          ppm->c_cdi_niv = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "n_cdi_niv", "n_niv_cdi")) {
-          ppm->n_cdi_niv = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "alpha_cdi_niv", "alpha_niv_cdi")) {
-          ppm->alpha_cdi_niv = *v;
-        }
+        read_ic_pair(*pfc, "cdi", "niv", ppm->c_cdi_niv, ppm->n_cdi_niv, ppm->alpha_cdi_niv);
       }
-
       if ((ppt->has_nid) && (ppt->has_niv)) {
-        if (auto v = read_one_of<double>(*pfc, "c_nid_niv", "c_niv_nid")) {
-          ppm->c_nid_niv = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "n_nid_niv", "n_niv_nid")) {
-          ppm->n_nid_niv = *v;
-        }
-        if (auto v = read_one_of<double>(*pfc, "alpha_nid_niv", "alpha_niv_nid")) {
-          ppm->alpha_nid_niv = *v;
-        }
+        read_ic_pair(*pfc, "nid", "niv", ppm->c_nid_niv, ppm->n_nid_niv, ppm->alpha_nid_niv);
       }
     }
 
@@ -2065,8 +1957,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
       else {
         auto n_t = pfc->get<std::string>("n_t");
 
-        if (n_t &&
-            !((n_t->find("SCC") != std::string::npos) || (n_t->find("scc") != std::string::npos))) {
+        if (n_t && !contains_any(*n_t, {"SCC", "scc"})) {
           ppm->n_t = pfc->get_or("n_t", ppm->n_t);
         }
         else {
@@ -2076,8 +1967,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
         auto alpha_t = pfc->get<std::string>("alpha_t");
 
-        if (alpha_t && !((alpha_t->find("SCC") != std::string::npos) ||
-                         (alpha_t->find("scc") != std::string::npos))) {
+        if (alpha_t && !contains_any(*alpha_t, {"SCC", "scc"})) {
           ppm->alpha_t = pfc->get_or("alpha_t", ppm->alpha_t);
         }
         else {
@@ -2090,22 +1980,6 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
   else if ((ppm->primordial_spec_type == inflation_V) ||
            (ppm->primordial_spec_type == inflation_H)) {
-    double R0;
-    double R1;
-    double R2;
-    double R3;
-    double R4;
-    double PSR0;
-    double PSR1;
-    double PSR2;
-    double PSR3;
-    double PSR4;
-    double HSR0;
-    double HSR1;
-    double HSR2;
-    double HSR3;
-    double HSR4;
-
     if (ppm->primordial_spec_type == inflation_V) {
       if (auto potential_name = pfc->get<std::string>("potential")) {
         ppm->potential = read_potential_shape(*potential_name, "potential");
@@ -2120,66 +1994,37 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                         "the 'PSR_i' and 'R_i' parametrisations describe the Taylor coefficients "
                         "of 'potential = polynomial'; for the other shapes pass 'V_0' ... 'V_4'");
 
-      if ((ppm->potential == polynomial) && pfc->get<double>("PSR_0")) {
-        PSR0 = 0.;
-        PSR1 = 0.;
-        PSR2 = 0.;
-        PSR3 = 0.;
-        PSR4 = 0.;
+      const bool has_PSR = (ppm->potential == polynomial) && pfc->get<double>("PSR_0").has_value();
+      const bool has_R   = (ppm->potential == polynomial) && !has_PSR &&
+                           pfc->get<double>("R_0").has_value();
+      if (has_PSR || has_R) {
+        const std::string prefix = has_PSR ? "PSR_" : "R_";
+        double R[5];
+        for (int j = 0; j < 5; j++) {
+          R[j] = pfc->get_or(prefix + std::to_string(j), 0.);
+        }
+        class_test(R[0] <= 0., "inconsistent parametrization of polynomial inflation potential");
+        class_test(R[1] <= 0., "inconsistent parametrization of polynomial inflation potential");
 
-        PSR0 = pfc->get_or("PSR_0", PSR0);
-        PSR1 = pfc->get_or("PSR_1", PSR1);
-        PSR2 = pfc->get_or("PSR_2", PSR2);
-        PSR3 = pfc->get_or("PSR_3", PSR3);
-        PSR4 = pfc->get_or("PSR_4", PSR4);
+        if (has_PSR) {
+          R[1] = R[1] * 16. * _PI_;
+          R[2] = R[2] * 8. * _PI_;
+          R[3] = R[3] * pow(8. * _PI_, 2);
+          R[4] = R[4] * pow(8. * _PI_, 3);
+        }
 
-        class_test(PSR0 <= 0., "inconsistent parametrization of polynomial inflation potential");
-        class_test(PSR1 <= 0., "inconsistent parametrization of polynomial inflation potential");
-
-        R0 = PSR0;
-        R1 = PSR1 * 16. * _PI_;
-        R2 = PSR2 * 8. * _PI_;
-        R3 = PSR3 * pow(8. * _PI_, 2);
-        R4 = PSR4 * pow(8. * _PI_, 3);
-
-        ppm->V0 = R0 * R1 * 3. / 128. / _PI_;
-        ppm->V1 = -sqrt(R1) * ppm->V0;
-        ppm->V2 = R2 * ppm->V0;
-        ppm->V3 = R3 * ppm->V0 * ppm->V0 / ppm->V1;
-        ppm->V4 = R4 * ppm->V0 / R1;
+        ppm->V0 = R[0] * R[1] * 3. / 128. / _PI_;
+        ppm->V1 = -sqrt(R[1]) * ppm->V0;
+        ppm->V2 = R[2] * ppm->V0;
+        ppm->V3 = R[3] * ppm->V0 * ppm->V0 / ppm->V1;
+        ppm->V4 = R[4] * ppm->V0 / R[1];
       }
-
       else {
-        if ((ppm->potential == polynomial) && pfc->get<double>("R_0")) {
-          R0 = 0.;
-          R1 = 0.;
-          R2 = 0.;
-          R3 = 0.;
-          R4 = 0.;
-
-          R0 = pfc->get_or("R_0", R0);
-          R1 = pfc->get_or("R_1", R1);
-          R2 = pfc->get_or("R_2", R2);
-          R3 = pfc->get_or("R_3", R3);
-          R4 = pfc->get_or("R_4", R4);
-
-          class_test(R0 <= 0., "inconsistent parametrization of polynomial inflation potential");
-          class_test(R1 <= 0., "inconsistent parametrization of polynomial inflation potential");
-
-          ppm->V0 = R0 * R1 * 3. / 128. / _PI_;
-          ppm->V1 = -sqrt(R1) * ppm->V0;
-          ppm->V2 = R2 * ppm->V0;
-          ppm->V3 = R3 * ppm->V0 * ppm->V0 / ppm->V1;
-          ppm->V4 = R4 * ppm->V0 / R1;
-        }
-
-        else {
-          ppm->V0 = pfc->get_or("V_0", ppm->V0);
-          ppm->V1 = pfc->get_or("V_1", ppm->V1);
-          ppm->V2 = pfc->get_or("V_2", ppm->V2);
-          ppm->V3 = pfc->get_or("V_3", ppm->V3);
-          ppm->V4 = pfc->get_or("V_4", ppm->V4);
-        }
+        ppm->V0 = pfc->get_or("V_0", ppm->V0);
+        ppm->V1 = pfc->get_or("V_1", ppm->V1);
+        ppm->V2 = pfc->get_or("V_2", ppm->V2);
+        ppm->V3 = pfc->get_or("V_3", ppm->V3);
+        ppm->V4 = pfc->get_or("V_4", ppm->V4);
       }
 
       if (ppm->potential == monodromy) {
@@ -2189,17 +2034,11 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
     else {
       if (pfc->get<double>("HSR_0")) {
-        HSR0 = 0.;
-        HSR1 = 0.;
-        HSR2 = 0.;
-        HSR3 = 0.;
-        HSR4 = 0.;
-
-        HSR0 = pfc->get_or("HSR_0", HSR0);
-        HSR1 = pfc->get_or("HSR_1", HSR1);
-        HSR2 = pfc->get_or("HSR_2", HSR2);
-        HSR3 = pfc->get_or("HSR_3", HSR3);
-        HSR4 = pfc->get_or("HSR_4", HSR4);
+        const double HSR0 = pfc->get_or("HSR_0", 0.);
+        const double HSR1 = pfc->get_or("HSR_1", 0.);
+        const double HSR2 = pfc->get_or("HSR_2", 0.);
+        const double HSR3 = pfc->get_or("HSR_3", 0.);
+        const double HSR4 = pfc->get_or("HSR_4", 0.);
 
         ppm->H0 = sqrt(HSR0 * HSR1 * _PI_);
         ppm->H1 = -sqrt(4. * _PI_ * HSR1) * ppm->H0;
@@ -2244,8 +2083,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                       "compatible");
 
     if (ln_aH_ratio_str) {
-      if ((ln_aH_ratio_str->find("auto") != std::string::npos) ||
-          (ln_aH_ratio_str->find("AUTO") != std::string::npos)) {
+      if (contains_any(*ln_aH_ratio_str, {"auto", "AUTO"})) {
         ppm->phi_pivot_method = ln_aH_ratio_auto;
       }
       else {
@@ -2260,10 +2098,10 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
     }
 
     if (auto inflation_behavior = pfc->get<std::string>("inflation_behavior")) {
-      if (inflation_behavior->find("numerical") != std::string::npos) {
+      if (contains_any(*inflation_behavior, {"numerical"})) {
         ppm->behavior = numerical;
       }
-      else if (inflation_behavior->find("analytical") != std::string::npos) {
+      else if (contains_any(*inflation_behavior, {"analytical"})) {
         ppm->behavior = analytical;
       }
       else {
@@ -2380,12 +2218,8 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   /* the redshifts of the P(k) and transfer-function output, also for the vector transfers (wTk) */
   if ((ppt->has_pk_matter) || (ppt->has_density_transfers) || (ppt->has_velocity_transfers) ||
       (ppt->has_vector_velocity_transfers)) {
-    std::vector<double> zPkValues;
-    bool found;
-    readDoubleList(pfc, "z_pk", zPkValues, &found);
-
-    if (found) {
-      n_list = static_cast<int>(zPkValues.size());
+    if (const auto z_pk = pfc->get<std::vector<double>>("z_pk")) {
+      n_list = static_cast<int>(z_pk->size());
       class_test_severe(n_list > _Z_PK_NUM_MAX_,
                         "you want to write some output for %d different values of z, hence you "
                         "should "
@@ -2393,7 +2227,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                         n_list);
       pop->z_pk_num = n_list;
       for (i = 0; i < n_list; i++) {
-        pop->z_pk[i] = zPkValues[i];
+        pop->z_pk[i] = (*z_pk)[i];
       }
     }
   }
@@ -2407,18 +2241,17 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
   /* deal with selection functions */
   if ((ppt->has_cl_number_count) || (ppt->has_cl_lensing_potential)) {
-    bool found;
     if (auto selection = pfc->get<std::string>("selection")) {
-      if (selection->find("gaussian") != std::string::npos) {
+      if (contains_any(*selection, {"gaussian"})) {
         ppt->selection = gaussian;
       }
-      else if (selection->find("tophat") != std::string::npos) {
+      else if (contains_any(*selection, {"tophat"})) {
         ppt->selection = tophat;
       }
-      else if (selection->find("dirac") != std::string::npos) {
+      else if (contains_any(*selection, {"dirac"})) {
         ppt->selection = dirac;
       }
-      else if (selection->find("tabulated") != std::string::npos) {
+      else if (contains_any(*selection, {"tabulated"})) {
         ppt->selection = tabulated;
       }
       else {
@@ -2428,8 +2261,6 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
             selection->c_str());
       }
     }
-
-    std::vector<double> selectionValues;
 
     if (ppt->selection == tabulated) {
       /* the dN/dz of each bin is read in a file; the input module reads it once to find the
@@ -2506,9 +2337,9 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
         }
       }
     }
-    else if (readDoubleList(pfc, "selection_mean", selectionValues, &found);
-             found && !selectionValues.empty()) {
-      n_list = static_cast<int>(selectionValues.size());
+    else if (const auto mean = pfc->get<std::vector<double>>("selection_mean");
+             mean && !mean->empty()) {
+      n_list = static_cast<int>(mean->size());
 
       class_test_severe(n_list > _SELECTION_NUM_MAX_,
                         "you want to compute density Cl's for %d different bins, hence you should "
@@ -2518,11 +2349,11 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
       ppt->selection_num = n_list;
       for (i = 0; i < n_list; i++) {
-        class_test((selectionValues[i] <= 0.) || (selectionValues[i] > 1000.),
+        class_test(((*mean)[i] <= 0.) || ((*mean)[i] > 1000.),
                    "input of selection functions: you asked for a mean redshift equal to %e, "
                    "sounds odd",
-                   selectionValues[i]);
-        ppt->selection_mean[i] = selectionValues[i];
+                   (*mean)[i]);
+        ppt->selection_mean[i] = (*mean)[i];
       }
       /* first set all widths to default; correct eventually later */
       for (i = 1; i < n_list; i++) {
@@ -2536,87 +2367,14 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
         ptr->selection_magnification_bias[i] = ptr->selection_magnification_bias[0];
       }
 
-      selectionValues.clear();
-      readDoubleList(pfc, "selection_width", selectionValues, &found);
-
-      if (found && !selectionValues.empty()) {
-        n_list = static_cast<int>(selectionValues.size());
-
-        if (n_list == 1) {
-          for (i = 0; i < ppt->selection_num; i++) {
-            ppt->selection_width[i] = selectionValues[0];
-          }
-        }
-        else if (n_list == ppt->selection_num) {
-          for (i = 0; i < n_list; i++) {
-            ppt->selection_width[i] = selectionValues[i];
-          }
-        }
-        else {
-          class_stop_severe(
-              "In input for selection function, you asked for %d bin centers and %d bin "
-              "widths; number of bins unclear; you should pass either one bin width (common "
-              "to all bins) or %d bin widths",
-              ppt->selection_num,
-              n_list,
-              ppt->selection_num);
-        }
-      }
+      read_per_bin(*pfc, "selection_width", ppt->selection_num, ppt->selection_width);
     }
 
-    selectionValues.clear();
-    readDoubleList(pfc, "selection_bias", selectionValues, &found);
-
-    if (found && !selectionValues.empty()) {
-      n_list = static_cast<int>(selectionValues.size());
-
-      if (n_list == 1) {
-        for (i = 0; i < ppt->selection_num; i++) {
-          ptr->selection_bias[i] = selectionValues[0];
-        }
-      }
-      else if (n_list == ppt->selection_num) {
-        for (i = 0; i < n_list; i++) {
-          ptr->selection_bias[i] = selectionValues[i];
-        }
-      }
-      else {
-        class_stop_severe(
-            "In input for selection function, you asked for %d bin centers and %d bin "
-            "biases; number of bins unclear; you should pass either one bin bias (common "
-            "to all bins) or %d bin biases",
-            ppt->selection_num,
-            n_list,
-            ppt->selection_num);
-      }
-    }
-
-    selectionValues.clear();
-    readDoubleList(pfc, "selection_magnification_bias", selectionValues, &found);
-
-    if (found && !selectionValues.empty()) {
-      n_list = static_cast<int>(selectionValues.size());
-
-      if (n_list == 1) {
-        for (i = 0; i < ppt->selection_num; i++) {
-          ptr->selection_magnification_bias[i] = selectionValues[0];
-        }
-      }
-      else if (n_list == ppt->selection_num) {
-        for (i = 0; i < n_list; i++) {
-          ptr->selection_magnification_bias[i] = selectionValues[i];
-        }
-      }
-      else {
-        class_stop_severe(
-            "In input for selection function, you asked for %d bin centers and %d bin "
-            "biases; number of bins unclear; you should pass either one bin bias (common "
-            "to all bins) or %d bin biases",
-            ppt->selection_num,
-            n_list,
-            ppt->selection_num);
-      }
-    }
+    read_per_bin(*pfc, "selection_bias", ppt->selection_num, ptr->selection_bias);
+    read_per_bin(*pfc,
+                 "selection_magnification_bias",
+                 ppt->selection_num,
+                 ptr->selection_magnification_bias);
 
     if (ppt->selection_num > 1) {
       psp->non_diag = pfc->get_or("non_diagonal", psp->non_diag);
@@ -2635,7 +2393,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                         "dN/dz read in the file %s; it cannot be multiplied by the one passed in "
                         "'dNdz_selection'",
                         ptr->selection_file_name.c_str());
-      if ((dNdz_selection->find("analytic") != std::string::npos)) {
+      if (contains_any(*dNdz_selection, {"analytic"})) {
         ptr->has_nz_analytic = true;
       }
       else {
@@ -2645,7 +2403,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
     }
 
     if (auto dNdz_evolution = pfc->get<std::string>("dNdz_evolution")) {
-      if ((dNdz_evolution->find("analytic") != std::string::npos)) {
+      if (contains_any(*dNdz_evolution, {"analytic"})) {
         ptr->has_nz_evo_analytic = true;
       }
       else {
@@ -2719,13 +2477,11 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   pop->write_header = pfc->get_yes("headers", pop->write_header);
 
   if (auto format = pfc->get<std::string>("format")) {
-    if ((format->find("class") != std::string::npos) ||
-        (format->find("CLASS") != std::string::npos)) {
+    if (contains_any(*format, {"class", "CLASS"})) {
       pop->output_format = file_format::class_format;
     }
     else {
-      if ((format->find("camb") != std::string::npos) ||
-          (format->find("CAMB") != std::string::npos)) {
+      if (contains_any(*format, {"camb", "CAMB"})) {
         pop->output_format = file_format::camb_format;
       }
       else {
@@ -2767,18 +2523,13 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                       "set "
                       "output to tCl or similar.");
 
-    if ((non_linear->find("halofit") != std::string::npos) ||
-        (non_linear->find("Halofit") != std::string::npos) ||
-        (non_linear->find("HALOFIT") != std::string::npos)) {
+    if (contains_any(*non_linear, {"halofit", "Halofit", "HALOFIT"})) {
       pnl->method       = nl_halofit;
       ppt->k_max_for_pk = std::max(
           {ppt->k_max_for_pk, ppr->halofit_min_k_max, ppr->nonlinear_min_k_max});
       ppt->has_nl_corrections_based_on_delta_m = true;
     }
-    if ((non_linear->find("hmcode") != std::string::npos) ||
-        (non_linear->find("HMCODE") != std::string::npos) ||
-        (non_linear->find("HMcode") != std::string::npos) ||
-        (non_linear->find("Hmcode") != std::string::npos)) {
+    if (contains_any(*non_linear, {"hmcode", "HMCODE", "HMcode", "Hmcode"})) {
       pnl->method       = nl_HMcode;
       ppt->k_max_for_pk = std::max(
           {ppt->k_max_for_pk, ppr->hmcode_min_k_max, ppr->nonlinear_min_k_max});
@@ -2801,19 +2552,19 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
         auto feedback_model = pfc->get<std::string>("feedback model");
 
         if (feedback_model) {
-          if (feedback_model->find("emu_dmonly") != std::string::npos) {
+          if (contains_any(*feedback_model, {"emu_dmonly"})) {
             pnl->feedback = nl_emu_dmonly;
           }
-          if (feedback_model->find("owls_dmonly") != std::string::npos) {
+          if (contains_any(*feedback_model, {"owls_dmonly"})) {
             pnl->feedback = nl_owls_dmonly;
           }
-          if (feedback_model->find("owls_ref") != std::string::npos) {
+          if (contains_any(*feedback_model, {"owls_ref"})) {
             pnl->feedback = nl_owls_ref;
           }
-          if (feedback_model->find("owls_agn") != std::string::npos) {
+          if (contains_any(*feedback_model, {"owls_agn"})) {
             pnl->feedback = nl_owls_agn;
           }
-          if (feedback_model->find("owls_dblim") != std::string::npos) {
+          if (contains_any(*feedback_model, {"owls_dblim"})) {
             pnl->feedback = nl_owls_dblim;
           }
         }
@@ -2910,13 +2661,13 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   if (ppt->has_tensors) {
     /** - ---> Include ur and ncdm shear in tensor computation? */
     if (auto tensor_method = pfc->get<std::string>("tensor method")) {
-      if (tensor_method->find("photons") != std::string::npos) {
+      if (contains_any(*tensor_method, {"photons"})) {
         ppt->tensor_method = tm_photons_only;
       }
-      if (tensor_method->find("massless") != std::string::npos) {
+      if (contains_any(*tensor_method, {"massless"})) {
         ppt->tensor_method = tm_massless_approximation;
       }
-      if (tensor_method->find("exact") != std::string::npos) {
+      if (contains_any(*tensor_method, {"exact"})) {
         ppt->tensor_method = tm_exact;
       }
     }
@@ -3022,12 +2773,8 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
   /** - (i.3.) shall we write perturbation quantities in files? */
 
-  std::vector<double> kOutputValues;
-  bool k_output_found;
-  readDoubleList(pfc, "k_output_values", kOutputValues, &k_output_found);
-
-  if (k_output_found) {
-    n_list = static_cast<int>(kOutputValues.size());
+  if (auto k_output_values = pfc->get<std::vector<double>>("k_output_values")) {
+    n_list = static_cast<int>(k_output_values->size());
     class_test_severe(
         n_list > _MAX_NUMBER_OF_K_FILES_,
         "you want to write some output for %d different values of k, hence you should "
@@ -3037,10 +2784,8 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
     ppt->k_output_values_num = n_list;
 
     /* k_output_values ascending */
-    std::sort(kOutputValues.begin(), kOutputValues.end());
-    for (i = 0; i < n_list; i++) {
-      ppt->k_output_values[i] = kOutputValues[i];
-    }
+    std::sort(k_output_values->begin(), k_output_values->end());
+    std::copy(k_output_values->begin(), k_output_values->end(), ppt->k_output_values);
 
     pop->write_perturbations = true;
   }
@@ -3722,26 +3467,8 @@ ShootingResult InputModule::DoShooting(const InputModulePtr& input_module) {
 
   // Per-species targets (all_species_ lex order). The discovery module's species already
   // guessed their unknowns at construction; query them for {target, guess} here.
-  // SpeciesBuildContext::ncdm_settings is non-null by contract (some guesses fall back to
-  // it when ppr is unavailable); build it from the module as ConstructSpecies does.
-  NcdmSettings ncdm_settings{};
-  ncdm_settings.h     = input_module->background_.h;
-  ncdm_settings.T_cmb = input_module->background_.T_cmb;
-  // Gauge-dependent ncdm momentum tolerance (see ConstructSpecies for rationale).
-  ncdm_settings.tol_ncdm    = (input_module->perturbations_.gauge == possible_gauges::newtonian)
-                                  ? input_module->precision_.tol_ncdm_newtonian
-                                  : input_module->precision_.tol_ncdm_synchronous;
-  ncdm_settings.tol_ncdm_bg = input_module->precision_.tol_ncdm_bg;
-  ncdm_settings.tol_M_ncdm  = input_module->precision_.tol_M_ncdm;
-  ncdm_settings.normalise_drivers = (input_module->precision_.ncdm_driver_normalisation != 0);
-  SpeciesBuildContext gctx{&fc,
-                           &input_module->background_,
-                           &input_module->precision_,
-                           &ncdm_settings,
-                           /*bgm=*/nullptr,
-                           /*all_species=*/&input_module->all_species_,
-                           /*omega_budget=*/&input_module->omega_budget_};
-  gctx.coupled_inputs = &input_module->coupled_inputs_;
+  const NcdmSettings ncdm_settings = input_module->MakeNcdmSettings();
+  const SpeciesBuildContext gctx   = input_module->MakeSpeciesBuildContext(ncdm_settings);
   for (const auto& [key, sp] : input_module->all_species_) {
     std::vector<ShootingTarget> tgts = sp->GetShootingTargets();
     if (tgts.empty()) {

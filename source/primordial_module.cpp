@@ -367,28 +367,20 @@ void PrimordialModule::primordial_init() {
 
   if (ppm->primordial_spec_type != analytic_Pk) {
     double dlnk = log(10.) / ppr->k_per_decade_primordial;
-    double lnpk_pivot;
-    double lnpk_minus;
-    double lnpk_plus;
-    double lnpk_minusminus;
-    double lnpk_plusplus;
+    /* ln P(k) of a mode, n steps dlnk away from the pivot scale */
+    auto lnpk_at_step = [this, dlnk](int index_md, double n) {
+      double lnpk;
+      primordial_spectrum_at_k(index_md, logarithmic, log(ppm->k_pivot) + n * dlnk, &lnpk);
+      return lnpk;
+    };
 
     if (ppt->has_scalars) {
-      primordial_spectrum_at_k(perturbations_module_->index_md_scalars_,
-                               logarithmic,
-                               log(ppm->k_pivot),
-                               &lnpk_pivot);
-
-      primordial_spectrum_at_k(perturbations_module_->index_md_scalars_,
-                               logarithmic,
-                               log(ppm->k_pivot) + dlnk,
-
-                               &lnpk_plus);
-
-      primordial_spectrum_at_k(perturbations_module_->index_md_scalars_,
-                               logarithmic,
-                               log(ppm->k_pivot) - dlnk,
-                               &lnpk_minus);
+      const int index_md           = perturbations_module_->index_md_scalars_;
+      const double lnpk_pivot      = lnpk_at_step(index_md, 0.);
+      const double lnpk_plus       = lnpk_at_step(index_md, 1.);
+      const double lnpk_minus      = lnpk_at_step(index_md, -1.);
+      const double lnpk_plusplus   = lnpk_at_step(index_md, 2.);
+      const double lnpk_minusminus = lnpk_at_step(index_md, -2.);
 
       A_s_     = exp(lnpk_pivot);
       n_s_     = (lnpk_plus - lnpk_minus) / (2. * dlnk) + 1.;
@@ -403,17 +395,6 @@ void PrimordialModule::primordial_init() {
           `alpha_s = dns/dlnk = (ns_2-ns_1)/dlnk = (lnpk_plus-lnpk_pivot-lnpk_pivot+lnpk_minus)/(dlnk)/(dlnk)`
 
       **/
-
-      primordial_spectrum_at_k(perturbations_module_->index_md_scalars_,
-                               logarithmic,
-                               log(ppm->k_pivot) + 2. * dlnk,
-
-                               &lnpk_plusplus);
-
-      primordial_spectrum_at_k(perturbations_module_->index_md_scalars_,
-                               logarithmic,
-                               log(ppm->k_pivot) - 2. * dlnk,
-                               &lnpk_minusminus);
 
       /** - expression for beta_s:
 
@@ -431,20 +412,10 @@ void PrimordialModule::primordial_init() {
     }
 
     if (ppt->has_tensors) {
-      primordial_spectrum_at_k(perturbations_module_->index_md_tensors_,
-                               logarithmic,
-                               log(ppm->k_pivot),
-                               &lnpk_pivot);
-
-      primordial_spectrum_at_k(perturbations_module_->index_md_tensors_,
-                               logarithmic,
-                               log(ppm->k_pivot) + dlnk,
-                               &lnpk_plus);
-
-      primordial_spectrum_at_k(perturbations_module_->index_md_tensors_,
-                               logarithmic,
-                               log(ppm->k_pivot) - dlnk,
-                               &lnpk_minus);
+      const int index_md      = perturbations_module_->index_md_tensors_;
+      const double lnpk_pivot = lnpk_at_step(index_md, 0.);
+      const double lnpk_plus  = lnpk_at_step(index_md, 1.);
+      const double lnpk_minus = lnpk_at_step(index_md, -1.);
 
       r_       = exp(lnpk_pivot) / A_s_;
       n_t_     = (lnpk_plus - lnpk_minus) / (2. * dlnk);
@@ -526,6 +497,40 @@ void PrimordialModule::primordial_analytic_spectrum_init() {
   double one_tilt        = 0.;
   double one_running     = 0.;
   double one_correlation = 0.;
+
+  /* the correlated pairs of scalar initial conditions, always index_ic1 < index_ic2; absent ones
+     have index -1 */
+  struct IcPair {
+    int index_ic1;
+    int index_ic2;
+    double correlation;
+    double tilt;
+    double running;
+  };
+  const PerturbationsModule& ppert = *perturbations_module_;
+  const IcPair ic_pairs[] =
+      {{ppert.index_ic_ad_, ppert.index_ic_bi_, ppm->c_ad_bi, ppm->n_ad_bi, ppm->alpha_ad_bi},
+       {ppert.index_ic_ad_, ppert.index_ic_cdi_, ppm->c_ad_cdi, ppm->n_ad_cdi, ppm->alpha_ad_cdi},
+       {ppert.index_ic_ad_, ppert.index_ic_nid_, ppm->c_ad_nid, ppm->n_ad_nid, ppm->alpha_ad_nid},
+       {ppert.index_ic_ad_, ppert.index_ic_niv_, ppm->c_ad_niv, ppm->n_ad_niv, ppm->alpha_ad_niv},
+       {ppert.index_ic_bi_, ppert.index_ic_cdi_, ppm->c_bi_cdi, ppm->n_bi_cdi, ppm->alpha_bi_cdi},
+       {ppert.index_ic_bi_, ppert.index_ic_nid_, ppm->c_bi_nid, ppm->n_bi_nid, ppm->alpha_bi_nid},
+       {ppert.index_ic_bi_, ppert.index_ic_niv_, ppm->c_bi_niv, ppm->n_bi_niv, ppm->alpha_bi_niv},
+       {ppert.index_ic_cdi_,
+        ppert.index_ic_nid_,
+        ppm->c_cdi_nid,
+        ppm->n_cdi_nid,
+        ppm->alpha_cdi_nid},
+       {ppert.index_ic_cdi_,
+        ppert.index_ic_niv_,
+        ppm->c_cdi_niv,
+        ppm->n_cdi_niv,
+        ppm->alpha_cdi_niv},
+       {ppert.index_ic_nid_,
+        ppert.index_ic_niv_,
+        ppm->c_nid_niv,
+        ppm->n_nid_niv,
+        ppm->alpha_nid_niv}};
 
   amplitude_.resize(md_size_);
 
@@ -618,104 +623,12 @@ void PrimordialModule::primordial_analytic_spectrum_init() {
         one_tilt        = 0.;
         one_running     = 0.;
         if (_scalarsEXT_) {
-          if ((ppt->has_ad) && (ppt->has_bi) &&
-              (((index_ic1 == perturbations_module_->index_ic_ad_) &&
-                (index_ic2 == perturbations_module_->index_ic_bi_)) ||
-               ((index_ic1 == perturbations_module_->index_ic_ad_) &&
-                (index_ic1 == perturbations_module_->index_ic_bi_)))) {
-            one_correlation = ppm->c_ad_bi;
-            one_tilt        = ppm->n_ad_bi;
-            one_running     = ppm->alpha_ad_bi;
-          }
-
-          if ((ppt->has_ad) && (ppt->has_cdi) &&
-              (((index_ic1 == perturbations_module_->index_ic_ad_) &&
-                (index_ic2 == perturbations_module_->index_ic_cdi_)) ||
-               ((index_ic2 == perturbations_module_->index_ic_ad_) &&
-                (index_ic1 == perturbations_module_->index_ic_cdi_)))) {
-            one_correlation = ppm->c_ad_cdi;
-            one_tilt        = ppm->n_ad_cdi;
-            one_running     = ppm->alpha_ad_cdi;
-          }
-
-          if ((ppt->has_ad) && (ppt->has_nid) &&
-              (((index_ic1 == perturbations_module_->index_ic_ad_) &&
-                (index_ic2 == perturbations_module_->index_ic_nid_)) ||
-               ((index_ic2 == perturbations_module_->index_ic_ad_) &&
-                (index_ic1 == perturbations_module_->index_ic_nid_)))) {
-            one_correlation = ppm->c_ad_nid;
-            one_tilt        = ppm->n_ad_nid;
-            one_running     = ppm->alpha_ad_nid;
-          }
-
-          if ((ppt->has_ad) && (ppt->has_niv) &&
-              (((index_ic1 == perturbations_module_->index_ic_ad_) &&
-                (index_ic2 == perturbations_module_->index_ic_niv_)) ||
-               ((index_ic2 == perturbations_module_->index_ic_ad_) &&
-                (index_ic1 == perturbations_module_->index_ic_niv_)))) {
-            one_correlation = ppm->c_ad_niv;
-            one_tilt        = ppm->n_ad_niv;
-            one_running     = ppm->alpha_ad_niv;
-          }
-
-          if ((ppt->has_bi) && (ppt->has_cdi) &&
-              (((index_ic1 == perturbations_module_->index_ic_bi_) &&
-                (index_ic2 == perturbations_module_->index_ic_cdi_)) ||
-               ((index_ic2 == perturbations_module_->index_ic_bi_) &&
-                (index_ic1 == perturbations_module_->index_ic_cdi_)))) {
-            one_correlation = ppm->c_bi_cdi;
-            one_tilt        = ppm->n_bi_cdi;
-            one_running     = ppm->alpha_bi_cdi;
-          }
-
-          if ((ppt->has_bi) && (ppt->has_nid) &&
-              (((index_ic1 == perturbations_module_->index_ic_bi_) &&
-                (index_ic2 == perturbations_module_->index_ic_nid_)) ||
-               ((index_ic2 == perturbations_module_->index_ic_bi_) &&
-                (index_ic1 == perturbations_module_->index_ic_nid_)))) {
-            one_correlation = ppm->c_bi_nid;
-            one_tilt        = ppm->n_bi_nid;
-            one_running     = ppm->alpha_bi_nid;
-          }
-
-          if ((ppt->has_bi) && (ppt->has_niv) &&
-              (((index_ic1 == perturbations_module_->index_ic_bi_) &&
-                (index_ic2 == perturbations_module_->index_ic_niv_)) ||
-               ((index_ic2 == perturbations_module_->index_ic_bi_) &&
-                (index_ic1 == perturbations_module_->index_ic_niv_)))) {
-            one_correlation = ppm->c_bi_niv;
-            one_tilt        = ppm->n_bi_niv;
-            one_running     = ppm->alpha_bi_niv;
-          }
-
-          if ((ppt->has_cdi) && (ppt->has_nid) &&
-              (((index_ic1 == perturbations_module_->index_ic_cdi_) &&
-                (index_ic2 == perturbations_module_->index_ic_nid_)) ||
-               ((index_ic2 == perturbations_module_->index_ic_cdi_) &&
-                (index_ic1 == perturbations_module_->index_ic_nid_)))) {
-            one_correlation = ppm->c_cdi_nid;
-            one_tilt        = ppm->n_cdi_nid;
-            one_running     = ppm->alpha_cdi_nid;
-          }
-
-          if ((ppt->has_cdi) && (ppt->has_niv) &&
-              (((index_ic1 == perturbations_module_->index_ic_cdi_) &&
-                (index_ic2 == perturbations_module_->index_ic_niv_)) ||
-               ((index_ic2 == perturbations_module_->index_ic_cdi_) &&
-                (index_ic1 == perturbations_module_->index_ic_niv_)))) {
-            one_correlation = ppm->c_cdi_niv;
-            one_tilt        = ppm->n_cdi_niv;
-            one_running     = ppm->alpha_cdi_niv;
-          }
-
-          if ((ppt->has_nid) && (ppt->has_niv) &&
-              (((index_ic1 == perturbations_module_->index_ic_nid_) &&
-                (index_ic2 == perturbations_module_->index_ic_niv_)) ||
-               ((index_ic2 == perturbations_module_->index_ic_nid_) &&
-                (index_ic1 == perturbations_module_->index_ic_niv_)))) {
-            one_correlation = ppm->c_nid_niv;
-            one_tilt        = ppm->n_nid_niv;
-            one_running     = ppm->alpha_nid_niv;
+          for (const IcPair& pair : ic_pairs) {
+            if ((index_ic1 == pair.index_ic1) && (index_ic2 == pair.index_ic2)) {
+              one_correlation = pair.correlation;
+              one_tilt        = pair.tilt;
+              one_running     = pair.running;
+            }
           }
         }
 
@@ -944,8 +857,7 @@ void PrimordialModule::primordial_inflation_indices() {
   index_in++;
   index_in_phi_ = index_in;
   index_in++;
-  if ((ppm->primordial_spec_type == inflation_V) ||
-      (ppm->primordial_spec_type == inflation_V_end)) {
+  if (has_potential()) {
     index_in_dphi_ = index_in;
     index_in++;
   }
@@ -1065,8 +977,7 @@ void PrimordialModule::primordial_inflation_solve_inflation() {
 
   y[index_in_a_]   = a_pivot;
   y[index_in_phi_] = phi_pivot_;
-  if ((ppm->primordial_spec_type == inflation_V) ||
-      (ppm->primordial_spec_type == inflation_V_end)) {
+  if (has_potential()) {
     y[index_in_dphi_] = a_pivot * dphidt_pivot;
   }
 
@@ -1230,8 +1141,7 @@ void PrimordialModule::primordial_inflation_solve_inflation() {
 
   y[index_in_a_]   = y_ini[index_in_a_];
   y[index_in_phi_] = y_ini[index_in_phi_];
-  if ((ppm->primordial_spec_type == inflation_V) ||
-      (ppm->primordial_spec_type == inflation_V_end)) {
+  if (has_potential()) {
     y[index_in_dphi_] = y_ini[index_in_dphi_];
   }
 
@@ -1277,8 +1187,7 @@ void PrimordialModule::primordial_inflation_analytic_spectra(const double* y_ini
   /** - initialize the background part of the running vector */
   y[index_in_a_]   = y_ini[index_in_a_];
   y[index_in_phi_] = y_ini[index_in_phi_];
-  if ((ppm->primordial_spec_type == inflation_V) ||
-      (ppm->primordial_spec_type == inflation_V_end)) {
+  if (has_potential()) {
     y[index_in_dphi_] = y_ini[index_in_dphi_];
   }
 
@@ -1365,8 +1274,7 @@ void PrimordialModule::primordial_inflation_one_wavenumber(const double* y_ini, 
   /** - initialize the background part of the running vector */
   y[index_in_a_]   = y_ini[index_in_a_];
   y[index_in_phi_] = y_ini[index_in_phi_];
-  if ((ppm->primordial_spec_type == inflation_V) ||
-      (ppm->primordial_spec_type == inflation_V_end)) {
+  if (has_potential()) {
     y[index_in_dphi_] = y_ini[index_in_dphi_];
   }
 
@@ -1705,8 +1613,7 @@ void PrimordialModule::primordial_inflation_evolve_background(double* y,
 
   pipaw.N = in_bg_size_;
 
-  if ((direction == backward) && ((ppm->primordial_spec_type == inflation_V) ||
-                                  (ppm->primordial_spec_type == inflation_V_end))) {
+  if ((direction == backward) && has_potential()) {
     // -1 to remove the differential equation for phi', since we stick to the attractor
     pipaw.N -= 1;
   }
@@ -1737,53 +1644,61 @@ void PrimordialModule::primordial_inflation_evolve_background(double* y,
 
   primordial_inflation_derivs(tau_end, y, dy, &pipaw);
 
-  // compute timestep (if time = conformal, dtau is the conformal time step,
+  // timestep (if time = conformal, dtau is the conformal time step,
   // if time = proper, dtau is in fact dt, the proper time step)
-  if ((direction == forward) && ((ppm->primordial_spec_type == inflation_V) ||
-                                 (ppm->primordial_spec_type == inflation_V_end))) {
-    dtau = ppr->primordial_inflation_bg_stepsize *
-           std::min(y[index_in_a_] / dy[index_in_a_], fabs(y[index_in_dphi_] / dy[index_in_dphi_]));
-  }
-  else {
+  auto next_timestep = [&]() {
+    if ((direction == forward) && has_potential()) {
+      return ppr->primordial_inflation_bg_stepsize *
+             std::min(y[index_in_a_] / dy[index_in_a_],
+                      fabs(y[index_in_dphi_] / dy[index_in_dphi_]));
+    }
     // minus sign for backward in time
-    dtau = sign_dtau * ppr->primordial_inflation_bg_stepsize * y[index_in_a_] / dy[index_in_a_];
-  }
+    return sign_dtau * ppr->primordial_inflation_bg_stepsize * y[index_in_a_] / dy[index_in_a_];
+  };
 
   /* expected value of target quantity after the next step */
-  switch (target) {
-    case _aH_:
-      // next (approximate) value of aH after next step
-      // (a+[da/dx]*dx) H = aH (1 + [da/dx] / a dx)
-      // where dtau can be conformal or proper time
-      quantity = dy[index_in_a_] * (1. + dy[index_in_a_] / y[index_in_a_] * dtau);
-      if (time == conformal) {
-        quantity /= y[index_in_a_];
-      }
-      break;
-    case _phi_:
-      // next (approximate) value of phi after next step
-      quantity = y[index_in_phi_] + dy[index_in_phi_] * dtau;
-      break;
-    case _end_inflation_:
-      // in this case, the goal is to reach d2a/dt2 = 0 (end of accelerated expansion)
-      stop = 0.;
-      // current value of quantity = - d2a/dt2 /a = [- (a'/a)^2 + 3/2 8pi/3 phi'^2]/a^2
-      quantity = -pow(dy[index_in_a_] / y[index_in_a_], 2) +
-                 4 * _PI_ * y[index_in_dphi_] * y[index_in_dphi_];
-      if (time == conformal) {
-        quantity /= pow(y[index_in_a_], 2);
-      }
+  auto next_quantity = [&]() {
+    double next = 0.;
+    switch (target) {
+      case _aH_:
+        // next (approximate) value of aH after next step
+        // (a+[da/dx]*dx) H = aH (1 + [da/dx] / a dx)
+        // where dtau can be conformal or proper time
+        next = dy[index_in_a_] * (1. + dy[index_in_a_] / y[index_in_a_] * dtau);
+        if (time == conformal) {
+          next /= y[index_in_a_];
+        }
+        break;
+      case _phi_:
+        // next (approximate) value of phi after next step
+        next = y[index_in_phi_] + dy[index_in_phi_] * dtau;
+        break;
+      case _end_inflation_:
+        // current value of quantity = - d2a/dt2 /a = [- (a'/a)^2 + 3/2 8pi/3 phi'^2]/a^2
+        next = -pow(dy[index_in_a_] / y[index_in_a_], 2) +
+               4 * _PI_ * y[index_in_dphi_] * y[index_in_dphi_];
+        if (time == conformal) {
+          next /= pow(y[index_in_a_], 2);
+        }
+        break;
+      case _a_:
+        // next (approximate) value of a after next step
+        next = y[index_in_a_] + dy[index_in_a_] * dtau;
+        break;
+    }
+    return next;
+  };
 
-      // check that we are in the right case
-      class_test(ppm->primordial_spec_type != inflation_V_end,
-                 "the target _end_inflation_ is only coded to work with inflation_V_end (but could "
-                 "be generalized if needed)");
-      break;
-    case _a_:
-      // next (approximate) value of a after next step
-      quantity = y[index_in_a_] + dy[index_in_a_] * dtau;
-      break;
+  if (target == _end_inflation_) {
+    class_test(ppm->primordial_spec_type != inflation_V_end,
+               "the target _end_inflation_ is only coded to work with inflation_V_end (but could "
+               "be generalized if needed)");
+    // the goal is to reach d2a/dt2 = 0 (end of accelerated expansion)
+    stop = 0.;
   }
+
+  dtau     = next_timestep();
+  quantity = next_quantity();
 
   /* loop over time steps, checking that there will be no overshooting */
 
@@ -1791,8 +1706,7 @@ void PrimordialModule::primordial_inflation_evolve_background(double* y,
     /* check that V(phi) or H(phi) do not take forbidden values
        (negative or positive derivative) */
 
-    if ((ppm->primordial_spec_type == inflation_V) ||
-        (ppm->primordial_spec_type == inflation_V_end)) {
+    if (has_potential()) {
       primordial_inflation_check_potential(y[index_in_phi_], &V, &dV, &ddV);
     }
     else {
@@ -1836,48 +1750,8 @@ void PrimordialModule::primordial_inflation_evolve_background(double* y,
 
     primordial_inflation_derivs(tau_end, y, dy, &pipaw);
 
-    // compute timestep (if time = conformal, dtau is the conformal time step,
-    // if time = proper, dtau is in fact dt, the proper time step)
-    if ((direction == forward) && ((ppm->primordial_spec_type == inflation_V) ||
-                                   (ppm->primordial_spec_type == inflation_V_end))) {
-      dtau = ppr->primordial_inflation_bg_stepsize *
-             std::min(y[index_in_a_] / dy[index_in_a_],
-                      fabs(y[index_in_dphi_] / dy[index_in_dphi_]));
-    }
-    else {
-      // minus sign for backward in time
-      dtau = sign_dtau * ppr->primordial_inflation_bg_stepsize * y[index_in_a_] / dy[index_in_a_];
-    }
-
-    /* expected value of target quantity after the next step */
-
-    switch (target) {
-      case _aH_:
-        // next (approximate) value of aH after next step
-        // (a+[da/dx]*dx) H = aH (1 + [da/dx] / a dx)
-        // where dtau can be conformal or proper time
-        quantity = dy[index_in_a_] * (1. + dy[index_in_a_] / y[index_in_a_] * dtau);
-        if (time == conformal) {
-          quantity /= y[index_in_a_];
-        }
-        break;
-      case _phi_:
-        // next (approximate) value of phi after next step
-        quantity = y[index_in_phi_] + dy[index_in_phi_] * dtau;
-        break;
-      case _end_inflation_:
-        // current value of quantity = - d2a/dt2 /a = [- (a'/a)^2 + 3/2 8pi/3 phi'^2]/a^2
-        quantity = -pow(dy[index_in_a_] / y[index_in_a_], 2) +
-                   4 * _PI_ * y[index_in_dphi_] * y[index_in_dphi_];
-        if (time == conformal) {
-          quantity /= pow(y[index_in_a_], 2);
-        }
-        break;
-      case _a_:
-        // next (approximate) value of a after next step
-        quantity = y[index_in_a_] + dy[index_in_a_] * dtau;
-        break;
-    }
+    dtau     = next_timestep();
+    quantity = next_quantity();
   }
 
   /* Perform one last step with a simple trapezoidal integral. This
@@ -1927,8 +1801,7 @@ void PrimordialModule::primordial_inflation_evolve_background(double* y,
 
   y[index_in_a_]   += dy[index_in_a_] * dtau;
   y[index_in_phi_] += dy[index_in_phi_] * dtau;
-  if ((direction == forward) && ((ppm->primordial_spec_type == inflation_V) ||
-                                 (ppm->primordial_spec_type == inflation_V_end))) {
+  if ((direction == forward) && has_potential()) {
     y[index_in_dphi_] += dy[index_in_dphi_] * dtau;
   }
 

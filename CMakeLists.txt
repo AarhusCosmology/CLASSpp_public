@@ -164,6 +164,7 @@ set(CLASS_TOOLS_FILES
   tools/reduced_collision_operator.cpp
   tools/sparse.cpp
   tools/trigonometric_integrals.cpp
+  tools/two_column_file.cpp
   tools/wigner_d.cpp
 )
 

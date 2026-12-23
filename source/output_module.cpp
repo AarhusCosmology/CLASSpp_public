@@ -122,6 +122,58 @@ void OutputModule::output_init() {
   }
 }
 
+std::string OutputModule::mode_name(int index_md) const {
+  if (_scalarsEXT_) {
+    return "scalar";
+  }
+  return _vectorsEXT_ ? "vector" : "tensor";
+}
+
+OutputModule::IcPairName OutputModule::ic_pair_name(int index_md,
+                                                    int index_ic1,
+                                                    int index_ic2) const {
+  struct IcName {
+    int index_ic; /* -1 if the run does not have it */
+    std::string suffix;
+    std::string acronym;
+    std::string title;
+  };
+  const PerturbationsModule& ppert = *perturbations_module_;
+  std::vector<IcName> names;
+  if (_scalarsEXT_) {
+    names = {{ppert.index_ic_ad_, "ad", "AD", "adiabatic"},
+             {ppert.index_ic_bi_, "bi", "BI", "baryon isocurvature"},
+             {ppert.index_ic_cdi_, "cdi", "CDI", "CDM isocurvature"},
+             {ppert.index_ic_nid_, "nid", "NID", "neutrino density isocurvature"},
+             {ppert.index_ic_niv_, "niv", "NIV", "neutrino velocity isocurvature"}};
+  }
+  else if (_vectorsEXT_) {
+    names = {{ppert.index_ic_iso_v_, "iso", "ISO", "isocurvature"},
+             {ppert.index_ic_oct_v_, "oct", "OCT", "octupole"}};
+  }
+
+  const IcName* ic1 = nullptr;
+  const IcName* ic2 = nullptr;
+  for (const IcName& name : names) {
+    if (name.index_ic == index_ic1) {
+      ic1 = &name;
+    }
+    if (name.index_ic == index_ic2) {
+      ic2 = &name;
+    }
+  }
+  class_test((ic1 == nullptr) || (ic2 == nullptr),
+             "the initial conditions %d and %d of the %s modes have no name",
+             index_ic1,
+             index_ic2,
+             mode_name(index_md).c_str());
+
+  if (ic1 == ic2) {
+    return {ic1->suffix, ic1->title + " (" + ic1->acronym + ")"};
+  }
+  return {ic1->suffix + "_" + ic2->suffix, "cross " + ic1->acronym + "x" + ic2->acronym};
+}
+
 /**
  * This routines writes the output in files for anisotropy power spectra \f$ C_l\f$'s.
  *
@@ -132,22 +184,14 @@ void OutputModule::output_cl() {
 
   /** - define local variables */
 
-  /** - first, allocate all arrays of files and \f$ C_l\f$'s */
+  /** - first, allocate all arrays of files */
 
-  std::vector<std::vector<FILE*>> out_md_ic_storage(spectra_module_->md_size_);
-  std::vector<FILE**> out_md_ic(spectra_module_->md_size_, nullptr);
-
-  std::vector<std::vector<double>> cl_md_ic_storage(spectra_module_->md_size_);
-  std::vector<double*> cl_md_ic(spectra_module_->md_size_, nullptr);
+  std::vector<std::vector<FILE*>> out_md_ic(spectra_module_->md_size_);
 
   std::vector<FILE*> out_md(spectra_module_->md_size_, nullptr);
 
-  std::vector<std::vector<double>> cl_md_storage(spectra_module_->md_size_);
-  std::vector<double*> cl_md(spectra_module_->md_size_, nullptr);
-
   for (int index_md = 0; index_md < perturbations_module_->md_size_; index_md++) {
-    out_md_ic_storage[index_md].resize(spectra_module_->ic_ic_size_[index_md], nullptr);
-    out_md_ic[index_md] = out_md_ic_storage[index_md].data();
+    out_md_ic[index_md].resize(spectra_module_->ic_ic_size_[index_md], nullptr);
   }
 
   /** - second, open only the relevant files, and write a heading in each of them */
@@ -157,8 +201,6 @@ void OutputModule::output_cl() {
 
   FILE* out;
   output_open_cl_file(&out, file_name, "total [l(l+1)/2pi] C_l's", spectra_module_->l_max_tot_);
-
-  std::vector<double> cl_tot(spectra_module_->ct_size_);
 
   FILE* out_lensed = nullptr;
   if (ple->has_lensed_cls) {
@@ -174,28 +216,14 @@ void OutputModule::output_cl() {
 
   if (perturbations_module_->md_size_ > 1) {
     for (int index_md = 0; index_md < perturbations_module_->md_size_; index_md++) {
-      if (_scalarsEXT_) {
-        file_name  = pop->root + "cls.dat";
-        first_line = "[l(l+1)/2pi] C_l's for scalar mode";
-      }
-
-      if (_vectorsEXT_) {
-        file_name  = pop->root + "clv.dat";
-        first_line = "[l(l+1)/2pi] C_l's for vector mode";
-      }
-
-      if (_tensorsEXT_) {
-        file_name  = pop->root + "clt.dat";
-        first_line = "[l(l+1)/2pi] C_l's for tensor mode";
-      }
+      const std::string mode = mode_name(index_md);
+      file_name              = pop->root + "cl" + mode[0] + ".dat";
+      first_line             = "[l(l+1)/2pi] C_l's for " + mode + " mode";
 
       output_open_cl_file(&(out_md[index_md]),
                           file_name,
                           first_line.c_str(),
                           spectra_module_->l_max_[index_md]);
-
-      cl_md_storage[index_md].resize(spectra_module_->ct_size_);
-      cl_md[index_md] = cl_md_storage[index_md].data();
     }
   }
 
@@ -204,133 +232,10 @@ void OutputModule::output_cl() {
       for (int index_ic1 = 0; index_ic1 < perturbations_module_->ic_size_[index_md]; index_ic1++) {
         for (int index_ic2 = index_ic1; index_ic2 < perturbations_module_->ic_size_[index_md];
              index_ic2++) {
-          if (_scalarsEXT_) {
-            if ((ppt->has_ad) && (index_ic1 == perturbations_module_->index_ic_ad_) &&
-                (index_ic2 == perturbations_module_->index_ic_ad_)) {
-              file_name  = pop->root + "cls_ad.dat";
-              first_line = "[l(l+1)/2pi] C_l's for scalar adiabatic (AD) mode";
-            }
-
-            if ((ppt->has_bi) && (index_ic1 == perturbations_module_->index_ic_bi_) &&
-                (index_ic2 == perturbations_module_->index_ic_bi_)) {
-              file_name  = pop->root + "cls_bi.dat";
-              first_line = "[l(l+1)/2pi] C_l's for scalar baryon isocurvature (BI) mode";
-            }
-
-            if ((ppt->has_cdi) && (index_ic1 == perturbations_module_->index_ic_cdi_) &&
-                (index_ic2 == perturbations_module_->index_ic_cdi_)) {
-              file_name  = pop->root + "cls_cdi.dat";
-              first_line = "[l(l+1)/2pi] C_l's for scalar CDM isocurvature (CDI) mode";
-            }
-
-            if ((ppt->has_nid) && (index_ic1 == perturbations_module_->index_ic_nid_) &&
-                (index_ic2 == perturbations_module_->index_ic_nid_)) {
-              file_name  = pop->root + "cls_nid.dat";
-              first_line = "[l(l+1)/2pi] C_l's for scalar neutrino density isocurvature (NID) mode";
-            }
-
-            if ((ppt->has_niv) && (index_ic1 == perturbations_module_->index_ic_niv_) &&
-                (index_ic2 == perturbations_module_->index_ic_niv_)) {
-              file_name = pop->root + "cls_niv.dat";
-              first_line =
-                  "[l(l+1)/2pi] C_l's for scalar neutrino velocity isocurvature (NIV) mode";
-            }
-
-            if ((ppt->has_ad) && (ppt->has_bi) &&
-                (index_ic1 == perturbations_module_->index_ic_ad_) &&
-                (index_ic2 == perturbations_module_->index_ic_bi_)) {
-              file_name  = pop->root + "cls_ad_bi.dat";
-              first_line = "[l(l+1)/2pi] C_l's for scalar cross ADxBI mode";
-            }
-
-            if ((ppt->has_ad) && (ppt->has_cdi) &&
-                (index_ic1 == perturbations_module_->index_ic_ad_) &&
-                (index_ic2 == perturbations_module_->index_ic_cdi_)) {
-              file_name  = pop->root + "cls_ad_cdi.dat";
-              first_line = "[l(l+1)/2pi] C_l's for scalar cross ADxCDI mode";
-            }
-
-            if ((ppt->has_ad) && (ppt->has_nid) &&
-                (index_ic1 == perturbations_module_->index_ic_ad_) &&
-                (index_ic2 == perturbations_module_->index_ic_nid_)) {
-              file_name  = pop->root + "cls_ad_nid.dat";
-              first_line = "[l(l+1)/2pi] C_l's for scalar cross ADxNID mode";
-            }
-
-            if ((ppt->has_ad) && (ppt->has_niv) &&
-                (index_ic1 == perturbations_module_->index_ic_ad_) &&
-                (index_ic2 == perturbations_module_->index_ic_niv_)) {
-              file_name  = pop->root + "cls_ad_niv.dat";
-              first_line = "[l(l+1)/2pi] C_l's for scalar cross ADxNIV mode";
-            }
-
-            if ((ppt->has_bi) && (ppt->has_cdi) &&
-                (index_ic1 == perturbations_module_->index_ic_bi_) &&
-                (index_ic2 == perturbations_module_->index_ic_cdi_)) {
-              file_name  = pop->root + "cls_bi_cdi.dat";
-              first_line = "[l(l+1)/2pi] C_l's for scalar cross BIxCDI mode";
-            }
-
-            if ((ppt->has_bi) && (ppt->has_nid) &&
-                (index_ic1 == perturbations_module_->index_ic_bi_) &&
-                (index_ic2 == perturbations_module_->index_ic_nid_)) {
-              file_name  = pop->root + "cls_bi_nid.dat";
-              first_line = "[l(l+1)/2pi] C_l's for scalar cross BIxNID mode";
-            }
-
-            if ((ppt->has_bi) && (ppt->has_niv) &&
-                (index_ic1 == perturbations_module_->index_ic_bi_) &&
-                (index_ic2 == perturbations_module_->index_ic_niv_)) {
-              file_name  = pop->root + "cls_bi_niv.dat";
-              first_line = "[l(l+1)/2pi] C_l's for scalar cross BIxNIV mode";
-            }
-
-            if ((ppt->has_cdi) && (ppt->has_nid) &&
-                (index_ic1 == perturbations_module_->index_ic_cdi_) &&
-                (index_ic2 == perturbations_module_->index_ic_nid_)) {
-              file_name  = pop->root + "cls_cdi_nid.dat";
-              first_line = "[l(l+1)/2pi] C_l's for scalar cross CDIxNID mode";
-            }
-
-            if ((ppt->has_cdi) && (ppt->has_niv) &&
-                (index_ic1 == perturbations_module_->index_ic_cdi_) &&
-                (index_ic2 == perturbations_module_->index_ic_niv_)) {
-              file_name  = pop->root + "cls_cdi_niv.dat";
-              first_line = "[l(l+1)/2pi] C_l's for scalar cross CDIxNIV mode";
-            }
-
-            if ((ppt->has_nid) && (ppt->has_niv) &&
-                (index_ic1 == perturbations_module_->index_ic_nid_) &&
-                (index_ic2 == perturbations_module_->index_ic_niv_)) {
-              file_name  = pop->root + "cls_nid_niv.dat";
-              first_line = "[l(l+1)/2pi] C_l's for scalar cross NIDxNIV mode";
-            }
-          }
-
-          if (_vectorsEXT_) {
-            const bool iso1 = ppt->has_iso_v &&
-                              (index_ic1 == perturbations_module_->index_ic_iso_v_);
-            const bool oct2 = ppt->has_oct_v &&
-                              (index_ic2 == perturbations_module_->index_ic_oct_v_);
-            if (iso1 && (index_ic2 == index_ic1)) {
-              file_name  = pop->root + "clv_iso.dat";
-              first_line = "[l(l+1)/2pi] C_l's for vector isocurvature (ISO) mode";
-            }
-            if (oct2 && (index_ic2 == index_ic1)) {
-              file_name  = pop->root + "clv_oct.dat";
-              first_line = "[l(l+1)/2pi] C_l's for vector octupole (OCT) mode";
-            }
-            if (iso1 && oct2) {
-              file_name  = pop->root + "clv_iso_oct.dat";
-              first_line = "[l(l+1)/2pi] C_l's for vector cross ISOxOCT mode";
-            }
-          }
-
-          if (_tensorsEXT_) {
-            class_test(0 == 0,
-                       "Seems that we have mixed initial conditions for tensors? Should not "
-                       "happen!\n");
-          }
+          const std::string mode = mode_name(index_md);
+          const IcPairName pair  = ic_pair_name(index_md, index_ic1, index_ic2);
+          file_name              = pop->root + "cl" + mode[0] + "_" + pair.suffix + ".dat";
+          first_line             = "[l(l+1)/2pi] C_l's for " + mode + " " + pair.title + " mode";
 
           int index_ic1_ic2 =
               index_symmetric_matrix(index_ic1, index_ic2, spectra_module_->ic_size_[index_md]);
@@ -343,10 +248,6 @@ void OutputModule::output_cl() {
           }
         }
       }
-
-      cl_md_ic_storage[index_md].resize(spectra_module_->ic_ic_size_[index_md] *
-                                        spectra_module_->ct_size_);
-      cl_md_ic[index_md] = cl_md_ic_storage[index_md].data();
     }
   }
 
@@ -354,24 +255,26 @@ void OutputModule::output_cl() {
       by calling spectra_cl_at_l() and distribute the results to
       relevant files */
 
+  SpectraModule::ClAtL cl;
+  std::vector<double> cl_lensed(spectra_module_->ct_size_);
   for (int l = 2; l <= spectra_module_->l_max_tot_; l++) {
-    spectra_module_->spectra_cl_at_l(static_cast<double>(l),
-                                     cl_tot.data(),
-                                     cl_md.data(),
-                                     cl_md_ic.data());
+    spectra_module_->spectra_cl_at_l(l, cl);
 
-    output_one_line_of_cl(out, static_cast<double>(l), cl_tot.data(), spectra_module_->ct_size_);
+    output_one_line_of_cl(out, l, cl.total.data(), spectra_module_->ct_size_);
 
     if ((ple->has_lensed_cls) && (l <= lensing_module_->l_lensed_max_)) {
-      lensing_module_->lensing_cl_at_l(static_cast<double>(l), cl_tot.data());
+      lensing_module_->lensing_cl_at_l(l, cl_lensed.data());
 
-      output_one_line_of_cl(out_lensed, l, cl_tot.data(), spectra_module_->ct_size_);
+      output_one_line_of_cl(out_lensed, l, cl_lensed.data(), spectra_module_->ct_size_);
     }
 
     if (perturbations_module_->md_size_ > 1) {
       for (int index_md = 0; index_md < perturbations_module_->md_size_; index_md++) {
         if (l <= spectra_module_->l_max_[index_md]) {
-          output_one_line_of_cl(out_md[index_md], l, cl_md[index_md], spectra_module_->ct_size_);
+          output_one_line_of_cl(out_md[index_md],
+                                l,
+                                cl.by_mode[index_md].data(),
+                                spectra_module_->ct_size_);
         }
       }
     }
@@ -384,7 +287,7 @@ void OutputModule::output_cl() {
           if (spectra_module_->is_non_zero_[index_md][index_ic1_ic2]) {
             output_one_line_of_cl(out_md_ic[index_md][index_ic1_ic2],
                                   l,
-                                  &(cl_md_ic[index_md][index_ic1_ic2 * spectra_module_->ct_size_]),
+                                  &(cl.by_ic[index_md][index_ic1_ic2 * spectra_module_->ct_size_]),
                                   spectra_module_->ct_size_);
           }
         }
@@ -392,7 +295,7 @@ void OutputModule::output_cl() {
     }
   }
 
-  /** - finally, close files and free arrays of files and \f$ C_l\f$'s */
+  /** - finally, close files */
 
   for (int index_md = 0; index_md < perturbations_module_->md_size_; index_md++) {
     if (perturbations_module_->ic_size_[index_md] > 1) {
@@ -499,105 +402,10 @@ void OutputModule::output_pk(enum pk_outputs pk_output) {
         std::string first_line;
         for (int index_ic1 = 0; index_ic1 < nonlinear_module_->ic_size_; index_ic1++) {
           for (int index_ic2 = index_ic1; index_ic2 < nonlinear_module_->ic_size_; index_ic2++) {
-            if ((ppt->has_ad) && (index_ic1 == perturbations_module_->index_ic_ad_) &&
-                (index_ic2 == perturbations_module_->index_ic_ad_)) {
-              file_name  = pop->root + redshift_suffix + type_suffix + "_ad.dat";
-              first_line = "for adiabatic (AD) mode ";
-            }
-
-            if ((ppt->has_bi) && (index_ic1 == perturbations_module_->index_ic_bi_) &&
-                (index_ic2 == perturbations_module_->index_ic_bi_)) {
-              file_name  = pop->root + redshift_suffix + type_suffix + "_bi.dat";
-              first_line = "for baryon isocurvature (BI) mode ";
-            }
-
-            if ((ppt->has_cdi) && (index_ic1 == perturbations_module_->index_ic_cdi_) &&
-                (index_ic2 == perturbations_module_->index_ic_cdi_)) {
-              file_name  = pop->root + redshift_suffix + type_suffix + "_cdi.dat";
-              first_line = "for CDM isocurvature (CDI) mode ";
-            }
-
-            if ((ppt->has_nid) && (index_ic1 == perturbations_module_->index_ic_nid_) &&
-                (index_ic2 == perturbations_module_->index_ic_nid_)) {
-              file_name  = pop->root + redshift_suffix + type_suffix + "_nid.dat";
-              first_line = "for neutrino density isocurvature (NID) mode ";
-            }
-
-            if ((ppt->has_niv) && (index_ic1 == perturbations_module_->index_ic_niv_) &&
-                (index_ic2 == perturbations_module_->index_ic_niv_)) {
-              file_name  = pop->root + redshift_suffix + type_suffix + "_niv.dat";
-              first_line = "for neutrino velocity isocurvature (NIV) mode ";
-            }
-
-            if ((ppt->has_ad) && (ppt->has_bi) &&
-                (index_ic1 == perturbations_module_->index_ic_ad_) &&
-                (index_ic2 == perturbations_module_->index_ic_bi_)) {
-              file_name  = pop->root + redshift_suffix + type_suffix + "_ad_bi.dat";
-              first_line = "for cross ADxBI mode ";
-            }
-
-            if ((ppt->has_ad) && (ppt->has_cdi) &&
-                (index_ic1 == perturbations_module_->index_ic_ad_) &&
-                (index_ic2 == perturbations_module_->index_ic_cdi_)) {
-              file_name  = pop->root + redshift_suffix + type_suffix + "_ad_cdi.dat";
-              first_line = "for cross ADxCDI mode ";
-            }
-
-            if ((ppt->has_ad) && (ppt->has_nid) &&
-                (index_ic1 == perturbations_module_->index_ic_ad_) &&
-                (index_ic2 == perturbations_module_->index_ic_nid_)) {
-              file_name  = pop->root + redshift_suffix + type_suffix + "_ad_nid.dat";
-              first_line = "for scalar cross ADxNID mode ";
-            }
-
-            if ((ppt->has_ad) && (ppt->has_niv) &&
-                (index_ic1 == perturbations_module_->index_ic_ad_) &&
-                (index_ic2 == perturbations_module_->index_ic_niv_)) {
-              file_name  = pop->root + redshift_suffix + type_suffix + "_ad_niv.dat";
-              first_line = "for cross ADxNIV mode ";
-            }
-
-            if ((ppt->has_bi) && (ppt->has_cdi) &&
-                (index_ic1 == perturbations_module_->index_ic_bi_) &&
-                (index_ic2 == perturbations_module_->index_ic_cdi_)) {
-              file_name  = pop->root + redshift_suffix + type_suffix + "_bi_cdi.dat";
-              first_line = "for cross BIxCDI mode ";
-            }
-
-            if ((ppt->has_bi) && (ppt->has_nid) &&
-                (index_ic1 == perturbations_module_->index_ic_bi_) &&
-                (index_ic2 == perturbations_module_->index_ic_nid_)) {
-              file_name  = pop->root + redshift_suffix + type_suffix + "_bi_nid.dat";
-              first_line = "for cross BIxNID mode ";
-            }
-
-            if ((ppt->has_bi) && (ppt->has_niv) &&
-                (index_ic1 == perturbations_module_->index_ic_bi_) &&
-                (index_ic2 == perturbations_module_->index_ic_niv_)) {
-              file_name  = pop->root + redshift_suffix + type_suffix + "_bi_niv.dat";
-              first_line = "for cross BIxNIV mode ";
-            }
-
-            if ((ppt->has_cdi) && (ppt->has_nid) &&
-                (index_ic1 == perturbations_module_->index_ic_cdi_) &&
-                (index_ic2 == perturbations_module_->index_ic_nid_)) {
-              file_name  = pop->root + redshift_suffix + type_suffix + "_cdi_nid.dat";
-              first_line = "for cross CDIxNID mode ";
-            }
-
-            if ((ppt->has_cdi) && (ppt->has_niv) &&
-                (index_ic1 == perturbations_module_->index_ic_cdi_) &&
-                (index_ic2 == perturbations_module_->index_ic_niv_)) {
-              file_name  = pop->root + redshift_suffix + type_suffix + "_cdi_niv.dat";
-              first_line = "for cross CDIxNIV mode ";
-            }
-
-            if ((ppt->has_nid) && (ppt->has_niv) &&
-                (index_ic1 == perturbations_module_->index_ic_nid_) &&
-                (index_ic2 == perturbations_module_->index_ic_niv_)) {
-              file_name  = pop->root + redshift_suffix + type_suffix + "_nid_niv.dat";
-              first_line = "for cross NIDxNIV mode ";
-            }
+            const IcPairName pair =
+                ic_pair_name(perturbations_module_->index_md_scalars_, index_ic1, index_ic2);
+            file_name  = pop->root + redshift_suffix + type_suffix + "_" + pair.suffix + ".dat";
+            first_line = "for " + pair.title + " mode ";
 
             int index_ic1_ic2 =
                 index_symmetric_matrix(index_ic1, index_ic2, nonlinear_module_->ic_size_);
@@ -964,66 +772,30 @@ void OutputModule::output_bbn_neutrinos() {
 }
 
 void OutputModule::output_perturbations() {
-  FILE* out;
-  std::string file_name;
-  int index_ikout;
-  int index_md;
-  double k;
-
-  std::vector<OutputTable> scalar_tables;
-  std::vector<OutputTable> vector_tables;
-  std::vector<OutputTable> tensor_tables;
-  if (ppt->has_scalars) {
-    scalar_tables = perturbations_module_->GetPerturbationTables(
-        perturbations_module_->index_md_scalars_);
-  }
-  if (ppt->has_vectors) {
-    vector_tables = perturbations_module_->GetPerturbationTables(
-        perturbations_module_->index_md_vectors_);
-  }
-  if (ppt->has_tensors) {
-    tensor_tables = perturbations_module_->GetPerturbationTables(
-        perturbations_module_->index_md_tensors_);
-  }
-
-  for (index_ikout = 0; index_ikout < ppt->k_output_values_num; index_ikout++) {
-    if (ppt->has_scalars) {
-      index_md = perturbations_module_->index_md_scalars_;
-      k = perturbations_module_
-              ->k_[index_md]
-                  [perturbations_module_
-                       ->index_k_output_values_[index_md * ppt->k_output_values_num + index_ikout]];
-      file_name = pop->root + "perturbations_k" + std::to_string(index_ikout) + "_s.dat";
-      class_open(out, file_name.c_str(), "w");
-      fprintf(out, "#scalar perturbations for mode k = %.*e Mpc^(-1)\n", _OUTPUTPRECISION_, k);
-      output_print_table(out, scalar_tables[index_ikout]);
-
-      fclose(out);
+  for (const auto& [requested, index_md] :
+       {std::pair{ppt->has_scalars, perturbations_module_->index_md_scalars_},
+        std::pair{ppt->has_vectors, perturbations_module_->index_md_vectors_},
+        std::pair{ppt->has_tensors, perturbations_module_->index_md_tensors_}}) {
+    if (!requested) {
+      continue;
     }
-    if (ppt->has_vectors) {
-      index_md = perturbations_module_->index_md_vectors_;
-      k = perturbations_module_
-              ->k_[index_md]
-                  [perturbations_module_
-                       ->index_k_output_values_[index_md * ppt->k_output_values_num + index_ikout]];
-      file_name = pop->root + "perturbations_k" + std::to_string(index_ikout) + "_v.dat";
-      class_open(out, file_name.c_str(), "w");
-      fprintf(out, "#vector perturbations for mode k = %.*e Mpc^(-1)\n", _OUTPUTPRECISION_, k);
-      output_print_table(out, vector_tables[index_ikout]);
+    const std::string mode                = mode_name(index_md);
+    const std::vector<OutputTable> tables = perturbations_module_->GetPerturbationTables(index_md);
 
-      fclose(out);
-    }
-    if (ppt->has_tensors) {
-      index_md = perturbations_module_->index_md_tensors_;
-      k = perturbations_module_
-              ->k_[index_md]
-                  [perturbations_module_
-                       ->index_k_output_values_[index_md * ppt->k_output_values_num + index_ikout]];
-      file_name = pop->root + "perturbations_k" + std::to_string(index_ikout) + "_t.dat";
+    for (int index_ikout = 0; index_ikout < ppt->k_output_values_num; index_ikout++) {
+      const int index_k =
+          perturbations_module_
+              ->index_k_output_values_[index_md * ppt->k_output_values_num + index_ikout];
+      const std::string file_name = pop->root + "perturbations_k" + std::to_string(index_ikout) +
+                                    "_" + mode[0] + ".dat";
+      FILE* out;
       class_open(out, file_name.c_str(), "w");
-      fprintf(out, "#tensor perturbations for mode k = %.*e Mpc^(-1)\n", _OUTPUTPRECISION_, k);
-      output_print_table(out, tensor_tables[index_ikout]);
-
+      fprintf(out,
+              "#%s perturbations for mode k = %.*e Mpc^(-1)\n",
+              mode.c_str(),
+              _OUTPUTPRECISION_,
+              perturbations_module_->k_[index_md][index_k]);
+      output_print_table(out, tables[index_ikout]);
       fclose(out);
     }
   }
@@ -1083,12 +855,7 @@ void OutputModule::output_open_cl_file(FILE** clfile,
                                        int lmax) {
   /** Summary */
 
-  int index_d1;
-  int index_d2;
-  int colnum            = 1;
-  const size_t tmp_size = 60;
-  char tmp
-      [tmp_size];  //A fixed number here is ok, since it should just correspond to the largest string which is printed to tmp.
+  int colnum = 1;
 
   class_open(*clfile, filename.c_str(), "w");
 
@@ -1160,41 +927,8 @@ void OutputModule::output_open_cl_file(FILE** clfile,
 
     /** - Next deal with entries that are independent of format type */
 
-    if (spectra_module_->has_dd_) {
-      for (index_d1 = 0; index_d1 < spectra_module_->d_size_; index_d1++) {
-        for (index_d2 = index_d1;
-             index_d2 <= std::min(index_d1 + psp->non_diag, spectra_module_->d_size_ - 1);
-             index_d2++) {
-          snprintf(tmp, tmp_size, "dens[%d]-dens[%d]", index_d1 + 1, index_d2 + 1);
-          class_fprintf_columntitle(*clfile, tmp, true, colnum);
-        }
-      }
-    }
-    if (spectra_module_->has_pd_) {
-      for (index_d1 = 0; index_d1 < spectra_module_->d_size_; index_d1++) {
-        snprintf(tmp, tmp_size, "phi-dens[%d]", index_d1 + 1);
-        class_fprintf_columntitle(*clfile, tmp, true, colnum);
-      }
-    }
-    if (spectra_module_->has_ll_) {
-      for (index_d1 = 0; index_d1 < spectra_module_->d_size_; index_d1++) {
-        for (index_d2 = index_d1;
-             index_d2 <= std::min(index_d1 + psp->non_diag, spectra_module_->d_size_ - 1);
-             index_d2++) {
-          snprintf(tmp, tmp_size, "lens[%d]-lens[%d]", index_d1 + 1, index_d2 + 1);
-          class_fprintf_columntitle(*clfile, tmp, true, colnum);
-        }
-      }
-    }
-    if (spectra_module_->has_dl_) {
-      for (index_d1 = 0; index_d1 < spectra_module_->d_size_; index_d1++) {
-        for (index_d2 = std::max(index_d1 - psp->non_diag, 0);
-             index_d2 <= std::min(index_d1 + psp->non_diag, spectra_module_->d_size_ - 1);
-             index_d2++) {
-          snprintf(tmp, tmp_size, "dens[%d]-lens[%d]", index_d1 + 1, index_d2 + 1);
-          class_fprintf_columntitle(*clfile, tmp, true, colnum);
-        }
-      }
+    for (const std::string& name : spectra_module_->binned_cl_names()) {
+      class_fprintf_columntitle(*clfile, name.c_str(), true, colnum);
     }
     fprintf(*clfile, "\n");
   }

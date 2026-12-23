@@ -278,6 +278,4 @@ struct transfer_workspace {
       tau0_minus_tau_cut; /**< critical value of (tau0-tau) in time cut approximation for the wavenumber at hand */
 };
 
-enum Hermite_Interpolation_Order { HERMITE4, HERMITE6 };
-
 #endif
