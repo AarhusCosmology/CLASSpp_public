@@ -85,8 +85,8 @@ inline void Stages(std::integer_sequence<int, i...> /*unused*/,
 /**
  * The one driver behind every embedded explicit RK evolver in CLASS.
  *
- * This is an IMPLEMENTATION header, included by exactly the thin per-method
- * wrappers (evolver_rkdp45.cpp, evolver_tsit5.cpp) and by the unit test. It is a
+ * This is an IMPLEMENTATION header, included by the thin per-method
+ * wrappers in evolver_erk.cpp and by the unit test. It is a
  * template rather than an ordinary function so each tableau's coefficients stay
  * compile-time constants inside the stage loops -- see the note in
  * evolver_erk.h on why that is load-bearing rather than cosmetic.

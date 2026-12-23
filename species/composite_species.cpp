@@ -311,14 +311,6 @@ double CompositeSpecies::ColdMatterRho(const double* pvecback) const {
   return rho;
 }
 
-double CompositeSpecies::ColdMatterOmega0() const {
-  double Omega0 = 0.;
-  for (const auto& child : children_) {
-    Omega0 += child->ColdMatterOmega0();
-  }
-  return Omega0;
-}
-
 void CompositeSpecies::FinalizeMatterClassification() {
   BaseSpecies::
       FinalizeMatterClassification();  // stamp this composite's own (unused but valid) bits

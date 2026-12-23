@@ -102,19 +102,8 @@ class TaskSystem {
   }
 
   template <typename F>
-  void Async(F&& f) {
-    auto i = index_++;
-    for (unsigned int n = 0; n < count_; ++n) {
-      if (queues_[(i + n) % count_].TryPush(std::forward<F>(f))) {
-        return;
-      }
-    }
-    queues_[i % count_].Push(std::forward<F>(f));
-  }
-
-  template <typename F, typename... Args>
-  auto AsyncTask(F&& f, Args&&... args) {
-    using return_type = std::invoke_result_t<F, Args...>;
+  auto AsyncTask(F&& f) {
+    using return_type = std::invoke_result_t<F>;
     auto task         = std::make_shared<std::packaged_task<return_type()>>(
         [Func = std::forward<F>(f)] { Func(); });
     std::future<return_type> res = task->get_future();

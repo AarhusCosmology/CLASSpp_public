@@ -293,8 +293,7 @@ class TransferModule : public BaseModule {
       table may reach further; decisions use this, so they do not depend on what was cached. */
   double bessel_x_max_ = 0.;
 
-  bool has_cls_ = false; /**< copy of same flag in perturbation structure */
-  int md_size_  = 0;     /**< number of modes included in computation */
+  int md_size_ = 0; /**< number of modes included in computation */
 
   /** @name - transfer types and time samplings, defined once before the loop over wavenumbers
    *  (see docs/superpowers/specs/2026-10-08-transfer-restructure-design.md) */

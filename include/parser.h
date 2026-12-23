@@ -50,11 +50,6 @@ class FileContent {
     return static_cast<int>(params_.size());
   }
 
-  /** Source filename (or "file1 or file2" after a merge). */
-  const std::string& get_filename() const {
-    return filename_;
-  }
-
   /** Typed accessor: the value if @p name is present (marking it read), or
    *  std::nullopt if absent. Throws on a present-but-unparseable value.
    *  Supported T: int, double, std::string, std::vector<{int,double,std::string}>. */
@@ -167,7 +162,7 @@ class FileContent {
       const;
 
   /** Parse a single .ini line into name/value.  Returns true when the line
-   *  contains a valid key=value pair.  Public for the legacy wrapper. */
+   *  contains a valid key=value pair. */
   static bool parse_line(const std::string& line, std::string& name, std::string& value);
 
   /** Split a comma-separated value string into trimmed substrings. */
@@ -193,21 +188,5 @@ std::optional<std::vector<int>> FileContent::get<std::vector<int>>(const std::st
 template <>
 std::optional<std::vector<std::string>> FileContent::get<std::vector<std::string>>(
     const std::string& name) const;
-
-/**************************************************************/
-/* Legacy C-style free functions.                             */
-/**************************************************************/
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-void parser_read_file(const char* filename, FileContent* pfc);
-
-void parser_cat(const FileContent* pfc1, const FileContent* pfc2, FileContent* pfc3);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

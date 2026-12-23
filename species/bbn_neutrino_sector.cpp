@@ -207,7 +207,7 @@ BbnNeutrinoEigenstate::BbnNeutrinoEigenstate(FileContent* pfc,
                   pba,
                   nullptr,
                   NCDMBaseSpecies::DeferInit{}),
-      sector_(std::move(sector)), eigenstate_(eigenstate) {
+      sector_(std::move(sector)) {
   /* The stage sets the distribution, and 'bbn_neutrino_mass_sum' with the ordering the mass: an
      instance key for them would be replaced, so it is refused. The quadrature keys stay. */
   const std::string instance = "bbn_nu_" + std::to_string(eigenstate + 1);

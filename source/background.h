@@ -11,12 +11,9 @@
 #include "parser.h"
 #include "quadrature.h"
 
-class NonColdDarkMatter;
-class DarkRadiation;
-
 /** list of possible parametrisations of the DE equation of state */
 
-enum equation_of_state { CLP, EDE, PhenoAxion, PEDE };
+enum equation_of_state { CLP, PhenoAxion, PEDE };
 
 /**
  * Input parameters for the background calculation.
@@ -71,22 +68,7 @@ struct background {
   double Omega0_b = 0.022032 /
                     (h * h); /**< \f$ \Omega_{0 b} \f$: baryons; default \f$ \omega_b/h^2 \f$ */
 
-  // Per-species Omega0_* fields removed: each species owns its density
-  // through its constructor (queryable via species->GetOmega0()).  Only
-  // photons (Omega0_g), baryons (Omega0_b), and curvature (Omega0_k) live
-  // on pba.
-
-  // Fluid physics params (fluid_equation_of_state, w0_fld, wa_fld, cs2_fld,
-  // Omega_EDE) live on FluidSpecies; PPF-only params (use_ppf, c_gamma_over_c_fld)
-  // live on PpfFluid — see FluidSpecies::CreateAll for the parser and
-  // species/fluid.h / species/ppf_fluid.h for the accessors.
-
-  // DCDM physics params (Gamma_dcdm, Omega_ini_dcdm) live on DCDMSpecies — see
-  // DCDM_DR_Species::CreateAll for the parser and species/dcdm.h for the
-  // accessors used by cross-module readers.
-  // IDR physics params (T_idr, l_max_idr) live on IDRSpecies — see
-  // IDM_DR_IDR_Species::CreateAll for the parser and species/idr.h for the
-  // accessors used by cross-module readers.
+  // Every other density, and the parameters of a species, live on the species (GetOmega0()).
 
   double Omega0_k = 0.; /**< \f$ \Omega_{0_k} \f$: curvature contribution */
 
@@ -121,13 +103,13 @@ struct background {
   //@{
 
   short short_info  = 0; /**< flag for calling background_at_eta and return little information */
-  short normal_info = 0; /**< flag for calling background_at_eta and return medium information */
-  short long_info   = 0; /**< flag for calling background_at_eta and return all information */
+  short normal_info = 1; /**< flag for calling background_at_eta and return medium information */
+  short long_info   = 2; /**< flag for calling background_at_eta and return all information */
 
   short inter_normal =
       0; /**< flag for calling background_at_eta and find position in interpolation table normally */
   short inter_closeby =
-      0; /**< flag for calling background_at_eta and find position in interpolation table starting from previous position in previous call */
+      1; /**< flag for calling background_at_eta and find position in interpolation table starting from previous position in previous call */
 
   //@}
 

@@ -261,15 +261,6 @@ class BaseSpecies {
     return IsFreestreaming() ? Rho(pvecback) : 0.;
   }
 
-  /**
-   * Returns true if this species is present (has registered its background
-   * indices). For top-level species use all_species_.contains(); IsPresent() is
-   * for sub-components of composites where all_species_.contains() is unavailable.
-   */
-  bool IsPresent() const {
-    return index_bg_rho_ >= 0;
-  }
-
   /** Where this species' energy density sits in pvecback. Rho() is the way to read
    *  it; the index itself is for callers that must address the slot directly. */
   int bg_rho_index() const {
@@ -628,7 +619,7 @@ class BaseSpecies {
   /**
    * Transform this species' own perturbation variables from synchronous to
    * Newtonian gauge, in place in y[]. Called by the module after alpha is known
-   * (ctx.alpha / ctx.alpha_prime filled). The synchronous IC is already in y[]
+   * (ctx.alpha filled). The synchronous IC is already in y[]
    * (ApplyInitialConditions runs in both gauges), so this is a pure shift/re-seed.
    * Default: no-op (species with no perturbed variables, e.g. cosmological constant).
    */
@@ -852,16 +843,6 @@ class BaseSpecies {
   }
 
   /**
-   * The same today, as a density fraction known before the background is integrated
-   * (where the EDE fluid places matter-radiation equality). Default: GetOmega0() for a
-   * cold species, else 0. Overrides: composites sum over children; DCDM refuses, its
-   * density today being an output of the background.
-   */
-  virtual double ColdMatterOmega0() const {
-    return IsColdMatterSpecies() ? GetOmega0() : 0.;
-  }
-
-  /**
    * Does this species present a momentum-resolved NCDM hierarchy to the module?
    * Gates the ncdm-shaped machinery (the fluid-approximation index, the ncdm initial
    * conditions, several radiation-streaming branches) through
@@ -1055,7 +1036,6 @@ struct BudgetLine {
   BudgetBucket bucket;
 };
 
-// Classify a species into a budget bucket. NCDM-family -> Ncdm (the same family
-// test GetNcdmSpecies uses); otherwise mapped from energy_type(). Defined in
-// base_species.cpp.
+// Classify a species into a budget bucket. NCDM-family -> Ncdm; otherwise
+// mapped from energy_type(). Defined in base_species.cpp.
 BudgetBucket BudgetBucketOf(const BaseSpecies& s);

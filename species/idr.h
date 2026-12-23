@@ -29,10 +29,6 @@ class IDRSpecies : public BaseSpecies {
         b_idr_(b_idr), idr_nature_(idr_nature), alpha_idm_dr_(std::move(alpha_idm_dr)),
         beta_idr_(std::move(beta_idr)) {}
 
-  bool has_sibling_idm_dr() const {
-    return has_sibling_idm_dr_;
-  }
-
   double T_idr() const {
     return T_idr_;
   }
@@ -188,15 +184,8 @@ class IDRSpecies : public BaseSpecies {
                                      double* y,
                                      const PerturbIcContext& ctx) override;
 
-  // ── Switch-copy hook (for Phase C / Task 25) ───────────────────────────────
-
-  /**
-   * Copy IDR perturbations from old layout to new layout across an approximation switch.
-   * Handles RSA (rsa_idr off->on) and TCA (tca_idm_dr on->off) transitions.
-   * The TCA on->off switch seeds shear_idr from TcaShearIdr; that special case
-   * is handled by the module (Task 23/25) since it needs IDM_DR_IDR_Species context.
-   * This method covers the simpler slot-by-slot copies (RSA and UFA transitions).
-   */
+  /** The slots present on both sides of the switch. Where the dark tight coupling ends, the module
+   *  seeds shear_idr from TcaShearIdr. */
   void CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
                                      const BaseSpecies::PerturbLayout& new_base,
                                      const double* old_y,

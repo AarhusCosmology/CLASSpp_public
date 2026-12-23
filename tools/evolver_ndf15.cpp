@@ -121,7 +121,6 @@ void evolver_ndf15(EvolverDerivs derivs,
   double* yinterp;
   double* tempvec1;
   double* ypinterp;
-  double* yppinterp;
   double** dif;
   struct jacobian jac;
   struct numjac_workspace nj_ws;
@@ -166,33 +165,28 @@ void evolver_ndf15(EvolverDerivs derivs,
   int j;
   int ii;
   int jj;
-  int numidx;
   int neqp = neq + 1;
-  /* Named, rather than a six-slot int array whose meaning lived in a comment
-     nearly two hundred lines above every use of it. */
   EvolverStats counters;
-  int verbose = 0;
 
   /** Allocate memory . */
 
-  std::vector<double> buffer(15 * neqp, 0.0);
+  std::vector<double> buffer(14 * neqp, 0.0);
   std::vector<double> dif_data(7 * neq + 1, 0.0);
   std::vector<double*> dif_ptrs(neqp);
 
-  f0        = buffer.data();
-  wt        = f0 + neqp;
-  ddfddt    = wt + neqp;
-  pred      = ddfddt + neqp;
-  y         = pred + neqp;
-  invwt     = y + neqp;
-  rhs       = invwt + neqp;
-  psi       = rhs + neqp;
-  difkp1    = psi + neqp;
-  del       = difkp1 + neqp;
-  yinterp   = del + neqp;
-  ypinterp  = yinterp + neqp;
-  yppinterp = ypinterp + neqp;
-  tempvec1  = yppinterp + neqp;
+  f0       = buffer.data();
+  wt       = f0 + neqp;
+  ddfddt   = wt + neqp;
+  pred     = ddfddt + neqp;
+  y        = pred + neqp;
+  invwt    = y + neqp;
+  rhs      = invwt + neqp;
+  psi      = rhs + neqp;
+  difkp1   = psi + neqp;
+  del      = difkp1 + neqp;
+  yinterp  = del + neqp;
+  ypinterp = yinterp + neqp;
+  tempvec1 = ypinterp + neqp;
 
   dif    = dif_ptrs.data();
   dif[1] = dif_data.data();
@@ -242,16 +236,6 @@ void evolver_ndf15(EvolverDerivs derivs,
   next = 0;
   while (t_vec[next] < t0) {
     next++;
-  }
-
-  if (verbose > 1) {
-    numidx = 0;
-    for (ii = 1; ii <= neq; ii++) {
-      if (interpidx[ii]) {
-        numidx++;
-      }
-    }
-    printf("%d/%d ", numidx, neq);
   }
 
   htspan = fabs(tfinal - t0);
@@ -346,12 +330,6 @@ void evolver_ndf15(EvolverDerivs derivs,
   done    = false;
   at_hmin = false;
   while (!done) {
-    //class_test(counters.derivs_evaluations > 1e7,
-    //     "Too many steps in evolver! Current stepsize:%g, in interval: [%g:%g]\n",
-    //     absh,t0,tfinal);
-    /* Was threaded in as `minimum_variation`, which every caller filled with
-       ppr->smallest_allowed_variation -- a parameter never read from the input
-       file, so always DBL_EPSILON. Taken directly rather than passed. */
     hmin   = std::numeric_limits<double>::epsilon();
     maxtmp = std::max(hmin, absh);
     absh   = std::min(hmax, maxtmp);
@@ -420,10 +398,8 @@ void evolver_ndf15(EvolverDerivs derivs,
           tnew = tfinal; /*Hit end point exactly. */
         }
         h = tnew - t; /* Purify h. */
-        /* Fused single pass over each dif row. Previously three separate reads of
-           every dif row: psi = matmul(dif(:,1:k), G(1:k)*invGa(k)),
-           pred = y + sum_j dif(:,j), and eqvec(pred -> ynew). The per-element
-           operation order is preserved, so this is bit-identical. */
+        /* One pass over each dif row for psi = matmul(dif(:,1:k), G(1:k)*invGa(k)),
+           pred = y + sum_j dif(:,j) and ynew = pred. */
         for (ii = 1; ii <= neq; ii++) {
           double pred_ii = y[ii];
           double psi_ii  = 0.0;
@@ -434,7 +410,7 @@ void evolver_ndf15(EvolverDerivs derivs,
           }
           pred[ii] = pred_ii;
           psi[ii]  = psi_ii;
-          ynew[ii] = pred_ii; /* former eqvec(pred, ynew, neq) */
+          ynew[ii] = pred_ii;
         }
 
         /*The difference, difkp1, between pred and the final accepted
@@ -453,9 +429,6 @@ void evolver_ndf15(EvolverDerivs derivs,
         /* Iterate with simplified Newton method. */
         tooslow = false;
         for (iter = 1; iter <= maxit; iter++) {
-          /* derivs touches only f0; psi and difkp1 are unchanged across the call,
-             so the old tempvec1 = psi + difkp1 prepass is unnecessary. Folded into
-             rhs below, keeping the (psi + difkp1) grouping => bit-identical. */
           derivs(tnew, ynew + 1, f0 + 1);
           counters.derivs_evaluations += 1;
           for (j = 1; j <= neq; j++) {
@@ -473,8 +446,6 @@ void evolver_ndf15(EvolverDerivs derivs,
 
           counters.linear_solves += 1;
           newnrm                  = 0.0;
-          /* Fused: the newnrm reduction (over del) and the difkp1/ynew update are
-             independent per element, so one pass suffices. Bit-identical. */
           for (j = 1; j <= neq; j++) {
             maxtmp     = fabs(del[j] * invwt[j]);
             newnrm     = std::max(newnrm, maxtmp);
@@ -636,11 +607,8 @@ void evolver_ndf15(EvolverDerivs derivs,
     /* End of conditionless FOR loop */
     counters.steps_accepted += 1;
 
-    /* Update dif: one row-local pass. Previously two passes, the second of which
-       (j outer, ii inner) strode through memory by one full row per element since
-       dif is row-major -- it touched every row's cache line k separate times. There
-       is no cross-row dependency and the per-row order (set k+2, k+1, then the
-       j=k..1 recurrence) is preserved, so this is bit-identical. */
+    /* Update dif, row by row (dif is row-major): set k+2 and k+1, then the recurrence
+       j = k..1. */
     for (ii = 1; ii <= neq; ii++) {
       double* difi = dif[ii];
       difi[k + 2]  = difkp1[ii] - difi[k + 1];
@@ -654,28 +622,10 @@ void evolver_ndf15(EvolverDerivs derivs,
       /* Do we need to write output? */
       if (tnew == t_vec[next]) {
         output(t_vec[next], ynew + 1, f0 + 1, next);
-        // MODIFICATION BY LUC
-        // All print_variables have been moved to the end of time step
-        /*
-	if (print_variables.has_value()){
-	  (*print_variables)(t_vec[next],ynew+1,f0+1);
-	}
-*/
       }
       else {
         /*Interpolate if we have overshot sample values*/
-        interp_from_dif(t_vec[next],
-                        tnew,
-                        ynew,
-                        h,
-                        dif,
-                        k,
-                        yinterp,
-                        ypinterp,
-                        yppinterp,
-                        interpidx,
-                        neq,
-                        2);
+        interp_from_dif(t_vec[next], tnew, ynew, h, dif, k, yinterp, ypinterp, interpidx, neq);
 
         output(t_vec[next], yinterp + 1, ypinterp + 1, next);
       }
@@ -745,13 +695,11 @@ void evolver_ndf15(EvolverDerivs derivs,
     eqvec(ynew, y, neq);
     Jcurrent = false;
 
-    // MODIFICATION BY LUC
     if (print_variables.has_value()) {
       derivs(tnew, ynew + 1, f0 + 1);
 
       (*print_variables)(tnew, ynew + 1, f0 + 1);
     }
-    // end of modification
   }
 
   /* a last call is compulsory to ensure that all quantitites in
@@ -764,38 +712,15 @@ void evolver_ndf15(EvolverDerivs derivs,
     (*print_variables)(tnew, ynew + 1, f0 + 1);
   }
 
-  if (verbose > 0) {
-    printf("\n End of evolver. Next=%d, t=%e and tnew=%e.", next, t, tnew);
-    printf(
-        "\n Statistics: %lld accepted, %lld rejected, %lld derivs, %lld jacobians, "
-        "%lld LU, %lld solves\n",
-        counters.steps_accepted,
-        counters.steps_rejected,
-        counters.derivs_evaluations,
-        counters.jacobians,
-        counters.lu_decompositions,
-        counters.linear_solves);
-  }
-
-  /* These six counters have been collected and discarded since this evolver was
-     written; EvolverOptions::stats is how they get out. */
   if (options.stats != nullptr) {
     *options.stats = counters;
   }
-
-  /** Deallocate memory */
-
-  /* buffer, dif_data, dif_ptrs, interpidx_vec freed by RAII */
-
-  uninitialize_jacobian(&jac);
-  uninitialize_numjac_workspace(&nj_ws);
-
-} /*End of program*/
+}
 
 /**********************************************************************/
 /* Here are some small routines used in evolver_ndf15:                */
 /* "interp_from_dif", "eqvec", "adjust_stepsize", "calc_C",           */
-/* "new_linearisation", "relevant_indices".                           */
+/* "new_linearisation".                                               */
 /**********************************************************************/
 
 void eqvec(const double* datavec, double* emptyvec, int n) {
@@ -877,7 +802,7 @@ void calc_C(struct jacobian* jac) {
   }
 }
 
-/* Subroutine that interpolates from information stored in dif */
+/* Interpolates y and its derivative at tinterp from the backward differences in dif. */
 void interp_from_dif(double tinterp,
                      double tnew,
                      const double* ynew,
@@ -886,11 +811,8 @@ void interp_from_dif(double tinterp,
                      int k,
                      double* yinterp,
                      double* ypinterp,
-                     double* yppinterp,
                      const int* mask,
-                     int neq,
-                     int output) {
-  /* Output=1: only y_vector. Output=2: y and y prime. Output=3: y, yp and ypp*/
+                     int neq) {
   double fact;
   double prod;
   double sumfrac;
@@ -1012,8 +934,6 @@ void new_linearisation(struct jacobian* jac, double hinvGak, int neq) {
              jac->cnzmax,
              jac->Numerical->q.data(),
              jac->Numerical->wamd.data());
-      /* AMD ordering is used here. The old q = NULL natural-ordering
-	 example is no longer valid now that q is a std::vector<int>. */
       class_test(!sp_ludcmp(jac->Numerical.get(), jac->spJ.get(), 1e-3),
                  "Failure in sp_ludcmp. Possibly singular matrix!");
       jac->new_jacobian = false;
@@ -1069,9 +989,7 @@ void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
   double* Fdel = Fdel_vec.data();
 
   for (int k = 1; k <= ntrial; k++) {
-    //printf("x = [%f, %f], delx = [%e, %e]\n", x_inout[0],x_inout[1],delx[0],delx[1]);
     func(x_inout, x_size, F0);
-    //printf("F0 = [%f, %f]\n",F0[0],F0[1]);
     *fevals = *fevals + 1;
 
     errf = 0.0;  //fvec and Jacobian matrix in fjac.
@@ -1098,13 +1016,11 @@ void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
       }
     }
     /** Compute the jacobian of F: */
-    //printf("Jacobian computation: \n ======================== \n");
     std::vector<double> x_inout_backup;
     for (int j = 0; j < x_size; ++j) {
       x_inout_backup.push_back(x_inout[j]);
     }
     for (i = 1; i <= x_size; i++) {
-      //printf("x = [%f, %f], delx = [%e, %e]\n",x_inout[0],x_inout[1],delx[0],delx[1]);
       bool func_succeeded = false;
       for (int func_iter = 0; func_iter < 10; ++func_iter) {
         x_inout[i - 1] = x_inout_backup[i - 1] + delx[i - 1];
@@ -1141,13 +1057,11 @@ void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
       if (!func_succeeded) {
         throw(std::runtime_error("Jacobian computation in Newtons method failed during shooting"));
       }
-      //printf("F = [%f, %f]\n",Fdel[0],Fdel[1]);
       for (int j = 0; j < x_size; j++) {
         Fjac(j, i - 1) = (Fdel[j] - F0[j]) / delx[i - 1];
       }
       x_inout[i - 1] -= delx[i - 1];
     }
-    //printf(" ======================== \n");
 
     for (i = 0; i < x_size; i++) {
       p[i] = -F0[i];  // the Newton step solves J p = -F
@@ -1167,8 +1081,6 @@ void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
     }
   }
 
-  /* Memory freed by RAII (vectors go out of scope) */
-
   if (!has_converged) {
     class_stop(
         "Newton's method failed to converge. Try improving initial guess on the parameters, "
@@ -1179,8 +1091,7 @@ void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
 
 /**********************************************************************/
 /* Here are some routines related to the calculation of the jacobian: */
-/* "numjac", "initialize_jacobian", "uninitialize_jacobian",					*/
-/* "initialize_numjac_workspace", "uninitialize_numjac_workspace".		*/
+/* "numjac", "initialize_jacobian", "initialize_numjac_workspace".    */
 /**********************************************************************/
 namespace {
 
@@ -1315,14 +1226,12 @@ void numjac(EvolverDerivs derivs,
 
   /* Sparse calculation?*/
   if ((jac->use_sparse) && (jac->repeated_pattern >= jac->trust_sparse)) {
-    /* printf("\n Sparse calculation..neq=%d, has grouping=%d",neq,jac->has_grouping);*/
     /* Everything done sparse'ly. Do we have a grouping? */
     if (jac->has_grouping == 0) {
       jac->max_group = column_grouping(jac->spJ.get(), jac->col_group.data(), jac->col_wi.data());
       jac->has_grouping = 1;
     }
     colmax = jac->max_group + 1;
-    /*	printf("\n				->groups=%d/%d.",colmax,neq);  */
     for (j = 1; j <= colmax; j++) {
       /*loop over groups */
       group = j - 1;
@@ -1337,7 +1246,6 @@ void numjac(EvolverDerivs derivs,
     }
   }
   else {
-    /*printf("\n Normal calculation..."); */
     /*Normal calculation: */
     colmax = neq;
     for (j = 1; j <= neq; j++) {
@@ -1394,7 +1302,7 @@ void numjac(EvolverDerivs derivs,
                       fval[row]; /*Remember to access the column of the corresponding group */
         if (fabs(Fdiff_new) >= Fdiff_absrm) {
           nj_ws->Rowmax[j + 1] = row;
-          nj_ws->Difmax[j + 1] = Fdiff_new;
+          nj_ws->Difmax[j + 1] = fabs(Fdiff_new);
         }
         /* Assign value to sparse rep of jacobian: */
         jac->xjac[i] = Fdiff_new / nj_ws->del[j + 1];
@@ -1434,7 +1342,7 @@ void numjac(EvolverDerivs derivs,
   logjpos = 0;
   for (j = 1; j <= neq; j++) {
     if (((nj_ws->absFdelRm[j] < TINY) && (nj_ws->absFvalueRm[j] < TINY)) ||
-        (fabs(nj_ws->Difmax[j]) < TINY)) {
+        (nj_ws->Difmax[j] < TINY)) {
       nj_ws->logj[j] = 1; /*.true.*/
       logjpos        = 1;
     }
@@ -1581,8 +1489,6 @@ void numjac(EvolverDerivs derivs,
       if ((jac->has_pattern) && (!pattern_broken)) {
         /*New jacobian fitted into the current sparsity pattern:*/
         jac->repeated_pattern++;
-        /* printf("\n Found repeated pattern. nz=%d/%d and
-	   rep.pat=%d.",nz,neq*neq,jac->repeated_pattern); */
       }
       else {
         /*Something has changed (or first run), better still do the full calculation..*/
@@ -1609,9 +1515,8 @@ void initialize_jacobian(struct jacobian* jac, int neq) {
   jac->repeated_pattern = 0;
   jac->trust_sparse     = 4;
   /* Number of times a pattern is repeated before we trust it. */
-  jac->has_grouping             = 0;
-  jac->has_pattern              = 0;
-  jac->sparse_stuff_initialized = 0;
+  jac->has_grouping = 0;
+  jac->has_pattern  = 0;
 
   /*Setup memory for the pointers of the dense method:*/
 
@@ -1628,8 +1533,6 @@ void initialize_jacobian(struct jacobian* jac, int neq) {
 
   /*Setup memory for the sparse method, if used: */
   if (jac->use_sparse) {
-    jac->sparse_stuff_initialized = 1;
-
     jac->xjac.resize(jac->max_nonzero);
     jac->col_group.resize(neq);
     jac->col_wi.resize(neq);
@@ -1644,16 +1547,6 @@ void initialize_jacobian(struct jacobian* jac, int neq) {
   /* Initialize jacvec to sqrt(eps):*/
   for (i = 1; i <= neq; i++) {
     jac->jacvec[i] = 1.490116119384765597872e-8;
-  }
-}
-
-void uninitialize_jacobian(struct jacobian* jac) {
-  /* Dense method memory freed by RAII (backing vectors) */
-
-  if (jac->sparse_stuff_initialized) {
-    /* Sparse backing vectors freed by RAII */
-    jac->spJ.reset();
-    jac->Numerical.reset();
   }
 }
 
@@ -1682,10 +1575,4 @@ void initialize_numjac_workspace(struct numjac_workspace* nj_ws, int neq) {
 
   nj_ws->logj.resize(neqp);
   nj_ws->Rowmax.resize(neqp);
-
-  /* Done allocating stuff */
-}
-
-void uninitialize_numjac_workspace(struct numjac_workspace* nj_ws) {
-  /* All memory freed by RAII (backing vectors destroyed with struct) */
 }

@@ -223,9 +223,6 @@ class ReducedCollisionOperator {
   const std::vector<double>& psi(int daughter) const {
     return basis_[daughter].psi;
   }
-  const std::vector<double>& gnorm(int daughter) const {
-    return basis_[daughter].gnorm;
-  }
   /** psi_1 = t - alpha0, so the ENERGY functional is q_ref*(m_1 + alpha0*m_0). Every
    *  consumer that reads energy out of the moments needs this, and getting it wrong is
    *  silent: the hierarchy still runs, it just conserves the wrong thing. */

@@ -15,7 +15,6 @@ void initialize_generic_integrator(int n_dim, struct generic_integrator_workspac
   pgi->y.resize(n_dim);
   pgi->dydx.resize(n_dim);
   pgi->yerr.resize(n_dim);
-  pgi->ytempo.resize(n_dim);
   pgi->ak2.resize(n_dim);
   pgi->ak3.resize(n_dim);
   pgi->ak4.resize(n_dim);
@@ -23,11 +22,6 @@ void initialize_generic_integrator(int n_dim, struct generic_integrator_workspac
   pgi->ak6.resize(n_dim);
   pgi->ytemp.resize(n_dim);
 }
-
-/**
- * Free the integrator's memory space
- */
-void cleanup_generic_integrator(struct generic_integrator_workspace* pgi) {}
 
 void generic_integrator(EvolverDerivs derivs,
                         double x1,

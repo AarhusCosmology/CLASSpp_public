@@ -52,7 +52,6 @@ void DarkRadiationSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayou
   layout.idx_F0     = index_pt;
   layout.l_max      = LMax(ppr);
   layout.closure_L  = limber_closure::Order(layout.l_max);
-  index_pt_F0_      = index_pt;
   index_pt         += layout.l_max + 1;
 }
 

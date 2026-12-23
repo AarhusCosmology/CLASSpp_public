@@ -20,11 +20,10 @@ FluidSpecies::FluidSpecies(const background& pba,
                            double w0_fld,
                            double wa_fld,
                            double cs2_fld,
-                           double Omega_EDE,
                            double Delta_pede)
     : BaseSpecies("Fluid", EnergyType::DarkEnergy), pba_(pba), Omega0_fld_(omega0_fld),
       fluid_eos_(fluid_eos), w0_fld_(w0_fld), wa_fld_(wa_fld), cs2_fld_(cs2_fld),
-      Omega_EDE_(Omega_EDE), Delta_pede_(Delta_pede) {}
+      Delta_pede_(Delta_pede) {}
 
 void FluidSpecies::RegisterBackgroundIndices(int& index_bg) {
   class_define_index(index_bg_rho_fld_, true, index_bg, 1);
@@ -279,127 +278,32 @@ void FluidSpecies::ComputeWFld(double a,
                                double* w_fld,
                                double* dw_over_da_fld,
                                double* integral_fld) const {
-  double Omega_ede          = 0.;
-  double dOmega_ede_over_da = 0.;
-  double a_eq               = 0.0;
-
-  /* (G)PEDE (H0 Olympics 2107.10291 sec. 2.5.2-3) has rho(a) = rho_0 [1 - tanh(x)] with
-     x = Delta log10(1+z). It is written through t = e^{-2x} = a^{2 Delta/ln10}, so that
-     1 + tanh(x) = 2/(1+t) and 1 - tanh(x) = 2t/(1+t): at a_ini x reaches 14 Delta, where
-     1 - tanh(x) cancels to zero, and at a = 0 x is infinite but t is plain 0. The checks
-     that ask for a = 0 read w alone; as in AxionEDEFluid, dw/da and the integral are set
-     to 0 there instead of forming 0/0 and log(0). */
-  const double t_pede = (fluid_eos_ == PEDE) ? pow(a, 2. * Delta_pede_ / log(10.)) : 0.;
-
-  /** - first, define the function w(a) */
   switch (fluid_eos_) {
     case CLP:
-      *w_fld = w0_fld_ + wa_fld_ * (1. - a);
-      break;
-    case EDE: {
-      // Omega_ede(a) taken from eq. (10) in 1706.00730
-      Omega_ede = (Omega0_fld_ - Omega_EDE_ * (1. - pow(a, -3. * w0_fld_))) /
-                      (Omega0_fld_ + (1. - Omega0_fld_) * pow(a, 3. * w0_fld_)) +
-                  Omega_EDE_ * (1. - pow(a, -3. * w0_fld_));
-
-      // d Omega_ede / d a taken analytically from the above
-      dOmega_ede_over_da = -Omega_EDE_ * 3. * w0_fld_ * pow(a, -3. * w0_fld_ - 1.) /
-                               (Omega0_fld_ + (1. - Omega0_fld_) * pow(a, 3. * w0_fld_)) -
-                           (Omega0_fld_ - Omega_EDE_ * (1. - pow(a, -3. * w0_fld_))) *
-                               (1. - Omega0_fld_) * 3. * w0_fld_ * pow(a, 3. * w0_fld_ - 1.) /
-                               pow(Omega0_fld_ + (1. - Omega0_fld_) * pow(a, 3. * w0_fld_), 2) +
-                           Omega_EDE_ * 3. * w0_fld_ * pow(a, -3. * w0_fld_ - 1.);
-
-      // find a_equality (needed because EDE tracks first radiation, then matter)
-      double Omega_r =
-          pba_.Omega0_g *
-          (1. +
-           3.046 * 7. / 8. *
-               pow(4. / 11.,
-                   4. /
-                       3.));  // assumes LambdaCDM + eventually massive neutrinos so light that they are relativistic at equality; needs to be generalised later on.
-      double Omega_m = 0.;
-      for (const auto& sp : bgm_->all_species_) {
-        Omega_m += sp->ColdMatterOmega0();
-      }
-      a_eq = Omega_r / Omega_m;  // assumes a flat universe with a=1 today
-
-      // w_ede(a) taken from eq. (11) in 1706.00730
-      *w_fld = -dOmega_ede_over_da * a / Omega_ede / 3. / (1. - Omega_ede) + a_eq / 3. / (a + a_eq);
-      break;
-    }
-    case PEDE:
-      *w_fld = -1. - 2. * Delta_pede_ / (3. * log(10.) * (1. + t_pede));
-      break;
-    case PhenoAxion:
-      class_stop(
-          "internal error: base FluidSpecies::ComputeWFld reached with PhenoAxion eos "
-          "(AxionEDEFluid must override)");
-      break;
-  }
-
-  /** - then, give the corresponding analytic derivative dw/da (used
-      by perturbation equations; we could compute it numerically,
-      but with a loss of precision; as long as there is a simple
-      analytic expression of the derivative of the previous
-      function, let's use it! */
-  switch (fluid_eos_) {
-    case CLP:
+      *w_fld          = w0_fld_ + wa_fld_ * (1. - a);
       *dw_over_da_fld = -wa_fld_;
+      *integral_fld   = 3. * ((1. + w0_fld_ + wa_fld_) * log(1. / a) + wa_fld_ * (a - 1.));
       break;
-    case EDE: {
-      double d2Omega_ede_over_da2 = 0.;
-      *dw_over_da_fld = -d2Omega_ede_over_da2 * a / 3. / (1. - Omega_ede) / Omega_ede -
-                        dOmega_ede_over_da / 3. / (1. - Omega_ede) / Omega_ede +
-                        dOmega_ede_over_da * dOmega_ede_over_da * a / 3. / (1. - Omega_ede) /
-                            (1. - Omega_ede) / Omega_ede +
-                        a_eq / 3. / (a + a_eq) / (a + a_eq);
+    case PEDE: {
+      /* (G)PEDE (H0 Olympics 2107.10291 sec. 2.5.2-3) has rho(a) = rho_0 [1 - tanh(x)] with
+         x = Delta log10(1+z). It is written through t = e^{-2x} = a^{2 Delta/ln10}, so that
+         1 + tanh(x) = 2/(1+t) and 1 - tanh(x) = 2t/(1+t): at a_ini x reaches 14 Delta, where
+         1 - tanh(x) cancels to zero, and at a = 0 x is infinite but t is plain 0. The checks
+         that ask for a = 0 read w alone; as in AxionEDEFluid, dw/da and the integral are set
+         to 0 there instead of forming 0/0 and log(0). */
+      const double t  = pow(a, 2. * Delta_pede_ / log(10.));
+      *w_fld          = -1. - 2. * Delta_pede_ / (3. * log(10.) * (1. + t));
+      *dw_over_da_fld = (a > 0.) ? 4. * Delta_pede_ * Delta_pede_ * t /
+                                       (3. * a * pow(log(10.) * (1. + t), 2))
+                                 : 0.;
+      *integral_fld   = (a > 0.) ? log(2. * t / (1. + t)) : 0.;
       break;
     }
-    case PEDE:
-      *dw_over_da_fld = (a > 0.) ? 4. * Delta_pede_ * Delta_pede_ * t_pede /
-                                       (3. * a * pow(log(10.) * (1. + t_pede), 2))
-                                 : 0.;
-      break;
     case PhenoAxion:
       class_stop(
           "internal error: base FluidSpecies::ComputeWFld reached with PhenoAxion eos "
           "(AxionEDEFluid must override)");
-      break;
   }
-
-  /** - finally, give the analytic solution of the following integral:
-        \f$ \int_{a}^{a0} da 3(1+w_{fld})/a \f$. This is used in only
-        one place, in the initial conditions for the background, and
-        with a=a_ini. If your w(a) does not lead to a simple analytic
-        solution of this integral, no worry: instead of writing
-        something here, the best would then be to leave it equal to
-        zero, and then in background_initial_conditions() you should
-        implement a numerical calculation of this integral only for
-        a=a_ini, using for instance Romberg integration. It should be
-        fast, simple, and accurate enough. */
-  switch (fluid_eos_) {
-    case CLP:
-      *integral_fld = 3. * ((1. + w0_fld_ + wa_fld_) * log(1. / a) + wa_fld_ * (a - 1.));
-      break;
-    case EDE:
-      class_stop(
-          "EDE implementation not finished: to finish it, read the comments in background.c "
-          "just before this line\n");
-      break;
-    case PEDE:
-      *integral_fld = (a > 0.) ? log(2. * t_pede / (1. + t_pede)) : 0.;
-      break;
-    case PhenoAxion:
-      class_stop(
-          "internal error: base FluidSpecies::ComputeWFld reached with PhenoAxion eos "
-          "(AxionEDEFluid must override)");
-      break;
-  }
-
-  /** note: of course you can generalise these formulas to anything,
-      defining new parameters pba->w..._fld. Neither recombination code
-      constrains the form: both read the true background. */
 }
 
 bool FluidSpecies::ReachesPhantomDivide() const {
@@ -456,13 +360,9 @@ std::vector<Named> FluidSpecies::CreateAll(const SpeciesBuildContext& ctx) {
     if (eos_str.find("CLP") != std::string::npos || eos_str.find("clp") != std::string::npos) {
       fluid_eos = CLP;
     }
-    // Before EDE, which is a substring of (G)PEDE.
     else if (eos_str.find("PEDE") != std::string::npos ||
              eos_str.find("pede") != std::string::npos) {
       fluid_eos = PEDE;
-    }
-    else if (eos_str.find("EDE") != std::string::npos || eos_str.find("ede") != std::string::npos) {
-      fluid_eos = EDE;
     }
     else {
       class_stop_severe("incomprehensible input '%s' for the field 'fluid_equation_of_state'",
@@ -486,22 +386,15 @@ std::vector<Named> FluidSpecies::CreateAll(const SpeciesBuildContext& ctx) {
   double w0_fld     = -1.;
   double wa_fld     = 0.;
   double cs2_fld    = 1.;
-  double Omega_EDE  = 0.;
   double Delta_pede = 1.;  // the original PEDE; 0 is LambdaCDM
+  cs2_fld           = ctx.pfc->get_or("cs2_fld", cs2_fld);
   if (fluid_eos == CLP) {
-    w0_fld  = ctx.pfc->get_or("w0_fld", w0_fld);
-    wa_fld  = ctx.pfc->get_or("wa_fld", wa_fld);
-    cs2_fld = ctx.pfc->get_or("cs2_fld", cs2_fld);
+    w0_fld = ctx.pfc->get_or("w0_fld", w0_fld);
+    wa_fld = ctx.pfc->get_or("wa_fld", wa_fld);
   }
-  else if (fluid_eos == PEDE) {
+  else {  // PEDE
     Delta_pede = ctx.pfc->get_or("Delta_pede", Delta_pede);
     class_test(Delta_pede < 0., "Delta_pede = %g must be >= 0", Delta_pede);
-    cs2_fld = ctx.pfc->get_or("cs2_fld", cs2_fld);
-  }
-  else {  // EDE
-    w0_fld    = ctx.pfc->get_or("w0_fld", w0_fld);
-    Omega_EDE = ctx.pfc->get_or("Omega_EDE", Omega_EDE);
-    cs2_fld   = ctx.pfc->get_or("cs2_fld", cs2_fld);
   }
 
   // ── PPF flag + sound-speed param ──────────────────────────────────────────
@@ -520,7 +413,6 @@ std::vector<Named> FluidSpecies::CreateAll(const SpeciesBuildContext& ctx) {
                                     w0_fld,
                                     wa_fld,
                                     cs2_fld,
-                                    Omega_EDE,
                                     Delta_pede,
                                     c_gamma_over_c_fld);
   }
@@ -531,7 +423,6 @@ std::vector<Named> FluidSpecies::CreateAll(const SpeciesBuildContext& ctx) {
                                         w0_fld,
                                         wa_fld,
                                         cs2_fld,
-                                        Omega_EDE,
                                         Delta_pede);
   }
   result.push_back({"Fluid", std::move(sp)});

@@ -274,7 +274,7 @@ IDM_DRMD_IDR_DRMD_Species::IDM_DRMD_IDR_DRMD_Species(const background& pba,
                                                      double delta_Neff_drmd,
                                                      double z_stop,
                                                      double tca_trigger_G_over_aH)
-    : CompositeSpecies("IDM_DRMD_IDR_DRMD", BaseSpecies::EnergyType::Other), pba_(pba),
+    : CompositeSpecies("IDM_DRMD_IDR_DRMD", BaseSpecies::EnergyType::Other),
       has_idm_drmd_(omega0_idm_drmd != 0.), has_idr_drmd_(omega0_idr_drmd != 0.),
       f_idm_drmd_(f_idm_drmd), G_over_aH_drmd_(G_over_aH_drmd), delta_Neff_drmd_(delta_Neff_drmd),
       z_stop_(z_stop), tca_trigger_G_over_aH_(tca_trigger_G_over_aH),

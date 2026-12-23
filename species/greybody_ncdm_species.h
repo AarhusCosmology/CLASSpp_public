@@ -34,9 +34,6 @@ class GreyBodyParams {
     return alpham1_logq0_;
   }
 
-  /** Closed-form dimensionless moments of this distribution. */
-  void moments(double& M2, double& M3, double& M4) const;
-
  private:
   GreyBodyParams()      = default;
   double alpha_         = 1.;
@@ -75,7 +72,6 @@ class GreyBodyNCDMSpecies : public NCDMSpecies {
 
  protected:
   double EvaluatePsdAnalytic(double q) const override;
-  quadrature_method DefaultQuadratureStrategy() const override;
   void FillQuadratureParams(GBQuadParams& p) const override;
 
  private:

@@ -17,12 +17,12 @@
 DrPsdSpecies::DrPsdSpecies(FileContent* pfc,
                            const std::string& instance_name,
                            const NcdmSettings& settings,
-                           const background* pba,
+                           const background* /*pba*/,
                            const BackgroundModule* bgm,
                            Statistics stat,
                            double kinematic_q_max)
     : NCDMBaseSpecies(instance_name, EnergyType::Other, pfc, instance_name, settings, DeferInit{}),
-      pba_(pba), stat_(stat) {
+      stat_(stat) {
   bgm_ = bgm;
   SpeciesInput input(pfc, instance_name);
 
@@ -457,12 +457,10 @@ void DrPsdSpecies::AddBackgroundOutput(OutputTable& row, const double* pvecback)
 
 void DrPsdSpecies::SetReducedBasis(int n_moments,
                                    const std::vector<double>& psi,
-                                   const std::vector<double>& gnorm,
                                    double q_ref,
                                    double alpha0) {
   reduced_moments_ = n_moments;
   red_psi_         = psi;
-  red_gnorm_       = gnorm;
   red_q_ref_       = q_ref;
   red_alpha0_      = alpha0;
 }
@@ -479,19 +477,6 @@ void DrPsdSpecies::ReducedDriver(const double* pvecback, double* D) const {
     const double base = dq_[iq] * q_[iq] * q_[iq] * pvecback[index_bg_dfdlnq_ + bg_index(iq)];
     for (int j = 0; j < reduced_moments_; ++j) {
       D[j] += base * red_psi_[static_cast<size_t>(j) * nq + iq];
-    }
-  }
-}
-
-void DrPsdSpecies::ReducedProject(const double* fq, double* m) const {
-  const int nq = q_size();
-  for (int j = 0; j < reduced_moments_; ++j) {
-    m[j] = 0.;
-  }
-  for (int iq = 0; iq < nq; ++iq) {
-    const double base = dq_[iq] * q_[iq] * q_[iq] * fq[iq];
-    for (int j = 0; j < reduced_moments_; ++j) {
-      m[j] += base * red_psi_[static_cast<size_t>(j) * nq + iq];
     }
   }
 }

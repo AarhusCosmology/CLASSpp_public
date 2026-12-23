@@ -37,9 +37,6 @@ class UlaOtherExpansion {
   double ln_a_min() const {
     return ln_a_min_;
   }
-  double ln_a_max() const {
-    return ln_a_min_ + step_ * static_cast<double>(ln_H2_.size() - 1);
-  }
 
   static constexpr double kStep = 0.025;  ///< in ln a
 
@@ -76,9 +73,8 @@ struct UlaSolution {
   bool tracer    = false;
   double phi_ini = 0.;
 
-  /** Klein-Gordon nodes, ln a ascending, the last one at the switch (or ln_a_end), with the
-   *  private H there. */
-  std::vector<double> kg_ln_a, kg_phi, kg_u, kg_dphi, kg_du, kg_H;
+  /** Klein-Gordon nodes, ln a ascending, the last one at the switch (or ln_a_end). */
+  std::vector<double> kg_ln_a, kg_phi, kg_u, kg_dphi, kg_du;
   /** Effective-fluid nodes from the switch on: ln rho, w and dw/dln a, and the private H. */
   std::vector<double> fl_ln_a, fl_ln_rho, fl_w, fl_dw, fl_H;
 
@@ -166,9 +162,6 @@ class UltraLightAxionSpecies : public BaseSpecies {
   }
   double PhiPrime(const double* pvecback) const {
     return pvecback[index_bg_phi_prime_];
-  }
-  double a_switch() const {
-    return std::exp(solution_.ln_a_switch);
   }
 
   double GetOmega0() const override;

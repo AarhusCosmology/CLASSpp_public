@@ -541,8 +541,6 @@ CLASS_ALWAYS_INLINE void array_spline_eval(const double* x_array,
 
 /**
   * interpolate to get y_i(x), when x and y_i are in different arrays
-  *
-  * Called by background_at_eta(); background_eta_of_z(); background_solve(); thermodynamics_at_z().
   */
 void array_interpolate_spline(const double* x_array,
                               int n_lines,
@@ -562,8 +560,6 @@ void array_interpolate_spline(const double* x_array,
 
 /**
   * Get the y[i] for which y[i]>c
-  *
-  * Called by nonlinear_HMcode()
   */
 void array_search_bisect(int n_lines, const double* array, double c, int* last_index) {
   *last_index = array_search_bracket(array, 1, n_lines, c);
@@ -571,8 +567,6 @@ void array_search_bisect(int n_lines, const double* array, double c, int* last_i
 
 /**
   * interpolate to get y_i(x), when x and y_i are in different arrays
-  *
-  * Called by background_at_eta(); background_eta_of_z(); background_solve(); thermodynamics_at_z().
   */
 void array_interpolate_linear(const double* x_array,
                               int n_lines,
@@ -597,8 +591,6 @@ void array_interpolate_linear(const double* x_array,
 
 /**
   * interpolate to get y(x), when x and y are two columns of the same array, x is arranged in growing order, and the point x is presumably close to the previous point x from the last call of this function.
-  *
-  * Called by background_at_eta(); background_eta_of_z(); background_solve(); thermodynamics_at_z().
   */
 void array_interpolate_one_growing_closeby(const double* array,
                                            int n_columns,
@@ -622,8 +614,6 @@ void array_interpolate_one_growing_closeby(const double* array,
 
 /**
   * interpolate to get y_i(x), when x and y_i are all columns of the same array, x is arranged in growing order, and the point x is presumably very close to the previous point x from the last call of this function.
-  *
-  * Called by background_at_eta(); background_eta_of_z(); background_solve(); thermodynamics_at_z().
   */
 void array_interpolate_spline_growing_closeby(const double* x_array,
                                               int n_lines,
@@ -643,8 +633,6 @@ void array_interpolate_spline_growing_closeby(const double* x_array,
 
 /**
  * interpolate linearily to get y_i(x), when x and y_i are in two different arrays
- *
- * Called by transfer_interpolate_sources(); transfer_functions_at_k(); perturb_sources_at_eta().
  */
 void array_interpolate_two(const double* array_x,
                            int n_columns_x,
@@ -695,8 +683,6 @@ void array_interpolate_two_bis(const double* array_x,
 
 /**
  * interpolate linearily to get y_i(x), when x and y_i are in two different arrays
- *
- * Called by transfer_interpolate_sources(); transfer_functions_at_k(); perturb_sources_at_eta().
  */
 void array_interpolate_two_arrays_one_column(
     const double* array_x, /* assumed to be a vector (i.e. one column array) */
@@ -787,21 +773,11 @@ void array_smooth(double* array,
 }
 
 /**
- * Compute quadrature weights for the trapezoidal integration method, xhen x is in gorwing order.
- *
- * @param x                     Input: Grid points on which f() is known.
- * @param n                     Input: number of grid points.
- * @param w_trapz               Output: Weights of the trapezoidal method.
- * @return the error status
- */
-
-/**
  * Compute quadrature weights for the trapezoidal integration method, when x is in decreasing order.
  *
  * @param x                     Input: Grid points on which f() is known.
  * @param n                     Input: number of grid points.
  * @param w_trapz               Output: Weights of the trapezoidal method.
- * @return the error status
  */
 
 void array_trapezoidal_mweights(const double* x, int n, double* w_trapz) {
@@ -829,7 +805,6 @@ void array_trapezoidal_mweights(const double* x, int n, double* w_trapz) {
  * @param n                     Input: Compute integral on grid [0;n-1].
  * @param w_trapz               Input: Weights of the trapezoidal method.
  * @param I                     Output: The integral.
- * @return the error status
  */
 
 void array_trapezoidal_integral(const double* integrand, int n, const double* w_trapz, double* I) {
@@ -849,7 +824,6 @@ void array_trapezoidal_integral(const double* integrand, int n, const double* w_
  * @param n                     Input: Compute integral on grid [0;n-1].
  * @param w_trapz               Input: Weights of the trapezoidal method.
  * @param I                     Output: The integral.
- * @return the error status
  */
 
 void array_trapezoidal_convolution(

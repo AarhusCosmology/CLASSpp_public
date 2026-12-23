@@ -38,18 +38,6 @@ enum class evolver_type {
 };
 
 /**
- * List of ways in which matter power spectrum P(k) can be defined.
- * The standard definition is the first one (delta_m_squared) but
- * alternative definitions can be useful in some projects.
- *
- */
-enum class pk_def {
-  delta_m_squared, /**< normal definition (delta_m includes all non-relativistic species at late times) */
-  delta_tot_squared, /**< delta_tot includes all species contributions to (delta rho), and only non-relativistic contributions to rho */
-  delta_bc_squared, /**< delta_bc includes contribution of baryons and cdm only to (delta rho) and to rho */
-  delta_tot_from_poisson_squared /**< use delta_tot inferred from gravitational potential through Poisson equation */
-};
-/**
  * Different ways to present output files
  */
 
@@ -763,11 +751,7 @@ struct precision {
    * rk_pi_beta together fix the error ratio the controller settles at, so raising
    * safety is equivalent to loosening the tolerance rather than being free.
    *
-   * These are pushed into a process-wide slot because the shared evolver signature
-   * has no room for them. Each module configures it from its OWN ppr immediately
-   * before it integrates, so lazily-built Cosmology objects cannot read each
-   * other's settings; what remains is that two cosmologies whose modules RUN
-   * concurrently in one process must agree on them.
+   * They travel to the evolver with each call, in EvolverOptions::erk.
    */
   int rk_controller      = 0;
   int rk_error_norm      = 0;
@@ -874,38 +858,29 @@ struct precision {
   double hyper_flat_approximation_nu =
       4000.0; /**< value of nu below which the flat approximation is used to compute Bessel function */
 
-  double q_linstep = 0.45; /**< asymptotic linear sampling step in q
-  // UNHANDLED: space, in units of \f$ 2\pi/r_a(\tau_rec) \f$
-  // UNHANDLED: (comoving angular diameter distance to
-  // UNHANDLED: recombination), very important for CMB */
+  double q_linstep = 0.45;
+  /**< asymptotic linear sampling step in q space, in units of \f$ 2\pi/r_a(\tau_rec) \f$
+       (comoving angular diameter distance to recombination), very important for CMB */
 
-  double q_logstep_spline = 400.; /**< initial logarithmic sampling step in q
-  // UNHANDLED: space, in units of \f$ 2\pi/r_a(\tau_{rec})\f$
-  // UNHANDLED: (comoving angular diameter distance to
-  // UNHANDLED: recombination), very important for CMB and LSS */
+  double q_logstep_spline = 400.;
+  /**< initial logarithmic sampling step in q space, in units of \f$ 2\pi/r_a(\tau_{rec})\f$
+       (comoving angular diameter distance to recombination), very important for CMB and LSS */
 
-  double q_logstep_open = 6.0; /**< in open models, the value of
-  // UNHANDLED: q_logstep_spline must be decreased
-  // UNHANDLED: according to curvature. Increasing
-  // UNHANDLED: this number will make the calculation
-  // UNHANDLED: more accurate for large positive
-  // UNHANDLED: Omega_k */
+  double q_logstep_open = 6.0;
+  /**< in open models, the value of q_logstep_spline must be decreased according to curvature.
+       Increasing this number will make the calculation more accurate for large positive
+       Omega_k */
 
-  double q_logstep_trapzd = 20.0; /**< initial logarithmic sampling step in q
-  // UNHANDLED: space, in units of \f$ 2\pi/r_a(\tau_{rec}) \f$
-  // UNHANDLED: (comoving angular diameter distance to
-  // UNHANDLED: recombination), in the case of small
-  // UNHANDLED: q's in the closed case, for which one
-  // UNHANDLED: must used trapezoidal integration
-  // UNHANDLED: instead of spline (the number of q's
-  // UNHANDLED: for which this is the case decreases
-  // UNHANDLED: with curvature and vanishes in the
-  // UNHANDLED: flat limit) */
+  double q_logstep_trapzd = 20.0;
+  /**< initial logarithmic sampling step in q space, in units of \f$ 2\pi/r_a(\tau_{rec}) \f$
+       (comoving angular diameter distance to recombination), in the case of small q's in the
+       closed case, for which one must use trapezoidal integration instead of spline (the
+       number of q's for which this is the case decreases with curvature and vanishes in the
+       flat limit) */
 
-  double q_numstep_transition = 250.0; /**< number of steps for the transition
-  // UNHANDLED: from q_logstep_trapzd steps to
-  // UNHANDLED: q_logstep_spline steps (transition
-  // UNHANDLED: must be smooth for spline) */
+  double q_numstep_transition = 250.0;
+  /**< number of steps for the transition from q_logstep_trapzd steps to q_logstep_spline steps
+       (transition must be smooth for spline) */
 
   double q_logstep_limber =
       1.1; /**< logarithmic q-step ratio for the separate full-Limber CMB lensing grid. Accepted as a default, but it is coarse: against a converged 1.01 grid this leaves ~3.1e-3 in \f$ C_l^{\phi\phi} \f$ in every geometry, flat included, converging as O(h^2) (7.4e-4 at 1.05, 1.5e-4 at 1.02). Tighten it if you need lensing-potential accuracy better than a few 0.1%. See docs/superpowers/specs/2026-09-08-limber-effective-multipole-design.md */
@@ -1002,49 +977,42 @@ struct precision {
 
   double halofit_min_k_max = 2.0; /**< DEPRECATED: should use instead nonlinear_min_k_max */
 
-  double halofit_kR_max = 5.0; /**< halofit's sigma integrals use a Gaussian
-  // UNHANDLED: window exp(-(kR)^2), and are integrated until
-  // UNHANDLED: kR reaches this value, extrapolating the linear
-  // UNHANDLED: P(k) above the computed k_max if needed.
-  // UNHANDLED: sigma itself converges by kR ~
-  // UNHANDLED: sqrt(-log(halofit_sigma_precision)) ~ 1.7, but the
-  // UNHANDLED: third integral carries a weight 4(kR)^2(1-(kR)^2)
-  // UNHANDLED: whose (kR)^4 term needs kR ~ 4 (measured; CAMB
-  // UNHANDLED: uses 4 for its top-hat). Truncating there biases
-  // UNHANDLED: the curvature C and through it P_nl. */
+  double halofit_kR_max = 5.0;
+  /**< halofit's sigma integrals use a Gaussian window exp(-(kR)^2), and are integrated until
+       kR reaches this value, extrapolating the linear P(k) above the computed k_max if needed.
+       sigma itself converges by kR ~ sqrt(-log(halofit_sigma_precision)) ~ 1.7, but the third
+       integral carries a weight 4(kR)^2(1-(kR)^2) whose (kR)^4 term needs kR ~ 4 (measured;
+       CAMB uses 4 for its top-hat). Truncating there biases the curvature C and through it
+       P_nl. */
 
-  double halofit_k_per_decade = 80.0; /**< halofit needs to evalute integrals
-  // UNHANDLED: (linear power spectrum times some
-  // UNHANDLED: kernels). They are sampled using
-  // UNHANDLED: this logarithmic step size. */
+  double halofit_k_per_decade = 80.0;
+  /**< halofit needs to evaluate integrals (linear power spectrum times some kernels). They are
+       sampled using this logarithmic step size. */
 
-  double halofit_sigma_precision = 0.05; /**< a smaller value will lead to a
-  // UNHANDLED: more precise halofit result at the *highest*
-  // UNHANDLED: redshift at which halofit can make computations,
-  // UNHANDLED: at the expense of requiring a larger k_max; but
-  // UNHANDLED: this parameter is not relevant for the
-  // UNHANDLED: precision on P_nl(k,z) at other redshifts, so
-  // UNHANDLED: there is normally no need to change it */
+  double halofit_sigma_precision = 0.05;
+  /**< a smaller value will lead to a more precise halofit result at the *highest* redshift at
+       which halofit can make computations, at the expense of requiring a larger k_max; but
+       this parameter is not relevant for the precision on P_nl(k,z) at other redshifts, so
+       there is normally no need to change it */
 
-  double halofit_tol_sigma = 1.0e-6; /**< tolerance required on sigma(R) when
-  // UNHANDLED: matching the condition sigma(R_nl)=1,
-  // UNHANDLED: whcih defines the wavenumber of
-  // UNHANDLED: non-linearity, k_nl=1./R_nl */
+  double halofit_tol_sigma = 1.0e-6;
+  /**< tolerance required on sigma(R) when matching the condition sigma(R_nl)=1, which defines
+       the wavenumber of non-linearity, k_nl=1./R_nl */
 
   double pk_eq_z_max = 5.0;    /**< Maximum z for the pk_eq method */
   double pk_eq_tol   = 1.0e-7; /**< Tolerance on the pk_eq method for finding the pk */
 
   /** Parameters relevant for HMcode computation */
 
-  double hmcode_max_k_extra = 1.e6; /**< parameter specifying the maximum k value for
-  // UNHANDLED: the extrapolation of the linear power spectrum
-  // UNHANDLED: (needed for the sigma computation) */
+  double hmcode_max_k_extra = 1.e6;
+  /**< parameter specifying the maximum k value for the extrapolation of the linear power
+       spectrum (needed for the sigma computation) */
 
   double hmcode_min_k_max = 2.; /**< DEPRECATED: should use instead nonlinear_min_k_max */
 
-  double hmcode_tol_sigma = 1.e-6; /**< tolerance required on sigma(R) when matching the
-  // UNHANDLED: condition sigma(R_nl)=1, which defines the wavenumber
-  // UNHANDLED: of non-linearity, k_nl=1./R_nl */
+  double hmcode_tol_sigma = 1.e-6;
+  /**< tolerance required on sigma(R) when matching the condition sigma(R_nl)=1, which defines
+       the wavenumber of non-linearity, k_nl=1./R_nl */
 
   /**
    * parameters controlling stepsize and min/max r & a values for

@@ -1,13 +1,5 @@
 /** @file common.h Generic libraries, parameters and functions used in the whole code. */
 
-#include "float.h"
-#include "math.h"
-#include "stdio.h"
-#include "stdlib.h"
-#include "string.h"
-#include "version.h"
-
-#ifdef __cplusplus
 #include <algorithm>
 #include <map>
 #include <memory>
@@ -17,6 +9,13 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include "float.h"
+#include "math.h"
+#include "stdio.h"
+#include "stdlib.h"
+#include "string.h"
+#include "version.h"
 
 class InputModule;
 class BackgroundModule;
@@ -38,16 +37,13 @@ using NonlinearModulePtr      = std::shared_ptr<const NonlinearModule>;
 using TransferModulePtr       = std::shared_ptr<const TransferModule>;
 using SpectraModulePtr        = std::shared_ptr<const SpectraModule>;
 using LensingModulePtr        = std::shared_ptr<const LensingModule>;
-#endif
 
 #ifndef __COMMON__
 #define __COMMON__
 
 #include "constants.h"
 #include "errors.h"
-#ifdef __cplusplus
 #include "precision.h"
-#endif
 
 /* _VERSION_ is defined in the generated version.h (from the pyproject.toml
    version), included above. */
@@ -82,7 +78,6 @@ inline int index_symmetric_matrix(int i1, int i2, int N) {
   return (i1 <= i2) ? (i2 + N * i1 - (i1 * (i1 + 1)) / 2) : (i1 + N * i2 - (i2 * (i2 + 1)) / 2);
 }
 /* @endcond */
-// needed because of weird openmp bug on macosx lion...
 
 /* macro for defining indices (usually one, sometimes a block) */
 #define class_define_index(index, condition, running_index, number_of_indices) \
@@ -98,17 +93,6 @@ inline int index_symmetric_matrix(int i1, int i2, int N) {
   {                                                                      \
     if (condition)                                                       \
       fprintf(file, "%*.*e ", _COLUMNWIDTH_, _OUTPUTPRECISION_, output); \
-  }
-
-#define class_fprintf_int(file, output, condition)                \
-  {                                                               \
-    if (condition)                                                \
-      fprintf(file,                                               \
-              "%*d%*s ",                                          \
-              std::max(0, _COLUMNWIDTH_ - _OUTPUTPRECISION_ - 5), \
-              output,                                             \
-              _OUTPUTPRECISION_ + 5,                              \
-              " ");                                               \
   }
 
 #define class_fprintf_columntitle(file, title, condition, colnum)            \

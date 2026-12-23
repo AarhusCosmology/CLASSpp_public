@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compare rkdp45 (evolver=2) against the ndf15 default across all test scenarios.
+# Compare rkdp45 (evolver=2) against ndf15 (evolver=1) across all test scenarios.
 # Pass = every scenario's outputs agree within test/scenarios/compare_tol.py (RTOL=1e-3).
 # Usage: test/scenarios/compare_evolver.sh [path-to-class-binary]
 set -u
@@ -22,7 +22,7 @@ for ini in "$HERE"/*.ini; do
   mkdir -p "$refd" "$newd"
   # strip any existing root=, then append our own + evolver setting
   grep -vE '^\s*root\s*=' "$ini" > "$WORK/$name/base.ini"
-  { cat "$WORK/$name/base.ini"; printf "\nroot = %s/out_\n" "$refd"; }                       > "$WORK/$name/ref.ini"
+  { cat "$WORK/$name/base.ini"; printf "\nroot = %s/out_\nevolver = 1\n" "$refd"; }          > "$WORK/$name/ref.ini"
   { cat "$WORK/$name/base.ini"; printf "\nroot = %s/out_\nevolver = 2\n" "$newd"; }          > "$WORK/$name/new.ini"
   if ! "$CLASS" "$WORK/$name/ref.ini" > "$WORK/$name/ref.log" 2>&1; then
     echo "RUNFAIL(ndf15) $name"; overall=1; continue

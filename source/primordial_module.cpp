@@ -73,7 +73,6 @@ PrimordialModule::~PrimordialModule() = default;
  * @param mode       Input: linear or logarithmic
  * @param input      Input: wavenumber in 1/Mpc (linear mode) or its logarithm (logarithmic mode)
  * @param output     Output: for each pair of initial conditions, primordial spectra P(k) in \f$Mpc^3\f$ (linear mode), or their logarithms and cross-correlation angles (logarithmic mode)
- * @return the error status
  */
 
 void PrimordialModule::primordial_spectrum_at_k(
@@ -187,8 +186,6 @@ void PrimordialModule::primordial_spectrum_at_k(
 
 /**
  * This routine initializes the primordial structure (in particular, it computes table of primordial spectrum values)
- *
- * @return the error status
  */
 
 void PrimordialModule::primordial_init() {
@@ -203,9 +200,6 @@ void PrimordialModule::primordial_init() {
   double pk;
   double pk1;
   double pk2;
-  /* uncomment if you use optional test below
-     (for correlated isocurvature modes) */
-  //double cos_delta_k;
 
   /** - check that we really need to compute the primordial spectra */
 
@@ -240,10 +234,7 @@ void PrimordialModule::primordial_init() {
 
   class_test(ppm->k_pivot <= 0., "k_pivot negative or null: stop to avoid segmentation fault");
 
-  class_test(ppr->k_per_decade_primordial <= 0.,
-             "k_per_decade_primordial negative or null: stop to avoid segmentation fault");
-
-  class_test(ppr->k_per_decade_primordial <= _K_PER_DECADE_PRIMORDIAL_MIN_,
+  class_test(ppr->k_per_decade_primordial <= 1.,
              "k_per_decade_primordial = %e: you ask for such a sparse sampling of the primordial "
              "spectrum that this is probably a mistake",
              ppr->k_per_decade_primordial);
@@ -298,17 +289,7 @@ void PrimordialModule::primordial_init() {
                                              k,
                                              &pk2);
 
-                /* either return an error if correlation is too large... */
-                /*
-                  cos_delta_k = pk/sqrt(pk1*pk2);
-                  class_test_except((cos_delta_k < -1.) || (cos_delta_k > 1.),
-                  primordial_free(ppm),
-                  "correlation angle between IC's takes unphysical values");
-
-                  lnpk_[index_md][index_k*ic_ic_size_[index_md] + index_ic1_ic2] = cos_delta_k;
-                */
-
-                /* ... or enforce definite positive correlation matrix */
+                /* enforce a definite positive correlation matrix */
 
                 if (pk > sqrt(pk1 * pk2)) {
                   lnpk_[index_md][index_k * ic_ic_size_[index_md] + index_ic1_ic2] = 1.;
@@ -478,8 +459,6 @@ void PrimordialModule::primordial_init() {
 
 /**
  * This routine defines indices and allocates tables in the primordial structure
- *
- * @return the error status
  */
 
 void PrimordialModule::primordial_indices() {
@@ -515,7 +494,6 @@ void PrimordialModule::primordial_indices() {
  * @param kmin Input: first value
  * @param kmax Input: last value that we should encompass
  * @param k_per_decade Input: number of k per decade
- * @return the error status
  */
 
 void PrimordialModule::primordial_get_lnk_list(double kmin, double kmax, double k_per_decade) {
@@ -535,8 +513,6 @@ void PrimordialModule::primordial_get_lnk_list(double kmin, double kmax, double 
  * in the case of a simple analytic spectra with amplitudes, tilts, runnings,
  * in such way that later on, the spectrum can be obtained by a quick call to
  * the routine primordial_analytic_spectrum(()
- *
- * @return the error status
  */
 
 void PrimordialModule::primordial_analytic_spectrum_init() {
@@ -781,7 +757,6 @@ void PrimordialModule::primordial_analytic_spectrum_init() {
  * @param index_ic1_ic2  Input: pair of initial conditions (ic1, ic2)
  * @param k              Input: wavenumber in same units as pivot scale, i.e. in 1/Mpc
  * @param pk             Output: primordial power spectrum A (k/k_pivot)^(n+...)
- * @return the error status
  */
 
 void PrimordialModule::primordial_analytic_spectrum(int index_md,
@@ -805,7 +780,6 @@ void PrimordialModule::primordial_analytic_spectrum(int index_md,
  * @param V              Output: inflaton potential in units of \f$ Mp^4\f$
  * @param dV             Output: first derivative of inflaton potential wrt the field
  * @param ddV            Output: second derivative of inflaton potential wrt the field
- * @return the error status
  */
 
 void PrimordialModule::primordial_inflation_potential(double phi,
@@ -877,8 +851,6 @@ void PrimordialModule::primordial_inflation_potential(double phi,
              (ddp * pow(mu, 4) + 8. * dp * dmu * pow(mu, 3) + 4. * p * ddmu * pow(mu, 3) +
               12. * p * pow(dmu * mu, 2));
 
-      //fprintf(stderr,"%e  %e  %e\n",*V,p,mu);
-
       break;
 
       /* Axion monodromy with a sinusoidal modulation, arXiv:0907.2916 eq. (2.2),
@@ -948,7 +920,6 @@ void PrimordialModule::primordial_inflation_potential(double phi,
  * @param dH             Output: \f$ dH / d\phi \f$
  * @param ddH            Output: \f$ d^2H / d\phi^2 \f$
  * @param dddH           Output: \f$ d^3H / d\phi^3 \f$
- * @return the error status
  */
 
 void PrimordialModule::primordial_inflation_hubble(
@@ -962,8 +933,6 @@ void PrimordialModule::primordial_inflation_hubble(
 
 /**
  * This routine defines indices used by the inflation simulator
- *
- * @return the error status
  */
 void PrimordialModule::primordial_inflation_indices() {
   int index_in;
@@ -1011,8 +980,6 @@ void PrimordialModule::primordial_inflation_indices() {
  * background evolution before and after the pivot value
  * phi=phi_pivot, and then, if this evolution is suitable, to call the
  * routine primordial_inflation_spectra().
- *
- * @return the error status
  */
 
 void PrimordialModule::primordial_inflation_solve_inflation() {
@@ -1038,21 +1005,6 @@ void PrimordialModule::primordial_inflation_solve_inflation() {
   else {
     phi_pivot_ = 0.;
   }
-
-  // uncomment these lines if for checking, you want first-order slow-roll predictions
-  /*
-    if (ppm->primordial_verbose>0) {
-    if ((ppm->primordial_spec_type == inflation_V) || (ppm->primordial_spec_type == inflation_V_end)) {
-    double V,dV,ddV;
-    primordial_inflation_check_potential(ppm, phi_pivot_, &V, &dV, &ddV);
-    fprintf(stdout," -> 1st-order slow-roll prediction for A_s: %g\n",128.*_PI_/3.*pow(V,3)/pow(dV,2));
-    fprintf(stdout," -> 1st-order slow-roll prediction for T/S: %g\n",pow(dV/V,2)/_PI_);
-    fprintf(stdout," -> 1st-order slow-roll prediction for A_T: %g\n",pow(dV/V,2)/_PI_*128.*_PI_/3.*pow(V,3)/pow(dV,2));
-    fprintf(stdout," -> 1st-order slow-roll prediction for n_s: %g\n",1.-6./16./_PI_*pow(dV/V,2)+2./8./_PI_*(ddV/V));
-    fprintf(stdout," -> 1st-order slow-roll prediction for n_t: %g\n",-2./16./_PI_*pow(dV/V,2));
-    }
-    }
-  */
 
   /** - compute H_pivot at phi_pivot */
   switch (ppm->primordial_spec_type) {
@@ -1315,7 +1267,6 @@ void PrimordialModule::primordial_inflation_solve_inflation() {
  * primordial_inflation_spectra().
  *
  * @param y_ini Input: initial conditions for the vector of background/perturbations, already allocated and filled
- * @return the error status
  */
 
 void PrimordialModule::primordial_inflation_analytic_spectra(const double* y_ini) {
@@ -1367,7 +1318,6 @@ void PrimordialModule::primordial_inflation_analytic_spectra(const double* y_ini
  * spectrum. For each wavenumber it calls primordial_inflation_one_wavenumber()
  *
  * @param y_ini Input: initial conditions for the vector of background/perturbations, already allocated and filled
- * @return the error status
  */
 
 void PrimordialModule::primordial_inflation_spectra(double* y_ini) {
@@ -1400,7 +1350,6 @@ void PrimordialModule::primordial_inflation_spectra(double* y_ini) {
  *
  * @param y_ini   Input: initial conditions for the vector of background/perturbations, already allocated and filled
  * @param index_k Input: index of wavenumber to be considered
- * @return the error status
  */
 
 void PrimordialModule::primordial_inflation_one_wavenumber(const double* y_ini, int index_k) {
@@ -1442,12 +1391,6 @@ void PrimordialModule::primordial_inflation_one_wavenumber(const double* y_ini, 
   /** - store the obtained result for curvature and tensor perturbations */
   lnpk_[perturbations_module_->index_md_scalars_][index_k] = log(curvature);
   lnpk_[perturbations_module_->index_md_tensors_][index_k] = log(tensors);
-
-  /* uncomment if you want to print here the spectra for testing */
-  /* fprintf(stderr,"%e %e %e\n", */
-  /* 	    lnk_[index_k], */
-  /* 	    lnpk_[perturbations_module_->index_md_scalars_][index_k], */
-  /* 	    lnpk_[perturbations_module_->index_md_tensors_][index_k]); */
 }
 
 /**
@@ -1459,7 +1402,6 @@ void PrimordialModule::primordial_inflation_one_wavenumber(const double* y_ini, 
  * @param dy    Input: running vector of background/perturbation derivatives, already allocated
  * @param curvature  Output: curvature perturbation
  * @param tensor     Output: tensor perturbation
- * @return the error status
  */
 
 void PrimordialModule::primordial_inflation_one_k(
@@ -1589,17 +1531,12 @@ void PrimordialModule::primordial_inflation_one_k(
   } while ((k / aH >= ppr->primordial_inflation_ratio_max) ||
            (fabs(dlnPdN) > ppr->primordial_inflation_tol_curvature));
 
-  /** - clean the generic integrator */
-  cleanup_generic_integrator(&gi);
-
   /** - store final value of curvature for this wavenumber */
   *curvature = curvature_new;
 
   /** - store final value of tensor perturbation for this wavenumber */
   ah2     = y[index_in_ah_re_] * y[index_in_ah_re_] + y[index_in_ah_im_] * y[index_in_ah_im_];
   *tensor = 32. * k * k * k / _PI_ * ah2 / y[index_in_a_] / y[index_in_a_];
-
-  //fprintf(stdout,"%g %g %g %g %g\n",k,*curvature,*tensor,*tensor/(*curvature),dlnPdN);
 }
 
 /**
@@ -1622,7 +1559,6 @@ void PrimordialModule::primordial_inflation_one_k(
  * @param dy        Input: running vector of background derivatives, already allocated
  * @param H_0       Output: Hubble value at phi_0 for attractor solution
  * @param dphidt_0  Output: field derivative value at phi_0 for attractor solution
- * @return the error status
  */
 
 void PrimordialModule::primordial_inflation_find_attractor(
@@ -1738,7 +1674,6 @@ void PrimordialModule::primordial_inflation_find_attractor(
  * @param check_epsilon Input: whether we should impose inflation (epsilon>1) at each step
  * @param direction     Input: whether we should integrate forward or backward in time
  * @param time          Input: definition of time (proper or conformal)
- * @return the error status
  */
 
 void PrimordialModule::primordial_inflation_evolve_background(double* y,
@@ -1889,21 +1824,12 @@ void PrimordialModule::primordial_inflation_evolve_background(double* y,
     if (check_epsilon) {
       epsilon_old = epsilon;
 
-      try {
-        primordial_inflation_get_epsilon(y[index_in_phi_], &epsilon);
-      }
-      catch (...) {
-        cleanup_generic_integrator(&gi);
-        throw;
-      }
+      primordial_inflation_get_epsilon(y[index_in_phi_], &epsilon);
 
-      if ((epsilon > 1) && (epsilon_old <= 1)) {
-        cleanup_generic_integrator(&gi);
-        class_stop(
-            "Inflaton evolution crosses the border from epsilon<1 to epsilon>1 at "
-            "phi=%g. Inflation disrupted during the observable e-folds",
-            y[index_in_phi_]);
-      }
+      class_test((epsilon > 1) && (epsilon_old <= 1),
+                 "Inflaton evolution crosses the border from epsilon<1 to epsilon>1 at "
+                 "phi=%g. Inflation disrupted during the observable e-folds",
+                 y[index_in_phi_]);
     }
 
     /* recompute new value of next conformal time step */
@@ -1953,10 +1879,6 @@ void PrimordialModule::primordial_inflation_evolve_background(double* y,
         break;
     }
   }
-
-  /* won't use the integrator anymore */
-
-  cleanup_generic_integrator(&gi);
 
   /* Perform one last step with a simple trapezoidal integral. This
      will bring exactly phi or a forward to phi_stop or a_stop, or
@@ -2012,21 +1934,6 @@ void PrimordialModule::primordial_inflation_evolve_background(double* y,
 
   // this last step updates also the dy[]
   primordial_inflation_derivs(tau_end, y, dy, &pipaw);
-
-  // uncomment if you want to test that the routine really reached the point at which d2a/dt2=0
-  /*
-    if (target == _end_inflation_) {
-    primordial_inflation_derivs(tau_end,
-    y,
-    dy,
-    &pipaw);
-
-    aH = dy[index_in_a_]/y[index_in_a_];
-    quantity = (-aH*aH + 4*_PI_*y[index_in_dphi_]*y[index_in_dphi_])/y[index_in_a_]/y[index_in_a_];
-    if (ppm->primordial_verbose>1)
-    printf(" (-d2a/dt2 /a = %e)\n",quantity);
-    }
-  */
 }
 
 /**
@@ -2040,7 +1947,6 @@ void PrimordialModule::primordial_inflation_evolve_background(double* y,
  * @param V              Output: inflaton potential in units of \f$ Mp^4\f$
  * @param dV             Output: first derivative of inflaton potential wrt the field
  * @param ddV            Output: second derivative of inflaton potential wrt the field
- * @return the error status
  */
 
 void PrimordialModule::primordial_inflation_check_potential(double phi,
@@ -2074,7 +1980,6 @@ void PrimordialModule::primordial_inflation_check_potential(double phi,
  * @param dH        Output: \f$ dH / d\phi \f$
  * @param ddH       Output: \f$ d^2H / d\phi^2 \f$
  * @param dddH      Output: \f$ d^3H / d\phi^3 \f$
- * @return the error status
  */
 
 void PrimordialModule::primordial_inflation_check_hubble(
@@ -2091,7 +1996,6 @@ void PrimordialModule::primordial_inflation_check_hubble(
  *
  * @param phi       Input: field value where to compute epsilon
  * @param epsilon   Output: result
- * @return the error status
  */
 
 void PrimordialModule::primordial_inflation_get_epsilon(double phi, double* epsilon) {
@@ -2110,7 +2014,6 @@ void PrimordialModule::primordial_inflation_get_epsilon(double phi, double* epsi
       primordial_inflation_potential(phi, &V, &dV, &ddV);
 
       *epsilon = 1. / 16. / _PI_ * pow(dV / V, 2);
-      //*eta = 1./8./pi*(ddV/V)
       break;
 
     case inflation_H:
@@ -2132,7 +2035,6 @@ void PrimordialModule::primordial_inflation_get_epsilon(double phi, double* epsi
  *
  * @param y         Input: running vector of background variables, already allocated and initialized
  * @param dy        Input: running vector of background derivatives, already allocated
- * @return the error status
  */
 
 void PrimordialModule::primordial_inflation_find_phi_pivot(double* y, double* dy) {
@@ -2273,8 +2175,6 @@ void PrimordialModule::primordial_inflation_find_phi_pivot(double* y, double* dy
 
       target = log(H0 / 0.05 * pow(Omega_r0, 0.5) * pow(2. / 100., 1. / 12.) *
                    pow(rho_end / rho_c0, 0.25));
-
-      //fprintf(stderr,"auto: log(aH_end/aH_*)=%e\n",target);
       break;
 
     /* phi_pivot_target holds log(aH_end/aH_*) or log(a_end/a_*), as the method says */
@@ -2622,8 +2522,6 @@ void PrimordialModule::primordial_inflation_derivs(
  *
  * Author: Jesus Torrado (torradocacho@lorentz.leidenuniv.nl)
  * Date:   2013-12-20
- *
- * @return the error status
  */
 
 void PrimordialModule::primordial_external_spectrum_init() {
@@ -2770,13 +2668,6 @@ void PrimordialModule::primordial_external_spectrum_init() {
     if (ppt->has_tensors) {
       lnpk_[perturbations_module_->index_md_tensors_][index_k] = log(pkt[index_k]);
     }
-    /* DEBUG (with tensors)
-       fprintf(stderr,"Storing[%d(+1) of %d]: \n k = %g == %g\n pks = %g == %g\n pkt = %g == %g\n",
-       index_k, n_data,
-       lnk_[index_k], log(k[index_k]),
-       lnpk_[perturbations_module_->index_md_scalars_][index_k], log(pks[index_k]),
-       lnpk_[perturbations_module_->index_md_tensors_][index_k], log(pkt[index_k]));
-    */
   };
   /** - Tell CLASS that there are scalar (and tensor) modes */
   is_non_zero_[perturbations_module_->index_md_scalars_][perturbations_module_->index_ic_ad_] =

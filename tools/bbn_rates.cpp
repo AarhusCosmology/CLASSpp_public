@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
-#include <set>
 #include <sstream>
 
 #include "constants.h"
@@ -49,7 +48,6 @@ BbnRates::BbnRates(const std::string& rates_file) : source_file_(rates_file) {
                     "could not open BBN reaction-rate file '%s'",
                     rates_file.c_str());
 
-  std::set<std::string> labels;
   std::string line;
   int line_number = 0;
 
@@ -131,7 +129,6 @@ BbnRates::BbnRates(const std::string& rates_file) : source_file_(rates_file) {
     else {
       sets_[reaction].push_back(set);
     }
-    labels.insert(label);
   }
 
   /* Absence must fail, not skip: a reaction with no coefficients would evaluate
@@ -185,10 +182,6 @@ BbnRates::BbnRates(const std::string& rates_file) : source_file_(rates_file) {
     for (int i = n - 2; i > 0; --i) {
       table.dd[i] += upper[i] * table.dd[i + 1];
     }
-  }
-
-  for (const std::string& label : labels) {
-    provenance_ += (provenance_.empty() ? "" : " ") + label;
   }
 
   /* Detailed balance, precomputed. At equilibrium the two directions have equal

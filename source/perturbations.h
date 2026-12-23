@@ -195,8 +195,7 @@ struct perturbs {
   double eisw_lisw_split_z =
       120; /**< at which redshift do we define the cut between eisw and lisw ?*/
 
-  bool store_perturbations = false; /**< Do we want to store perturbations? */
-  int k_output_values_num  = 0;     /**< Number of perturbation outputs (default=0) */
+  int k_output_values_num = 0; /**< Number of perturbation outputs (default=0) */
   double k_output_values
       [_MAX_NUMBER_OF_K_FILES_]{}; /**< List of k values where perturbation output is requested. */
 
@@ -217,29 +216,6 @@ struct perturbs {
 
   possible_gauges gauge =
       possible_gauges::synchronous; /**< gauge in which to perform this calculation */
-
-  //@}
-
-  /** @name - list of conformal time values in the source table
-      (common to all modes and types) */
-
-  //@{
-
-  double selection_min_of_tau_min =
-      0.0; /**< used in presence of selection functions (for matter density, cosmic shear...) */
-  double selection_max_of_tau_max =
-      0.0; /**< used in presence of selection functions (for matter density, cosmic shear...) */
-
-  double selection_delta_tau =
-      0.0; /**< used in presence of selection functions (for matter density, cosmic shear...) */
-
-  double* selection_tau_min =
-      nullptr; /**< value of conformal time below which W(tau) is considered to vanish for each bin */
-  double* selection_tau_max =
-      nullptr; /**< value of conformal time above which W(tau) is considered to vanish for each bin */
-  double* selection_tau = nullptr; /**< value of conformal time at the center of each bin */
-  double* selection_function =
-      nullptr; /**< selection function W(tau), normalized to \f$ \int W(tau) dtau=1 \f$, stored in selection_function[bin*tau_size_+index_tau] */
 
   //@}
 
@@ -295,20 +271,6 @@ struct perturb_vector {
   BaseSpecies::PerturbLayout* photon_layout = nullptr;
   BaseSpecies::PerturbLayout* baryon_layout = nullptr;
   BaseSpecies::PerturbLayout* cdm_layout    = nullptr;
-
-  /* Photons bare fields removed — use pv->species_layouts[g_i] (PhotonsSpecies::PerturbLayout). */
-  /* Baryons bare fields removed — use pv->species_layouts[b_i] (BaryonsSpecies::PerturbLayout). */
-  /* CDM bare fields removed — use pv->species_layouts[cdm_i] (CDMSpecies::PerturbLayout). */
-  /* IDM_DR bare fields removed — use
-     IDM_DR_IDR_Species::idm_dr_layout(*pv->species_layouts[idm_dr_idr_i]). */
-  /* IDM_DRMD bare fields removed — use
-     IDM_DRMD_IDR_DRMD_Species::idm_drmd_layout(*pv->species_layouts[idm_drmd_idr_drmd_i]). */
-  /* DCDM bare fields removed — use DCDM_DR_Species::dcdm_layout(*pv->species_layouts[dcdm_dr_i]). */
-  /* UR bare fields removed — use pv->species_layouts[ur_i] (UltraRelativisticSpecies::PerturbLayout). */
-  /* IDR bare fields removed — use
-     IDM_DR_IDR_Species::idr_layout(*pv->species_layouts[idm_dr_idr_i]). */
-  /* IDR_DRMD bare fields removed — use
-     IDM_DRMD_IDR_DRMD_Species::idr_drmd_layout(*pv->species_layouts[idm_drmd_idr_drmd_i]). */
 
   /* perturbed recombination */
   int index_pt_perturbed_recombination_delta_temp = -1; /**< Gas temperature perturbation */
@@ -473,8 +435,7 @@ struct perturb_workspace {
   double rho_plus_p_theta_ppf = 0.0; /**< its (rho + p) theta */
   double Gamma_prime_ppf      = 0.0; /**< Gamma' of the PPF scheme (eq. 14 in 0808.3125) */
 
-  FILE* perturb_output_file = nullptr; /**< filepointer to output file*/
-  int index_ikout           = -1; /**< index for output k value (when k_output_values is set) */
+  int index_ikout = -1; /**< index for output k value (when k_output_values is set) */
 
   //@}
 

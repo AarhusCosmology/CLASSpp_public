@@ -152,8 +152,6 @@ void LensingModule::lensing_cl_at_l(int l, double* cl_lensed) const {
 /**
  * This routine initializes the lensing structure (in particular,
  * computes table of lensed anisotropy spectra \f$ C_l^{X} \f$)
- *
- * @return the error status
  */
 
 void LensingModule::lensing_init() {
@@ -633,92 +631,23 @@ void LensingModule::lensing_init() {
 
 /**
  * This routine defines indices and allocates tables in the lensing structure
- *
- * @return the error status
  */
 
 void LensingModule::lensing_indices() {
   /* indices of all Cl types (lensed and unlensed) */
 
-  if (spectra_module_->has_tt_) {
-    has_tt_      = true;
-    index_lt_tt_ = spectra_module_->index_ct_tt_;
-  }
-  else {
-    has_tt_ = false;
-  }
-
-  if (spectra_module_->has_ee_) {
-    has_ee_      = true;
-    index_lt_ee_ = spectra_module_->index_ct_ee_;
-  }
-  else {
-    has_ee_ = false;
-  }
-
-  if (spectra_module_->has_te_) {
-    has_te_      = true;
-    index_lt_te_ = spectra_module_->index_ct_te_;
-  }
-  else {
-    has_te_ = false;
-  }
-
-  if (spectra_module_->has_bb_) {
-    has_bb_      = true;
-    index_lt_bb_ = spectra_module_->index_ct_bb_;
-  }
-  else {
-    has_bb_ = false;
-  }
-
-  if (spectra_module_->has_pp_) {
-    has_pp_      = true;
-    index_lt_pp_ = spectra_module_->index_ct_pp_;
-  }
-  else {
-    has_pp_ = false;
-  }
-
-  if (spectra_module_->has_tp_) {
-    has_tp_      = true;
-    index_lt_tp_ = spectra_module_->index_ct_tp_;
-  }
-  else {
-    has_tp_ = false;
-  }
-
-  if (spectra_module_->has_dd_) {
-    has_dd_      = true;
-    index_lt_dd_ = spectra_module_->index_ct_dd_;
-  }
-  else {
-    has_dd_ = false;
-  }
-
-  if (spectra_module_->has_td_) {
-    has_td_      = true;
-    index_lt_td_ = spectra_module_->index_ct_td_;
-  }
-  else {
-    has_td_ = false;
-  }
-
-  if (spectra_module_->has_ll_) {
-    has_ll_      = true;
-    index_lt_ll_ = spectra_module_->index_ct_ll_;
-  }
-  else {
-    has_ll_ = false;
-  }
-
-  if (spectra_module_->has_tl_) {
-    has_tl_      = true;
-    index_lt_tl_ = spectra_module_->index_ct_tl_;
-  }
-  else {
-    has_tl_ = false;
-  }
+  has_tt_      = spectra_module_->has_tt_;
+  index_lt_tt_ = spectra_module_->index_ct_tt_;
+  has_ee_      = spectra_module_->has_ee_;
+  index_lt_ee_ = spectra_module_->index_ct_ee_;
+  has_te_      = spectra_module_->has_te_;
+  index_lt_te_ = spectra_module_->index_ct_te_;
+  has_bb_      = spectra_module_->has_bb_;
+  index_lt_bb_ = spectra_module_->index_ct_bb_;
+  has_pp_      = spectra_module_->has_pp_;
+  index_lt_pp_ = spectra_module_->index_ct_pp_;
+  has_tp_      = spectra_module_->has_tp_;
+  index_lt_tp_ = spectra_module_->index_ct_tp_;
 
   lt_size_ = spectra_module_->ct_size_;
 
@@ -803,8 +732,6 @@ void LensingModule::lensing_indices() {
  * This routine adds back the unlensed \f$ cl_{tt}\f$ power spectrum
  * Used in case of fast (and BB inaccurate) integration of
  * correlation functions.
- *
- * @return the error status
  */
 
 void LensingModule::lensing_addback_cl_tt(const double* cl_tt) {
@@ -820,7 +747,6 @@ void LensingModule::lensing_addback_cl_tt(const double* cl_tt) {
  * correlation functions.
  *
  * @param cl_te Input: Array of unlensed power spectrum
- * @return the error status
  */
 
 void LensingModule::lensing_addback_cl_te(const double* cl_te) {
@@ -837,7 +763,6 @@ void LensingModule::lensing_addback_cl_te(const double* cl_te) {
  *
  * @param cl_ee Input: Array of unlensed power spectrum
  * @param cl_bb Input: Array of unlensed power spectrum
- * @return the error status
  */
 
 void LensingModule::lensing_addback_cl_ee_bb(const double* cl_ee, const double* cl_bb) {

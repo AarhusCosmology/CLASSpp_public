@@ -10,8 +10,7 @@ struct perturb_vector;
 struct precision;
 class PerturbationsModule;
 
-// ── existing PerturbScalarContext (unchanged) ────────────────────────────────
-
+// ── PerturbScalarContext ─────────────────────────────────────────────────────
 /**
  * Pre-computed scalar perturbation quantities, populated by
  * PerturbationsModule::perturb_derivs() before calling species.
@@ -35,8 +34,6 @@ struct PerturbScalarContext {
   int idr_nature = 0;
   /** 4/3 * rho_g / rho_b, photon-baryon momentum ratio */
   double R = 0.;
-  /** baryon sound speed squared */
-  double cb2 = 0.;
   /** gauge: 0 = newtonian, 1 = synchronous (mirrors possible_gauges enum) */
   int gauge = 0;
 };
@@ -94,7 +91,7 @@ struct PerturbIcContext {
   double eta = 0.;
   // DO NOT read in ApplyInitialConditions() — filled by module AFTER the species loop
   // for the Newtonian gauge transformation. Zero during the species dispatch.
-  double alpha = 0., alpha_prime = 0.;
+  double alpha = 0.;
   // Kinematics
   double k = 0., tau = 0., a = 0., a_prime_over_a = 0.;
   int index_ic = 0;

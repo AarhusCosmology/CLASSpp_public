@@ -462,7 +462,7 @@ void WdmDecayProductSpecies::PrintMassInfo() const {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Background (Task 2) — placeholders so the file links.
+// Background
 // ─────────────────────────────────────────────────────────────────────────────
 
 void WdmDecayProductSpecies::RegisterBackgroundIndices(int& index_bg) {

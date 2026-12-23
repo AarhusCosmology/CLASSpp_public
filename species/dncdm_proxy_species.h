@@ -332,15 +332,6 @@ class DNCDMProxySpecies : public DNCDMSector {
     return true;
   }
 
-  /** Channel multiplicity: how many parent / daughter mass eigenstates the sector
-   *  carries. See DecayTransitionKernel::Config::n_parent for the counting, and the
-   *  design note for why the parent's is tied to `deg`. */
-  int n_parent() const {
-    return n_parent_;
-  }
-  int n_daughter() const {
-    return n_daughter_;
-  }
   /** n = BareFactorNumber(a) * sum dq q^2 f: divides a published number column back
    *  into the bare grid moment the gross rate is expressed in. */
   double BareFactorNumber(double a) const;
@@ -418,11 +409,8 @@ class DNCDMProxySpecies : public DNCDMSector {
   std::unique_ptr<DecayTransitionKernel> kernel_;
 
   double f_ini_l_ = 1.0, f_ini_phi_ = 0.0;
-  // Channel multiplicity (dr_n_parent / dr_n_daughter). The parent's is held EQUAL to
-  // its `deg` by a guard in Create -- deg carries the parent's momentum-integration
-  // weight and n_parent_ carries its rate count, and a sector where those disagree
-  // conserves neither number nor energy while running perfectly happily.
-  int n_parent_   = 1;
+  // How many daughter mass eigenstates the sector carries (dr_n_daughter); see
+  // DecayTransitionKernel::Config::n_parent for the counting. There is one parent.
   int n_daughter_ = 1;
 
   /** Fitted transport-rate coefficients (`dr_rta_C3` / `dr_rta_C5` / `dr_rta_n3`).
@@ -450,13 +438,10 @@ class DNCDMProxySpecies : public DNCDMSector {
   // Hot-path scratch (BackgroundDerivs is called by the evolver, so no allocation).
   std::vector<double> fH_bare_, df_H_, df_l_, df_phi_;
   std::vector<double> diag_H_, diag_l_, diag_phi_;
-  /** The background row of the call in flight, for the extinction cut. Set and
-   *  cleared by BackgroundDerivs; the background integration is single-threaded. */
-  const double* pvecback_row_ = nullptr;
   /** Last eps_ne computed on a STORED row. Trial rows publish this rather than pay
    *  a kernel pass for a number only the stored table is ever read for. */
   double eps_ne_cached_ = 1.0;
   /** State the kernel's cached transitions were prepared at, so the diagonal can
-   *  skip a redundant pass when it provably matches. NaN = nothing cached. */
+   *  skip a redundant pass when it provably matches; a = -1 is nothing cached. */
   double prep_a_ = -1., prep_sum_ = 0.;
 };

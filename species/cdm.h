@@ -35,10 +35,6 @@ class CDMSpecies : public BaseSpecies {
 
   explicit CDMSpecies(const background& pba, double omega0_cdm, bool coupled = false);
 
-  bool coupled() const {
-    return coupled_;
-  }
-
   double GetOmega0() const override {
     return Omega0_cdm_;
   }

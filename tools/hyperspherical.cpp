@@ -11,7 +11,6 @@
 #include <cmath>
 #include <stdexcept>
 #include <utility>
-#define REFINE 10
 
 namespace {
 
@@ -434,7 +433,6 @@ void hyperspherical_backwards_recurrence(int K,
   bool cf1_found = false;
   hyperspherical_phi01_exact(K, beta, x, sinK, cotK, &phi0_exact, &phi1_exact);
 
-  //printf("in backwards. x = %g\n",x);
   if (K == 1) {
     if (beta > 1.5 * lmax) {
       cf1_found = get_CF1(K, lmax, beta, cotK, &phipr1, &isign);
@@ -448,12 +446,10 @@ void hyperspherical_backwards_recurrence(int K,
     get_CF1(K, lmax, beta, cotK, &phipr1, &isign);
     phi_top  = isign;
     phipr1  *= phi_top;
-    //printf("isign = %d, phi_top = %g, phipr1 = %g\n",isign,phi_top,phipr1);
   }
 
-  PhiL[lmax] = phi_top;
-  phi        = phi_top;
-  //  phi_plus_1 = 1/sqrtK[lmax+1]*(lmax*cotK*phi1-phipr1);
+  PhiL[lmax]             = phi_top;
+  phi                    = phi_top;
   phi_plus_1_times_sqrtK = lmax * cotK * phi_top - phipr1;
 
   int l_ini;
@@ -462,7 +458,6 @@ void hyperspherical_backwards_recurrence(int K,
 
   // Bring l down to _HYPER_BLOCK_ aligned region:
   for (l = lmax; l > l_align; l--) {
-    //    phi_minus_1 = ( (2*l+1)*cotK*phi-phi_plus_1_times_sqrtK )/sqrtK[l];
     phi_minus_1 = ((2 * l + 1) * cotK * phi - phi_plus_1_times_sqrtK) * one_over_sqrtK[l];
     if (l == 1) {
       phi1_down = phi;
@@ -473,7 +468,6 @@ void hyperspherical_backwards_recurrence(int K,
   }
   for (l_ini = l_align; l_ini > 0; l_ini -= _HYPER_BLOCK_) {
     for (l = l_ini; l > (l_ini - _HYPER_BLOCK_); l--) {
-      //    phi_minus_1 = ( (2*l+1)*cotK*phi-phi_plus_1_times_sqrtK )/sqrtK[l];
       phi_minus_1 = ((2 * l + 1) * cotK * phi - phi_plus_1_times_sqrtK) * one_over_sqrtK[l];
       if (l == 1) {
         phi1_down = phi;
@@ -493,23 +487,6 @@ void hyperspherical_backwards_recurrence(int K,
     }
   }
 
-  /**
-  for (l=lmax; l>=1; l--){
-    //    phi_minus_1 = ( (2*l+1)*cotK*phi-phi_plus_1_times_sqrtK )/sqrtK[l];
-    phi_minus_1 = ( (2*l+1)*cotK*phi-phi_plus_1_times_sqrtK )*one_over_sqrtK[l];
-    phi_plus_1_times_sqrtK = phi*sqrtK[l];
-    phi = phi_minus_1;
-    PhiL[l-1] = phi;
-    if (fabs(phi)>_HYPER_OVERFLOW_){
-      //
-      phi *= _ONE_OVER_HYPER_OVERFLOW_;
-      phi_plus_1_times_sqrtK *= _ONE_OVER_HYPER_OVERFLOW_;
-      //Rescale whole Phi vector until this point:
-      for (k=l-1; k<=lmax; k++)
-        PhiL[k] *=_ONE_OVER_HYPER_OVERFLOW_;
-    }
-  }
-  */
   phi0_down = phi;
   // Antony Lewis highlighted exact-angle failures at chi = pi/4 and pi/2 in
   // https://github.com/lesgourg/class_public/issues/662. When phi0 is tiny at
@@ -693,7 +670,6 @@ bool get_CF1(int K, int l, double beta, double cotK, double* CF, int* isign) {
     }
     if (fabs(Delj - 1.0) < reltol) {
       *CF = fj;
-      //printf("iter:%d, %g, %g\n",j,sqrttmp,fj);
       return true;
     }
   }
@@ -875,7 +851,6 @@ double coef1(double z) {
 
   t  = pow(x, -0.25);
   Ai = t * (sintheta * FA - costheta * FB);
-  //Bi = t*(costheta*FA+sintheta*FB);
   return Ai;
 }
 
@@ -924,7 +899,6 @@ double coef2(double z) {
   FA = E1 * cheb(x, 17, A);
   FB = E2 * z * cheb(x, 16, B);
   Ai = FA - FB;
-  //Bi = sqrt(3)*(FA+FB);
   return Ai;
 }
 double coef3(double z) {
@@ -933,15 +907,6 @@ double coef3(double z) {
                         -0.1546539e-4,   -0.32193999e-3,   0.3812734e-4,    0.1714935e-4,
                         -0.416096e-5,    -0.50623e-6,      0.26346e-6,      -0.281e-8,
                         -0.1122e-7,      0.120e-8,         0.31e-9,         -0.7e-10};
-  /**
-double B[25]={0.47839902387,-0.6881732880e-1,0.20938146768,
-            -0.3988095886e-1,0.4758441683e-1,-0.812296149e-2,
-            0.462845913e-2,0.70010098e-3,-0.75611274e-3,
-            0.68958657e-3,-0.33621865e-3,0.14501668e-3,-0.4766359e-4,
-            0.1251965e-4,-0.193012e-5,-0.19032e-6,0.29390e-6,
-            -0.13436e-6,0.4231e-7,-0.967e-8,0.135e-8,0.7e-10,
-            -0.12e-9,0.4e-10,-0.1e-10};
-  */
   double x;
   double EX;
   double EY;
@@ -951,16 +916,12 @@ double B[25]={0.47839902387,-0.6881732880e-1,0.20938146768,
   EY = 1.0 / EX;
 
   Ai = EY * cheb(x, 20, A);
-  //Bi = EX*cheb(x,25,&(B[0]));
   return Ai;
 }
 
 double coef4(double z) {
   const double A[7] =
       {0.56265126169, -0.76136219e-3, 0.765252e-5, -0.14228e-6, 0.380e-8, -0.13e-9, 0.1e-10};
-  /**  double B[7]={1.1316635302,0.166141673e-02,0.1968882e-04,0.47047e-06,
-            0.1769e-7,0.94e-9,0.6e-10};
-  */
   double x;
   double Y;
   double t;
@@ -977,7 +938,6 @@ double coef4(double z) {
   t    = pow(z, -0.25);
 
   Ai = t * EY * cheb(x, 7, A);
-  //Bi = t*EX*cheb(x, 7, &(B[0]));
   return Ai;
 }
 
@@ -1082,7 +1042,6 @@ void hyperspherical_get_xmin_from_Airy(
   }
 
   do {
-    //printf("In the loop: xnew = %g, Fnew=%g, Fold=%g\n",xnew,Fnew,Fold);
     xold  = xnew;
     Fold  = Fnew;
     xnew += delx;
@@ -1144,8 +1103,8 @@ bool fzero_ridder(FunctionRef<double(double x)> func,
                   double* xzero,
                   int* fevals) {
   /**Using Ridders' method, return the root of a function func known to
-      lie between x1 and x2. The root, returned as zriddr, will be found to
-      an approximate accuracy xtol.
+      lie between x1 and x2. The root *xzero is found to an
+      approximate accuracy xtol.
    */
   int j;
   int MAXIT = 1000;
@@ -1179,7 +1138,6 @@ bool fzero_ridder(FunctionRef<double(double x)> func,
       s       = sqrt(fm * fm - fl * fh);
       if (s == 0.0) {
         *xzero = ans;
-        //printf("Success 1\n");
         return true;
       }
       xnew = xm + (xm - xl) * ((fl >= fh ? 1.0 : -1.0) * fm / s);
@@ -1192,7 +1150,6 @@ bool fzero_ridder(FunctionRef<double(double x)> func,
       *fevals = (*fevals) + 1;
       if (fnew == 0.0) {
         *xzero = ans;
-        //printf("Success 2, ans=%g\n",ans);
         return true;
       }
       if (std::copysign(fm, fnew) != fm) {
@@ -1214,16 +1171,13 @@ bool fzero_ridder(FunctionRef<double(double x)> func,
       }
       if (fabs(xh - xl) <= xtol) {
         *xzero = ans;
-        //        printf("Success 3\n");
         return true;
       }
     }
-    fprintf(stderr, "zriddr exceed maximum iterations");
+    fprintf(stderr, "fzero_ridder: maximum number of iterations exceeded");
     return false;
   }
-  /* An endpoint is already a root. (This used to `return x1;` / `return
-       x2;`, silently truncating the coordinate to an int status and leaving
-       *xzero unset.) */
+  /* An endpoint is already a root. */
   if (fl == 0.0) {
     *xzero = x1;
     return true;
@@ -1232,7 +1186,7 @@ bool fzero_ridder(FunctionRef<double(double x)> func,
     *xzero = x2;
     return true;
   }
-  fprintf(stderr, "root must be bracketed in zriddr.");
+  fprintf(stderr, "fzero_ridder: the root must be bracketed.");
   return false;
 }
 

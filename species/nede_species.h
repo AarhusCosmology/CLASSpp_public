@@ -185,9 +185,6 @@ class NEDESpecies : public CompositeSpecies {
   const NEDEFluidSpecies& fluid() const {
     return *fluid_;
   }
-  const UltraLightAxionSpecies& trigger() const {
-    return *trigger_;
-  }
 
  private:
   NEDEFluidSpecies* fluid_;

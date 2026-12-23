@@ -21,26 +21,12 @@ class NonlinearModule : public BaseModule {
                          int index_pk,
                          double* out_pk,
                          double* out_pk_ic) const;
-  void nonlinear_pks_at_z(enum linear_or_logarithmic mode,
-                          enum pk_outputs pk_output,
-                          double z,
-                          double* out_pk,
-                          double* out_pk_ic,
-                          double* out_pk_cb,
-                          double* out_pk_cb_ic) const;
   void nonlinear_pk_at_k_and_z(enum pk_outputs pk_output,
                                double k,
                                double z,
                                int index_pk,
                                double* out_pk,
                                double* out_pk_ic) const;
-  void nonlinear_pks_at_k_and_z(enum pk_outputs pk_output,
-                                double k,
-                                double z,
-                                double* out_pk,
-                                double* out_pk_ic,
-                                double* out_pk_cb,
-                                double* out_pk_cb_ic) const;
   void nonlinear_pks_at_kvec_and_zvec(enum pk_outputs pk_output,
                                       const double* kvec,
                                       int kvec_size,
@@ -97,10 +83,6 @@ class NonlinearModule : public BaseModule {
   int index_pk_m_  = -1; /**< index of pk for matter (meaningful only when has_pk_m_) */
   int index_pk_cb_ = -1; /**< index of pk for cdm+baryons (meaningful only when has_pk_cb_) */
 
-  /* and two redundent but useful indices: */
-
-  int index_pk_total_   = -1; /**< always equal to index_pk_m
-                                  (always defined, useful e.g. for weak lensing spectrum) */
   int index_pk_cluster_ = -1; /**< equal to index_pk_cb if it exists, otherwise to index_pk_m
                                   (always defined, useful e.g. for galaxy clustering spectrum).
                                   delta_cb is the cold part of delta_m, so without warm matter
@@ -193,8 +175,6 @@ class NonlinearModule : public BaseModule {
   /** @name - arrays for the Fourier power spectra P(k,tau) */
 
   //@{
-
-  bool has_pk_matter_ = false; /**< do we need matter Fourier spectrum? */
 
   std::vector<double> k_; /**< k[index_k] = list of k values */
 

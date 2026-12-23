@@ -193,8 +193,7 @@ class DNCDMInvSpecies : public DNCDMSector {
                                 const NCDMBaseSpecies::PerturbLayout& b_lay,
                                 const double* y,
                                 double* dy,
-                                Scratch& scratch,
-                                double k = 0.) const;
+                                Scratch& scratch) const;
 
   /** Same split as ApplyKernelPerturbDerivs, for the Jacobian diagonal: gathers the
    *  background PSDs from pvecback, runs ONE kernel pass, and writes each bin's
@@ -234,9 +233,6 @@ class DNCDMInvSpecies : public DNCDMSector {
    *  0 (default) leaves the exact scheme untouched in every respect. */
   void set_reduced_moments(int n) {
     reduced_moments_ = n;
-  }
-  int reduced_moments() const {
-    return reduced_moments_;
   }
   /** True once the frozen basis exists. Both conditions matter: the key can be set
    *  before ProcessBackgroundTable has run, and the perturbation RHS must not consult a

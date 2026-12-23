@@ -352,8 +352,8 @@ void DecayTransitionKernel::PrepareTransitions(double a,
   // node walk, so zeroing the coefficients while still walking it saves ~4%.
   //
   // Emptying node_cnt_ is what makes the skip safe for the OTHER entry points without
-  // adding an early return to each: ApplyPerturbationOperator(AllL),
-  // CollisionDiagonal and PositivityDecomposition all reach node data only through
+  // adding an early return to each: ApplyPerturbationOperator,
+  // ApplyPerturbationOperatorAllL and CollisionDiagonal all reach node data only through
   // `for (n = node_off_[i]; n < node_off_[i] + node_cnt_[i]; ++n)`, and all three zero
   // their outputs before that loop. eps1_ is still filled because those three read it
   // OUTSIDE the node loop (in the discarded `k_coeff_ * dq1 * q1/eps1_[i]` prefactor),
@@ -908,65 +908,6 @@ void DecayTransitionKernel::EnsureGatherWeights() const {
     }
   }
   chain_factor_max_ = worst;
-}
-
-void DecayTransitionKernel::PositivityDecomposition(PositivityTerms& fermion_out,
-                                                    PositivityTerms& boson_out) const {
-  fermion_out.Resize(fermion_.n);
-  boson_out.Resize(boson_.n);
-  for (int i = 0; i < parent_.n; ++i) {
-    const double q1   = parent_.q[i];
-    const double dq1  = parent_.dq[i];
-    const double fH_i = fH_bg_[i];
-    for (int n = node_off_[i]; n < node_off_[i] + node_cnt_[i]; ++n) {
-      const double C      = k_coeff_ * dq1 * (q1 / eps1_[i]) * wn_[n];
-      const double fl_g   = fl_gather_[n];
-      const double fphi_g = fphi_gather_[n];
-      // dLambda/df_l and dLambda/df_phi at this node (Lambda is linear in each).
-      const double g_l   = (cfg_.inverse_decays ? fphi_g : 0.) +
-                           (cfg_.quantum_statistics ? fH_i : 0.);
-      const double g_phi = (cfg_.inverse_decays ? fl_g : 0.) -
-                           (cfg_.quantum_statistics ? fH_i : 0.);
-      // The rest of Lambda, i.e. what survives when that daughter's f is set to zero.
-      // Under the limiter only the theta fraction of the f-linear part is diagonal;
-      // the (1-theta) fraction stays on the gathered value and is therefore part of
-      // the gain as far as THIS bin is concerned. theta = 1 recovers the fully
-      // lumped decomposition exactly.
-      const double th_l     = theta_l_[n];
-      const double th_p     = theta_phi_[n];
-      const double lam0_l   = lambda_s_[n] - th_l * g_l * fl_g;
-      const double lam0_phi = lambda_s_[n] - th_p * g_phi * fphi_g;
-
-      // Mirrors the deposit in PrepareTransitions exactly, INCLUDING whether the
-      // f-linear part is lumped: the coupling to the neighbour is gone (offdiag == 0
-      // identically) and gain_k reduces to Lambda0, which is -f_H (1 + f_phi) for the
-      // fermion and -f_H (1 - f_l) for the boson. So a negative RHS-at-zero can only
-      // mean f_H < 0 or f_l > 1 -- an upstream unphysical state, not a discretisation
-      // defect. That is the point: after the fix this diagnostic stops reporting its
-      // own scheme and starts reporting the inputs. offdiag is kept in the struct
-      // because it is what the DEFECT looked like, and a reader comparing against the
-      // commit that introduced this needs the slot to exist.
-      constexpr int W        = DepositStencil::kWidth;
-      const int jf           = j_fermion_[n];
-      const double* const wf = &w_fermion_[W * n];
-      for (int e = 0; e < DepositStencil::kWidth; ++e) {
-        const int k          = jf + e;
-        const double meas    = fermion_.q[k] * fermion_.q[k] * fermion_.dq[k];
-        const double pref    = -mult_daughter_leg_ * C * wf[e] / meas;
-        fermion_out.gain[k] += pref * lam0_l;
-        fermion_out.diag[k] += pref * th_l * g_l;
-      }
-      const int kb           = k_boson_[n];
-      const double* const wb = &w_boson_[W * n];
-      for (int e = 0; e < DepositStencil::kWidth; ++e) {
-        const int k        = kb + e;
-        const double meas  = boson_.q[k] * boson_.q[k] * boson_.dq[k];
-        const double pref  = -mult_boson_leg_ * 2.0 * C * wb[e] / meas;
-        boson_out.gain[k] += pref * lam0_phi;
-        boson_out.diag[k] += pref * th_p * g_phi;
-      }
-    }
-  }
 }
 
 void DecayTransitionKernel::ApplyPerturbationOperatorAllL(int l_max,

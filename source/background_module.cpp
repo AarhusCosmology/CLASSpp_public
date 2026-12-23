@@ -19,30 +19,10 @@
 #include "../species/fluid.h"
 #include "../species/idm_drmd_idr_drmd_species.h"
 #include "../species/modified_gravity.h"
-#include "../species/ncdm_species.h"
 #include "../species/ultra_relativistic.h"
 #include "bisection.h"
 #include "evolver_erk.h"
 #include "evolver_options.h"
-
-/**
- * Return all NCDMBaseSpecies pointers from all_species_ in deterministic order.
- * For the decaying sectors, returns the parent DNCDMSpecies.
- * Since all_species_ is a std::map (sorted by key), "NCDM_0" < "NCDM_1" < ...
- * so the order is automatically deterministic.
- */
-static std::vector<NCDMBaseSpecies*> GetNcdmSpecies(const SpeciesCollection& all_species) {
-  std::vector<NCDMBaseSpecies*> result;
-  for (const auto& sp : all_species) {
-    if (auto* ncdm = dynamic_cast<NCDMBaseSpecies*>(sp.get())) {
-      result.push_back(ncdm);
-    }
-    else if (auto* sector = dynamic_cast<DNCDMSector*>(sp.get())) {
-      result.push_back(&sector->parent());
-    }
-  }
-  return result;
-}
 
 BackgroundModule::BackgroundModule(InputModulePtr input_module)
     : BaseModule(std::move(input_module)) {
@@ -243,7 +223,6 @@ std::optional<BackgroundModule::EnergyFractionPeak> BackgroundModule::PeakOfEner
  * @param inter_mode    Input: interpolation mode (normal or closeby)
  * @param last_index    Input/Output: index of the previous/current point in the interpolation array (input only for closeby mode, output for both)
  * @param pvecback      Output: vector (assumed to be already allocated)
- * @return the error status
  */
 
 void BackgroundModule::background_at_tau(
@@ -334,7 +313,6 @@ void BackgroundModule::background_at_tau(
  *
  * @param z   Input: redshift
  * @param tau Output: conformal time
- * @return the error status
  */
 
 void BackgroundModule::background_tau_of_z(double z, double* tau) const {
@@ -378,7 +356,6 @@ void BackgroundModule::background_tau_of_z(double z, double* tau) const {
  * @param pvecback_B    Input: vector containing all {B} type quantities (scale factor, ...)
  * @param return_format Input: format of output vector
  * @param pvecback      Output: vector of background quantities (assumed to be already allocated)
- * @return the error status
  */
 
 void BackgroundModule::background_functions(
@@ -486,7 +463,6 @@ void BackgroundModule::background_functions(
  * @param w_fld          Output: equation of state parameter w_fld(a)
  * @param dw_over_da_fld Output: function dw_fld/da
  * @param integral_fld   Output: function \f$ \int_{a}^{a_0} da 3(1+w_{fld})/a \f$
- * @return the error status
  */
 
 void BackgroundModule::background_w_fld(double a,
@@ -507,8 +483,6 @@ void BackgroundModule::background_w_fld(double a,
 /**
  * Initialize the background structure, and in particular the
  * background interpolation table.
- *
- * @return the error status
  */
 
 void BackgroundModule::background_init() {
@@ -532,7 +506,7 @@ void BackgroundModule::background_init() {
     for (const auto& sp : all_species_) {
       Neff_species += sp->NeffContribution(0.);
     }
-    if (!GetNcdmSpecies(all_species_).empty() || (Neff_species != 0.)) {
+    if (all_species_.has_ncdm() || (Neff_species != 0.)) {
       for (const auto& sp : all_species_) {
         sp->PrintNeffInfo();
       }
@@ -564,7 +538,7 @@ void BackgroundModule::background_init() {
   /* in verbose mode, inform the user about the value of the ncdm
      masses in eV and about the ratio [m/omega_ncdm] in eV (the usual
      93 point something)*/
-  if ((pba->background_verbose > 0) && (!GetNcdmSpecies(all_species_).empty())) {
+  if ((pba->background_verbose > 0) && all_species_.has_ncdm()) {
     for (const auto& sp : all_species_) {
       sp->PrintMassInfo();
     }
@@ -586,8 +560,6 @@ void BackgroundModule::background_init() {
 
 /**
  * Assign value to each relevant index in vectors of background quantities.
- *
- * @return the error status
  */
 
 void BackgroundModule::background_indices() {
@@ -694,7 +666,6 @@ void BackgroundModule::background_indices() {
   }
 
   /* End of {B} variables, now continue with {C} variables */
-  bi_B_size_ = index_bi;
 
   /* -> proper time (for age of the Universe) */
   class_define_index(index_bi_time_, true, index_bi, 1);
@@ -976,7 +947,6 @@ void BackgroundModule::background_solve_evolver() {
  *
  * @param pvecback             Input: vector of background quantities used as workspace
  * @param pvecback_integration Output: vector of background quantities to be integrated, returned with proper initial values
- * @return the error status
  */
 
 void BackgroundModule::background_initial_conditions(
@@ -1059,8 +1029,6 @@ void BackgroundModule::background_initial_conditions(
 /**
  * Find the time of radiation/matter equality and store characteristic
  * quantitites at that time in the background structure..
- *
- * @return the error status
  */
 
 void BackgroundModule::background_find_equality() {
@@ -1118,7 +1086,6 @@ void BackgroundModule::background_find_equality() {
 
 /**
  * Subroutine for formatting background output
- *
  */
 
 OutputTable BackgroundModule::GetOutputTable() const {
@@ -1242,8 +1209,6 @@ void BackgroundModule::background_derivs(
  *
  * It also prints the total budgets of non-relativistic, relativistic,
  * and other contents, and of the total
- *
- * @return the error status
  */
 
 void BackgroundModule::background_output_budget() {
@@ -1460,26 +1425,6 @@ void BackgroundModule::background_add_line_to_bg_table(double loga,
 
   //Swap a and tau again
   y[index_bi_a_] = tau;
-}
-
-void BackgroundModule::background_print_variables(double loga,
-                                                  double* y,
-                                                  double* dy,
-                                                  background_parameters_and_workspace* pbpaw) {
-  double* pvecback = pbpaw->pvecback;
-
-  double a       = exp(loga);
-  double tau     = y[index_bi_a_];
-  y[index_bi_a_] = a;
-
-  /** - calculate functions of \f$ a \f$ with background_functions() */
-  background_functions(y, pba->normal_info, pvecback);
-
-  /** Swap a and tau again */
-  y[index_bi_a_] = tau;
-  //FILE* fid = fopen("tmp.dat", "a");
-  //fprintf(fid, "%.3e %.3e %.3e %.3e %.3e %.3e\n", exp(loga), tau, pvecback[index_bg_rho_ncdm1_], pvecback[index_bg_rho_dr_species_], y[index_bi_rho_dr_species_], pvecback[index_bg_lnf_ncdm_decay_dr1_ + 2]);
-  //fclose(fid);
 }
 
 double BackgroundModule::GetOmega0NcdmTot() const {

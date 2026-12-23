@@ -1,7 +1,6 @@
 #pragma once
 #include <memory>
 #include <string>
-#include <tuple>
 #include <vector>
 
 #include "../species/base_species.h"
@@ -137,7 +136,6 @@ class NCDMBaseSpecies : public BaseSpecies {
   }
 
   double GetRescalingFactor(const double* lnf_array) const;
-  virtual std::tuple<double, double> GetRescaledParameters(double a, const double* lnf_array) const;
 
   // Called from NCDMSpecies/DNCDMSpecies background methods
   void ComputeMomenta(
@@ -209,9 +207,7 @@ class NCDMBaseSpecies : public BaseSpecies {
                                          int gauge) override;
 
   // ── Layout-based tensor Boltzmann hierarchy ───────────────────────────────
-  /** Tensor-mode Boltzmann hierarchy for NCDM species.
-   *  Subclasses must provide GetDlnf0Dlnq to specialise the driving
-   *  term (static table for NCDMSpecies; pvecback array for DNCDMSpecies). */
+  /** Tensor-mode Boltzmann hierarchy for NCDM species. */
   void PerturbTensorDerivs(const BaseSpecies::PerturbLayout& base,
                            double tau,
                            const double* y,
@@ -292,26 +288,15 @@ class NCDMBaseSpecies : public BaseSpecies {
   int index_tp_delta_ = -1;  // #309 transfer-source slot (this ncdm flavor)
   int index_tp_theta_ = -1;
 
-  /** Return d ln f_0 / d ln q for momentum bin iq.
-   *  NCDMSpecies reads a static table; DNCDMSpecies reads pvecback.
-   *  Used by PerturbTensorDerivs. */
-  virtual double GetDlnf0Dlnq(int iq, const double* pvecback) const = 0;
-
-  /** Return the quadrature weight w_0[iq] for the GW source integral.
-   *  NCDMBaseSpecies returns the static w_[iq]; DNCDMSpecies overrides. */
-  virtual double GetW0ForGwSource(int iq, const double* pvecback) const;
+  /** d ln f_0 / d ln q for momentum bin iq: the static table, unless the distribution evolves
+   *  (DNCDMSpecies and DrPsdSpecies read pvecback). */
+  virtual double GetDlnf0Dlnq(int iq, const double* /*pvecback*/) const {
+    return dlnf0_dlnq_[iq];
+  }
 
   /** Analytic PSD f0(q) for the non-file case. Base: Fermi-Dirac with chemical
    *  potential ksi_. GreyBodyNCDMSpecies overrides this. */
   virtual double EvaluatePsdAnalytic(double q) const;
-
-  /** Default quadrature strategy when the user leaves quadrature_strategy_ at
-   *  qm_auto. Base: qm_auto (unchanged). GreyBodyNCDMSpecies returns a
-   *  GB-specific method. Wired into InitQuadrature in Task 5.1; not consulted
-   *  yet. */
-  virtual quadrature_method DefaultQuadratureStrategy() const {
-    return qm_auto;
-  }
 
   /** Populate grey-body quadrature parameters. Base: leaves p.active == false. */
   virtual void FillQuadratureParams(GBQuadParams& /*p*/) const {}
@@ -344,15 +329,6 @@ class NCDMBaseSpecies : public BaseSpecies {
 
   void SetOmega0(double Omega0, double h);
   void SetDegAndFactor(double deg);
-
-  // Momenta variant with variable degeneracy (used by SetDeg_from_Omega_ini):
-  void ComputeMomentaDeg(double deg,
-                         double z,
-                         double* n,
-                         double* rho,
-                         double* p,
-                         double* drho_ddeg,
-                         double* pseudo_p) const;
 
   // Infer M from Omega:
   double MFromOmega(double H0, double Omega0, double tol_M_ncdm) const;
@@ -411,7 +387,6 @@ class NCDMBaseSpecies : public BaseSpecies {
   void ReadParametersByInstance(FileContent* pfc,
                                 const std::string& instance_name,
                                 const NcdmSettings& settings);
-  void InitDistribution(FileContent* pfc, int species_index);
 
   void ComputeMomentaMass(double M,
                           double z,
@@ -426,7 +401,7 @@ class NCDMBaseSpecies : public BaseSpecies {
 
  protected:
   /* The quadrature from the instance's keys; a DeferInit subclass may give its own defaults
-     before BuildQuadratureAndMass (BbnNeutrinoEigenstate). */
+     before BuildQuadratureAndMass (GreyBodyNCDMSpecies, BbnNeutrinoEigenstate). */
   int quadrature_strategy_ = 0;
   int input_q_size_        = 5;
   int input_q_size_bg_     = 5;

@@ -13,13 +13,7 @@
  * Background methods sum over children. The perturbation interface (layout
  * signatures) is implemented by each concrete composite: its PerturbLayout
  * nests one sub-layout per child, and every method forwards the matching
- * sub-layout to the child, e.g. child->Delta(my.child_layout, ...).
- *
- * Conventions concrete composites must follow so the Einstein equations
- * get the right totals:
- *   Delta  = rho-weighted average:      Rho() * Delta() == sum_i(rho_i * delta_i)
- *   Theta  = (rho+p)-weighted average:  (Rho()+P()) * Theta() == sum_i((rho_i+p_i) * theta_i)
- *   delta_p / rho_plus_p_shear = summed inside StressEnergy.
+ * sub-layout to the child. StressEnergy sums the children's contributions.
  * PerturbDerivs runs a two-phase dispatch:
  *   1. Each child's PerturbDerivs (free-streaming terms)
  *   2. AddCouplingDerivs (coupling terms — override in concrete subclasses)
@@ -331,7 +325,6 @@ class CompositeSpecies : public BaseSpecies {
   bool HasWarmMatter() const override;
   double NonClusteringOmega0() const override;
   double ColdMatterRho(const double* pvecback) const override;
-  double ColdMatterOmega0() const override;
   void FinalizeMatterClassification() override;
 
  protected:

@@ -105,7 +105,6 @@ struct nonlinear_workspace {
 
   std::vector<double> growtable;
   std::vector<double> ztable;
-  std::vector<double> tautable;
 
   double dark_energy_correction =
       0.0; /** this is the ratio [g(z_infinity)/g_lcdm(z_infinity)]^1.5 for

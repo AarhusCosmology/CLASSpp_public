@@ -255,7 +255,6 @@ UlaSolution SolveUla(const UlaProblem& pr) {
     double dphi;
     double du;
     field_rhs(ln_a, phi, u, dphi, du);
-    sol.kg_H.push_back(field_H(ln_a, phi, u));
     sol.kg_ln_a.push_back(ln_a);
     sol.kg_phi.push_back(phi);
     sol.kg_u.push_back(u);

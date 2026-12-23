@@ -1075,7 +1075,6 @@ void OutputModule::output_print_table(FILE* out, const OutputTable& table) {
  * @param filename   Input: name of the file
  * @param first_line Input: text describing the content (mode, initial condition..)
  * @param lmax       Input: last multipole in the file (the first one is assumed to be 2)
- * @return the error status
  */
 
 void OutputModule::output_open_cl_file(FILE** clfile,
@@ -1171,12 +1170,6 @@ void OutputModule::output_open_cl_file(FILE** clfile,
         }
       }
     }
-    if (spectra_module_->has_td_) {
-      for (index_d1 = 0; index_d1 < spectra_module_->d_size_; index_d1++) {
-        snprintf(tmp, tmp_size, "T-dens[%d]", index_d1 + 1);
-        class_fprintf_columntitle(*clfile, tmp, true, colnum);
-      }
-    }
     if (spectra_module_->has_pd_) {
       for (index_d1 = 0; index_d1 < spectra_module_->d_size_; index_d1++) {
         snprintf(tmp, tmp_size, "phi-dens[%d]", index_d1 + 1);
@@ -1191,12 +1184,6 @@ void OutputModule::output_open_cl_file(FILE** clfile,
           snprintf(tmp, tmp_size, "lens[%d]-lens[%d]", index_d1 + 1, index_d2 + 1);
           class_fprintf_columntitle(*clfile, tmp, true, colnum);
         }
-      }
-    }
-    if (spectra_module_->has_tl_) {
-      for (index_d1 = 0; index_d1 < spectra_module_->d_size_; index_d1++) {
-        snprintf(tmp, tmp_size, "T-lens[%d]", index_d1 + 1);
-        class_fprintf_columntitle(*clfile, tmp, true, colnum);
       }
     }
     if (spectra_module_->has_dl_) {
@@ -1220,7 +1207,6 @@ void OutputModule::output_open_cl_file(FILE** clfile,
  * @param l       Input: multipole
  * @param cl      Input: \f$ C_l\f$'s for all types
  * @param ct_size Input: number of types
- * @return the error status
  */
 
 void OutputModule::output_one_line_of_cl(FILE* clfile,
@@ -1235,12 +1221,7 @@ void OutputModule::output_one_line_of_cl(FILE* clfile,
 
   fprintf(clfile, " ");
 
-  if (0 == 1) {
-    class_fprintf_int(clfile, (int) l, true);
-  }
-  else {
-    fprintf(clfile, "%4d ", static_cast<int>(l));
-  }
+  fprintf(clfile, "%4d ", static_cast<int>(l));
 
   if (pop->output_format == file_format::class_format) {
     for (index_ct = 0; index_ct < ct_size; index_ct++) {
@@ -1312,7 +1293,6 @@ void OutputModule::output_one_line_of_cl(FILE* clfile,
  * @param filename   Input: name of the file
  * @param first_line Input: text describing the content (initial conditions, ...)
  * @param z          Input: redshift of the output
- * @return the error status
  */
 
 void OutputModule::output_open_pk_file(FILE** pkfile,
@@ -1344,7 +1324,6 @@ void OutputModule::output_open_pk_file(FILE** pkfile,
  * @param pkfile  Input: file pointer
  * @param one_k   Input: wavenumber
  * @param one_pk  Input: matter power spectrum
- * @return the error status
  */
 
 void OutputModule::output_one_line_of_pk(FILE* pkfile, double one_k, double one_pk) {

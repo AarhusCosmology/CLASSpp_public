@@ -20,7 +20,6 @@ struct generic_integrator_workspace {
   std::vector<double> dydx;
 
   std::vector<double> yerr;
-  std::vector<double> ytempo;
 
   std::vector<double> ak2;
   std::vector<double> ak3;
@@ -28,15 +27,11 @@ struct generic_integrator_workspace {
   std::vector<double> ak5;
   std::vector<double> ak6;
   std::vector<double> ytemp;
-
-  double stepmin = 0.0;
 };
 
 /**************************************************************/
 
 void initialize_generic_integrator(int n_dim, struct generic_integrator_workspace* pgi);
-
-void cleanup_generic_integrator(struct generic_integrator_workspace* pgi);
 
 void generic_integrator(EvolverDerivs derivs,
                         double x1,

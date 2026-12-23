@@ -46,7 +46,6 @@ class FluidSpecies : public BaseSpecies {
                double w0_fld,
                double wa_fld,
                double cs2_fld,
-               double Omega_EDE,
                double Delta_pede);
 
   double GetOmega0() const override {
@@ -70,12 +69,6 @@ class FluidSpecies : public BaseSpecies {
   double wa_fld() const {
     return wa_fld_;
   }
-  double cs2_fld() const {
-    return cs2_fld_;
-  }
-  double Omega_EDE() const {
-    return Omega_EDE_;
-  }
   // ── Background ─────────────────────────────────────────────────────────────
   void SetBackgroundModule(const BackgroundModule* bgm) override {
     bgm_ = bgm;
@@ -96,12 +89,8 @@ class FluidSpecies : public BaseSpecies {
     return pvecback[index_bg_w_fld_];
   }
 
-  /**
-   * Fluid equation-of-state evaluation. Owns w_fld(a), dw_fld/da(a), and the
-   * analytic integral used by background initial conditions. Implementation
-   * moved here from BackgroundModule::background_w_fld because this is pure
-   * fluid physics.
-   */
+  /** The equation of state: w(a), its analytic derivative dw/da, and the integral
+   *  int_a^1 3 (1 + w) da/a, whose exponential is rho(a)/rho(1). */
   virtual void ComputeWFld(double a,
                            double* w_fld,
                            double* dw_over_da_fld,
@@ -207,6 +196,5 @@ class FluidSpecies : public BaseSpecies {
   equation_of_state fluid_eos_ = CLP;
   double w0_fld_               = -1.;
   double wa_fld_               = 0.;
-  double Omega_EDE_            = 0.;
   double Delta_pede_           = 1.;
 };

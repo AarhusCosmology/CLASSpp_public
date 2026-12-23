@@ -5,8 +5,7 @@
 
 BudgetBucket BudgetBucketOf(const BaseSpecies& s) {
   // NCDM-family species carry EnergyType::Other (they tally into both rho_r and
-  // rho_m), so route them by family, not energy_type. Same dynamic_cast idiom as
-  // GetNcdmSpecies.
+  // rho_m), so route them by family, not energy_type.
   if (dynamic_cast<const NCDMBaseSpecies*>(&s)) {
     return BudgetBucket::Ncdm;
   }

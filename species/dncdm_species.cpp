@@ -76,7 +76,7 @@ DNCDMSpecies::DNCDMSpecies(FileContent* pfc,
                            const NcdmSettings& settings,
                            const background* pba,
                            const BackgroundModule* bgm)
-    : NCDMBaseSpecies(instance_name, EnergyType::Other, pfc, instance_name, settings), pba_(pba) {
+    : NCDMBaseSpecies(instance_name, EnergyType::Other, pfc, instance_name, settings) {
   bgm_ = bgm;
 
   SpeciesInput input(pfc, instance_name);
@@ -303,35 +303,6 @@ std::pair<double, double> DNCDMSpecies::DegGuessFromOmegaToday(const SpeciesBuil
   const double guess = (Omega_deg1 > 0.) ? Omega_ini / Omega_deg1 : 0.;
   const double dxdy  = (Omega_target != 0.) ? guess / Omega_target : 0.;
   return {guess, dxdy};
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// GetRescaledParameters — uses dq_ (not standard w_ weights)
-// ─────────────────────────────────────────────────────────────────────────────
-
-std::tuple<double, double> DNCDMSpecies::GetRescaledParameters(double a,
-                                                               const double* lnf_array) const {
-  double rho_scaled      = 0.;
-  double p_scaled        = 0.;
-  double pseudo_p_scaled = 0.;
-
-  const double lnN = GetRescalingFactor(lnf_array);
-  for (int index_q = 0; index_q < q_size(); index_q++) {
-    double dq      = dq_[index_q];
-    double q       = q_[index_q];
-    double lnf     = lnf_array[index_q];
-    double epsilon = std::sqrt(q * q + a * a * M_ * M_);
-
-    rho_scaled      += dq * q * q * epsilon * std::exp(lnN + lnf);
-    p_scaled        += dq * std::pow(q, 4) / 3. / epsilon * std::exp(lnN + lnf);
-    pseudo_p_scaled += dq * std::pow(q * q / epsilon, 3) / 3. * std::exp(lnN + lnf);
-  }
-  if (rho_scaled == 0.) {
-    return {0., 0.};
-  }
-  double pseudo_p_over_p = pseudo_p_scaled / p_scaled;
-  double w               = p_scaled / rho_scaled;
-  return {w, pseudo_p_over_p};
 }
 
 // ── Background ─────────────────────────────────────────────────────────────

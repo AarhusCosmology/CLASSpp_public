@@ -15,9 +15,9 @@
 NCDMSpecies::NCDMSpecies(FileContent* pfc,
                          const std::string& instance_name,
                          const NcdmSettings& settings,
-                         const background* pba,
+                         const background* /*pba*/,
                          const BackgroundModule* bgm)
-    : NCDMBaseSpecies(instance_name, EnergyType::Other, pfc, instance_name, settings), pba_(pba) {
+    : NCDMBaseSpecies(instance_name, EnergyType::Other, pfc, instance_name, settings) {
   bgm_ = bgm;
   ResolveMassOmegaClosure(settings);
 }
@@ -25,11 +25,10 @@ NCDMSpecies::NCDMSpecies(FileContent* pfc,
 NCDMSpecies::NCDMSpecies(FileContent* pfc,
                          const std::string& instance_name,
                          const NcdmSettings& settings,
-                         const background* pba,
+                         const background* /*pba*/,
                          const BackgroundModule* bgm,
                          NCDMBaseSpecies::DeferInit defer)
-    : NCDMBaseSpecies(instance_name, EnergyType::Other, pfc, instance_name, settings, defer),
-      pba_(pba) {
+    : NCDMBaseSpecies(instance_name, EnergyType::Other, pfc, instance_name, settings, defer) {
   bgm_ = bgm;
   // No closure here: the subclass calls BuildQuadratureAndMass + ResolveMassOmegaClosure
   // after configuring its PSD.
@@ -233,10 +232,6 @@ void NCDMSpecies::RegisterBackgroundIndices(int& index_bg) {
   index_bg_pseudo_p_ = index_bg++;
 }
 
-void NCDMSpecies::RegisterIntegrationIndices(int& /*index_bi*/) {
-  // Stable NCDM has no integration variables
-}
-
 void NCDMSpecies::ComputeBackground(double a, const double* /*pvecback_B*/, double* pvecback) {
   double z = 1. / a - 1.;
 
@@ -249,13 +244,6 @@ void NCDMSpecies::ComputeBackground(double a, const double* /*pvecback_B*/, doub
   pvecback[index_bg_rho_]      = rho_ncdm;
   pvecback[index_bg_p_]        = p_ncdm;
   pvecback[index_bg_pseudo_p_] = pseudo_p_ncdm;
-}
-
-void NCDMSpecies::BackgroundDerivs(double /*tau*/,
-                                   const double* /*y*/,
-                                   double* /*dy*/,
-                                   const double* /*pvecback*/) {
-  // Stable NCDM has no background derivatives
 }
 
 void NCDMSpecies::AddBackgroundOutput(OutputTable& row, const double* pvecback) const {
@@ -318,7 +306,6 @@ void NCDMSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
                                               int& index_pt,
                                               const perturb_workspace* ppw,
                                               int /*gauge*/) {
-  // This species only exists when NCDM is present, so the legacy pba->has_ncdm guard is gone.
   auto& layout = static_cast<NCDMBaseSpecies::PerturbLayout&>(base);
 
   const bool fa_on = (ppw->approx[ppw->index_ap_ncdmfa] == static_cast<int>(ncdmfa_on));
@@ -344,7 +331,6 @@ void NCDMSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                                 const double* y,
                                 double* dy,
                                 const perturb_parameters_and_workspace& ppaw) const {
-  // This species only exists when NCDM is present, so the legacy pba->has_ncdm guard is gone.
   const auto& layout = static_cast<const NCDMBaseSpecies::PerturbLayout&>(base);
 
   const perturb_workspace* ppw    = ppaw.ppw;
@@ -443,7 +429,6 @@ void NCDMSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
 void NCDMSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
                                          double* y,
                                          const PerturbIcContext& ctx) {
-  // This species only exists when NCDM is present, so the legacy pba->has_ncdm guard is gone.
   const auto& layout = static_cast<const NCDMBaseSpecies::PerturbLayout&>(base);
   if (layout.q_size <= 0 || layout.index_per_q.empty()) {
     return;
@@ -646,11 +631,6 @@ void NCDMSpecies::AddTensorPerturbationOutput(OutputTable& row,
   row.Set("shear_" + nm, rho_plus_p_shear_ncdm / rho_plus_p);
 }
 
-// Fused stress-energy: eliminates four virtual dispatches with one override.
-// The FA branch handles all four quantities with a single ncdmfa check.
-// The non-FA branch runs four sequential loops whose per-term expressions and
-// accumulation order match the four individual methods exactly, so the result
-// is bit-for-bit identical to the base-default delegation.
 BaseSpecies::StressEnergyContribution NCDMSpecies::StressEnergy(
     const BaseSpecies::PerturbLayout& base,
     const perturb_vector* /*pv*/,
@@ -680,10 +660,6 @@ BaseSpecies::StressEnergyContribution NCDMSpecies::StressEnergy(
     return se;
   }
 
-  // Single fused pass over the q grid: epsilon and the (a0/a)^4 power are
-  // computed once per bin instead of once per quantity. The per-bin sums are
-  // ~ULP-equivalent (not bit-identical) to the four individual methods —
-  // benign vectorization-reduction drift, validated to <<0.1% on Cl/P(k).
   const double a      = ppw->scalar_ctx.a;
   const double ma2    = M_ * M_ * a * a;
   const double factor = factor_ * std::pow(1. / a, 4);

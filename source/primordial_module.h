@@ -38,7 +38,6 @@ class PrimordialModule : public BaseModule {
                             inflation_V_end) */
   double phi_min_   = 0.0; /**< in inflationary module, value of phi when \f$ k_{min}=aH \f$*/
   double phi_max_   = 0.0; /**< in inflationary module, value of phi when \f$ k_{max}=aH \f$*/
-  double phi_stop_  = 0.0; /**< in inflationary module, value of phi at the end of inflation */
   //@}
   double A_s_     = 0.0;
   double n_s_     = 0.0;

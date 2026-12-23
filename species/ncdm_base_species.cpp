@@ -58,8 +58,6 @@ void NCDMBaseSpecies::BuildQuadratureAndMass(const NcdmSettings& settings) {
 
   if (m_in_eV_ != 0.0) {
     M_ = m_in_eV_ / _k_B_ * _eV_ / T_ / T_cmb_;
-    double rho_ncdm;
-    ComputeMomenta(0., nullptr, &rho_ncdm, nullptr, nullptr, nullptr);
   }
   else {
     M_ = 0.;
@@ -170,17 +168,12 @@ void NCDMBaseSpecies::InitQuadrature(const NcdmSettings& settings) {
                              _SPLINE_EST_DERIV_);
   }
 
-  // Grey-body subclasses fill these and select a GB-specific default strategy;
-  // for all other species gb.active stays false and strategy == quadrature_strategy_.
+  // Grey-body species fill these; for all others gb.active stays false.
   GBQuadParams gb;
   // Virtual on purpose: from this class's own constructor it runs the base version (gb stays
   // inactive); DeferInit subclasses call InitQuadrature after construction, where it reaches
   // their override.
   FillQuadratureParams(gb);  // NOLINT(clang-analyzer-optin.cplusplus.VirtualCall)
-  int strategy = quadrature_strategy_;
-  if (strategy == qm_auto && gb.active) {
-    strategy = DefaultQuadratureStrategy();
-  }
 
   auto distribution_function = [&pbadist](double q, double* f0) {
     DistributionFunction(&pbadist, q, f0);
@@ -190,7 +183,7 @@ void NCDMBaseSpecies::InitQuadrature(const NcdmSettings& settings) {
 
   // Handle perturbation quadrature
   dlnf0_dlnq_cut_ = 0.;
-  if (strategy == qm_auto) {
+  if (quadrature_strategy_ == qm_auto) {
     q_.resize(_QUADRATURE_MAX_);
     w_.resize(_QUADRATURE_MAX_);
     int q_size;
@@ -231,12 +224,10 @@ void NCDMBaseSpecies::InitQuadrature(const NcdmSettings& settings) {
                          dq.data(),
                          input_q_size_,
                          qmax_,
-                         static_cast<enum quadrature_method>(strategy),
-                         pbadist.q.data(),
-                         pbadist.tablesize,
+                         static_cast<enum quadrature_method>(quadrature_strategy_),
                          distribution_function,
                          gb);
-    if (strategy == qm_trapz) {
+    if (quadrature_strategy_ == qm_trapz) {
       dlnf0_dlnq_cut_ = -q_.back() / dq.back();
     }
 
@@ -248,9 +239,7 @@ void NCDMBaseSpecies::InitQuadrature(const NcdmSettings& settings) {
                          dq_bg_dummy.data(),
                          input_q_size_bg_,
                          qmax_,
-                         static_cast<enum quadrature_method>(strategy),
-                         pbadist.q.data(),
-                         pbadist.tablesize,
+                         static_cast<enum quadrature_method>(quadrature_strategy_),
                          distribution_function,
                          gb);
   }
@@ -299,19 +288,8 @@ void NCDMBaseSpecies::InitQuadrature(const NcdmSettings& settings) {
     dlnf0_dlnq_.back() += dlnf0_dlnq_cut_;
   }
 
-  // Compute factor_
-  factor_ = deg_ * 4 * _PI_ * pow(T_cmb_ * T_ * _k_B_, 4) * 8 * _PI_ * _G_ / 3. /
-            pow(_h_P_ / 2. / _PI_, 3) / pow(_c_, 7) * _Mpc_over_m_ * _Mpc_over_m_;
-
-  // rho_nu_rel_ is set once at construction (see RhoNuRelFromTcmb above) — it is a
-  // pure function of T_cmb_, which never changes, so it needs no recomputation here.
+  SetDegAndFactor(deg_);
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// InitDistribution — file reading done inline in InitQuadrature
-// ─────────────────────────────────────────────────────────────────────────────
-
-void NCDMBaseSpecies::InitDistribution(FileContent* /*pfc*/, int /*species_index*/) {}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // EvaluatePsdAnalytic — virtual, overridable Fermi-Dirac PSD
@@ -457,83 +435,6 @@ void NCDMBaseSpecies::ComputeMomenta(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ComputeMomentaDeg — same as ComputeMomentaMass but with variable degeneracy
-// ─────────────────────────────────────────────────────────────────────────────
-
-void NCDMBaseSpecies::ComputeMomentaDeg(double deg,
-                                        double z,
-                                        double* n,
-                                        double* rho,
-                                        double* p,
-                                        double* drho_ddeg,
-                                        double* pseudo_p) const {
-  double factor2     = deg * 4 * _PI_ * pow(T_cmb_ * T_ * _k_B_, 4) * 8 * _PI_ * _G_ / 3. /
-                       pow(_h_P_ / 2. / _PI_, 3) / pow(_c_, 7) * _Mpc_over_m_ * _Mpc_over_m_ *
-                       pow(1 + z, 4);
-  const double* qvec = q_bg_.data();
-  const double* wvec = w_bg_.data();
-  int qsize          = static_cast<int>(q_bg_.size());
-
-  if (n != nullptr) {
-    *n = 0.;
-  }
-  if (rho != nullptr) {
-    *rho = 0.;
-  }
-  if (p != nullptr) {
-    *p = 0.;
-  }
-  if (pseudo_p != nullptr) {
-    *pseudo_p = 0.;
-  }
-
-  for (int index_q = 0; index_q < qsize; index_q++) {
-    double q2      = qvec[index_q] * qvec[index_q];
-    double epsilon = sqrt(q2 + M_ * M_ / (1. + z) / (1. + z));
-    if (n != nullptr) {
-      *n += q2 * wvec[index_q];
-    }
-    if (rho != nullptr) {
-      *rho += q2 * epsilon * wvec[index_q];
-    }
-    if (p != nullptr) {
-      *p += q2 * q2 / 3. / epsilon * wvec[index_q];
-    }
-    if (pseudo_p != nullptr) {
-      *pseudo_p += pow(q2 / epsilon, 3) / 3.0 * wvec[index_q];
-    }
-  }
-
-  if (n != nullptr) {
-    *n *= factor2 / (1. + z);
-  }
-  if (rho != nullptr) {
-    *rho *= factor2;
-  }
-  if (p != nullptr) {
-    *p *= factor2;
-  }
-  if (pseudo_p != nullptr) {
-    *pseudo_p *= factor2;
-  }
-
-  // rho is linear in deg
-  if (drho_ddeg != nullptr) {
-    *drho_ddeg = (rho != nullptr) ? (*rho / deg) : 0.;
-    if (rho == nullptr) {
-      // Compute rho separately if needed
-      double rho_tmp = 0.;
-      for (int index_q = 0; index_q < qsize; index_q++) {
-        double q2       = qvec[index_q] * qvec[index_q];
-        double epsilon  = sqrt(q2 + M_ * M_ / (1. + z) / (1. + z));
-        rho_tmp        += q2 * epsilon * wvec[index_q];
-      }
-      *drho_ddeg = rho_tmp * factor2 / deg;
-    }
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // MFromOmega — Newton iteration to find dimensionless mass from Omega
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -565,11 +466,10 @@ double NCDMBaseSpecies::MFromOmega(double H0, double Omega0, double tol_M_ncdm) 
     }
   }
   class_stop("Newton iteration could not converge on a mass for some reason.");
-  return 0.;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// GetOmega0, GetNeff, GetIni, GetRescalingFactor, GetRescaledParameters
+// GetOmega0, GetNeff, GetIni, GetRescalingFactor
 // ─────────────────────────────────────────────────────────────────────────────
 
 double NCDMBaseSpecies::GetOmega0() const {
@@ -605,14 +505,6 @@ double NCDMBaseSpecies::GetRescalingFactor(const double* lnf_array) const {
     lnN = std::min(lnN, -lnf_array[index_q]);
   }
   return lnN + 400.;
-}
-
-std::tuple<double, double> NCDMBaseSpecies::GetRescaledParameters(double a,
-                                                                  const double* lnf_array) const {
-  // dq_ (decay_dr quadrature step) is only in DNCDMSpecies; base is a no-op.
-  (void) a;
-  (void) lnf_array;
-  return {0., 0.};
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -651,12 +543,11 @@ void NCDMBaseSpecies::SetDegAndFactor(double deg) {
 }
 
 void NCDMBaseSpecies::SetDeg_from_Omega_ini(double z_ini, double H0, double Omega_ini) {
+  SetDegAndFactor(1.);
   double rho_deg1;
-  ComputeMomentaDeg(1.0, z_ini, nullptr, &rho_deg1, nullptr, nullptr, nullptr);
-  double Omega_deg1 = rho_deg1 * pow(1 + z_ini, -4.0) / H0 / H0;
-  deg_              = Omega_ini / Omega_deg1;
-  factor_           = deg_ * 4 * _PI_ * pow(T_cmb_ * T_ * _k_B_, 4) * 8 * _PI_ * _G_ / 3. /
-                      pow(_h_P_ / 2. / _PI_, 3) / pow(_c_, 7) * _Mpc_over_m_ * _Mpc_over_m_;
+  ComputeMomenta(z_ini, nullptr, &rho_deg1, nullptr, nullptr, nullptr);
+  const double Omega_deg1 = rho_deg1 * pow(1 + z_ini, -4.0) / H0 / H0;
+  SetDegAndFactor(Omega_ini / Omega_deg1);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -837,10 +728,6 @@ void NCDMBaseSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLa
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PerturbTensorDerivs (layout-based)
-// Ports the per-species tensor Boltzmann hierarchy from perturb_derivs.
-// GetDlnf0Dlnq is supplied by the concrete subclass:
-//   NCDMSpecies → static dlnf0_dlnq_[iq]
-//   DNCDMSpecies → pvecback[bg_dlnfdlnq_index + iq]
 // ─────────────────────────────────────────────────────────────────────────────
 
 void NCDMBaseSpecies::PerturbTensorDerivs(const BaseSpecies::PerturbLayout& base,
@@ -880,15 +767,6 @@ void NCDMBaseSpecies::PerturbTensorDerivs(const BaseSpecies::PerturbLayout& base
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// GetW0ForGwSource  (base-class version: static quadrature weight)
-// DNCDMSpecies overrides to use pvecback[bg_lnf_index + iq].
-// ─────────────────────────────────────────────────────────────────────────────
-
-double NCDMBaseSpecies::GetW0ForGwSource(int iq, const double* /*pvecback*/) const {
-  return w_[iq];
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // ApplyTensorInitialConditions
 //
 // The hierarchy has Psi_0' = ... - sqrt(6)/4 h' dlnf0/dlnq where a massless species has
@@ -910,7 +788,6 @@ void NCDMBaseSpecies::ApplyTensorInitialConditions(const BaseSpecies::PerturbLay
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ContributeTensorGwSource
-// Ports the per-species GW source integral from perturb_total_stress_energy.
 // Uses the species's NCDMBaseSpecies::PerturbLayout slot from ppw->pv.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -918,20 +795,18 @@ void NCDMBaseSpecies::ContributeTensorGwSource(const BaseSpecies::PerturbLayout&
                                                double a,
                                                const double* y,
                                                perturb_workspace* ppw) const {
-  const auto& layout     = static_cast<const PerturbLayout&>(base);
-  const double* pvecback = ppw->pvecback.data();
-  const double a2        = a * a;
-  const double factor    = factor_ * std::pow(1. / a, 4);
+  const auto& layout  = static_cast<const PerturbLayout&>(base);
+  const double a2     = a * a;
+  const double factor = factor_ * std::pow(1. / a, 4);
 
   double gwncdm = 0.;
   for (int iq = 0; iq < layout.q_size; ++iq) {
     const int idx        = layout.index_per_q[iq];
-    const double w0      = GetW0ForGwSource(iq, pvecback);
     const double q       = q_[iq];
     const double q2      = q * q;
     const double epsilon = std::sqrt(q2 + M_ * M_ * a2);
 
-    gwncdm += q2 * q2 / epsilon * w0 *
+    gwncdm += q2 * q2 / epsilon * w_[iq] *
               (1. / 15. * y[idx] + 2. / 21. * y[idx + 2] + 1. / 35. * y[idx + 4]);
   }
 
@@ -1054,18 +929,17 @@ void NCDMBaseSpecies::ContributeVectorStress(const BaseSpecies::PerturbLayout& b
   if (layout.q_size <= 0 || layout.index_per_q.empty()) {
     return;
   }
-  const double* pvecback = ppw->pvecback.data();
-  const double a2        = a * a;
-  const double factor    = factor_ * std::pow(1. / a, 4);
+  const double a2     = a * a;
+  const double factor = factor_ * std::pow(1. / a, 4);
 
   /* as for the ur: a^2 p pi = -1/3 a^2 (6 sqrt(2)/5) / sqrt(1-2K/k^2) * [rho (F_1 + F_3)], with
      rho F_l -> the momentum integral of q^4/epsilon Psi_l */
   double sum = 0.;
   for (int iq = 0; iq < layout.q_size; ++iq) {
-    const int idx        = layout.index_per_q[iq];
-    const double q       = q_[iq];
-    const double epsilon = std::sqrt(q * q + M_ * M_ * a2);
-    sum += q * q * q * q / epsilon * GetW0ForGwSource(iq, pvecback) * (y[idx + 1] + y[idx + 3]);
+    const int idx         = layout.index_per_q[iq];
+    const double q        = q_[iq];
+    const double epsilon  = std::sqrt(q * q + M_ * M_ * a2);
+    sum                  += q * q * q * q / epsilon * w_[iq] * (y[idx + 1] + y[idx + 3]);
   }
   ppw->vector_source_pi += -1. / 3. * a2 * 6. * _SQRT2_ / 5. / ssqrt3 * factor * sum;
 }

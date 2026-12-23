@@ -92,6 +92,28 @@ void CheckDarkRadiationGauge() {
   assert(d < 2e-3);  // 5e-4 measured
 }
 
+/* The streaming approximation of the interacting dark radiation is for radiation that streams
+   freely: a fluid must not notice that it is asked for, and free-streaming radiation must. */
+void CheckDarkRadiationStreaming() {
+  for (const char* nature : {"fluid", "free_streaming"}) {
+    std::vector<std::vector<double>> tt;
+    for (const char* approximation : {"0", "1"}) {
+      FileContent fc = With({{"output", "tCl"},
+                             {"N_idr", "0.3"},
+                             {"idr_nature", nature},
+                             {"idr_streaming_approximation", approximation}});
+      Cosmology cosmology{fc};
+      tt.push_back(cosmology.GetSpectraModule()->cl_output(kLmax).at("tt"));
+    }
+    const double d = MaxDeviation(tt[0], tt[1], kLmax);
+    std::printf("idr_nature = %s, TT with and without its streaming approximation: %.1e\n",
+                nature,
+                d);
+    assert((d == 0.) == (std::string(nature) == "fluid"));
+    assert(d < 1e-3);
+  }
+}
+
 /* reio_half_tanh from an optical depth: the history started above z_reio, where the half tanh is
    negative, and the run never came back. */
 void CheckHalfTanhFromTau() {
@@ -132,6 +154,36 @@ void CheckInflationStoppedByHand() {
     const double got = cosmology.GetPrimordialModule()->A_s_;
     std::printf("inflation_V_end, N = %s: A_s = %.5e, slow roll %.5e\n", efolds, got, A_s);
     assert(std::fabs(got / A_s - 1.) < 3e-3);  // 5e-4 measured at N = 60, 3% between the two N
+  }
+}
+
+/* In a closed universe the first point of the sum over wavenumbers has a weight of its own, which
+   depends on the first k of the mode. Vectors and tensors took that of the scalars beside them. */
+void CheckClosedModes() {
+  for (const char* mode : {"v", "t"}) {
+    const bool vectors = std::string(mode) == "v";
+    std::vector<std::vector<double>> tt;
+    for (const bool with_scalars : {false, true}) {
+      FileContent fc = With({{"output", "tCl"},
+                             {"modes", mode},
+                             {"Omega_k", "-0.2"},
+                             {vectors ? "l_max_vectors" : "l_max_tensors", "300"}});
+      if (with_scalars) {
+        fc.set("modes", std::string("s,") + mode);
+      }
+      Cosmology cosmology{fc};
+      const auto& pt     = cosmology.GetPerturbationsModule();
+      const int index_md = vectors ? pt->index_md_vectors_ : pt->index_md_tensors_;
+      tt.push_back(cosmology.GetSpectraModule()->cl_output(300, index_md).at("tt"));
+    }
+    /* the end of the range is less exact; r scales the tensors that have scalars beside them */
+    const double ratio = tt[1][50] / tt[0][50];
+    double d           = 0.;
+    for (int l = 2; l <= 100; ++l) {
+      d = std::max(d, std::fabs(tt[1][l] / tt[0][l] / ratio - 1.));
+    }
+    std::printf("Omega_k = -0.2, mode %s: TT alone and beside scalars: %.1e\n", mode, d);
+    assert(d < 1e-6);  // 3e-2 to 5e-2 at l = 2 with the scalars' k
   }
 }
 
@@ -190,8 +242,10 @@ int main() {
   CheckFeedbackInLensing();
   CheckLensingMargin();
   CheckDarkRadiationGauge();
+  CheckDarkRadiationStreaming();
   CheckHalfTanhFromTau();
   CheckInflationStoppedByHand();
+  CheckClosedModes();
   CheckGaugeOfTheOutput();
   std::printf("input_combinations_test passed\n");
   return 0;

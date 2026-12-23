@@ -271,16 +271,9 @@ void InputModule::file_content_from_arguments(int argc, char** argv, FileContent
 
   pfc_input = &fc_input;
 
-  /** - Initialize the two file_content structures (for input
-      parameters and precision parameters) to some null content. If no
-      arguments are passed, they will remain null and inform
-      init_params() that all parameters take default values. */
+  /** - If no arguments are passed, fc stays empty: all parameters take their default values. */
 
-  fc           = FileContent();
-  fc_input     = FileContent();
-  fc_precision = FileContent();
-  input_file.clear();
-  precision_file.clear();
+  fc = FileContent();
 
   /** - If some arguments are passed, identify eventually some 'xxx.ini'
       and 'xxx.pre' files, and store their name. */
@@ -315,7 +308,7 @@ void InputModule::file_content_from_arguments(int argc, char** argv, FileContent
   /** - if there is an 'xxx.ini' file, read it and store its content. */
 
   if (!input_file.empty()) {
-    parser_read_file(input_file.c_str(), &fc_input);
+    fc_input = FileContent::from_file(input_file);
 
     /** - check whether a root name has been set */
 
@@ -371,22 +364,22 @@ void InputModule::file_content_from_arguments(int argc, char** argv, FileContent
         tmp_file = oss.str();
       }
       fc_root.set("root", tmp_file);
-      parser_cat(&fc_input, &fc_root, &fc_inputroot);
-      pfc_input = &fc_inputroot;
+      fc_inputroot = fc_input + fc_root;
+      pfc_input    = &fc_inputroot;
     }
   }
 
   /** - if there is an 'xxx.pre' file, read it and store its content. */
 
   if (!precision_file.empty()) {
-    parser_read_file(precision_file.c_str(), &fc_precision);
+    fc_precision = FileContent::from_file(precision_file);
   }
 
   /** - if one or two files were read, merge their contents in a
       single 'file_content' structure. */
 
   if (!input_file.empty() || !precision_file.empty()) {
-    parser_cat(pfc_input, &fc_precision, &fc);
+    fc = *pfc_input + fc_precision;
   }
 }
 
@@ -587,13 +580,10 @@ void InputModule::ConstructSpecies() {
 }
 
 void InputModule::ReadCoupledCluster() {
-  FileContent* pfc    = &file_content_;
-  precision* ppr      = &precision_;
-  background* pba     = &background_;
-  thermo* /*pth*/ pth = &thermodynamics_;
-  perturbs* ppt       = &perturbations_;
-
-  (void) pth;  // future-proof; the budget computation itself doesn't touch pth.
+  FileContent* pfc = &file_content_;
+  precision* ppr   = &precision_;
+  background* pba  = &background_;
+  perturbs* ppt    = &perturbations_;
 
   int input_verbose = pfc->get_or("input_verbose", 0);
 
@@ -1045,9 +1035,6 @@ void InputModule::ReadContext() {
     pba->Omega0_b = *omega_b / pba->h / pba->h;
   }
 
-  // NOTE: N_ur / N_eff / Omega_ur / omega_ur parsing has been moved to
-  // UltraRelativisticSpecies::CreateAll, which reads pfc directly.
-
   if (auto ceff2_ur = pfc->get<double>("ceff2_ur")) {
     ppt->three_ceff2_ur = 3. * *ceff2_ur;
   }
@@ -1079,17 +1066,6 @@ void InputModule::ReadContext() {
   /* Before the species: a varying electron mass moves the neutrinos' N_eff. */
   ReadVaryingConstants();
 
-  // The idm/idr interaction parameters (a_idm_dr/nindex/idr_nature/m_idm/b_idr/
-  // alpha/beta) and the "non-zero IDR density" validation are now owned and
-  // parsed entirely by IDM_DR_IDR_Species::CreateAll. The transitional pth/ppt
-  // copies have been removed.
-
-  // Omega_dcdmdr parsing has been moved to ReadCoupledCluster
-  // (Omega_dcdmdr → omega_budget_.dcdmdr); Gamma_dcdm and Omega_ini_dcdm are
-  // owned by DCDMSpecies and parsed in DCDM_DR_Species::CreateAll.
-  // T_idr and l_max_idr are owned by IDRSpecies and parsed in
-  // IDM_DR_IDR_Species::CreateAll.
-
   /** - Omega_0_k (effective fractional density of curvature) */
   pba->Omega0_k = pfc->get_or("Omega_k", pba->Omega0_k);
   /** - Set curvature parameter K */
@@ -1101,10 +1077,6 @@ void InputModule::ReadContext() {
   else if (pba->K < 0.) {
     pba->sgnK = -1;
   }
-
-  // DRMD parameter block (z_stop, G_over_aH_drmd_ini, f_idm_drmd, delta_Neff_drmd,
-  // and the resulting Omega0_idr_drmd / Omega0_idm_drmd contributions) has been
-  // moved to ReadCoupledCluster.
 
   /** - Omega_0_lambda (cosmological constant), Omega0_fld (dark energy fluid), Omega0_scf (scalar field) */
 
@@ -1148,10 +1120,6 @@ void InputModule::ReadContext() {
    */
 
   // Record which species (if any) is the closure species.
-  // NOTE: pba->Omega0_lambda/fld/scf are no longer written from this block;
-  // FluidSpecies::CreateAll and ScalarFieldSpecies::CreateAll read pfc directly,
-  // and Pass 2 of ConstructSpecies hands the closure species its closure value via
-  // SpeciesBuildContext::omega0_closure_override.
   if (idm_ide_closes) {
     pba->closure_species = ClosureSpecies::InteractingDarkEnergy;
   }
@@ -1177,16 +1145,6 @@ void InputModule::ReadContext() {
       (!Omega_Lambda || !Omega_fld) && scf_closes,
       "It looks like you want to fulfil the closure relation sum Omega = 1 using the scalar "
       "field, so you have to specify both Omega_lambda and Omega_fld in the .ini file");
-
-  /* Fluid physics params (fluid_equation_of_state, w0_fld, wa_fld, cs2_fld,
-     Omega_EDE) are parsed inside FluidSpecies::CreateAll; PPF-only params
-     (use_ppf, c_gamma_over_c_fld) are parsed there too but live on PpfFluid.
-     No per-key writes to pba here.
-
-     Scalar field physics params (scf_parameters, scf_tuning_index,
-     scf_shooting_parameter, attractor_ic_scf, phi_ini_scf, phi_prime_ini_scf)
-     are parsed inside ScalarFieldSpecies::CreateAll directly from pfc; no
-     per-key writes to pba here. */
 }
 
 void InputModule::ReadVaryingConstants() {
@@ -2731,7 +2689,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
       if ((ppt->has_cl_number_count) || (ppt->has_cl_lensing_potential)) {
         for (int bin = 0; bin < ppt->selection_num; bin++) {
-          /* the few lines below should be consistent with their counterpart in transfer.c, in transfer_selection_times() */
+          /* the few lines below should be consistent with their counterpart in transfer_module.cpp, in transfer_selection_times() */
           if (ppt->selection == gaussian) {
             z_max = ppt->selection_mean[bin] +
                     ppt->selection_width[bin] * ppr->selection_cut_at_sigma;
@@ -2751,7 +2709,6 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
         }
       }
     }
-    psp->z_max_pk = ppt->z_max_pk;
   }
   /* end of z_max section */
 
@@ -3001,36 +2958,22 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
    * so they will still get read.
    * The new parameter names should be used preferrably
    * */
-  // obsolete precision parameter: read for compatibility with old precision files
-  ppr->k_min_tau0 = pfc->get_or("k_scalar_min_tau0", ppr->k_min_tau0);
-  // obsolete precision parameter: read for compatibility with old precision files
+  ppr->k_min_tau0            = pfc->get_or("k_scalar_min_tau0", ppr->k_min_tau0);
   ppr->k_max_tau0_over_l_max = pfc->get_or("k_scalar_max_tau0_over_l_max",
                                            ppr->k_max_tau0_over_l_max);
-  // obsolete precision parameter: read for compatibility with old precision files
-  ppr->k_step_sub = pfc->get_or("k_scalar_step_sub", ppr->k_step_sub);
-  // obsolete precision parameter: read for compatibility with old precision files
-  ppr->k_step_super = pfc->get_or("k_scalar_step_super", ppr->k_step_super);
-  // obsolete precision parameter: read for compatibility with old precision files
-  ppr->k_step_transition = pfc->get_or("k_scalar_step_transition", ppr->k_step_transition);
-  // obsolete precision parameter: read for compatibility with old precision files
-  ppr->k_per_decade_for_pk = pfc->get_or("k_scalar_k_per_decade_for_pk", ppr->k_per_decade_for_pk);
-  // obsolete precision parameter: read for compatibility with old precision files
+  ppr->k_step_sub            = pfc->get_or("k_scalar_step_sub", ppr->k_step_sub);
+  ppr->k_step_super          = pfc->get_or("k_scalar_step_super", ppr->k_step_super);
+  ppr->k_step_transition     = pfc->get_or("k_scalar_step_transition", ppr->k_step_transition);
+  ppr->k_per_decade_for_pk  = pfc->get_or("k_scalar_k_per_decade_for_pk", ppr->k_per_decade_for_pk);
   ppr->k_per_decade_for_bao = pfc->get_or("k_scalar_k_per_decade_for_bao",
                                           ppr->k_per_decade_for_bao);
-  // obsolete precision parameter: read for compatibility with old precision files
-  ppr->k_bao_center = pfc->get_or("k_scalar_bao_center", ppr->k_bao_center);
-  // obsolete precision parameter: read for compatibility with old precision files
-  ppr->k_bao_width = pfc->get_or("k_scalar_bao_width", ppr->k_bao_width);
+  ppr->k_bao_center         = pfc->get_or("k_scalar_bao_center", ppr->k_bao_center);
+  ppr->k_bao_width          = pfc->get_or("k_scalar_bao_width", ppr->k_bao_width);
 
-  // obsolete precision parameter: read for compatibility with old precision files
-  ppr->q_linstep = pfc->get_or("k_step_trans_scalars", ppr->q_linstep);
-  // obsolete precision parameter: read for compatibility with old precision files
-  ppr->q_linstep = pfc->get_or("k_step_trans_tensors", ppr->q_linstep);
-  // obsolete precision parameter: read for compatibility with old precision files
-  ppr->q_linstep = pfc->get_or("k_step_trans", ppr->q_linstep);
-  // obsolete precision parameter: read for compatibility with old precision files
-  ppr->q_linstep = pfc->get_or("q_linstep_trans", ppr->q_linstep);
-  // obsolete precision parameter: read for compatibility with old precision files
+  ppr->q_linstep        = pfc->get_or("k_step_trans_scalars", ppr->q_linstep);
+  ppr->q_linstep        = pfc->get_or("k_step_trans_tensors", ppr->q_linstep);
+  ppr->q_linstep        = pfc->get_or("k_step_trans", ppr->q_linstep);
+  ppr->q_linstep        = pfc->get_or("q_linstep_trans", ppr->q_linstep);
   ppr->q_logstep_spline = pfc->get_or("q_logstep_trans", ppr->q_logstep_spline);
 
   class_test_severe(
@@ -3099,7 +3042,6 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
       ppt->k_output_values[i] = kOutputValues[i];
     }
 
-    ppt->store_perturbations = true;
     pop->write_perturbations = true;
   }
 
@@ -3108,14 +3050,6 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   if (pfc->get_yes("write primordial")) {
     pop->write_primordial = true;
   }
-
-  /* flags for calling the interpolation routine */
-  pba->short_info  = 0;
-  pba->normal_info = 1;
-  pba->long_info   = 2;
-
-  pba->inter_normal  = 0;
-  pba->inter_closeby = 1;
 
   /** - (i.5) special steps if we want Halofit with wa_fld non-zero:
       so-called "Pk_equal method" of 0810.0190 and 1601.07230 */

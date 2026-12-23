@@ -77,9 +77,6 @@ class DCDM_WDM_Species : public CompositeSpecies {
   double ComputeShootingResidual(const ShootingResidualContext& ctx,
                                  const ShootingTarget& target) const override;
 
-  // ── Perturbations ──────────────────────────────────────────────────────────
-  // Registration, derivs (children + AddCouplingDerivs), ICs, stress-energy and
-
   DCDMSpecies& dcdm() {
     return *dcdm_;
   }

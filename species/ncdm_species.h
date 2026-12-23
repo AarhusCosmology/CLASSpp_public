@@ -20,7 +20,7 @@ class NCDMSpecies : public NCDMBaseSpecies {
   }
   static constexpr std::string_view kTypeName = "ncdm_standard";
 
-  // New input path: parameters are read from PFC under <instance_name>.<field>.
+  // Parameters are read from PFC under <instance_name>.<field>.
   NCDMSpecies(FileContent* pfc,
               const std::string& instance_name,
               const NcdmSettings& settings,
@@ -35,9 +35,7 @@ class NCDMSpecies : public NCDMBaseSpecies {
 
   // ── Background ──────────────────────────────────────────────────────────
   void RegisterBackgroundIndices(int& index_bg) override;
-  void RegisterIntegrationIndices(int& index_bi) override;
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
-  void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
 
   double Rho(const double* pvecback) const override {
     return pvecback[index_bg_rho_];
@@ -54,7 +52,6 @@ class NCDMSpecies : public NCDMBaseSpecies {
 
   // ── Perturbations ────────────────────────────────────────────────────────
 
-  // Layout-based scalar register (implementation writes both layout and legacy pv arrays).
   void RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
                                    perturb_vector* pv,
                                    const precision* ppr,
@@ -81,11 +78,7 @@ class NCDMSpecies : public NCDMBaseSpecies {
                                      double* y,
                                      const PerturbIcContext& ctx) override;
 
-  /** Fused override: eliminates four virtual dispatches.  Handles the FA
-   *  approximation branch with a single check, then runs ONE fused q-loop
-   *  that accumulates all four quantities in a single pass (epsilon and the
-   *  (a0/a)^4 factor computed once per bin). ULP-equivalent to the four
-   *  individual methods — benign reduction drift, validated <0.1% on Cl/P(k). */
+  /** From the fluid variables under the fluid approximation, else from one pass over q. */
   StressEnergyContribution StressEnergy(const BaseSpecies::PerturbLayout& base,
                                         const perturb_vector* pv,
                                         const double* y,
@@ -122,9 +115,6 @@ class NCDMSpecies : public NCDMBaseSpecies {
   int bg_number_index() const {
     return index_bg_number_;
   }
-  int bg_pseudo_p_index() const {
-    return index_bg_pseudo_p_;
-  }
 
  protected:
   /** Rho() over the density of the perturbation quadrature at the start, -1/4 factor/a^4 sum_q q^2 eps w dlnf0/dlnq:
@@ -143,12 +133,6 @@ class NCDMSpecies : public NCDMBaseSpecies {
   // Standard-NCDM mass/Omega closure (factored out of the public constructor so
   // GreyBodyNCDMSpecies can re-run it after rebuilding quadrature).
   void ResolveMassOmegaClosure(const NcdmSettings& settings);
-
-  double GetDlnf0Dlnq(int iq, const double* /*pvecback*/) const override {
-    return dlnf0_dlnq_[iq];
-  }
-
-  const background* pba_;
 
   int index_bg_number_   = -1;
   int index_bg_pseudo_p_ = -1;

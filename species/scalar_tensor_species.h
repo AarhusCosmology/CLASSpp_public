@@ -237,7 +237,6 @@ class ScalarTensorSpecies : public BaseSpecies, public ModifiedGravity {
   int index_bg_phi_prime_prime_ = -1;
   int index_bg_trace_           = -1;  // T of every species plus the canonical scalar
   int index_bg_f_               = -1;
-  int index_bg_p_               = -1;
   int index_bi_phi_             = -1;
   int index_bi_phi_prime_       = -1;
 };

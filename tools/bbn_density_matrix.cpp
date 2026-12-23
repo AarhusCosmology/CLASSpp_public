@@ -391,27 +391,22 @@ class Solver {
     const double norm    = kOverall / std::sqrt(rho_tot);
     norm_                = norm;
     rho_tot_             = rho_tot;
-    nu_potential_        = 0.0;
 
     /* The potentials: charged leptons and the neutrinos themselves. */
     Mat3 potential;
-    if (in_.matter_potential) {
-      const double ldf = kLepton / std::pow(x, 6);
-      /* The electrons' density and pressure with their thermal mass, as FortEPiaNO's
-         ftqed_e_mth_leptondens. */
-      const Plasma thermal = in_.qed ? PlasmaAt(r, qed.dme2 / (z * z)) : pl;
-      potential(0, 0)      = ldf * (thermal.rho + thermal.pressure) * z4;
-      Mat3 nu_density;
-      for (int m = 0; m < n_; ++m) {
-        AddScaled(&nu_density, w3_[m] / (kPi * kPi), rho_[m]);
-      }
-      AddScaled(&potential, ldf * 4.0 / 3.0 * (1.0 - kSin2W), nu_density);
-      nu_potential_ = ldf * 4.0 / 3.0 * (1.0 - kSin2W) / (kPi * kPi);
+    const double ldf = kLepton / std::pow(x, 6);
+    /* The electrons' density and pressure with their thermal mass, as FortEPiaNO's
+       ftqed_e_mth_leptondens. */
+    const Plasma thermal = in_.qed ? PlasmaAt(r, qed.dme2 / (z * z)) : pl;
+    potential(0, 0)      = ldf * (thermal.rho + thermal.pressure) * z4;
+    Mat3 nu_density;
+    for (int m = 0; m < n_; ++m) {
+      AddScaled(&nu_density, w3_[m] / (kPi * kPi), rho_[m]);
     }
+    AddScaled(&potential, ldf * 4.0 / 3.0 * (1.0 - kSin2W), nu_density);
+    nu_potential_ = ldf * 4.0 / 3.0 * (1.0 - kSin2W) / (kPi * kPi);
 
-    if (in_.nue_diagonal || in_.nue_offdiagonal) {
-      UpdateKernels(x, z, x * x + qed.dme2);
-    }
+    UpdateKernels(x, z, x * x + qed.dme2);
     if (in_.nunu) {
       PrepareNunu();
     }
@@ -426,18 +421,7 @@ class Solver {
       for (int k = 0; k < 9; ++k) {
         drho.a[k] = Complex(0.0, -commutator_factor) * comm.a[k];
       }
-      if (in_.nue_diagonal || in_.nue_offdiagonal) {
-        Mat3 ct         = Collisions(m);
-        const double cf = kCollision / (y * y * x * x * x * x);
-        for (int i = 0; i < 3; ++i) {
-          for (int j = 0; j < 3; ++j) {
-            const bool keep = i == j ? in_.nue_diagonal : in_.nue_offdiagonal;
-            if (keep) {
-              drho(i, j) += cf * ct(i, j);
-            }
-          }
-        }
-      }
+      AddScaled(&drho, kCollision / (y * y * x * x * x * x), Collisions(m));
       if (in_.nunu) {
         AddScaled(&drho, kCollision / (y * y * x * x * x * x), NunuCollisions(m));
       }
@@ -567,12 +551,7 @@ class Solver {
               }
             }
           }
-          Mat3 collision = ln + Adjoint(ln);
-          if (!in_.nue_diagonal || !in_.nue_offdiagonal) {
-            /* not used in production; the masks of Derivs are not reproduced here */
-            class_stop_severe("radau5's analytic Jacobian needs both nu-e switches on");
-          }
-          d[i] = cm + collision;
+          d[i] = cm + (ln + Adjoint(ln));
         }
         const double dnorm = c < 3 ? dnorm_drho * w3_[k] / (kPi * kPi) * feq_[k] * trace_direction
                                    : 0.0;
@@ -695,7 +674,6 @@ class Solver {
     const double scale  = std::pow(11.0 / 4.0, 4.0 / 3.0) * 8.0 / 7.0 / (kPi * kPi) /
                           (kPi * kPi / 15.0 * z4);
     const Mat3 u_dagger = Adjoint(mixing_);
-    r->mass_offdiagonal = 0.0;
     for (int i = 0; i < 3; ++i) {
       r->f_flavour[i].assign(n_, 0.0);
       r->f_mass[i].assign(n_, 0.0);
@@ -703,17 +681,10 @@ class Solver {
     }
     for (int m = 0; m < n_; ++m) {
       const Mat3 rho_mass = u_dagger * rho_[m] * mixing_;
-      double diagonal     = 0.0;
       for (int i = 0; i < 3; ++i) {
         r->f_flavour[i][m]  = rho_[m](i, i).real();
         r->f_mass[i][m]     = rho_mass(i, i).real();
         r->neff_mass[i]    += scale * w3_[m] * rho_mass(i, i).real();
-        diagonal            = std::max(diagonal, std::fabs(rho_mass(i, i).real()));
-      }
-      for (int i = 0; i < 3; ++i) {
-        for (int j = i + 1; j < 3; ++j) {
-          r->mass_offdiagonal = std::max(r->mass_offdiagonal, std::abs(rho_mass(i, j)) / diagonal);
-        }
       }
     }
     r->z_end = z;
@@ -1367,41 +1338,27 @@ class Solver {
    *  of Collisions and the nu-nu part X of NunuCollisions, so that the derivative of the
    *  collision term along a Hermitian direction is dY + dX plus its adjoint. */
   Mat3 CollisionsDerivative(int i, int k, const Mat3& e) const {
-    Mat3 result;
-    const Mat3& ri   = rho_[i];
-    const Mat3 one_r = OneMinus(ri);
-    if (in_.nue_diagonal || in_.nue_offdiagonal) {
-      const std::size_t p = static_cast<std::size_t>(i) * n_ + k;
-      const Mat3 sa       = Sandwich(kGL, e, kGL) + Sandwich(kGRv, e, kGRv);
-      const Mat3 sb       = Sandwich(kGRv, e, kGL) + Sandwich(kGL, e, kGRv);
-      const Mat3 ll       = Sandwich(kGL, e, kGL);
-      const Mat3 rr       = Sandwich(kGRv, e, kGRv);
-      Mat3 da             = kernels_.sc_a_gain[p] * sa;
-      AddScaled(&da, kernels_.sc_b_gain[p], sb);
-      AddScaled(&da, -kernels_.ll_gain[p], ll);
-      AddScaled(&da, -kernels_.rr_gain[p], rr);
-      AddScaled(&da, -kernels_.lr_gain[p], sb);
-      Mat3 db = (-kernels_.sc_a_loss[p]) * sa;
-      AddScaled(&db, -kernels_.sc_b_loss[p], sb);
-      Mat3 dc = kernels_.ll_loss[p] * ll;
-      AddScaled(&dc, kernels_.rr_loss[p], rr);
-      AddScaled(&dc, kernels_.lr_loss[p], sb);
-      Mat3 dy = da * one_r - ri * db - dc * ri;
-      if (i == k) {
-        dy = dy - nue_a_[i] * e - e * nue_b_[i] - nue_c_[i] * e;
-      }
-      result = dy;
+    const Mat3& ri      = rho_[i];
+    const std::size_t p = static_cast<std::size_t>(i) * n_ + k;
+    const Mat3 sa       = Sandwich(kGL, e, kGL) + Sandwich(kGRv, e, kGRv);
+    const Mat3 sb       = Sandwich(kGRv, e, kGL) + Sandwich(kGL, e, kGRv);
+    const Mat3 ll       = Sandwich(kGL, e, kGL);
+    const Mat3 rr       = Sandwich(kGRv, e, kGRv);
+    Mat3 da             = kernels_.sc_a_gain[p] * sa;
+    AddScaled(&da, kernels_.sc_b_gain[p], sb);
+    AddScaled(&da, -kernels_.ll_gain[p], ll);
+    AddScaled(&da, -kernels_.rr_gain[p], rr);
+    AddScaled(&da, -kernels_.lr_gain[p], sb);
+    Mat3 db = (-kernels_.sc_a_loss[p]) * sa;
+    AddScaled(&db, -kernels_.sc_b_loss[p], sb);
+    Mat3 dc = kernels_.ll_loss[p] * ll;
+    AddScaled(&dc, kernels_.rr_loss[p], rr);
+    AddScaled(&dc, kernels_.lr_loss[p], sb);
+    Mat3 dy = da * OneMinus(ri) - ri * db - dc * ri;
+    if (i == k) {
+      dy = dy - nue_a_[i] * e - e * nue_b_[i] - nue_c_[i] * e;
     }
-    return result;
-  }
-
-  static Mat3 WithTrace(const Mat3& m) {
-    Mat3 r            = m;
-    const Complex tr  = m(0, 0) + m(1, 1) + m(2, 2);
-    r(0, 0)          += tr;
-    r(1, 1)          += tr;
-    r(2, 2)          += tr;
-    return r;
+    return dy;
   }
 
   /** out += f W(D), W(M) = M + tr(M) 1, for D with row a = row and column b = col only. */
@@ -1644,9 +1601,7 @@ void NeutrinoMomentumGrid(int n_nodes,
   const auto rule = [&x, &w, y_max](int n) {
     x.assign(n, 0.0);
     w.assign(n, 0.0);
-    std::vector<double> b(n);
-    std::vector<double> c(n);
-    compute_Laguerre(x.data(), w.data(), n, 3.0, b.data(), c.data(), true);
+    compute_Laguerre(x.data(), w.data(), n, 3.0, true);
     int below = 0;
     while (below < n && x[below] <= y_max) {
       ++below;
@@ -1734,10 +1689,8 @@ NeutrinoMatricesResult SolveOnce(const NeutrinoMatricesInput& input, double z_ot
     options.output             = output;
     options.exact_sample_every = input.exact_sample_every;
     EvolverStats stats;
-    options.stats = &stats;
-    if (input.analytic_jacobian) {
-      options.jacobian = jacobian;
-    }
+    options.stats    = &stats;
+    options.jacobian = jacobian;
     /* The RMS norm, as fortepiano-opt's Radau. With the inverted ordering the MSW resonance
        of Delta m^2_31 < 0 sweeps the momenta from the lowest (at T_gamma ~ 8 MeV) to the
        highest (~1 MeV), and after a reheating below about 2 MeV the neutrinos are still being
@@ -1796,7 +1749,7 @@ double OtherRhoAt(const NeutrinoMatricesInput& input, double ln_a_mev, double z_
 
 /* Without other radiation, one solve. With it, the radiation is placed by the photons' final
    comoving temperature z_end: CLASS gives it relative to today's photons. In the standard history
-   z_end hardly depends on it, so one solve with the standard z_end (or z_end_guess) places it,
+   z_end hardly depends on it, so one solve with the standard z_end places it,
    and a second solve with the first one's own z_end follows only if the first left H wrong by
    more than kOtherRadiationTolerance. The samples' rho_rad finally carry the radiation at the
    final z_end exactly, so that the network's H is the background's.
@@ -1822,7 +1775,7 @@ NeutrinoMatricesResult SolveNeutrinoMatrices(const NeutrinoMatricesInput& input)
     const double share = other / r.stage.rho_rad.back();
     return 0.5 * share * std::fabs(std::pow(r.z_end / z_used, 4) - 1.0);
   };
-  double z                      = input.z_end_guess > 0.0 ? input.z_end_guess : kStandardZEnd;
+  double z                      = kStandardZEnd;
   NeutrinoMatricesResult result = SolveOnce(input, z);
   int solves                    = 1;
   if (h_error(result, z) > kOtherRadiationTolerance) {

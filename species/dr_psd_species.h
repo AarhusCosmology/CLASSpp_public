@@ -227,17 +227,9 @@ class DrPsdSpecies : public NCDMBaseSpecies {
    *  at n_moments = 2 it is a factor 2.5, at 4 it is 1.5, at 6-8 it is ~1.2 -- which is
    *  why 6 is the recommended working point rather than the 2 the design proposed.
    *
-   *  `psi` is n_moments * q_size, row-major in the moment index; `gnorm` is the
-   *  (diagonal) Gram. Both come from ReducedCollisionOperator so there is exactly one
-   *  Stieltjes recurrence in the build. */
-  void SetReducedBasis(int n_moments,
-                       const std::vector<double>& psi,
-                       const std::vector<double>& gnorm,
-                       double q_ref,
-                       double alpha0);
-  int reduced_moments() const {
-    return reduced_moments_;
-  }
+   *  `psi` is n_moments * q_size, row-major in the moment index. It comes from
+   *  ReducedCollisionOperator so there is exactly one Stieltjes recurrence in the build. */
+  void SetReducedBasis(int n_moments, const std::vector<double>& psi, double q_ref, double alpha0);
   bool reduced() const {
     return reduced_moments_ > 0;
   }
@@ -255,8 +247,6 @@ class DrPsdSpecies : public NCDMBaseSpecies {
     const double m1 = y[layout.index_per_q[1] + l];
     return red_q_ref_ * (m1 + red_alpha0_ * m0);
   }
-  /** Projection of a q-resolved grid function onto the frozen moments. */
-  void ReducedProject(const double* fq, double* m) const;
   /** The metric driver in reduced coordinates: D_j = Sum dq q^2 psi_j (df-bar/dlnq). */
   void ReducedDriver(const double* pvecback, double* D) const;
   /** Cap on n_moments, so the hot paths can use a stack array. The measured accuracy
@@ -321,10 +311,9 @@ class DrPsdSpecies : public NCDMBaseSpecies {
   }
 
  protected:
-  /** The DNCDM seam. dr_psd publishes ∂f̄/∂lnq (its F-hierarchy driver), so the
-   *  base class's NORMALIZED contract is recovered by dividing by f̄. Reached only
-   *  from NCDMBaseSpecies' tensor hierarchy, for which dr_psd registers no slots —
-   *  the scalar path reads the ∂f̄/∂lnq column directly and never normalizes. */
+  /** dr_psd publishes ∂f̄/∂lnq (its F-hierarchy driver), so the base class's NORMALIZED
+   *  contract is recovered by dividing by f̄. Reached only from NCDMBaseSpecies' vector
+   *  hierarchy; the scalar path reads the ∂f̄/∂lnq column directly and never normalizes. */
   double GetDlnf0Dlnq(int iq, const double* pvecback) const override {
     const int ibg = bg_index(iq);  // PT loop index -> BG column (exact subsample)
     return pvecback[index_bg_dfdlnq_ + ibg] / std::max(pvecback[index_bg_f_ + ibg], kFFloor);
@@ -373,13 +362,11 @@ class DrPsdSpecies : public NCDMBaseSpecies {
   // Frozen reduced-moment basis; empty unless SetReducedBasis was called. See the
   // public block above for why it is frozen and what the coordinates mean.
   int reduced_moments_ = 0;
-  std::vector<double> red_psi_;    // reduced_moments_ * q_size, row-major in the moment
-  std::vector<double> red_gnorm_;  // diagonal Gram
+  std::vector<double> red_psi_;  // reduced_moments_ * q_size, row-major in the moment
   double red_q_ref_  = 1.;
   double red_alpha0_ = 0.;
 
-  const background* pba_ = nullptr;
-  Statistics stat_       = Statistics::Fermion;
+  Statistics stat_ = Statistics::Fermion;
   /** Initial occupation amplitude A: f(q, a_ini) = A · f_eq(q). 0 = starts empty.
    *  Set PER DAUGHTER from `dr_f_ini_l` (fermion ν_l) / `dr_f_ini_phi` (boson φ);
    *  falls back to 1 for both when a legacy thermal key (Omega_ini / dr_T / dr_ksi)
@@ -416,6 +403,4 @@ class DrPsdSpecies : public NCDMBaseSpecies {
   // the species; same pattern and same reasoning as DNCDMSpecies' negative_f_rows_.
   mutable double worst_negative_rel_     = 0.;  // |f|/peak of the worst excursion
   mutable double announced_negative_rel_ = 0.;
-
- public:
 };

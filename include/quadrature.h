@@ -1,8 +1,6 @@
 #ifndef __QSS__
 #define __QSS__
 
-#define _MIN_NUMBER_OF_LAGUERRE_POINTS_ 5
-
 /******************************************/
 /* Quadrature Sampling Strategy for CLASS */
 /* 10/12 2010                             */
@@ -67,11 +65,8 @@ bool get_qsampling_manual(double* x,
                           int N,
                           double qmax,
                           enum quadrature_method method,
-                          double* qvec,
-                          int qsiz,
                           QuadratureFunction distribution_function,
                           const GBQuadParams& gb);
-void sort_x_and_w(double* x, double* w, double* workx, double* workw, int startidx, int endidx);
 void get_leaf_x_and_w(qss_node* node, int* ind, double* x, double* w, bool isindefinite);
 void reduce_tree(qss_node* node, int level);
 void leaf_count(qss_node* node);
@@ -80,12 +75,10 @@ void gk_adapt(std::unique_ptr<qss_node>& node,
               QuadratureFunction test_function,
               QuadratureFunction distribution_function,
               double tol,
-              int treemode,
               double a,
               double b,
               bool isindefinite);
-void compute_Laguerre(
-    double* x, double* w, int N, double alpha, double* b, double* c, bool totalweight);
+void compute_Laguerre(double* x, double* w, int N, double alpha, bool totalweight);
 
 /** Compute the N-point Gaussian rule for the weight 1 / (exp(x) + 1) on
  *  [0, infinity). The rule is constructed from Laguerre modified moments

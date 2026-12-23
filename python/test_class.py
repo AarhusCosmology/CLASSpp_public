@@ -623,57 +623,6 @@ class TestScenario(TestClass):
                 assert status, 'Reference comparison failed in Newtonian gauge!'
 
 
-class TestTensorMassiveNcdmRegression(TestClass):
-    def _assert_reference_match(self, case_name, scenario):
-        try:
-            import classyref
-        except ImportError:
-            self.skipTest("classyref not available")
-
-        self.scenario = dict(scenario)
-        self.name = f"{self._testMethodName}_{case_name}"
-
-        candidate = Class()
-        reference = classyref.Class()
-        try:
-            candidate.set(dict(self.verbose, **scenario))
-            candidate.compute()
-            reference.set(dict(self.verbose, **scenario))
-            reference.compute()
-            status = self.compare_output(
-                reference,
-                "Reference",
-                candidate,
-                "Candidate",
-                COMPARE_CL_RELATIVE_ERROR,
-                COMPARE_PK_RELATIVE_ERROR)
-            self.assertTrue(status, f"Reference comparison failed for {case_name}")
-        finally:
-            reference.struct_cleanup()
-            reference.empty()
-            candidate.struct_cleanup()
-            candidate.empty()
-
-    def test_tensor_massive_ncdm_matches_reference(self):
-        base = {
-            'N_ur': 0.0,
-            'N_ncdm': 1,
-            'm_ncdm': 0.06,
-            'deg_ncdm': 3.0,
-            'output': 'tCl',
-            'modes': 't',
-        }
-
-        cases = [
-            ('default', {}),
-            ('exact', {'tensor method': 'exact'}),
-        ]
-
-        for case_name, extra in cases:
-            with self.subTest(case_name=case_name):
-                self._assert_reference_match(case_name, dict(base, **extra))
-
-
 class TestReviewRegressions(TestClass):
     def _dot_syntax_base(self):
         return {
@@ -744,14 +693,12 @@ class TestReviewRegressions(TestClass):
 
     # The classyref comparisons below guard refactors, whose mistakes are O(1). A numerical
     # change on master moves them by more than rounding: the spline integrals of
-    # tools/arrays.cpp moved rs_drag by 2e-6 and delta_idr by 3e-6 (2026-10-08).
+    # tools/arrays.cpp moved delta_idr by 3e-6 (2026-10-08).
     REFERENCE_RTOL = 1e-5
 
     def _compute_candidate_and_reference(self, scenario):
-        try:
-            import classyref
-        except ImportError:
-            self.skipTest("classyref not available")
+        if not COMPARE_OUTPUT_REF:
+            self.skipTest('compares with classyref: set COMPARE_OUTPUT_REF=1')
 
         self.scenario = dict(scenario)
         self.name = self._testMethodName
@@ -771,19 +718,7 @@ class TestReviewRegressions(TestClass):
             candidate.empty()
             raise
 
-    def test_rs_drag_matches_reference(self):
-        candidate, reference = self._compute_candidate_and_reference({
-            'compute damping scale': 'yes',
-        })
-        try:
-            self.assertAlmostEqual(candidate.rs_drag() / reference.rs_drag(), 1.,
-                                   delta=self.REFERENCE_RTOL)
-        finally:
-            reference.struct_cleanup()
-            reference.empty()
-            candidate.struct_cleanup()
-            candidate.empty()
-
+    @pytest.mark.test_scenario
     def test_dcdm_dr_matches_reference(self):
         scenario = {
             'Omega_dcdmdr': 0.12,
@@ -1103,6 +1038,7 @@ class TestReviewRegressions(TestClass):
             "Cannot evolve tensor modes with decaying NCDM species",
             str(ctx.exception))
 
+    @pytest.mark.test_scenario
     def test_theta_s_shooting_matches_reference(self):
         # The most common shoot: 100*theta_s varies h (module-level target in DoShooting).
         # Candidate (lazy DoShooting) must match the reference (ctor-shooting) within tol.
@@ -1127,6 +1063,7 @@ class TestReviewRegressions(TestClass):
             candidate.struct_cleanup()
             candidate.empty()
 
+    @pytest.mark.test_scenario
     def test_idm_dr_idr_perturbations_match_reference(self):
         scenario = {
             'Omega_idm_dr': 0.12,

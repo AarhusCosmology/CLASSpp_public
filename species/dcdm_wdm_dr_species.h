@@ -58,9 +58,6 @@ class DCDM_WDM_DR_Species : public DCDM_WDM_Species {
   void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override;
 
-  double dr_share() const {
-    return dr_share_;
-  }
   DarkRadiationSpecies& dr() {
     return *dr_;
   }

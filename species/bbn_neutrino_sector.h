@@ -92,13 +92,9 @@ class BbnNeutrinoEigenstate : public NCDMSpecies {
   const BbnNeutrinoSectorData& sector() const {
     return *sector_;
   }
-  int eigenstate() const {
-    return eigenstate_;
-  }
 
  private:
   std::shared_ptr<const BbnNeutrinoSectorData> sector_;
-  int eigenstate_     = 0;
   double temperature_ = 1.0; /**< T = (4/11)^{1/3} z_end, in the stage's y */
   std::vector<double> y_, log_ratio_, log_ratio_dd_;
   bool ready_ = false;

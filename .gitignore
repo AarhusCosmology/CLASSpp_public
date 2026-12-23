@@ -1,39 +1,30 @@
-output/
+output/*
+!output/.gitkeep
 *~
 build/
 # Generated per-machine (absolute paths); .clangd points at build/cmake instead.
 compile_commands.json
 class
 class_profiled
-test-parser
-test-bisection
 *.prof
 *.ini
 libclass.a
 *out
-python/classy.c
 *.pyc
 python/build/
 *.dSYM
-RealSpaceInterface/cache/
 .DS_Store
 doc/manual/html
 doc/manual/latex
 include/tmp
-python/classy.cpp
 .ipynb_checkpoints/*
-python/cclassy.pxd
 python/faulty_figs
 .ipynb_checkpoints
-classy.cpp
 classy_community.egg-info/
 dist/
 *.so
 *.bak
 *.bat
-main/class.c
-cclassy.pxd
-cclassy.pxi
 
 # An old local hack (mkdir -p classy && ln -sf ../bbn classy/bbn && ln -sf ../hyrec classy/hyrec)
 # put a classy/ directory at the root. Only there: the package itself lives in src/classy/.
@@ -57,10 +48,6 @@ CLASSpp.xcodeproj/
 Debug/
 Release/
 
-# Extra test binaries (CMake targets built in-source)
-test-photons
-test-greybody-moments
-
 # Local agent/tooling state
 .claude/
 
@@ -72,3 +59,6 @@ doc/site/tutorials/*
 !doc/site/tutorials/index.md
 doc/site/models/*
 !doc/site/models/index.md
+
+# Spectra cached by notebooks/dcdm_wdm_fig3_9models.py
+notebooks/dcdm_wdm_fig3_cache.npz

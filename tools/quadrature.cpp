@@ -148,8 +148,6 @@ bool get_qsampling_manual(double* x,
                           int N,
                           double qmax,
                           enum quadrature_method method,
-                          double* qvec,
-                          int qsiz,
                           QuadratureFunction distribution_function,
                           const GBQuadParams& gb) {
   double y;
@@ -158,17 +156,13 @@ bool get_qsampling_manual(double* x,
   switch (method) {
     case qm_auto:
       return false;
-    case qm_Laguerre: {
-      /* Allocate storage for Laguerre coefficients: */
-      std::vector<double> b(N);
-      std::vector<double> c(N);
-      compute_Laguerre(x, dq, N, 0.0, b.data(), c.data(), true);
+    case qm_Laguerre:
+      compute_Laguerre(x, dq, N, 0.0, true);
       for (int i = 0; i < N; i++) {
         distribution_function(x[i], &y);
         w[i] = dq[i] * y;
       }
       return true;
-    }
     case qm_FermiDirac: {
       std::vector<double> fd_weight(N);
       class_test(!compute_FermiDirac(x, fd_weight.data(), N),
@@ -196,9 +190,7 @@ bool get_qsampling_manual(double* x,
       class_test(!gb.active || gb.x_times_alpha <= 0.,
                  "qm_GB_Laguerre requires grey-body parameters (active alpha*x > 0); it was "
                  "selected for a species that did not provide them");
-      std::vector<double> b(N);
-      std::vector<double> c(N);
-      compute_Laguerre(x, dq, N, gb.alpha + 1., b.data(), c.data(), true);
+      compute_Laguerre(x, dq, N, gb.alpha + 1., true);
       double scaling = 1. / gb.x_times_alpha;
       for (int i = 0; i < N; i++) {
         dq[i] *= pow(x[i], -(gb.alpha + 1.)) * scaling;  // bare weight (uses original node)
@@ -289,7 +281,6 @@ void get_qsampling(double* x,
   double w_leg[4];
   double q_lag[_N_COMB_LAG_];
   double w_lag[_N_COMB_LAG_];
-  std::string method_chosen;
   double qmin   = 0.;
   double qmax   = 0.;
   double qmaxm1 = 0.;
@@ -306,9 +297,6 @@ void get_qsampling(double* x,
   w_leg[1] = w_leg[2];
   w_leg[0] = w_leg[3];
 
-  /* Allocate storage for Laguerre coefficients: */
-  std::vector<double> b(N_max);
-  std::vector<double> c(N_max);
   /* If a vector of q values has been passed, use it: */
   if ((qvec != nullptr) && (qsiz > 1)) {
     qmin   = qvec[0];
@@ -320,12 +308,11 @@ void get_qsampling(double* x,
   }
 
   /* First do the adaptive quadrature - this will also give the value of the integral: */
-  gk_adapt(root, test_function, distribution_function, rtol * 1e-4, 1, 0.0, 1.0, true);
+  gk_adapt(root, test_function, distribution_function, rtol * 1e-4, 0.0, 1.0, true);
   /* Do a leaf count: */
   leaf_count(root.get());
   /* I can get the integral now: */
-  I = get_integral(root.get(), 1);
-  //printf("I = %le |%le, used points: %d\n",I,I-1.0,15*root->leaf_childs);
+  I     = get_integral(root.get(), 1);
   Itot += I;
 
   /* Starting from the top, move down in levels until tolerance is met: */
@@ -368,14 +355,10 @@ void get_qsampling(double* x,
 
     b_comb = (y1 / y2 - 1.0) / (qmax - qmaxm1);
     b_comb = std::max(b_comb, 1e-100);
-    //c_comb = -b_comb*qmax;
     a_comb = y2 * exp(b_comb * qmax);
-    // printf("f(q) = %g*exp(-%g*q) \n",a_comb,b_comb);
-    //distribution_function(100,&y2);
-    //printf("f(100) = %e ?= %e\n",y2,a_comb*exp(-b_comb*100));
 
     /* Evaluate tail using 6 point Laguerre: */
-    compute_Laguerre(q_lag, w_lag, _N_COMB_LAG_, 0.0, b.data(), c.data(), true);
+    compute_Laguerre(q_lag, w_lag, _N_COMB_LAG_, 0.0, true);
     for (i = 0, I_atinf = 0.0; i < _N_COMB_LAG_; i++) {
       w_lag[i] *= exp(-q_lag[i]);
       q_lag[i]  = qmax + q_lag[i] / b_comb;
@@ -385,14 +368,12 @@ void get_qsampling(double* x,
     }
 
     /* Do the adaptive quadrature - this will also give the main part of the integral: */
-    gk_adapt(root_comb, test_function, distribution_function, rtol * 1e-2, 1, qmin, qmax, false);
+    gk_adapt(root_comb, test_function, distribution_function, rtol * 1e-2, qmin, qmax, false);
     /* Do a leaf count: */
     leaf_count(root_comb.get());
     /* Starting from the top, move down in levels until tolerance is met: */
     for (level = root_comb->leaf_childs; level >= 1; level--) {
-      I_comb = get_integral(root_comb.get(), level);
-      //printf("%le + %le + %le = %le | %le\n",
-      //     I_atzero,I_atinf,I_comb,I_comb+I_atinf+I_atzero,I_comb+I_atinf+I_atzero-1.0);
+      I_comb  = get_integral(root_comb.get(), level);
       I_comb += (I_atinf + I_atzero);
       err     = I - I_comb;
       if (fabs(err / Itot) < rtol) {
@@ -415,7 +396,7 @@ void get_qsampling(double* x,
   NLag_max = std::min(N_max, 80);
   for (NLag = NL; NLag <= NLag_max; NLag = std::min(NLag_max, NLag + 10)) {
     /* Evaluate integral: */
-    compute_Laguerre(x, w, NLag, 0.0, b.data(), c.data(), true);
+    compute_Laguerre(x, w, NLag, 0.0, true);
     ILag = 0.0;
     for (i = 0; i < NLag; i++) {
       test_function(x[i], &y);
@@ -424,7 +405,6 @@ void get_qsampling(double* x,
       ILag += y * w[i];
     }
     err = I - ILag;
-    //fprintf(stderr,"\n Computing Laguerre, N=%d, I=%g and err=%g.\n",NLag,ILag,err);
     if (fabs(err / I) < rtol) {
       Laguerre_converging = true;
       break;
@@ -442,7 +422,7 @@ void get_qsampling(double* x,
     while ((NR - NL) > 1) {
       NLag = (NL + NR) / 2;
       /* Evaluate integral: */
-      compute_Laguerre(x, w, NLag, 0.0, b.data(), c.data(), true);
+      compute_Laguerre(x, w, NLag, 0.0, true);
       ILag = 0.0;
       for (i = 0; i < NLag; i++) {
         test_function(x[i], &y);
@@ -451,7 +431,6 @@ void get_qsampling(double* x,
         ILag += y * w[i];
       }
       err = I - ILag;
-      //fprintf(stderr,"\n NLag=%d, rerr=%g.\n",NLag,fabs(err/I));
       if (fabs(err / Itot) < rtol) {
         NR = NLag;
       }
@@ -490,7 +469,6 @@ void get_qsampling(double* x,
 
   /* Choose best method if both works: */
   *N = N_max;
-  //Laguerre_converging = false;
   if (adapt_converging) {
     *N = Nadapt;
   }
@@ -524,19 +502,15 @@ void get_qsampling(double* x,
       FermiDirac_converging = false;
     }
   }
-  //printf("N_adapt=%d, N_combined=%d at level=%d, Nlag=%d\n",Nadapt,N_comb,level,NLag);
   if (adapt_converging) {
-    method_chosen = "Adaptive Gauss-Kronrod Quadrature";
     /* Gather weights and xvalues from tree: */
     i = Nadapt - 1;
     get_leaf_x_and_w(root.get(), &i, x, w, true);
   }
   else if (Laguerre_converging) {
-    method_chosen = "Gauss-Laguerre Quadrature";
     /* x and w is already populated in this case. */
   }
   else if (FermiDirac_converging) {
-    method_chosen = "Fermi-Dirac Gaussian Quadrature";
     class_test(!compute_FermiDirac(x, w, *N),
                "Could not reconstruct the selected Fermi-Dirac quadrature rule");
     for (i = 0; i < *N; ++i) {
@@ -545,15 +519,12 @@ void get_qsampling(double* x,
     }
   }
   else if (combined_converging) {
-    method_chosen = "Combined Quadrature";
     for (i = 0; i < N_comb_leg; i++) {
       x[i] = q_leg[i];
       w[i] = w_leg[i];
     }
     i = N_comb_leg;
     get_leaf_x_and_w(root_comb.get(), &i, x, w, false);
-    //printf("from %d to %d\n",N_comb_leg,i);
-
     for (i = 0; i < _N_COMB_LAG_; i++) {
       x[N_comb - _N_COMB_LAG_ + i] = q_lag[i];
       w[N_comb - _N_COMB_LAG_ + i] = w_lag[i];
@@ -577,46 +548,6 @@ void get_qsampling(double* x,
     x[i] = x[i + zeroskip];
     w[i] = w[i + zeroskip];
   }
-
-  //printf("Chosen sampling: %s, with %d points.\n", method_chosen.c_str(), *N);
-  //for(i=0; i<*N; i++) printf("(q,w) = (%g,%g)\n",x[i],w[i]);
-  /* Deallocate tree handled by unique_ptr automatically. */
-}
-
-void sort_x_and_w(double* x, double* w, double* workx, double* workw, int startidx, int endidx) {
-  int i;
-  int top = endidx;
-  int bot = startidx;
-  double pivot;
-  /* End recursion if only one element left in array: */
-  if ((endidx - startidx) < 1) {
-    return;
-  }
-  /*Copy x and w to workarray: */
-  for (i = startidx; i <= endidx; i++) {
-    workx[i] = x[i];
-    workw[i] = w[i];
-  }
-  pivot = x[endidx];
-  //printf("pivot chosen: x[%d] = %g\n",endidx,pivot);
-  for (i = startidx; i < endidx; i++) {
-    if (workx[i] <= pivot) {
-      //printf("<--%g  ",workx[i]);
-      x[bot]   = workx[i];
-      w[bot++] = workw[i];
-    }
-    else {
-      //printf("  %g-->",workx[i]);
-      x[top]   = workx[i];
-      w[top--] = workw[i];
-    }
-  }
-  //printf("\n top=%d, bot=%d, left=%d, right=%d\n",top,bot,startidx,endidx);
-  x[top] = pivot;
-  w[top] = workw[endidx];
-  /* Recursive call: */
-  sort_x_and_w(x, w, workx, workw, startidx, bot - 1);
-  sort_x_and_w(x, w, workx, workw, top + 1, endidx);
 }
 
 void get_leaf_x_and_w(qss_node* node, int* ind, double* x, double* w, bool isindefinite) {
@@ -694,20 +625,17 @@ void gk_adapt(std::unique_ptr<qss_node>& node,
               QuadratureFunction test_function,
               QuadratureFunction distribution_function,
               double tol,
-              int treemode,
               double a,
               double b,
               bool isindefinite) {
   /* Do adaptive Gauss-Kronrod quadrature, while building the
-     recurrence tree. If treemode!=0, store x-values and weights aswell.
+     recurrence tree with the x-values and weights.
      At first call, a and b should be 0 and 1 if isdefinite. */
   double mid;
   /* Allocate current node: */
   node = std::make_unique<qss_node>();
-  if (treemode != 0) {
-    node->x.resize(15);
-    node->w.resize(15);
-  }
+  node->x.resize(15);
+  node->w.resize(15);
 
   gk_quad(test_function, distribution_function, node.get(), a, b, isindefinite);
   if ((fabs(node->err / node->I) < tol) || (tol >= 1.0)) {
@@ -716,49 +644,20 @@ void gk_adapt(std::unique_ptr<qss_node>& node,
   }
   /* Call gk_adapt recursively on children:*/
   mid = 0.5 * (a + b);
-  //printf("<-%g,%g,%g,%g",mid,tol,(*node)->err,(*node)->I);
-  gk_adapt(node->left,
-           test_function,
-           distribution_function,
-           1.5 * tol,
-           treemode,
-           a,
-           mid,
-           isindefinite);
-  //printf("%g->",mid);
-  gk_adapt(node->right,
-           test_function,
-           distribution_function,
-           1.5 * tol,
-           treemode,
-           mid,
-           b,
-           isindefinite);
-  /* Update integral and error in this node and return: */
-  /* Actually, it is more convenient just to keep the nodes own estimate of the
-       integral for our purposes.
-       (*node)->I = (*node)->left->I + (*node)->right->I;
-       (*node)->err = sqrt(pow(node->left->err,2)+pow(node->right->err,2));
-    */
+  gk_adapt(node->left, test_function, distribution_function, 1.5 * tol, a, mid, isindefinite);
+  gk_adapt(node->right, test_function, distribution_function, 1.5 * tol, mid, b, isindefinite);
+  /* The node keeps its own estimate of the integral, not the sum over its children. */
 }
 
 /** Gauss-Laguerre nodes and weights for int_0^inf x^alpha e^-x f(x) dx, smallest node first;
  *  with totalweight the weights include e^x, so that they integrate f itself against x^alpha.
  *
- *  Newton's method on L_N from the initial guesses of Numerical Recipes' gaulag, with the
- *  NORMALISED recurrence j L_j = (2j - 1 + alpha - x) L_{j-1} - (j - 1 + alpha) L_{j-2}. The
- *  monic one this used before grows like N! and overflowed a double for N above about 100:
- *  the weights were wrong at N = 121 and everything was at N = 170, while the density
+ *  Newton's method on L_N from the asymptotic initial guesses, with
+ *  the normalised recurrence j L_j = (2j - 1 + alpha - x) L_{j-1} - (j - 1 + alpha) L_{j-2}. The
+ *  monic one grows like N! and overflows a double for N above about 100, while the density
  *  matrices of bbn_density_matrix.h need N ~ 450 for 60 nodes below y = 20
- *  (docs/superpowers/specs/2026-12-18-density-matrix-stage-design.md). For the small N of the
- *  ncdm quadratures the two agree to rounding. b and c are kept for the interface and hold
- *  the monic recurrence coefficients as before. */
-void compute_Laguerre(
-    double* x, double* w, int N, double alpha, double* b, double* c, bool totalweight) {
-  for (int i = 0; i < N; i++) {
-    b[i] = alpha + 2.0 * i + 1.0;
-    c[i] = i * (alpha + i);
-  }
+ *  (docs/superpowers/specs/2026-12-18-density-matrix-stage-design.md). */
+void compute_Laguerre(double* x, double* w, int N, double alpha, bool totalweight) {
   const double log_gamma_ratio = lgamma(alpha + N) - lgamma(static_cast<double>(N));
   double x0                    = 0.;
   for (int i = 0; i < N; i++) {
@@ -965,14 +864,9 @@ void gk_quad(QuadratureFunction test_function,
     distribution_function(x, &y2);
     wk *= y2;
     /* Update Kronrod integral: */
-    Ik += wk * y;
-    /* If node->x and node->w is allocated, store values: */
-    if (!node->x.empty()) {
-      node->x[i] = x;
-    }
-    if (!node->w.empty()) {
-      node->w[i] = wk;
-    }
+    Ik         += wk * y;
+    node->x[i]  = x;
+    node->w[i]  = wk;
     /* If i is uneven, update Gauss integral: */
     if ((i % 2) == 1) {
       j = (i - 1) / 2;
@@ -998,7 +892,8 @@ void gk_quad(QuadratureFunction test_function,
  * @param n      Input       : Number of quadrature points
  * @param tol    Input       : tolerance on each mu
  *
- * From Numerical recipes
+ * Newton's method on the Legendre polynomial P_n, evaluated by its three-term recurrence, from
+ * the asymptotic positions of its roots.
  **/
 
 void quadrature_gauss_legendre(double* mu, double* w8, int n, double tol) {

@@ -145,7 +145,6 @@ class DarkRadiationSpecies : public BaseSpecies {
 
   int l_max_input_    = -1;  ///< see LMax
   int index_bi_rho_   = -1;
-  int index_pt_F0_    = -1;
   int index_tp_delta_ = -1;  // #309 transfer-source slot
   int index_tp_theta_ = -1;
 };

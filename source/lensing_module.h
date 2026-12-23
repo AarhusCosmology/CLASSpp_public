@@ -40,10 +40,6 @@ class LensingModule : public BaseModule {
   bool has_pp_ =
       false; /**< do we want \f$ C_l^{\phi\phi}\f$? (\f$ \phi \f$ = CMB lensing potential) */
   bool has_tp_ = false; /**< do we want \f$ C_l^{T\phi}\f$? */
-  bool has_dd_ = false; /**< do we want \f$ C_l^{dd}\f$? (d = matter density) */
-  bool has_td_ = false; /**< do we want \f$ C_l^{Td}\f$? */
-  bool has_ll_ = false; /**< do we want \f$ C_l^{ll}\f$? (l = lensing potential) */
-  bool has_tl_ = false; /**< do we want \f$ C_l^{Tl}\f$? */
 
   int index_lt_tt_ = -1; /**< index for type \f$ C_l^{TT} \f$*/
   int index_lt_ee_ = -1; /**< index for type \f$ C_l^{EE} \f$*/
@@ -51,10 +47,6 @@ class LensingModule : public BaseModule {
   int index_lt_bb_ = -1; /**< index for type \f$ C_l^{BB} \f$*/
   int index_lt_pp_ = -1; /**< index for type \f$ C_l^{\phi\phi} \f$*/
   int index_lt_tp_ = -1; /**< index for type \f$ C_l^{T\phi} \f$*/
-  int index_lt_dd_ = -1; /**< index for type \f$ C_l^{dd} \f$*/
-  int index_lt_td_ = -1; /**< index for type \f$ C_l^{Td} \f$*/
-  int index_lt_ll_ = -1; /**< index for type \f$ C_l^{dd} \f$*/
-  int index_lt_tl_ = -1; /**< index for type \f$ C_l^{Td} \f$*/
 
   int lt_size_ = 0; /**< number of \f$ C_l\f$ types requested */
 

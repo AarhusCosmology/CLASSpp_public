@@ -293,15 +293,6 @@ class DecayHarness {
     return cfg_;
   }
 
-  /** Bare comoving number Sum q^2 dq f on the parent / daughter grid, per dof and
-   *  without the 1/(2 pi^2): the moment the kernel's identities are stated in. */
-  double BareNumberParent(const double* f) const {
-    return DecayNetwork::BareNumber(net_->grid(0), f);
-  }
-  double BareNumberDaughter(const double* f) const {
-    return DecayNetwork::BareNumber(net_->grid(1), f);
-  }
-
  private:
   Config cfg_;
   std::unique_ptr<DecayNetwork> net_;

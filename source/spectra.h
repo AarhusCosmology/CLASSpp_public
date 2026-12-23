@@ -20,8 +20,6 @@ struct spectra {
 
   //@{
 
-  double z_max_pk = 0.; /**< maximum z for P(k,z) output; set from perturbs by the reader */
-
   int non_diag = 0; /**< sets the number of cross-correlation spectra
                    that you want to calculate: 0 means only
                    auto-correlation, 1 means only adjacent bins,
@@ -37,19 +35,5 @@ struct spectra {
 
   //@}
 };
-
-/*************************************************************************************************************/
-/*
- * Boilerplate for C++
- */
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-/* end deprecated functions */
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

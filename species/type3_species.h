@@ -58,18 +58,6 @@ class Type3Species : public CompositeSpecies {
 
   Type3Species(const background& pba, double omega0_cdm, std::unique_ptr<ScalarFieldSpecies> scf);
 
-  CDMSpecies& cdm() {
-    return *cdm_;
-  }
-  ScalarFieldSpecies& scf() {
-    return *scf_;
-  }
-  const CDMSpecies& cdm() const {
-    return *cdm_;
-  }
-  const ScalarFieldSpecies& scf() const {
-    return *scf_;
-  }
   double beta() const {
     return scf_->beta();
   }

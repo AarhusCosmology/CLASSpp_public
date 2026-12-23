@@ -24,7 +24,6 @@ class PpfFluid : public FluidSpecies, public PpfComponent {
            double w0_fld,
            double wa_fld,
            double cs2_fld,
-           double Omega_EDE,
            double Delta_pede,
            double c_gamma_over_c_fld);
 

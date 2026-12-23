@@ -314,25 +314,3 @@ std::optional<bool> FileContent::get_yes_no(const std::string& name) const {
   }
   return parts;
 }
-
-/*****************************************************************************
- * Legacy C-style wrapper functions
- *****************************************************************************/
-
-void parser_read_file(const char* filename, FileContent* pfc) {
-  try {
-    *pfc = FileContent::from_file(filename);
-  }
-  catch (const std::exception& e) {
-    class_stop("%s", e.what());
-  }
-}
-
-void parser_cat(const FileContent* pfc1, const FileContent* pfc2, FileContent* pfc3) {
-  try {
-    *pfc3 = *pfc1 + *pfc2;
-  }
-  catch (const std::exception& e) {
-    class_stop("%s", e.what());
-  }
-}

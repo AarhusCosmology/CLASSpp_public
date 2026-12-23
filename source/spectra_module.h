@@ -46,10 +46,8 @@ class SpectraModule : public BaseModule {
   bool has_tp_ = false; /**< do we want \f$ C_l^{T\phi}\f$? */
   bool has_ep_ = false; /**< do we want \f$ C_l^{E\phi}\f$? */
   bool has_dd_ = false; /**< do we want \f$ C_l^{dd}\f$? (d = density) */
-  bool has_td_ = false; /**< do we want \f$ C_l^{Td}\f$? */
   bool has_pd_ = false; /**< do we want \f$ C_l^{\phi d}\f$? */
   bool has_ll_ = false; /**< do we want \f$ C_l^{ll}\f$? (l = galaxy lensing potential) */
-  bool has_tl_ = false; /**< do we want \f$ C_l^{Tl}\f$? */
   bool has_dl_ = false; /**< do we want \f$ C_l^{dl}\f$? */
 
   int index_ct_tt_ = -1; /**< index for type \f$ C_l^{TT} \f$*/
@@ -61,11 +59,9 @@ class SpectraModule : public BaseModule {
   int index_ct_ep_ = -1; /**< index for type \f$ C_l^{E\phi} \f$*/
   int index_ct_dd_ =
       -1; /**< first index for type \f$ C_l^{dd} \f$((d_size*d_size-(d_size-non_diag)*(d_size-non_diag-1)/2) values) */
-  int index_ct_td_ = -1; /**< first index for type \f$ C_l^{Td} \f$(d_size values) */
   int index_ct_pd_ = -1; /**< first index for type \f$ C_l^{pd} \f$(d_size values) */
   int index_ct_ll_ =
       -1; /**< first index for type \f$ C_l^{ll} \f$((d_size*d_size-(d_size-non_diag)*(d_size-non_diag-1)/2) values) */
-  int index_ct_tl_ = -1; /**< first index for type \f$ C_l^{Tl} \f$(d_size values) */
   int index_ct_dl_ = -1; /**< first index for type \f$ C_l^{dl} \f$(d_size values) */
 
   int ct_size_ = 0; /**< number of \f$ C_l \f$ types requested */
@@ -117,8 +113,6 @@ class SpectraModule : public BaseModule {
   PrimordialModulePtr primordial_module_;
   NonlinearModulePtr nonlinear_module_;
   TransferModulePtr transfer_module_;
-
-  int index_md_scalars_ = -1; /**< index for scalar modes */
 
   /** @name - table of pre-computed C_l values, and related quantities */
 

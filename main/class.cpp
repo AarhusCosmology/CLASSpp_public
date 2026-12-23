@@ -2,7 +2,7 @@
  * Command-line entry point for CLASS.
  */
 
-#include "class.h"
+#include <cstdio>
 
 #include "cosmology.h"
 #include "output_module.h"

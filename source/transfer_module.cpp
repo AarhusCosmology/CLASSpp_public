@@ -42,8 +42,6 @@ TransferModule::~TransferModule() = default;
  *
  * - loop over q values. For each q, compute the Bessel functions if needed with transfer_update_HIS(), and defer the calculation of all transfer functions to transfer_compute_for_each_q()
  * - for each thread, the workspace is destroyed automatically at scope exit
- *
- * @return the error status
  */
 
 void TransferModule::transfer_init() {
@@ -61,14 +59,12 @@ void TransferModule::transfer_init() {
   /** - check whether any spectrum in harmonic space (i.e., any \f$C_l\f$'s) is actually requested */
 
   if (!ppt->has_cls) {
-    has_cls_             = false;
     do_lcmb_full_limber_ = false;
     if (ptr->transfer_verbose > 0) {
       printf("No harmonic space transfer functions to compute. Transfer module skipped.\n");
     }
     return;
   }
-  has_cls_ = true;
 
   if (ptr->transfer_verbose > 0) {
     fprintf(stdout, "Computing transfers\n");
@@ -234,7 +230,6 @@ void TransferModule::transfer_init() {
  * @param q_period Input: order of magnitude of the oscillation period of transfer functions
  * @param K        Input: spatial curvature (in absolute value)
  * @param sgnK     Input: spatial curvature sign (open/closed/flat)
- * @return the error status
  */
 
 void TransferModule::transfer_indices_of_transfers(double q_period, double K, int sgnK) {
@@ -474,8 +469,6 @@ void TransferModule::transfer_perturbation_source_spline(
 
 /**
  * This routine defines the number and values of multipoles l for all modes.
- *
- * @return the error status
  */
 
 void TransferModule::transfer_get_l_list() {
@@ -606,7 +599,6 @@ void TransferModule::transfer_get_l_list() {
  * @param q_period Input: order of magnitude of the oscillation period of transfer functions
  * @param K        Input: spatial curvature (in absolute value)
  * @param sgnK     Input: spatial curvature sign (open/closed/flat)
- * @return the error status
  */
 
 void TransferModule::transfer_get_q_list(double q_period, double K, int sgnK) {
@@ -908,7 +900,6 @@ void TransferModule::transfer_get_q_limber_list(double K, int sgnK) {
  * values for each mode.
  *
  * @param K       Input: spatial curvature
- * @return the error status
  */
 
 void TransferModule::transfer_get_k_list(double K) {
@@ -978,7 +969,7 @@ void TransferModule::transfer_get_k_list(double K) {
                    perturbations_module_->k_[0][perturbations_module_->k_size_cl_[0] - 1],
                "bug in k_list calculation: in perturbation module k_max=%e, in transfer module "
                "k_max[mode=%d]=%e, interpolation impossible",
-               perturbations_module_->k_[0][perturbations_module_->k_size_cl_[0]],
+               perturbations_module_->k_[0][perturbations_module_->k_size_cl_[0] - 1],
                index_md,
                k_[index_md][q_size_ - 1]);
 
@@ -1929,7 +1920,6 @@ void TransferModule::transfer_extrapolate_lensing_source(double k,
  * @param pert_source           Input: array of sources
  * @param pert_source_spline    Input: array of second derivative of sources
  * @param interpolated_sources  Output: array of interpolated sources (filled here but allocated in transfer_init() to avoid numerous reallocation)
- * @return the error status
  */
 
 void TransferModule::transfer_interpolate_sources(
@@ -2034,7 +2024,6 @@ void TransferModule::transfer_sources(const double* interpolated_sources,
  * @param bin                   Input: redshift bin number
  * @param z                     Input: one value of redshift
  * @param selection             Output: pointer to selection function
- * @return the error status
  */
 
 void TransferModule::transfer_selection_function(int bin, double z, double* selection) {
@@ -2166,7 +2155,6 @@ void TransferModule::transfer_selection_function(int bin, double z, double* sele
  * @param z            Input: redshift
  * @param dNdz         Output: density per redshift, dN/dZ
  * @param dln_dNdz_dz  Output: dln(dN/dz)/dz, used optionally for the source evolution
- * @return the error status
  */
 
 void TransferModule::transfer_dNdz_analytic(double z, double* dNdz, double* dln_dNdz_dz) {
@@ -2203,7 +2191,6 @@ void TransferModule::transfer_dNdz_analytic(double z, double* dNdz, double* dln_
  * @param pvecback              Input: allocated array of background values
  * @param tau0                  Input: time today
  * @param bin                   Input: redshift bin number
- * @return the error status
  */
 
 void TransferModule::transfer_selection_compute(double* selection,

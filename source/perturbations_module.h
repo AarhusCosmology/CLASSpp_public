@@ -157,8 +157,6 @@ class PerturbationsModule : public BaseModule {
   int index_tp_t2_              = -1; /**< index value for temperature (j=2 term) */
   int index_tp_p_               = -1; /**< index value for polarization */
   int index_tp_delta_tot_       = -1; /**< index value for total density fluctuation */
-  int index_tp_perturbed_recombination_delta_temp_ = -1; /**< Gas temperature perturbation */
-  int index_tp_perturbed_recombination_delta_chi_  = -1; /**< Inionization fraction perturbation */
 
   int index_tp_theta_m_   = -1; /**< index value for matter velocity fluctuation */
   int index_tp_theta_cb_  = -1; /**< index value for theta cb */
@@ -375,8 +373,6 @@ class PerturbationsModule : public BaseModule {
       false; /**< will we evolve ncdm tensor perturbations (if we have ncdm species and we use the exact method) ? */
   bool evolve_vector_ur_ =
       false; /**< the vector ur hierarchy: ur, or ncdm in the massless approximation */
-  bool evolve_vector_ncdm_ =
-      false; /**< ncdm species evolve their own vector hierarchies (vector_method = exact) */
 
   /** @name - useful flags  */
 

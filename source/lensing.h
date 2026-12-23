@@ -34,16 +34,4 @@ struct lensing {
   //@}
 };
 
-/*************************************************************************************************************/
-/*
- * Boilerplate for C++
- */
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#ifdef __cplusplus
-}
-#endif
-
 #endif

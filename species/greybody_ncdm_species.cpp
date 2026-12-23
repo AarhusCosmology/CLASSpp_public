@@ -158,22 +158,6 @@ GreyBodyParams GreyBodyParams::FromMoments(double r, double M2, double M3) {
   return p;
 }
 
-void GreyBodyParams::moments(double& M2, double& M3, double& M4) const {
-  // q0^(1-alpha) == exp(-alpham1_logq0_) by definition of alpham1_logq0_ =
-  // (alpha-1)*log(q0). We use the latter (the same quantity the PSD evaluates)
-  // so the moments stay consistent with the PSD even when q0_ itself is the
-  // clamped/degenerate value reported near the alpha -> 1 (Fermi-Dirac) limit,
-  // where q0 is not identifiable.
-  auto Mn = [&](int n) {
-    double s = n + alpha_;
-    return std::exp(-alpham1_logq0_) * (1. - std::pow(2., 1. - s)) * std::tgamma(s) *
-           riemann_zeta(s) / std::pow(x_times_alpha_, s);
-  };
-  M2 = Mn(2);
-  M3 = Mn(3);
-  M4 = Mn(4);
-}
-
 }  // namespace greybody
 
 GreyBodyNCDMSpecies::GreyBodyNCDMSpecies(FileContent* pfc,
@@ -222,6 +206,9 @@ GreyBodyNCDMSpecies::GreyBodyNCDMSpecies(FileContent* pfc,
                instance_name.c_str());
   }
   gb_ready_ = true;
+  if (quadrature_strategy_ == qm_auto) {
+    quadrature_strategy_ = qm_GB_Laguerre;
+  }
 
   // Object is now fully configured: build quadrature with the grey-body PSD
   // (dispatched via the virtual EvaluatePsdAnalytic) and resolve mass/Omega.
@@ -246,10 +233,6 @@ double GreyBodyNCDMSpecies::EvaluatePsdAnalytic(double q) const {
   return kGreyBodyLeadingFactor / std::pow(2. * _PI_, 3) * std::exp(logf);
 }
 
-quadrature_method GreyBodyNCDMSpecies::DefaultQuadratureStrategy() const {
-  return qm_GB_Laguerre;
-}
-
 void GreyBodyNCDMSpecies::FillQuadratureParams(GBQuadParams& p) const {
   p.active        = true;
   p.alpha         = gb_.alpha();
@@ -258,7 +241,7 @@ void GreyBodyNCDMSpecies::FillQuadratureParams(GBQuadParams& p) const {
 
 void GreyBodyNCDMSpecies::GreyBodyMoments(double& M2, double& M3, double& M4) const {
   // Report the moments of the *actual* sampled distribution (q_bg_/w_bg_, whose
-  // weights already fold in f0), not the analytic gb_.moments(): this reflects
+  // weights already fold in f0), not the analytic ones: this reflects
   // what the background integration used, including quadrature resolution.
   const std::vector<double>& qv = q_bg_;
   const std::vector<double>& wv = w_bg_;

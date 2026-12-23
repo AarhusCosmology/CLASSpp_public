@@ -117,7 +117,7 @@ NonlinearModule::~NonlinearModule() = default;
  * Hints on input index_pk:
  *
  * a. if you want the total matter spectrum P_m(k,z), pass in input
- *    index_pk_total_
+ *    index_pk_m_
  *    (this index is always defined)
  *
  * b. if you want the power spectrum relevant for galaxy or halos,
@@ -148,7 +148,6 @@ NonlinearModule::~NonlinearModule() = default;
  * @param index_pk    Input: index of pk type (_m, _cb)
  * @param out_pk      Output: P(k) returned as out_pk_l[index_k]
  * @param out_pk_ic   Output:  P_ic(k) returned as  out_pk_ic[index_k * ic_ic_size_ + index_ic1_ic2]
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_pk_at_z(
@@ -347,43 +346,6 @@ void NonlinearModule::nonlinear_pk_at_z(
   }
 }
 
-/*
- * Same as nonlinear_pk_at_z() (see the comments there about
- * the input/output format), excepted that we don't pass in input one
- * type of P(k) through index_pk. Instead, we get all existing types
- * in output. This function is maintained to enhance compatibility
- * with old versions, but the use of nonlinear_pk_at_z() should
- * be preferred.
- *
- * @param pba            Input: pointer to background structure
- * @param pnl            Input: pointer to nonlinear structure
- * @param mode           Input: linear or logarithmic
- * @param z              Input: redshift
- * @param out_pk_l       Output: P_m(k) returned as out_pk_l[index_k]
- * @param out_pk_ic_l    Output:  P_m_ic(k) returned as  out_pk_ic_l[index_k*ic_ic_size_ + index_ic1_ic2]
- * @param out_pk_cb_l    Output: P_cb(k) returned as out_pk_cb_l[index_k]
- * @param out_pk_cb_ic_l Output:  P_cb_ic(k) returned as  out_pk_cb_ic_l[index_k*ic_ic_size_ + index_ic1_ic2]
- * @return the error status
- */
-
-void NonlinearModule::nonlinear_pks_at_z(
-    enum linear_or_logarithmic mode,
-    enum pk_outputs pk_output,
-    double z,
-    double* out_pk,       // array out_pk[index_k]
-    double* out_pk_ic,    // array out_pk_ic[index_k * ic_ic_size_ + index_ic1_ic2]
-    double* out_pk_cb,    // array out_pk_cb[index_k]
-    double* out_pk_cb_ic  // array out_pk_cb_ic[index_k * ic_ic_size_ + index_ic1_ic2]
-) const {
-  if (has_pk_cb_) {
-    nonlinear_pk_at_z(mode, pk_output, z, index_pk_cb_, out_pk_cb, out_pk_cb_ic);
-  }
-
-  if (has_pk_m_) {
-    nonlinear_pk_at_z(mode, pk_output, z, index_pk_m_, out_pk, out_pk_ic);
-  }
-}
-
 /**
  * Return the P(k,z) for a given (k,z) and pk type (_m, _cb)
  * (linear if pk_output = pk_linear, nonlinear if pk_output = pk_nonlinear)
@@ -395,7 +357,7 @@ void NonlinearModule::nonlinear_pks_at_z(
  * Hints on input index_pk:
  *
  * a. if you want the total matter spectrum P_m(k,z), pass in input
- *    index_pk_total_
+ *    index_pk_m_
  *    (this index is always defined)
  *
  * b. if you want the power spectrum relevant for galaxy or halos,
@@ -420,7 +382,6 @@ void NonlinearModule::nonlinear_pks_at_z(
  * @param index_pk    Input: index of pk type (_m, _cb)
  * @param out_pk      Output: pointer to P
  * @param out_pk_ic   Ouput:  P_ic returned as out_pk_ic_l[index_ic1_ic2]
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_pk_at_k_and_z(enum pk_outputs pk_output,
@@ -596,43 +557,6 @@ void NonlinearModule::nonlinear_pk_at_k_and_z(enum pk_outputs pk_output,
   }
 }
 
-/*
- * Same as nonlinear_pk_at_k_and_z() (see the comments there about
- * the input/output format), excepted that we don't pass in input one
- * type of P(k) through index_pk. Instead, we get all existing types
- * in output. This function is maintained to enhance compatibility
- * with old versions, but the use of nonlinear_pk_at_k_and_z() should
- * be preferred.
- *
- * @param pba            Input: pointer to background structure
- * @param ppm            Input: pointer to primordial structure
- * @param pnl            Input: pointer to nonlinear structure
- * @param k              Input: wavenumber
- * @param z              Input: redshift
- * @param out_pk_l       Output: P_m(k) returned as out_pk_l[index_k]
- * @param out_pk_ic_l    Output:  P_m_ic(k) returned as  out_pk_ic_l[index_k*ic_ic_size_ + index_ic1_ic2]
- * @param out_pk_cb_l    Output: P_cb(k) returned as out_pk_cb_l[index_k]
- * @param out_pk_cb_ic_l Output:  P_cb_ic(k) returned as  out_pk_cb_ic_l[index_k*ic_ic_size_ + index_ic1_ic2]
- * @return the error status
- */
-
-void NonlinearModule::nonlinear_pks_at_k_and_z(
-    enum pk_outputs pk_output,
-    double k,
-    double z,
-    double* out_pk,       // number P_m(k)
-    double* out_pk_ic,    // array P_m_ic(k) of index [index_ic1_ic2]
-    double* out_pk_cb,    // number P_cb(k)
-    double* out_pk_cb_ic  // array P__cb_ic(k)of index [index_ic1_ic2]
-) const {
-  if (has_pk_cb_) {
-    nonlinear_pk_at_k_and_z(pk_output, k, z, index_pk_cb_, out_pk_cb, out_pk_cb_ic);
-  }
-  if (has_pk_m_) {
-    nonlinear_pk_at_k_and_z(pk_output, k, z, index_pk_m_, out_pk, out_pk_ic);
-  }
-}
-
 /**
  * Return the P(k,z) for a grid of (k_i,z_j) passed in input,
  * for all available pk types (_m, _cb),
@@ -652,7 +576,6 @@ void NonlinearModule::nonlinear_pks_at_k_and_z(
  * @param zvec_size      Input: size of array of redshifts
  * @param out_pk         Output: P(k_i,z_j) for total matter (if available) in Mpc**3
  * @param out_pk_cb      Output: P_cb(k_i,z_j) for cdm+baryons (if available) in Mpc**3
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_pks_at_kvec_and_zvec(
@@ -895,17 +818,6 @@ void NonlinearModule::GetPkGrid(enum pk_outputs pk_output,
   }
 }
 
-/**
- * Return sigma8 (linear, z=0) for a given pk type (_m, _cb).
- *
- * The module computes P_m whenever it runs, which is for 'mPk' and also for a
- * non-linear method alone (halofit for lensing). So has_pk_m_, not
- * ppt->has_pk_matter, says whether sigma8 exists.
- *
- * @param index_pk    Input: index of pk type (_m, _cb)
- * @return sigma8
- */
-
 double NonlinearModule::GetSigma(double R, double z, int index_pk) const {
   class_test_severe(!ppt->has_pk_matter,
                     "Power spectrum not computed. In order to get sigma(R, z) you must add mPk to "
@@ -926,6 +838,17 @@ const DerivedParameterTable<NonlinearModule>& NonlinearModule::DerivedParameters
   return table;
 }
 
+/**
+ * Return sigma8 (linear, z=0) for a given pk type (_m, _cb).
+ *
+ * The module computes P_m whenever it runs, which is for 'mPk' and also for a
+ * non-linear method alone (halofit for lensing). So has_pk_m_, not
+ * ppt->has_pk_matter, says whether sigma8 exists.
+ *
+ * @param index_pk    Input: index of pk type (_m, _cb)
+ * @return sigma8
+ */
+
 double NonlinearModule::GetSigma8(int index_pk) const {
   class_test_severe(!has_pk_m_,
                     "sigma8 needs the matter power spectrum, which was not computed. Add 'mPk' to "
@@ -941,7 +864,6 @@ double NonlinearModule::GetSigma8(int index_pk) const {
  * @param k           Input: wavenumber in 1/Mpc
  * @param z           Input: redshift
  * @param index_pk    Input: index of pk type (_m, _cb)
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_pk_tilt_at_k_and_z(
@@ -992,7 +914,6 @@ void NonlinearModule::nonlinear_pk_tilt_at_k_and_z(
  * @param index_pk     Input: type of pk (_m, _cb)
  * @param sigma_output Input: quantity to be computed (sigma, sigma', ...)
  * @param result       Output: result
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_sigmas_at_z(
@@ -1030,7 +951,6 @@ void NonlinearModule::nonlinear_sigmas_at_z(
  * @param z       Input: redshift
  * @param k_nl    Output: k_nl value
  * @param k_nl_cb Ouput: k_nl value of the cdm+baryon part only, if there is ncdm
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_k_nl_at_z(double z, double* k_nl, double* k_nl_cb) const {
@@ -1084,8 +1004,6 @@ void NonlinearModule::nonlinear_k_nl_at_z(double z, double* k_nl, double* k_nl_c
 /**
  * Initialize the nonlinear structure, and in particular the
  * nl_corr_density and k_nl interpolation tables.
- *
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_init() {
@@ -1103,14 +1021,13 @@ void NonlinearModule::nonlinear_init() {
 
   /** - preliminary tests */
 
-  has_pk_matter_ = ppt->has_pk_matter;
   /** --> This module only makes sense for dealing with scalar perturbations.
       When no scalars are requested the input module sets pnl->method to
       nl_none (and has_pk_matter is false), so the generic gate below skips
       the module without mutating the input here (see issue #20). */
 
   /** --> Nothing to be done if we don't want the matter power spectrum */
-  if ((!has_pk_matter_) && (pnl->method == nl_none)) {
+  if ((!ppt->has_pk_matter) && (pnl->method == nl_none)) {
     if (pnl->nonlinear_verbose > 0) {
       printf("No Fourier spectra nor nonlinear corrections requested. Nonlinear module skipped.\n");
     }
@@ -1482,8 +1399,6 @@ void NonlinearModule::nonlinear_init() {
                                  _SPLINE_EST_DERIV_);
       }
     }
-
-    /* --> free temporary arrays (handled by RAII) */
   }
 
   /** - if the nl_method could not be identified */
@@ -1498,8 +1413,6 @@ void NonlinearModule::nonlinear_init() {
 /**
  * Define indices in the nonlinear array, and when possible, allocate
  * arrays in this structure given the index sizes found here
- *
- * @return the error status
 */
 
 void NonlinearModule::nonlinear_indices() {
@@ -1509,11 +1422,7 @@ void NonlinearModule::nonlinear_indices() {
   index_md_scalars_ = perturbations_module_->index_md_scalars_;
   ic_size_          = primordial_module_->ic_size_[index_md_scalars_];
   ic_ic_size_       = primordial_module_->ic_ic_size_[index_md_scalars_];
-  is_non_zero_.resize(ic_ic_size_);
-  for (int index_ic1_ic2 = 0; index_ic1_ic2 < ic_ic_size_; index_ic1_ic2++) {
-    is_non_zero_[index_ic1_ic2] =
-        primordial_module_->is_non_zero_[index_md_scalars_][index_ic1_ic2];
-  }
+  is_non_zero_      = primordial_module_->is_non_zero_[index_md_scalars_];
 
   /** - define flags indices for pk types (_m, _cb). Note: due to some
      dependencies in HMcode, when index_pk_cb_ exists, it must
@@ -1525,28 +1434,14 @@ void NonlinearModule::nonlinear_indices() {
   /* Must agree with the has_source_delta_cb_ gate in the perturbations module
      (both keyed on warm matter being present), since P_cb is built from the
      index_tp_delta_cb_ source. */
-  if (all_species_.has_warm_matter()) {
-    has_pk_cb_ = true;
-  }
-  else {
-    has_pk_cb_ = false;
-  }
+  has_pk_cb_ = all_species_.has_warm_matter();
 
   index_pk = 0;
   class_define_index(index_pk_cb_, has_pk_cb_, index_pk, 1);
   class_define_index(index_pk_m_, has_pk_m_, index_pk, 1);
   pk_size_ = index_pk;
 
-  /* and two redundent but useful indices: */
-
-  if (has_pk_cb_) {
-    index_pk_total_   = index_pk_m_;
-    index_pk_cluster_ = index_pk_cb_;
-  }
-  else {
-    index_pk_total_   = index_pk_m_;
-    index_pk_cluster_ = index_pk_m_;
-  }
+  index_pk_cluster_ = has_pk_cb_ ? index_pk_cb_ : index_pk_m_;
 
   /** - get list of k values */
 
@@ -1728,8 +1623,6 @@ double NonlinearModule::NlCorrDensityBeyondKMax(int index_pk, int index_tau, dou
 
 /**
  * Copy list of tau from perturbation module
- *
- * @return the error status
 */
 
 void NonlinearModule::nonlinear_get_tau_list() {
@@ -1767,7 +1660,6 @@ void NonlinearModule::nonlinear_get_tau_list() {
  * @param index_tau       Input: index of required tau value
  * @param sources         Input: array containing the original sources
  * @param source          Output: desired value of source
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_get_source(int index_k,
@@ -1952,7 +1844,6 @@ double NonlinearModule::ExtrapolateMaxScaled(
  * @param k_size        Input: wavenumber array size
  * @param lnpk         Output: log of matter power spectrum for given type/time, for all wavenumbers
  * @param lnpk_ic      Output: log of matter power spectrum for given type/time, for all wavenumbers and initial conditions
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_pk_linear(
@@ -2141,7 +2032,6 @@ void NonlinearModule::nonlinear_pk_linear(
  * @param k_per_decade Input: logarithmic step for the integral (recommended: pass ppr->sigma_k_per_decade)
  * @param sigma_output Input: quantity to be computed (sigma, sigma', ...)
  * @param result       Output: result
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_sigmas(double R,
@@ -2284,8 +2174,6 @@ void NonlinearModule::nonlinear_sigmas(double R,
       *result = sqrt(*result / (2. * _PI_ * _PI_ * 3.));
       break;
   }
-
-  /** - free allocated array */
 }
 
 /**
@@ -2304,7 +2192,6 @@ void NonlinearModule::nonlinear_sigmas(double R,
  * @param ddlnpk_l    Input: array of second derivative of log(P(k)_linear) wrt k, for spline interpolation
  * @param k_nl        Output: non-linear wavenumber
  * @param nl_corr_not_computable_at_this_k Ouput: flag concerning the status of the calculation (true if not possible)
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_halofit(int index_pk,
@@ -2369,12 +2256,6 @@ void NonlinearModule::nonlinear_halofit(int index_pk,
   int integrand_size;
   int index_ia_k;
   int index_ia_pk;
-  /*
-    int index_ia_sum2;
-    int index_ia_ddsum2;
-    int index_ia_sum3;
-    int index_ia_ddsum3;
-  */
   int ia_size;
   int index_ia;
 
@@ -2939,7 +2820,6 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
   std::vector<double> pvecback;
   std::vector<double> conc;
   std::vector<double> mass;
-  std::vector<double> sigma_r;
   std::vector<double> sigmaf_r;
   std::vector<double> r_virial;
   std::vector<double> r_real;
@@ -3058,7 +2938,6 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
   mass.resize(ppr->nsteps_for_p1h_integral);
   r_real.resize(ppr->nsteps_for_p1h_integral);
   r_virial.resize(ppr->nsteps_for_p1h_integral);
-  sigma_r.resize(ppr->nsteps_for_p1h_integral);
   sigmaf_r.resize(ppr->nsteps_for_p1h_integral);
   nu_arr.resize(ppr->nsteps_for_p1h_integral);
 
@@ -3104,7 +2983,7 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
   // mass or radius fraction respectively
   fraction = pow(0.01, 1. / 3.);
 
-  /* Fill the arrays needed for the P1H Integral: mass, r_real, r_virial, nu_arr, sigma_r, sigmaf_r
+  /* Fill the arrays needed for the P1H Integral: mass, r_real, r_virial, nu_arr, sigmaf_r
    * The P1H Integral is an integral over nu=delta_c/sigma(M), where M is connected to R via R=(3M)/(4*pi*rho_m).
    * The Integrand is M*Window^2{nu(M)*k, Rv(M), c(M)}*f(nu) with the window being the fouriertransformed
    * NFW profile, Rv = R/Delta_v^(1/3) and Sheth-Thormen halo mass function f.
@@ -3138,7 +3017,6 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
                              1);
 
     nu                   = delta_c / sig;
-    sigma_r[index_mass]  = sig;
     sigmaf_r[index_mass] = sigf;
     nu_arr[index_mass]   = nu;
   }
@@ -3806,28 +3684,19 @@ void NonlinearModule::nonlinear_hmcode_nowiggle(const double* lnpk_l,
  * allocate and fill arrays of nonlinear workspace (currently used only by HMcode)
  *
  * @param pnw         Output: pointer to nonlinear workspace
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_hmcode_workspace_init(struct nonlinear_workspace* pnw) {
-  int ng;
+  /** - HMcode 2016: table of the scale independent growth factor */
 
-  /** - allocate arrays of the nonlinear workspace */
-
-  ng = ppr->n_hmcode_tables;
-
-  pnw->growtable.resize(ng);
-  pnw->ztable.resize(ng);
-  pnw->tautable.resize(ng);
-
-  /** - fill table with scale independent growth factor */
-
-  nonlinear_hmcode_fill_growtab(pnw);
+  if (pnl->hmcode_version == HMcodeVersion::v2016) {
+    nonlinear_hmcode_fill_growtab(pnw);
+  }
 
   /** - HMcode 2020: growth of the cosmology without radiation, no-wiggle reference spectrum and
         smoothing weights for the wiggle/no-wiggle split */
 
-  if (pnl->hmcode_version != HMcodeVersion::v2016) {
+  else {
     nonlinear_hmcode_noradiation_growth(pnw);
     nonlinear_hmcode_eisenstein_hu(pnw);
     nonlinear_hmcode_wiggle_init(pnw);
@@ -3835,20 +3704,11 @@ void NonlinearModule::nonlinear_hmcode_workspace_init(struct nonlinear_workspace
 }
 
 /**
- * deallocate arrays in the nonlinear worksapce (currently used only
- * by HMcode)
- *
- * @param pnw Input: pointer to nonlinear workspace
- * @return the error status
- */
-
-/**
  * set the dark energy correction of the halo concentrations (Dolag et al. 2004): the growth at
  * z_infinity relative to that of a flat LCDM with the same Omega_m, in every cosmology, as in
  * HMcode
  *
  * @param pnw         Output: pointer to nonlinear workspace
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_hmcode_dark_energy_correction(struct nonlinear_workspace* pnw) {
@@ -3891,8 +3751,6 @@ void NonlinearModule::nonlinear_hmcode_dark_energy_correction(struct nonlinear_w
 
 /**
  * set the HMcode baryonic feedback parameters according to the chosen feedback model
- *
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_hmcode_baryonic_feedback() {
@@ -3945,7 +3803,6 @@ void NonlinearModule::nonlinear_hmcode_baryonic_feedback() {
  * @param lnpk_l   Input: logarithm of the linear power spectrum for either index_m or index_cb
  * @param ddlnpk_l Input: spline of the logarithm of the linear power spectrum for either index_m or index_cb
  * @param pntw     Output: pointer to the tables of this time
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_hmcode_fill_sigtab(double* lnpk_l,
@@ -3999,18 +3856,20 @@ void NonlinearModule::nonlinear_hmcode_fill_sigtab(double* lnpk_l,
 }
 
 /**
- * Function that fills pnw->tautable and pnw->growtable with (tau, D(tau))
+ * Function that fills pnw->ztable and pnw->growtable with (z, D(z))
  * linearly spaced in scalefactor a.
  * Called by nonlinear_init at before the loop over tau
  *
  * @param pnw Output: pointer to nonlinear workspace
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_hmcode_fill_growtab(struct nonlinear_workspace* pnw) {
   int ng       = ppr->n_hmcode_tables;
   double ainit = ppr->ainit_for_growtab;
   double amax  = ppr->amax_for_growtab;
+
+  pnw->growtable.resize(ng);
+  pnw->ztable.resize(ng);
 
   int last_index = 0;
 
@@ -4025,8 +3884,6 @@ void NonlinearModule::nonlinear_hmcode_fill_growtab(struct nonlinear_workspace* 
 
     double tau_growth;
     background_module_->background_tau_of_z(z, &tau_growth);
-
-    pnw->tautable[index_scalefactor] = tau_growth;
 
     background_module_->background_at_tau(tau_growth,
                                           pba->long_info,
@@ -4049,12 +3906,10 @@ void NonlinearModule::nonlinear_hmcode_fill_growtab(struct nonlinear_workspace* 
  * @param Omega_k  Input: curvature density today (0 for the flat LCDM reference of HMcode 2020)
  * @param Omega_de Input: dark energy density today (1 - Omega_m for that reference)
  * @param growth Output: scale independent growth factor at a
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_hmcode_growint(
     double a, double w0, double wa, double Omega_k, double Omega_de, double* growth) {
-  std::vector<double> pvecback;
   std::vector<double> integrand;
 
   int ng =
@@ -4072,7 +3927,6 @@ void NonlinearModule::nonlinear_hmcode_growint(
   int index_gcol = i;
 
   integrand.resize(ng * index_gcol);
-  pvecback.resize(background_module_->bg_size_);
 
   if (ainit == amax) {
     *growth = 1.;
@@ -4125,7 +3979,6 @@ void NonlinearModule::nonlinear_hmcode_growint(
 
     *growth = exp(*growth);
   }
-  //fprintf(stdout, "%e %e \n", a, *growth);
 }
 
 /**
@@ -4135,7 +3988,6 @@ void NonlinearModule::nonlinear_hmcode_growint(
  * @param rv  Input: virial radius
  * @param c   Input: concentration = rv/rs (with scale radius rs)
  * @param window_nfw Output: Window Function of the NFW profile
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_hmcode_window_nfw(double k,
@@ -4169,7 +4021,6 @@ void NonlinearModule::nonlinear_hmcode_window_nfw(double k,
  *
  * @param nu   Input: the \f$ \nu \f$ parameter that depends on the halo mass via \f$ \nu(M) = \delta_c/\sigma(M) \f$
  * @param hmf  Output: Value of the halo mass function at this \f$ \nu \f$
- * @return the error status
  */
 
 void NonlinearModule::nonlinear_hmcode_halomassfunction(double nu, double* hmf) {

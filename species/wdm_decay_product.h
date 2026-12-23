@@ -34,7 +34,7 @@ class BackgroundModule;
  * kQKick = p/T₀ = 10 (only v_kick is physical; the parent mass drops out).
  * Dimensionless daughter mass M = kQKick·ε/v.
  *
- * Perturbations (Task 4) evolve UNNORMALIZED multipoles ψ_ℓ = (Δf)_ℓ, which
+ * Perturbations evolve UNNORMALIZED multipoles ψ_ℓ = (Δf)_ℓ, which
  * stay regular through f = 0. Synchronous gauge only; no tensor slots; no
  * fluid approximation.
  */
@@ -96,10 +96,6 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
   double vkick() const {
     return vkick_;
   }
-  /** The daughter's mass over its energy at birth, √(1 − v²): in dcdm_wdm, its ε. */
-  double epsilon_retention() const {
-    return eps_;
-  }
   double energy_share() const {
     return energy_share_;
   }
@@ -111,9 +107,6 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
   }
   const std::vector<double>& u() const {
     return u_;
-  }
-  const std::vector<double>& u_edge() const {
-    return u_edge_;
   }
   /** Injection kernel width at u_cut: the analytic local quantile-bin width
    *  Δu_loc = [(F_hi−F_lo)/N] · H_fid(a) e^{+Γ t_fid(a)} / Γ  (a = e^{u_cut}/kQKick),
@@ -146,7 +139,7 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
    */
   void FillInjection(double a, double rho_dcdm, double* J, double* dJdlnq) const;
 
-  // ── Background (Task 2) ────────────────────────────────────────────────────
+  // ── Background ────────────────────────────────────────────────────
   void RegisterBackgroundIndices(int& index_bg) override;
   void RegisterIntegrationIndices(int& index_bi) override;
   void SetBackgroundInitialConditions(const BackgroundICContext& ctx) override;
@@ -191,7 +184,7 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
   void PrintNeffInfo() const override;
   void PrintMassInfo() const override;
 
-  // ── Perturbations (Task 4) ─────────────────────────────────────────────────
+  // ── Perturbations ─────────────────────────────────────────────────
 
   /** Adds the cached Limber order to the shared NCDM layout. The daughter is
    *  injected continuously, so its hierarchy is closed at the Limber distance
@@ -246,8 +239,8 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
                                          int& /*index_pt*/,
                                          const perturb_workspace* /*ppw*/,
                                          int /*gauge*/) override {}
-  /** Synchronous gauge only (guarded at CreateAll); base NCDM transform would
-   *  zero the injected ICs via GetDlnf0Dlnq() == 0. */
+  /** Synchronous gauge only (guarded at CreateAll); the base transform would replace the
+   *  injected initial conditions. */
   void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& /*layout*/,
                                      double* /*y*/,
                                      const PerturbIcContext& /*ctx*/) override {}
@@ -270,12 +263,6 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
   }
   int bi_dfdlnq_index() const {
     return index_bi_dfdlnq_;
-  }
-
- protected:
-  /** Only consumed by tensor derivs / base gauge transform, both disabled. */
-  double GetDlnf0Dlnq(int /*iq*/, const double* /*pvecback*/) const override {
-    return 0.;
   }
 
  private:

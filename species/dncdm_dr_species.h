@@ -51,7 +51,6 @@ class DNCDM_DR_Species : public DNCDMSector {
   static std::vector<Named> CreateAll(const SpeciesBuildContext& ctx);
 
   void SetBackgroundModule(const BackgroundModule* bgm) override;
-  void SetBackgroundInitialConditions(const BackgroundICContext& ctx) override;
 
   // Override to add DNCDM->DR decay source after children
   void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
@@ -83,12 +82,6 @@ class DNCDM_DR_Species : public DNCDMSector {
                                    int& index_pt,
                                    const perturb_workspace* ppw,
                                    int gauge) override;
-
-  void PerturbTensorDerivs(const BaseSpecies::PerturbLayout& base,
-                           double tau,
-                           const double* y,
-                           double* dy,
-                           const perturb_parameters_and_workspace& ppaw) const override;
 
   void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
                                      double* y,

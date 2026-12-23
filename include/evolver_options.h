@@ -101,12 +101,9 @@ struct EvolverOptions {
   /** Relative tolerance on the local error. */
   double rtol = 1.0e-6;
 
-  /** Floor on the error weight: the magnitude below which a variable is judged
-   *  in absolute rather than relative terms.
-   *
-   *  ndf15, etd and the explicit Runge-Kutta evolvers each hardwired 1e-15
-   *  independently; the default preserves that everywhere, and they now read it
-   *  from here. */
+  /** Where a variable stops being judged in relative terms: the error weight of ndf15 and
+   *  radau5 is max(|y|, abstol), that of etd and the explicit Runge-Kutta evolvers
+   *  max(|y|, abstol / rtol). */
   double abstol = kEvolverDefaultAbsTol;
 
   /* ---- dense output, honoured by every evolver --------------------------- */

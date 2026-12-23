@@ -57,7 +57,7 @@ class SignSwitchingLambdaSpecies : public LambdaSpecies, public PpfComponent {
                              double c_gamma_over_c);
 
   // ── Perturbations: the PPF closure's Gamma ───────────────────────────────────
-  struct PerturbLayout : LambdaSpecies::PerturbLayout {
+  struct PerturbLayout : BaseSpecies::PerturbLayout {
     int idx_Gamma = -1;
   };
   std::unique_ptr<BaseSpecies::PerturbLayout> CreatePerturbLayout() const override {

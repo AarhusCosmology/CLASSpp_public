@@ -438,10 +438,9 @@ DNCDMInvSpecies::DNCDMInvSpecies(std::unique_ptr<DNCDMSpecies> parent,
   const GridView boson_view{boson_->q_bg().data(),
                             boson_->dq_bg().data(),
                             static_cast<int>(boson_->q_bg().size())};
-  // cfg_, not the cfg parameter: the two are equal except that cfg_ carries the
-  // diagnostic overrides read above, and CreatePerturbScratch already builds the per-k
-  // perturbation kernels from cfg_. Both legs must see ONE Config, or f-bar and delta-f
-  // evolve under different effective rates -- i.e. two different physical models.
+  // cfg_ also builds the per-k perturbation kernels: both legs must see ONE Config, or
+  // f-bar and delta-f evolve under different effective rates -- i.e. two different
+  // physical models.
   kernel_ = std::make_unique<DecayTransitionKernel>(parent_view,
                                                     fermion_view,
                                                     boson_view,
@@ -466,9 +465,6 @@ DNCDMInvSpecies::DNCDMInvSpecies(std::unique_ptr<DNCDMSpecies> parent,
   diag_H_.assign(parent_->q_size(), 0.);
   diag_l_.assign(fermion_->q_bg().size(), 0.);
   diag_phi_.assign(boson_->q_bg().size(), 0.);
-
-  // The perturbation gather/scatter buffers are NOT members any more: they are
-  // per-k, allocated by CreatePerturbScratch and owned by the workspace.
 }
 
 void DNCDMInvSpecies::SetBackgroundModule(const BackgroundModule* bgm) {
@@ -629,19 +625,15 @@ void DNCDMInvSpecies::BuildReducedBasis(const double* background_table,
   const int fbase    = fermion_->bg_f_index();
   const int bbase    = boson_->bg_f_index();
 
-  reduced_basis_kernel_        = std::make_unique<DecayTransitionKernel>(parent_view,
-                                                                         fermion_view,
-                                                                         boson_view,
-                                                                         fermion_->statistics(),
-                                                                         boson_->statistics(),
-                                                                         cfg_,
-                                                                         fermion_bg_view,
-                                                                         boson_bg_view);
-  DecayTransitionKernel& probe = *reduced_basis_kernel_;
+  reduced_basis_kernel_ = std::make_unique<DecayTransitionKernel>(parent_view,
+                                                                  fermion_view,
+                                                                  boson_view,
+                                                                  fermion_->statistics(),
+                                                                  boson_->statistics(),
+                                                                  cfg_,
+                                                                  fermion_bg_view,
+                                                                  boson_bg_view);
   std::vector<double> fH(Np);
-  std::vector<double> diagH(Np);
-  std::vector<double> diagl(Nf);
-  std::vector<double> diagp(Nb);
 
   // Find the DECAY EPOCH: the row where the parent's comoving number falls fastest.
   //
@@ -682,7 +674,6 @@ void DNCDMInvSpecies::BuildReducedBasis(const double* background_table,
                     "of its initial comoving number, so there is no decay epoch to freeze a "
                     "basis at. Is Gamma too small for this run's a-range?",
                     name().c_str());
-  const double best_rate = n0;
 
   const double* bg = background_table + static_cast<size_t>(best_row) * row_stride;
   const double a   = bg[bgm_->index_bg_a_];
@@ -700,7 +691,7 @@ void DNCDMInvSpecies::BuildReducedBasis(const double* background_table,
     fphi[j] = bg[bbase + boson_->bg_index(j)];
   }
 
-  reduced_op_ = std::make_unique<ReducedCollisionOperator>(probe,
+  reduced_op_ = std::make_unique<ReducedCollisionOperator>(*reduced_basis_kernel_,
                                                            parent_view,
                                                            fermion_view,
                                                            boson_view,
@@ -712,12 +703,10 @@ void DNCDMInvSpecies::BuildReducedBasis(const double* background_table,
 
   fermion_->SetReducedBasis(reduced_moments_,
                             reduced_op_->psi(0),
-                            reduced_op_->gnorm(0),
                             reduced_op_->q_ref(0),
                             reduced_op_->alpha0(0));
   boson_->SetReducedBasis(reduced_moments_,
                           reduced_op_->psi(1),
-                          reduced_op_->gnorm(1),
                           reduced_op_->q_ref(1),
                           reduced_op_->alpha0(1));
 
@@ -729,7 +718,7 @@ void DNCDMInvSpecies::BuildReducedBasis(const double* background_table,
             name().c_str(),
             reduced_moments_,
             a,
-            best_rate,
+            n0,
             Nf + Nb,
             2 * reduced_moments_);
   }
@@ -1116,8 +1105,7 @@ void DNCDMInvSpecies::ApplyKernelPerturbDerivs(double a,
                                                const NCDMBaseSpecies::PerturbLayout& b_lay,
                                                const double* y,
                                                double* dy,
-                                               Scratch& scratch,
-                                               double k) const {
+                                               Scratch& scratch) const {
   const double m              = parent_->GetMass();
   const double Gamma          = parent_->Gamma();
   const int Np                = parent_->q_size();
@@ -1492,8 +1480,7 @@ void DNCDMInvSpecies::AddCouplingDerivs(double /*tau*/,
                            b_lay,
                            y,
                            dy,
-                           *scratch,
-                           ctx.k);
+                           *scratch);
 }
 
 void DNCDMInvSpecies::PerturbDerivsDiagonal(const BaseSpecies::PerturbLayout& /*layout*/,
@@ -1870,14 +1857,7 @@ void DNCDMInvSpecies::AddPerturbationOutput(OutputTable& row,
   // way to see whether a large delta_H = drho_H/rho_H is a harmless ratio of two
   // vanishing numbers or is genuinely driving the metric — the two look identical
   // in any normalized output.
-  double rho_H       = 0.;
-  double drho_H      = 0.;
-  double rpp_shear_H = 0.;
-  const auto se      = parent_->StressEnergy(*my.child_layouts[kParent], pv, y, pvecback, ppw);
-  rho_H              = se.rho;
-  drho_H             = se.delta_rho;
-  rpp_shear_H        = se.rho_plus_p_shear;
-  row.Set("rho_" + name() + "_H", rho_H);
-  row.Set("drho_" + name() + "_H", drho_H);
-  row.Set("rppshear_" + name() + "_H", rpp_shear_H);
+  row.Set("rho_" + name() + "_H", se_H.rho);
+  row.Set("drho_" + name() + "_H", se_H.delta_rho);
+  row.Set("rppshear_" + name() + "_H", se_H.rho_plus_p_shear);
 }

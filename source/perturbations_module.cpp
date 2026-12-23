@@ -103,7 +103,6 @@ PerturbationsModule::~PerturbationsModule() = default;
  * @param index_tp   Input: index of requested source function type
  * @param tau        Input: any value of conformal time
  * @param psource    Output: vector (already allocated) of source function as a function of k
- * @return the error status
  */
 
 void PerturbationsModule::perturb_sources_at_tau(
@@ -410,8 +409,6 @@ std::vector<OutputTable> PerturbationsModule::GetVectorTransferTables(double z) 
  * @param index_ic   Input: index of the initial condition
  * @param first_line Output: line of comment
  * @param ic_suffix  Output: suffix for the output file name
- * @return the error status
- *
  */
 
 void PerturbationsModule::perturb_output_firstline_and_ic_suffix(int index_ic,
@@ -522,8 +519,6 @@ std::vector<double> PerturbationsModule::GetLateTimeRedshifts() const {
  * - for each mode (scalar/vector/tensor): initialize the indices of
  *   relevant perturbations, integrate the differential system,
  *   compute and store the source functions.
- *
- * @return the error status
  */
 
 void PerturbationsModule::perturb_init() {
@@ -607,7 +602,8 @@ void PerturbationsModule::perturb_init() {
                 "matter.\n    Like in all previous CLASS and CLASSgal versions, this will be "
                 "inferred from the total matter density,\n    but it could make much more sense "
                 "physically to compute it from the CDM+baryon density only.\n    To get the latter "
-                "behavior you would just need to change one line in transfer.c:\n    search there "
+                "behavior you would just need to change one line in transfer_module.cpp:\n    "
+                "search there "
                 "for a comment starting with 'use here delta_cb'\n");
       }
     }
@@ -680,8 +676,6 @@ void PerturbationsModule::perturb_init() {
     /* As for tensors: one module-owned hierarchy for ur, and ncdm in the massless approximation;
        with vector_method = exact each ncdm species evolves its own. Only these source V in
        vector modes (class_public's set). */
-    evolve_vector_ur_   = false;
-    evolve_vector_ncdm_ = false;
     switch (ppt->vector_method) {
       case vm_massless_approximation:
         evolve_vector_ur_ = !resolved_.ur.empty() || all_species_.has_ncdm();
@@ -690,7 +684,6 @@ void PerturbationsModule::perturb_init() {
         evolve_vector_ur_ = !resolved_.ur.empty();
         if (all_species_.has_ncdm()) {
           class_test(has_decaying_ncdm, "Cannot evolve vector modes with decaying NCDM species.");
-          evolve_vector_ncdm_ = true;
         }
         break;
     }
@@ -703,9 +696,6 @@ void PerturbationsModule::perturb_init() {
   }
 
   if (ppt->has_tensors) {
-    evolve_tensor_ur_   = false;
-    evolve_tensor_ncdm_ = false;
-
     switch (ppt->tensor_method) {
       case tm_photons_only:
         break;
@@ -734,7 +724,7 @@ void PerturbationsModule::perturb_init() {
   class_test((pba->h > _h_BIG_) || (pba->h < _h_SMALL_),
              "Your value of pba->h=%e is out of the bounds [%e , %e] and could cause a crash of "
              "the perturbation ODE integration. If you want to force this barrier, you may comment "
-             "it out in perturbation.c",
+             "it out in perturbations_module.cpp",
              pba->h,
              _h_SMALL_,
              _h_BIG_);
@@ -743,7 +733,7 @@ void PerturbationsModule::perturb_init() {
                  (pba->Omega0_b * pba->h * pba->h > _omegab_BIG_),
              "Your value of omega_b=%e is out of the bounds [%e , %e] and could cause a crash of "
              "the perturbation ODE integration. If you want to force this barrier, you may comment "
-             "it out in perturbation.c",
+             "it out in perturbations_module.cpp",
              pba->Omega0_b * pba->h * pba->h,
              _omegab_SMALL_,
              _omegab_BIG_);
@@ -871,8 +861,6 @@ void PerturbationsModule::perturb_init() {
 
 /**
  * Initialize all indices and allocate most arrays in perturbs structure.
- *
- * @return the error status
  */
 
 void PerturbationsModule::perturb_indices_of_perturbs() {
@@ -909,30 +897,6 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
   late_sources_.resize(md_size_);
   ddlate_sources_.resize(md_size_);
 
-  /** - initialization of all flags to false (will eventually be set to true later) */
-
-  has_cmb_ = false;
-  has_lss_ = false;
-
-  has_source_t_            = false;
-  has_source_p_            = false;
-  has_source_delta_m_      = false;
-  has_source_delta_cb_     = false;
-  has_source_delta_tot_    = false;
-  has_source_theta_m_      = false;
-  has_source_theta_cb_     = false;
-  has_source_theta_tot_    = false;
-  has_source_phi_          = false;
-  has_source_phi_prime_    = false;
-  has_source_phi_plus_psi_ = false;
-  has_source_psi_          = false;
-  has_source_h_            = false;
-  has_source_h_prime_      = false;
-  has_source_eta_          = false;
-  has_source_eta_prime_    = false;
-  has_source_H_T_Nb_prime_ = false;
-  has_source_k2gamma_Nb_   = false;
-
   /** - source flags and indices, for sources that all modes have in
       common (temperature, polarization, ...). For temperature, the
       term t2 is always non-zero, while other terms are non-zero only
@@ -953,17 +917,6 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
   class_define_index(index_tp_t2_, has_source_t_, index_type, 1);
   class_define_index(index_tp_p_, has_source_p_, index_type, 1);
   index_type_common = index_type;
-
-  /* indices for perturbed recombination */
-
-  class_define_index(index_tp_perturbed_recombination_delta_temp_,
-                     ppt->has_perturbed_recombination,
-                     index_type,
-                     1);
-  class_define_index(index_tp_perturbed_recombination_delta_chi_,
-                     ppt->has_perturbed_recombination,
-                     index_type,
-                     1);
 
   /** - define k values with perturb_get_k_list() */
 
@@ -1172,11 +1125,6 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
       /* nothing specific, unlike for vectors and scalars! */
       tp_size_[index_md] = index_type;
 
-      /*
-        class_test(index_type == 0,
-        "inconsistent input: you asked for tensors, so you should have at least one non-zero tensor source type (temperature or polarization). Please adjust your input.");
-      */
-
       /** - --> only one initial condition for tensors*/
 
       index_ic = 0;
@@ -1198,8 +1146,6 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
  * For each type, compute the list of values of tau at which sources
  * will be sampled.  Knowing the number of tau values, allocate all
  * arrays of source functions.
- *
- * @return the error status
  */
 
 void PerturbationsModule::perturb_timesampling_for_sources() {
@@ -1507,8 +1453,6 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
 /**
  * Define the number of comoving wavenumbers using the information
  * passed in the precision structure.
- *
- * @return the error status
  */
 
 void PerturbationsModule::perturb_get_k_list() {
@@ -1989,18 +1933,6 @@ void PerturbationsModule::perturb_get_k_list() {
     }
   }
 
-  /* For testing, can be useful to print the k list in a file:
-
-     FILE * out=fopen("output/k","w");
-
-     for (index_k=0; index_k < k_size_[0]; index_k++) {
-
-     fprintf(out,"%e\n", k_[0][index_k], pba->K);
-
-     }
-     fclose(out);
-  */
-
   /** - finally, find the global k_min and k_max for the ensemble of all modes 9scalars, vectors, tensors) */
 
   k_min_ = _HUGE_;
@@ -2046,7 +1978,6 @@ void PerturbationsModule::perturb_get_k_list() {
  *
  * @param index_md Input: index of mode under consideration (scalar/.../tensor)
  * @param ppw        Input/Output: pointer to perturb_workspace structure which fields are allocated or filled here
- * @return the error status
  */
 
 void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace* ppw) {
@@ -2188,46 +2119,7 @@ void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace
   if (ppw->ap_size > 0) {
     ppw->approx.resize(ppw->ap_size);
   }
-
-  /** - For definiteness, initialize approximation flags to arbitrary
-      values (correct values are overwritten in
-      pertub_find_approximation_switches) */
-
-  if (_scalars_) {
-    ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_on);
-    ppw->approx[ppw->index_ap_rsa] = static_cast<int>(rsa_off);
-
-    if (resolved_.idm_dr_idr) {
-      ppw->approx[ppw->index_ap_rsa_idr] = static_cast<int>(rsa_idr_off);
-    }
-    if (resolved_.idm_dr_idr) {
-      ppw->approx[ppw->index_ap_tca_idm_dr] = static_cast<int>(tca_idm_dr_on);
-    }
-    if (!resolved_.ur.empty()) {
-      ppw->approx[ppw->index_ap_ufa] = static_cast<int>(ufa_off);
-    }
-    if (all_species_.has_ncdm()) {
-      ppw->approx[ppw->index_ap_ncdmfa] = static_cast<int>(ncdmfa_off);
-    }
-  }
-
-  if (_tensors_) {
-    ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_on);
-    ppw->approx[ppw->index_ap_rsa] = static_cast<int>(rsa_off);
-  }
-
-  /** - allocate fields where some of the perturbations are stored */
 }
-
-/**
- * Free the perturb_workspace structure. The perturb_vector '-->pv'
- * field owns its memory via std::unique_ptr and is released
- * automatically when the workspace is destroyed.
- *
- * @param index_md Input: index of mode under consideration (scalar/.../tensor)
- * @param ppw        Input: pointer to perturb_workspace structure to be freed
- * @return the error status
- */
 
 /**
  * Solve the perturbation evolution for a given mode, initial
@@ -2246,7 +2138,6 @@ void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace
  * @param index_ic   Input: index of initial condition under consideration (ad, iso...)
  * @param index_k    Input: index of wavenumber
  * @param ppw        Input: pointer to perturb_workspace structure containing index values and workspaces
- * @return the error status
  */
 
 void PerturbationsModule::perturb_solve(int index_md,
@@ -2268,15 +2159,6 @@ void PerturbationsModule::perturb_solve(int index_md,
 
   /* multipole */
   int l;
-
-  /* index running over time */
-  int index_tau;
-
-  /* number of values in the tau_sampling array that should be considered for a given mode */
-  int tau_actual_size;
-
-  /* running index over types (temperature, etc) */
-  int index_tp;
 
   /* Fourier mode */
   double k;
@@ -2325,11 +2207,6 @@ void PerturbationsModule::perturb_solve(int index_md,
     }
     ppw->streaming.Set(ppw->s_l);
   }
-
-  /** - maximum value of tau for which sources are calculated for this wavenumber */
-
-  /* by default, today */
-  tau_actual_size = tau_size_;
 
   /** - using bisection, compute minimum value of tau for which this
       wavenumber is integrated */
@@ -2491,7 +2368,7 @@ void PerturbationsModule::perturb_solve(int index_md,
                                     k,
                                     ppw,
                                     tau,
-                                    tau_sampling_[tau_actual_size - 1],
+                                    tau_sampling_[tau_size_ - 1],
                                     &interval_number,
                                     interval_number_of.data());
 
@@ -2511,7 +2388,7 @@ void PerturbationsModule::perturb_solve(int index_md,
                                         k,
                                         ppw,
                                         tau,
-                                        tau_sampling_[tau_actual_size - 1],
+                                        tau_sampling_[tau_size_ - 1],
                                         ppr->tol_tau_approx,
                                         interval_number,
                                         interval_number_of.data(),
@@ -2606,7 +2483,7 @@ void PerturbationsModule::perturb_solve(int index_md,
                               std::min(options.rtol, 1e-10));
     }
     options.x_sampling      = tau_sampling_.data();
-    options.x_sampling_size = tau_actual_size;
+    options.x_sampling_size = tau_size_;
     options.used_in_output  = ppw->pv->used_in_sources.data();
     options.output          = sources;
     if (print_variables_for_k) {
@@ -2652,10 +2529,10 @@ void PerturbationsModule::perturb_solve(int index_md,
       which cannot be formed analytically in the RHS because it needs the
       total shear derivative. Compute it here, output-only, as the analytic
       derivative of a cubic spline through the H_T_Nb'(tau) time series for
-      this k over the integrated region [0, tau_actual_size), and subtract it
+      this k, and subtract it
       from the partial k2gamma_Nb. */
-  if (has_source_k2gamma_Nb_ && index_md == index_md_scalars_ && tau_actual_size >= 2) {
-    const int n      = tau_actual_size;
+  if (has_source_k2gamma_Nb_ && index_md == index_md_scalars_ && tau_size_ >= 2) {
+    const int n      = tau_size_;
     const int stride = k_size_[index_md];
     const double* HTp =
         sources_[index_md][index_ic * tp_size_[index_md] + index_tp_H_T_Nb_prime_].data();
@@ -2681,21 +2558,6 @@ void PerturbationsModule::perturb_solve(int index_md,
     }
   }
 
-  /** - if perturbations were printed in a file, close the file */
-
-  //if (print_variables_for_k)
-  //  fclose(ppw->perturb_output_file);
-
-  /** - fill the source terms array with zeros for all times between
-      the last integrated time tau_max and tau_today. */
-
-  for (index_tau = tau_actual_size; index_tau < tau_size_; index_tau++) {
-    for (index_tp = 0; index_tp < tp_size_[index_md]; index_tp++) {
-      sources_[index_md][index_ic * tp_size_[index_md] + index_tp]
-              [index_tau * k_size_[index_md] + index_k] = 0.;
-    }
-  }
-
   /** - free quantities allocated at the beginning of the routine */
 
   ppw->pv.reset();
@@ -2707,8 +2569,6 @@ void PerturbationsModule::perturb_solve(int index_md,
  * Fill array of strings with the name of the 'k_output_values'
  * functions (transfer functions as a function of time, for fixed
  * values of k).
- *
- * @return the error status
  */
 
 void PerturbationsModule::perturb_prepare_k_output() {
@@ -2739,7 +2599,6 @@ void PerturbationsModule::perturb_prepare_k_output() {
  * @param tau_end            Input: final time of the perturbation integration
  * @param interval_number    Output: total number of intervals
  * @param interval_number_of Output: number of intervals with respect to each particular approximation
- * @return the error status
  */
 
 void PerturbationsModule::perturb_find_approximation_number(
@@ -2799,7 +2658,6 @@ void PerturbationsModule::perturb_find_approximation_number(
  * @param interval_number_of Input: number of intervals with respect to each particular approximation
  * @param interval_limit     Output: value of time at the boundary of the intervals: tau_ini, tau_switch1, ..., tau_end
  * @param interval_approx    Output: value of approximations in each interval
- * @return the error status
  */
 
 void PerturbationsModule::perturb_find_approximation_switches(
@@ -2889,10 +2747,6 @@ void PerturbationsModule::perturb_find_approximation_switches(
     }
 
     interval_limit[index_switch_tot] = tau_end;
-
-    class_test(index_switch_tot != interval_number,
-               "most probably two approximation switching time were found to be equal, which "
-               "cannot be handled\n");
 
     /** - store each approximation in chronological order */
 
@@ -3082,7 +2936,6 @@ void PerturbationsModule::perturb_find_approximation_switches(
  * @param tau        Input: conformal time
  * @param ppw        Input/Output: workspace containing in input the approximation scheme, the background/thermodynamics/metric quantities, and eventually the previous vector y; and in output the new vector y.
  * @param pa_old     Input: nullptr is we need to set y to initial conditions for a new wavenumber; points towards a perturb_approximations if we want to switch of approximation.
- * @return the error status
  */
 
 void PerturbationsModule::perturb_vector_init(
@@ -3820,7 +3673,6 @@ PerturbationsModule::VectorPhotonBaryonState PerturbationsModule::vector_photon_
  * @param k          Input: wavenumber
  * @param tau        Input: conformal time
  * @param ppw        Input/Output: workspace containing in input the approximation scheme, the background/thermodynamics/metric quantities, and eventually the previous vector y; and in output the new vector y.
- * @return the error status
  */
 
 void PerturbationsModule::perturb_initial_conditions(
@@ -4151,8 +4003,7 @@ void PerturbationsModule::perturb_initial_conditions(
           from ApplyInitialConditions, which runs in both gauges). This replaces
           the former inline per-species shift blocks and the relativistic re-seed
           in former section (e). */
-      ic_ctx.alpha       = alpha;
-      ic_ctx.alpha_prime = 0.;  // no species IC transform currently requires alpha'
+      ic_ctx.alpha = alpha;
       {
         size_t sp_idx = 0;
         for (const auto& sp : all_species_) {
@@ -4483,7 +4334,6 @@ void PerturbationsModule::perturb_initial_conditions(
  * @param k          Input: wavenumber
  * @param tau        Input: conformal time
  * @param ppw        Input/Output: in output contains the approximation to be used at this time
- * @return the error status
  */
 
 void PerturbationsModule::perturb_approximations(int index_md,
@@ -4592,7 +4442,6 @@ void PerturbationsModule::perturb_approximations(int index_md,
         }
         else {
           ppw->approx[ppw->index_ap_tca_idm_dr] = static_cast<int>(tca_idm_dr_off);
-          //printf("tca_idm_dr_off = %d\n",tau);
         }
       }
     }
@@ -4611,31 +4460,17 @@ void PerturbationsModule::perturb_approximations(int index_md,
     /* interacting dark radiation free streaming approximation*/
     if (resolved_.idm_dr_idr) {
       const auto& idm_idr = *resolved_.idm_dr_idr;
-      if (idm_idr.idm_dr().IsPresent()) {
-        /* IDM_DR component present: apply nindex_idm_dr threshold */
-        if ((tau / tau_k > ppr->idr_streaming_trigger_tau_over_tau_k) &&
-            ((tau > thermodynamics_module_->tau_idr_free_streaming_) &&
-             (idm_idr.idm_dr().nindex_idm_dr() >= 2)) &&
-            (ppr->idr_streaming_approximation != static_cast<int>(rsa_idr_method::rsa_idr_none))) {
-          ppw->approx[ppw->index_ap_rsa_idr] = static_cast<int>(rsa_idr_on);
-        }
-
-        else {
-          ppw->approx[ppw->index_ap_rsa_idr] = static_cast<int>(rsa_idr_off);
-        }
+      /* a fluid never streams freely, and neither does radiation that couples late
+         (nindex_idm_dr < 2) */
+      if ((resolved_.idr_nature == idr_free_streaming) &&
+          (tau / tau_k > ppr->idr_streaming_trigger_tau_over_tau_k) &&
+          (tau > thermodynamics_module_->tau_idr_free_streaming_) &&
+          (!idm_idr.has_idm_dr() || (idm_idr.idm_dr().nindex_idm_dr() >= 2)) &&
+          (ppr->idr_streaming_approximation != static_cast<int>(rsa_idr_method::rsa_idr_none))) {
+        ppw->approx[ppw->index_ap_rsa_idr] = static_cast<int>(rsa_idr_on);
       }
-
       else {
-        /* IDR alone (no IDM_DR): simpler threshold */
-        if ((tau / tau_k > ppr->idr_streaming_trigger_tau_over_tau_k) &&
-            (tau > thermodynamics_module_->tau_idr_free_streaming_) &&
-            (ppr->idr_streaming_approximation != static_cast<int>(rsa_idr_method::rsa_idr_none))) {
-          ppw->approx[ppw->index_ap_rsa_idr] = static_cast<int>(rsa_idr_on);
-        }
-
-        else {
-          ppw->approx[ppw->index_ap_rsa_idr] = static_cast<int>(rsa_idr_off);
-        }
+        ppw->approx[ppw->index_ap_rsa_idr] = static_cast<int>(rsa_idr_off);
       }
     }
 
@@ -4757,7 +4592,6 @@ void PerturbationsModule::perturb_approximations(int index_md,
  * @param tau        Input: conformal time
  * @param y          Input: vector of perturbations (those integrated over time) (already allocated)
  * @param ppw        Input/Output: in output contains the updated metric perturbations
- * @return the error status
  */
 
 void PerturbationsModule::perturb_einstein(
@@ -5066,20 +4900,8 @@ void PerturbationsModule::perturb_total_stress_energy(int index_md,
     }
 
     /** - --> ncdm contribution to gravitational wave source: */
-    if (evolve_tensor_ncdm_) {
-      for (size_t i = 0; i < all_species_.size(); ++i) {
-        const BaseSpecies* sp = all_species_[i];
-        if (dynamic_cast<const NCDMSpecies*>(sp)) {
-          sp->ContributeTensorGwSource(*ppw->pv->species_layouts[i], a, y, ppw);
-        }
-        else if (const auto* composite = dynamic_cast<const DNCDM_DR_Species*>(sp)) {
-          composite->dncdm().ContributeTensorGwSource(DNCDM_DR_Species::dncdm_layout(
-                                                          *ppw->pv->species_layouts[i]),
-                                                      a,
-                                                      y,
-                                                      ppw);
-        }
-      }
+    for (const auto& [species, layout] : ppw->pv->active_species) {
+      species->ContributeTensorGwSource(*layout, a, y, ppw);
     }
   }
 }
@@ -5161,8 +4983,6 @@ void PerturbationsModule::perturb_matter_sources(double k, perturb_workspace* pp
  * @param dy                       Input: vector of time derivative of perturbations
  * @param index_tau                Input: index in the array tau_sampling
  * @param pppaw Input/Output: in input, all parameters needed by perturb_derivs, in output, source terms
- * @param error_message            Output: error message
- * @return the error status
  */
 
 void PerturbationsModule::perturb_sources(
@@ -5623,8 +5443,6 @@ void PerturbationsModule::perturb_sources(
  * @param y                        Input: vector of perturbations
  * @param dy                       Input: vector of its derivatives (already allocated)
  * @param pppaw Input: fixed parameters (e.g. indices)
- * @param error_message            Output: error message
- *
  */
 
 void PerturbationsModule::perturb_print_variables(double tau,
@@ -5811,20 +5629,6 @@ void PerturbationsModule::perturb_print_variables(double tau,
 }
 
 /**
- * Compute derivative of all perturbations to be integrated
- *
- * For each mode (scalar/vector/tensor) and each wavenumber k, this
- * function computes the derivative of all values in the vector of
- * perturbed variables to be integrated.
- *
- * @param tau                      Input: conformal time
- * @param y                        Input: vector of perturbations
- * @param dy                       Output: vector of its derivatives (already allocated)
- * @param pppaw Input/Output: in input, fixed parameters (e.g. indices); in output, background and thermo quantities evaluated at tau.
- * @param error_message            Output: error message
- */
-
-/**
  * Background and thermodynamics quantities at tau, in ppw->pvecback and ppw->pvecthermo.
  *
  * Every callback of the evolver (derivatives, their diagonal, sources, output) gets them here,
@@ -5877,6 +5681,18 @@ void PerturbationsModule::perturb_derivs_diagonal(double tau,
   }
 }
 
+/**
+ * Compute derivative of all perturbations to be integrated
+ *
+ * For each mode (scalar/vector/tensor) and each wavenumber k, this
+ * function computes the derivative of all values in the vector of
+ * perturbed variables to be integrated.
+ *
+ * @param tau                      Input: conformal time
+ * @param y                        Input: vector of perturbations
+ * @param dy                       Output: vector of its derivatives (already allocated)
+ * @param pppaw Input/Output: in input, fixed parameters (e.g. indices); in output, background and thermo quantities evaluated at tau.
+ */
 void PerturbationsModule::perturb_derivs(double tau,
                                          double* y,
                                          double* dy,
@@ -5968,7 +5784,6 @@ void PerturbationsModule::perturb_derivs(double tau,
     const auto& b_dr_lay = static_cast<const BaryonsSpecies::PerturbLayout&>(*pv->baryon_layout);
     double delta_b       = y[b_dr_lay.idx_delta];
     double theta_b       = y[b_dr_lay.idx_theta];
-    double cb2           = pvecthermo[thermodynamics_module_->index_th_cb2_];
 
     /** - --> (b) perturbed recombination **/
 
@@ -6070,7 +5885,6 @@ void PerturbationsModule::perturb_derivs(double tau,
       ctx.theta_b           = theta_b;
       ctx.b_idx_theta       = b_dr_lay.idx_theta;
       ctx.R                 = R;
-      ctx.cb2               = cb2;
     }
 
     /** - --> (e) BEGINNING OF ACTUAL SYSTEM OF EQUATIONS OF EVOLUTION */
@@ -6239,7 +6053,6 @@ void PerturbationsModule::perturb_derivs(double tau,
  *
  * @param y                        Input: vector of perturbations
  * @param pppaw Input/Output: in input, fixed parameters (e.g. indices); in output, slip and shear
- * @param error_message            Output: error message
  */
 
 void PerturbationsModule::perturb_tca_slip_and_shear(const double* y,

@@ -206,29 +206,6 @@ struct ErkControllerConfig {
   double pi_beta                    = 0.04; /* PI memory exponent; Hairer's DOPRI5 default */
 };
 
-/* The process-wide evolver_erk_configure/evolver_erk_config pair is GONE. The
-   controller settings now travel in EvolverOptions::erk, per call. They were
-   global because the old sixteen-argument evolver signature had nowhere to put
-   them, which meant three modules each re-establishing them before evolving with
-   the same warning comment about Cosmology being lazy -- and a fourth evolving
-   module that forgot would silently inherit another cosmology's controller.
-   See docs/superpowers/specs/2026-09-06-evolver-options-design.md. */
-
-/** Aggregate step statistics, accumulated across threads when enabled. */
-struct ErkStats {
-  long long steps_accepted = 0;
-  long long steps_rejected = 0;
-  long long derivs_calls   = 0;
-  long long dense_points   = 0; /* output points served by the continuous extension */
-  long long exact_points   = 0; /* output points that landed exactly on a step end */
-};
-
-/* The process-wide stats API is GONE, as the controller config already was.
-   Counters now travel in EvolverOptions::stats, per call: they need no
-   synchronisation there, so the relaxed atomics -- a per-STEP cost the profiling
-   binary had an environment variable to switch off before timing -- are gone
-   too, and ndf15 reports through exactly the same struct. */
-
 /**
  * Where the steps and the rejections actually happen.
  *
@@ -261,13 +238,8 @@ struct ErkHistograms {
   }
 };
 
-/* Histogram accumulation is a SEPARATE switch from the counters: it costs four
-   more atomic increments per step, which is enough to move a wall-time
-   measurement, and the counters are wanted in every benchmark while the
-   histograms are wanted only when diagnosing the controller. */
-/* Histograms likewise travel in EvolverOptions::histograms. Unlike the counters
-   they are NOT free -- each step costs a log10 to find its bin -- so a null
-   pointer, meaning "not collecting", is the gate. */
+/* Histograms travel in EvolverOptions::histograms. Each step costs a log10 to find its bin, so
+   a null pointer, meaning "not collecting", is the gate. */
 
 namespace erk_detail {
 /** Count one step, and bin it if histograms are being collected.

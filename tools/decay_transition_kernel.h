@@ -695,38 +695,6 @@ class DecayTransitionKernel {
                                      double* __restrict dF_l,
                                      double* __restrict dF_phi) const;
 
-  /** Per-bin decomposition of a daughter's background RHS with respect to that bin's
-   *  OWN occupation. Given the parent's f, the daughters' RHS is LINEAR in each
-   *  daughter's f-vector, so for daughter bin k
-   *
-   *      df_k = gain_k + diag_k * f_k,
-   *
-   *  with gain_k the transitions' f-independent part. There is no off-diagonal term:
-   *  the lumped loss couples a bin only to itself, which is exactly what makes the
-   *  operator positivity-preserving.
-   *
-   *  WHY IT EXISTS. gain_k is the RHS the bin would see at f_k = 0. If it is negative,
-   *  the operator drives an empty bin to a NEGATIVE occupation -- a property of the
-   *  right-hand side, not of the integrator, so no step-size control, state clamp or
-   *  change of variable can prevent it. That is the distinction between "the solver
-   *  overshot" and "the discretisation is not positivity-preserving".
-   *
-   *  Requires a prior PrepareTransitions for the state being diagnosed.
-   *
-   *  ⚠ Describes the LINEAR-gather decomposition. Under Config::balanced_gather the
-   *  band factor is no longer affine in the daughter's own occupation (the gathered
-   *  value carries it too, through the log-odds chain factor), so gain + diag*f is a
-   *  tangent line rather than an identity and this function has not been extended to
-   *  report it. It currently has no consumer; extend it before giving it one. */
-  struct PositivityTerms {
-    std::vector<double> gain, diag;
-    void Resize(int n) {
-      gain.assign(n, 0.);
-      diag.assign(n, 0.);
-    }
-  };
-  void PositivityDecomposition(PositivityTerms& fermion_out, PositivityTerms& boson_out) const;
-
   /** Per-bin d(df_i)/d(f_i) of the collision RHS, for all three species at once.
    *
    *  This is the stiff part of the network, and it is EXACTLY the diagonal: Lambda is
@@ -741,9 +709,7 @@ class DecayTransitionKernel {
    *  eigenvalue of the whole network over the epochs that carry the steps.
    *
    *  No allocation and no gain term: this is a hot path, called once per attempted
-   *  step, unlike PositivityDecomposition which is a throttled diagnostic. The two
-   *  necessarily share structure, so decay_kernel_test pins them against a
-   *  finite-difference Jacobian rather than against each other.
+   *  step. decay_kernel_test pins it against a finite-difference Jacobian.
    *
    *  Units: invariant under the caller's stored/bare occupation rescaling, since f and
    *  df are scaled by the same constant. Requires a prior PrepareTransitions. */

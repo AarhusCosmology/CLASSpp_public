@@ -7,25 +7,22 @@ transfer slot without naming it makes the sum come up short by exactly that
 child's weight in rho_tot, which is what this test catches.
 """
 import numpy as np
-import pytest
 
-from gen_transfer_golden import COMMON, CASES
 from classy import Class
+
+DCDM_DR = {
+    "output": "mTk,vTk",
+    "gauge": "synchronous",
+    "P_k_max_1/Mpc": 1.0,
+    "z_pk": 0.0,
+    "Omega_ini_dcdm": 0.01,
+    "Gamma_dcdm": 100.0,
+    "N_ur": 3.044,
+}
 
 # Species whose background rho column is not named `(.)rho_<suffix>` after the
 # `d_<suffix>` transfer column. DR channels are the only irregular ones.
 RHO_COLUMN_OVERRIDES = {"DR": "(.)rho_dr"}
-
-
-def rho_and_transfer(extra):
-    cosmo = Class()
-    cosmo.set({**COMMON, **extra})
-    try:
-        cosmo.compute()
-        return cosmo.get_transfer(), cosmo.get_background()
-    finally:
-        cosmo.struct_cleanup()
-        cosmo.empty()
 
 
 def test_dcdm_dr_delta_tot_is_reconstructible():
@@ -35,7 +32,8 @@ def test_dcdm_dr_delta_tot_is_reconstructible():
     computed every step and thrown away and this sum was short by the dcdm
     weight in rho_tot (7.8e-3).
     """
-    tk, bg = rho_and_transfer(CASES["dcdm_dr"])
+    cosmo = Class(DCDM_DR)
+    tk, bg = cosmo.get_transfer(), cosmo.get_background()
 
     z = bg["z"][::-1]
 

@@ -188,7 +188,6 @@ static void test_dot_fluid_full_set() {
   fc.set("de.cs2", "1.0");
   fc.set("de.use_ppf", "no");
   fc.set("de.equation_of_state", "CLP");
-  fc.set("de.Omega_EDE", "0.01");
   fc.set("de.c_gamma_over_c", "0.4");
   TranslateSingleInstanceDotSyntax(&fc);
   assert(*fc.get<std::string>("Omega_fld") == "0.7");
@@ -197,7 +196,6 @@ static void test_dot_fluid_full_set() {
   assert(*fc.get<std::string>("cs2_fld") == "1.0");
   assert(*fc.get<std::string>("use_ppf") == "no");
   assert(*fc.get<std::string>("fluid_equation_of_state") == "CLP");
-  assert(*fc.get<std::string>("Omega_EDE") == "0.01");
   assert(*fc.get<std::string>("c_gamma_over_c_fld") == "0.4");
 }
 

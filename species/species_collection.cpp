@@ -35,8 +35,8 @@ void SpeciesCollection::freeze() {
   for (auto& entry : species_) {
     entry.species->FinalizeMatterClassification();
   }
-  auto* photons_slot = find("Photons");
-  auto* baryons_slot = find("Baryons");
+  const auto* photons_slot = find("Photons");
+  const auto* baryons_slot = find("Baryons");
   if (!photons_slot) {
     throw std::logic_error("SpeciesCollection::freeze: Photons species missing");
   }
@@ -62,35 +62,19 @@ void SpeciesCollection::freeze() {
   frozen_ = true;
 }
 
-namespace {
-template <class Vec>
-auto find_impl(Vec& v, const std::string& key) -> decltype(&v[0].species) {
-  for (auto& e : v) {
+bool SpeciesCollection::contains(const std::string& key) const {
+  return find(key) != nullptr;
+}
+
+const std::unique_ptr<BaseSpecies>* SpeciesCollection::find(const std::string& key) const {
+  for (const auto& e : species_) {
     if (e.key == key) {
       return &e.species;
     }
   }
   return nullptr;
 }
-}  // namespace
 
-bool SpeciesCollection::contains(const std::string& key) const {
-  return find(key) != nullptr;
-}
-
-std::unique_ptr<BaseSpecies>* SpeciesCollection::find(const std::string& key) {
-  return find_impl(species_, key);
-}
-const std::unique_ptr<BaseSpecies>* SpeciesCollection::find(const std::string& key) const {
-  return find_impl(species_, key);
-}
-
-std::unique_ptr<BaseSpecies>& SpeciesCollection::at(const std::string& key) {
-  if (auto* p = find(key)) {
-    return *p;
-  }
-  throw std::out_of_range("SpeciesCollection::at: no species with key '" + key + "'");
-}
 const std::unique_ptr<BaseSpecies>& SpeciesCollection::at(const std::string& key) const {
   if (const auto* p = find(key)) {
     return *p;

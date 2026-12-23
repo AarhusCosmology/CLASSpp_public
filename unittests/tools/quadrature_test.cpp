@@ -84,8 +84,6 @@ void test_manual_selection() {
                               N,
                               0.,
                               qm_FermiDirac,
-                              nullptr,
-                              0,
                               fermi_dirac_distribution,
                               gb));
   check_power_moments(x, w);

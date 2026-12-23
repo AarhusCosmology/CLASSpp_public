@@ -1,7 +1,6 @@
 #include "species/species_input.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -25,16 +24,6 @@ std::string SpeciesInput::qualify(const std::string& field) const {
 }
 
 namespace {
-
-int ParseIntValue(const std::string& value, const std::string& field_name) {
-  char* end   = nullptr;
-  long parsed = std::strtol(value.c_str(), &end, 10);
-  class_test_severe((end == value.c_str()) || (*end != '\0'),
-                    "dot-syntax field '%s' must be an integer, got '%s'",
-                    field_name.c_str(),
-                    value.c_str());
-  return static_cast<int>(parsed);
-}
 
 struct DotFieldMap {
   std::string_view dot;
@@ -68,7 +57,6 @@ const std::vector<SingleInstanceSpec>& SingleInstanceTable() {
         {"w0", "w0_fld"},
         {"wa", "wa_fld"},
         {"cs2", "cs2_fld"},
-        {"Omega_EDE", "Omega_EDE"},
         {"c_gamma_over_c", "c_gamma_over_c_fld"},
         {"use_ppf", "use_ppf"},
         {"equation_of_state", "fluid_equation_of_state"}}},

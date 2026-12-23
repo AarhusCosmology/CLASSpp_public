@@ -104,10 +104,6 @@ void DNCDM_DR_Species::SetBackgroundModule(const BackgroundModule* bgm) {
   CompositeSpecies::SetBackgroundModule(bgm);
 }
 
-void DNCDM_DR_Species::SetBackgroundInitialConditions(const BackgroundICContext& ctx) {
-  CompositeSpecies::SetBackgroundInitialConditions(ctx);
-}
-
 void DNCDM_DR_Species::BackgroundDerivs(double tau,
                                         const double* y,
                                         double* dy,
@@ -138,16 +134,6 @@ void DNCDM_DR_Species::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& b
      See design spec section B.3 for the y-vector reorder rationale. */
   dr_sp_->RegisterPerturbationIndices(*my.child_layouts[kDr], pv, ppr, index_pt, ppw, gauge);
   dncdm_->RegisterPerturbationIndices(*my.child_layouts[kDncdm], pv, ppr, index_pt, ppw, gauge);
-}
-
-void DNCDM_DR_Species::PerturbTensorDerivs(const BaseSpecies::PerturbLayout& base,
-                                           double tau,
-                                           const double* y,
-                                           double* dy,
-                                           const perturb_parameters_and_workspace& ppaw) const {
-  // DNCDMSpecies inherits NCDMBaseSpecies::PerturbTensorDerivs.
-  // GetDlnf0Dlnq is overridden by DNCDMSpecies to use pvecback.
-  dncdm_->PerturbTensorDerivs(dncdm_layout(base), tau, y, dy, ppaw);
 }
 
 void DNCDM_DR_Species::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
@@ -334,5 +320,3 @@ void DNCDM_DR_Species::AddCouplingDerivs(double /*tau*/,
     dy[base + 0] += rprime_dr * ctx.metric_euler / (k * k);
   }
 }
-
-// ── Output ────────────────────────────────────────────────────────────────────

@@ -681,7 +681,6 @@ Named DNCDMProxySpecies::Create(std::unique_ptr<DNCDMSpecies> parent,
                                                                cfg,
                                                                ctx.pba,
                                                                ctx.bgm);
-  composite->n_parent_   = n_parent;
   composite->n_daughter_ = n_daughter;
   composite->f_ini_l_    = in.get_or("dr_f_ini_l", 1.0);
   composite->f_ini_phi_  = in.get_or("dr_f_ini_phi", 0.0);
@@ -910,8 +909,7 @@ void DNCDMProxySpecies::ComputeDerivedBackground(double a,
 
   // Gross transitions PER CHANNEL, per bare parent dof. Each rate built from it
   // below picks up its own leg's multiplicity, exactly as in the kernel: the parent
-  // sees n_daughter channels, a daughter dof is fed by n_parent species, and phi
-  // counts every channel.
+  // sees n_daughter channels, a daughter dof one, and phi counts every channel.
   double gross_channel = 0.;
   for (int i = 0; i < Np; ++i) {
     const double eps  = std::sqrt(q[i] * q[i] + a * a * m * m);
@@ -974,8 +972,8 @@ void DNCDMProxySpecies::ComputeDerivedBackground(double a,
   pvecback[index_bg_n_phi_] = N_phi * BareFactorNumber(a);
   // One leg factor each, numerator and denominator both per dof.
   pvecback[index_bg_nu_H_]   = (N_H > 0.) ? gross / N_H : 0.;
-  pvecback[index_bg_nu_l_]   = (N_l > 0.) ? n_parent_ * gross_channel / N_l : 0.;
-  pvecback[index_bg_nu_phi_] = (N_phi > 0.) ? n_parent_ * n_daughter_ * gross_channel / N_phi : 0.;
+  pvecback[index_bg_nu_l_]   = (N_l > 0.) ? gross_channel / N_l : 0.;
+  pvecback[index_bg_nu_phi_] = (N_phi > 0.) ? n_daughter_ * gross_channel / N_phi : 0.;
 }
 
 double DNCDMProxySpecies::BareFactorNumber(double a) const {
@@ -1056,9 +1054,7 @@ void DNCDMProxySpecies::BackgroundDerivs(double tau,
                                          const double* pvecback) {
   CompositeSpecies::BackgroundDerivs(tau, y, dy, pvecback);
   const double a_bg = pvecback[bgm_->index_bg_a_];
-  pvecback_row_     = pvecback;  // read by the extinction cut; valid for this call only
   ApplyKernelBackgroundDerivs(a_bg, y, dy, a_bg * pvecback[bgm_->index_bg_H_]);
-  pvecback_row_ = nullptr;
 }
 
 void DNCDMProxySpecies::BackgroundDerivsDiagonal(double tau,
@@ -1340,10 +1336,6 @@ void DNCDMProxySpecies::AddCouplingDerivs(double /*tau*/,
     }
   }
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Perturbation output (children write their own transfer columns)
-// ─────────────────────────────────────────────────────────────────────────────
 
 // ─────────────────────────────────────────────────────────────────────────────
 // k_output time series

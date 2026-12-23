@@ -104,7 +104,6 @@ class DNCDMSpecies : public NCDMBaseSpecies {
 
   // ── Perturbations ────────────────────────────────────────────────────────
 
-  // Layout-based scalar register (writes both layout and legacy pv arrays).
   void RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
                                    perturb_vector* pv,
                                    const precision* ppr,
@@ -156,9 +155,6 @@ class DNCDMSpecies : public NCDMBaseSpecies {
   int bg_number_index() const {
     return index_bg_number_;
   }
-  int bg_pseudo_p_index() const {
-    return index_bg_pseudo_p_;
-  }
   int bg_lnf_index() const {
     return index_bg_lnf_decay_dr1_;
   }
@@ -188,10 +184,6 @@ class DNCDMSpecies : public NCDMBaseSpecies {
     return q_;
   }
 
-  // Override GetRescaledParameters to use dq_ (not standard w_ weights)
-  std::tuple<double, double> GetRescaledParameters(double a,
-                                                   const double* lnf_array) const override;
-
   /**
    * Returns rescaled (delta, theta, shear) for this decaying NCDM flavor.
    * Rescaling subtracts a common lnN from every lnf to prevent exp(lnf)
@@ -219,13 +211,8 @@ class DNCDMSpecies : public NCDMBaseSpecies {
   double GetDlnf0Dlnq(int iq, const double* pvecback) const override {
     return pvecback[index_bg_dlnfdlnq_decay_ + iq] + (iq == q_size() - 1 ? dlnf0_dlnq_cut_ : 0.);
   }
-  double GetW0ForGwSource(int iq, const double* pvecback) const override {
-    return dq_[iq] * std::exp(pvecback[index_bg_lnf_decay_dr1_ + iq]);
-  }
 
  private:
-  const background* pba_;
-
   // Deferred closure stash (instance-name constructor only).
   // Set when the user specifies Omega_ini/omega_ini or Neff_ini; CreateAll
   // applies SetDeg_from_Omega_ini once a_ini is available.

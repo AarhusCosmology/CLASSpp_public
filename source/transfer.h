@@ -65,9 +65,6 @@ struct transfers {
 
   //@{
 
-  bool initialise_HIS_cache =
-      false; /**< only true if we are using CLASS for setting up a cache of HIS structures */
-
   short transfer_verbose =
       0; /**< flag regulating the amount of information sent to standard output (none if set to zero) */
 

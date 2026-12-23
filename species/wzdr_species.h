@@ -170,7 +170,6 @@ class WZDRSpecies : public BaseSpecies {
   int spinstat_;
   double Omega_IR_;
   const BackgroundModule* bgm_ = nullptr;
-  int index_bg_p_              = -1;
   int index_bg_cs2_            = -1;
   int index_tp_delta_          = -1;
   int index_tp_theta_          = -1;

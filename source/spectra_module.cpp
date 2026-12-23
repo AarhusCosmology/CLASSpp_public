@@ -63,12 +63,6 @@ std::map<std::string, int> SpectraModule::cl_output_index_map() const {
       }
     }
   }
-  if (has_td_) {
-    for (int index_d1 = 0; index_d1 < d_size_; index_d1++) {
-      std::string key = "T-dens[" + std::to_string(index_d1 + 1) + "]";
-      index_map[key]  = index++;
-    }
-  }
   if (has_pd_) {
     for (int index_d1 = 0; index_d1 < d_size_; index_d1++) {
       std::string key = "phi-dens[" + std::to_string(index_d1 + 1) + "]";
@@ -83,12 +77,6 @@ std::map<std::string, int> SpectraModule::cl_output_index_map() const {
                           std::to_string(index_d2 + 1) + "]";
         index_map[key]  = index++;
       }
-    }
-  }
-  if (has_tl_) {
-    for (int index_d1 = 0; index_d1 < d_size_; index_d1++) {
-      std::string key = "T-lens[" + std::to_string(index_d1 + 1) + "]";
-      index_map[key]  = index++;
     }
   }
   if (has_dl_) {
@@ -176,7 +164,6 @@ std::map<std::string, std::vector<double>> SpectraModule::cl_output(int lmax, in
  * @param cl_tot     Output: total \f$C_l\f$'s for all types (TT, TE, EE, etc..)
  * @param cl_md      Output: \f$C_l\f$'s for all types (TT, TE, EE, etc..) decomposed mode by mode (scalar, tensor, ...) when relevant
  * @param cl_md_ic   Output: \f$C_l\f$'s for all types (TT, TE, EE, etc..) decomposed by pairs of initial conditions (adiabatic, isocurvatures) for each mode (usually, only for the scalar mode) when relevant
- * @return the error status
  */
 
 void SpectraModule::spectra_cl_at_l(
@@ -395,8 +382,6 @@ void SpectraModule::spectra_cl_at_l(
 /**
  * This routine initializes the spectra structure (in particular,
  * computes table of anisotropy and Fourier spectra \f$ C_l^{X}, P(k), ... \f$)
- *
- * @return the error status
  */
 
 void SpectraModule::spectra_init() {
@@ -420,337 +405,185 @@ void SpectraModule::spectra_init() {
 
   spectra_indices();
 
-  /** - deal with \f$ C_l\f$'s, if any */
-
-  if (ppt->has_cls) {
-    spectra_cls();
-  }
-  else {
-    ct_size_ = 0;
-  }
+  spectra_cls();
 }
 
 /**
  * This routine defines indices and allocates tables in the spectra structure
- *
- * @return the error status
  */
 
 void SpectraModule::spectra_indices() {
-  int index_ct;
+  md_size_     = perturbations_module_->md_size_;
+  ic_size_     = primordial_module_->ic_size_;
+  ic_ic_size_  = primordial_module_->ic_ic_size_;
+  is_non_zero_ = primordial_module_->is_non_zero_;
 
-  md_size_ = perturbations_module_->md_size_;
-  if (ppt->has_scalars) {
-    index_md_scalars_ = perturbations_module_->index_md_scalars_;
+  const bool temperature      = ppt->has_cl_cmb_temperature;
+  const bool polarization     = ppt->has_cl_cmb_polarization;
+  const bool scalar_lcmb      = ppt->has_scalars && ppt->has_cl_cmb_lensing_potential;
+  const bool scalar_density   = ppt->has_scalars && ppt->has_cl_number_count;
+  const bool scalar_potential = ppt->has_scalars && ppt->has_cl_lensing_potential;
+
+  if (scalar_density || scalar_potential) {
+    d_size_ = ppt->selection_num;
   }
+  const int num_missing_pairs = (d_size_ - psp->non_diag) * (d_size_ - 1 - psp->non_diag);
 
-  ic_size_.resize(md_size_);
+  int index_ct = 0;
 
-  ic_ic_size_.resize(md_size_);
+  /* types of C_l's relevant for scalars, vectors and tensors */
+  has_tt_ = temperature;
+  class_define_index(index_ct_tt_, has_tt_, index_ct, 1);
+  has_ee_ = polarization;
+  class_define_index(index_ct_ee_, has_ee_, index_ct, 1);
+  has_te_ = temperature && polarization;
+  class_define_index(index_ct_te_, has_te_, index_ct, 1);
+  has_bb_ = polarization;
+  class_define_index(index_ct_bb_, has_bb_, index_ct, 1);
 
-  is_non_zero_.resize(md_size_);
+  /* types of C_l's relevant only for scalars. There is no C_l^Td and no C_l^Tl (temperature with
+     density or galaxy lensing): they would need a very good sampling of the transfer functions
+     over a wide range of k. */
+  has_pp_ = scalar_lcmb;
+  class_define_index(index_ct_pp_, has_pp_, index_ct, 1);
+  has_tp_ = temperature && scalar_lcmb;
+  class_define_index(index_ct_tp_, has_tp_, index_ct, 1);
+  has_ep_ = polarization && scalar_lcmb;
+  class_define_index(index_ct_ep_, has_ep_, index_ct, 1);
+  has_dd_ = scalar_density;
+  class_define_index(index_ct_dd_,
+                     has_dd_,
+                     index_ct,
+                     (d_size_ * (d_size_ + 1) - num_missing_pairs) / 2);
+  has_pd_ = scalar_lcmb && scalar_density;
+  class_define_index(index_ct_pd_, has_pd_, index_ct, d_size_);
+  has_ll_ = scalar_potential;
+  class_define_index(index_ct_ll_,
+                     has_ll_,
+                     index_ct,
+                     (d_size_ * (d_size_ + 1) - num_missing_pairs) / 2);
+  has_dl_ = scalar_density && scalar_potential;
+  class_define_index(index_ct_dl_, has_dl_, index_ct, d_size_ * d_size_ - num_missing_pairs);
 
+  ct_size_ = index_ct;
+
+  /* infer from input quantities the l_max for each mode and type,
+     l_max_ct[index_md][index_type].  Maximize it over index_ct, and
+     then over index_md. */
+
+  l_max_.resize(md_size_);
+  l_max_ct_.resize(md_size_);
   for (int index_md = 0; index_md < md_size_; index_md++) {
-    ic_size_[index_md]    = primordial_module_->ic_size_[index_md];
-    ic_ic_size_[index_md] = primordial_module_->ic_ic_size_[index_md];
-    is_non_zero_[index_md].resize(ic_ic_size_[index_md]);
-    for (int index_ic1_ic2 = 0; index_ic1_ic2 < ic_ic_size_[index_md]; index_ic1_ic2++) {
-      is_non_zero_[index_md][index_ic1_ic2] =
-          primordial_module_->is_non_zero_[index_md][index_ic1_ic2];
+    l_max_ct_[index_md].assign(ct_size_, 0);
+  }
+
+  if (ppt->has_scalars) {
+    /* spectra computed up to l_scalar_max */
+
+    if (has_tt_) {
+      l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_tt_] = ppt->l_scalar_max;
+    }
+    if (has_ee_) {
+      l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_ee_] = ppt->l_scalar_max;
+    }
+    if (has_te_) {
+      l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_te_] = ppt->l_scalar_max;
+    }
+    if (has_pp_) {
+      l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_pp_] = ppt->l_scalar_max;
+    }
+    if (has_tp_) {
+      l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_tp_] = ppt->l_scalar_max;
+    }
+    if (has_ep_) {
+      l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_ep_] = ppt->l_scalar_max;
+    }
+
+    /* spectra computed up to l_lss_max */
+
+    if (has_dd_) {
+      for (index_ct = index_ct_dd_;
+           index_ct < index_ct_dd_ + (d_size_ * (d_size_ + 1) -
+                                      (d_size_ - psp->non_diag) * (d_size_ - 1 - psp->non_diag)) /
+                                         2;
+           index_ct++) {
+        l_max_ct_[perturbations_module_->index_md_scalars_][index_ct] = ppt->l_lss_max;
+      }
+    }
+
+    if (has_pd_) {
+      for (index_ct = index_ct_pd_; index_ct < index_ct_pd_ + d_size_; index_ct++) {
+        l_max_ct_[perturbations_module_->index_md_scalars_][index_ct] = std::min(ppt->l_scalar_max,
+                                                                                 ppt->l_lss_max);
+      }
+    }
+
+    if (has_ll_) {
+      for (index_ct = index_ct_ll_;
+           index_ct < index_ct_ll_ + (d_size_ * (d_size_ + 1) -
+                                      (d_size_ - psp->non_diag) * (d_size_ - 1 - psp->non_diag)) /
+                                         2;
+           index_ct++) {
+        l_max_ct_[perturbations_module_->index_md_scalars_][index_ct] = ppt->l_lss_max;
+      }
+    }
+
+    if (has_dl_) {
+      for (index_ct = index_ct_dl_;
+           index_ct < index_ct_dl_ + (d_size_ * d_size_ -
+                                      (d_size_ - psp->non_diag) * (d_size_ - 1 - psp->non_diag));
+           index_ct++) {
+        l_max_ct_[perturbations_module_->index_md_scalars_][index_ct] = ppt->l_lss_max;
+      }
+    }
+  }
+  if (ppt->has_vectors) {
+    /* spectra computed up to l_vector_max */
+    const int md = perturbations_module_->index_md_vectors_;
+    if (has_tt_) {
+      l_max_ct_[md][index_ct_tt_] = ppt->l_vector_max;
+    }
+    if (has_ee_) {
+      l_max_ct_[md][index_ct_ee_] = ppt->l_vector_max;
+    }
+    if (has_te_) {
+      l_max_ct_[md][index_ct_te_] = ppt->l_vector_max;
+    }
+    if (has_bb_) {
+      l_max_ct_[md][index_ct_bb_] = ppt->l_vector_max;
+    }
+  }
+  if (ppt->has_tensors) {
+    /* spectra computed up to l_tensor_max */
+
+    if (has_tt_) {
+      l_max_ct_[perturbations_module_->index_md_tensors_][index_ct_tt_] = ppt->l_tensor_max;
+    }
+    if (has_ee_) {
+      l_max_ct_[perturbations_module_->index_md_tensors_][index_ct_ee_] = ppt->l_tensor_max;
+    }
+    if (has_te_) {
+      l_max_ct_[perturbations_module_->index_md_tensors_][index_ct_te_] = ppt->l_tensor_max;
+    }
+    if (has_bb_) {
+      l_max_ct_[perturbations_module_->index_md_tensors_][index_ct_bb_] = ppt->l_tensor_max;
     }
   }
 
-  if (ppt->has_cls) {
-    /* types of C_l's relevant for both scalars and tensors: TT, EE, TE */
-
-    index_ct = 0;
-
-    if (ppt->has_cl_cmb_temperature) {
-      has_tt_      = true;
-      index_ct_tt_ = index_ct;
-      index_ct++;
+  /* maximizations */
+  l_max_tot_ = 0.;
+  for (int index_md = 0; index_md < md_size_; index_md++) {
+    l_max_[index_md] = 0.;
+    for (index_ct = 0.; index_ct < ct_size_; index_ct++) {
+      l_max_[index_md] = std::max(l_max_[index_md], l_max_ct_[index_md][index_ct]);
     }
-    else {
-      has_tt_ = false;
-    }
-
-    if (ppt->has_cl_cmb_polarization) {
-      has_ee_      = true;
-      index_ct_ee_ = index_ct;
-      index_ct++;
-    }
-    else {
-      has_ee_ = false;
-    }
-
-    if ((ppt->has_cl_cmb_temperature) && (ppt->has_cl_cmb_polarization)) {
-      has_te_      = true;
-      index_ct_te_ = index_ct;
-      index_ct++;
-    }
-    else {
-      has_te_ = false;
-    }
-
-    if (ppt->has_cl_cmb_polarization) {
-      has_bb_      = true;
-      index_ct_bb_ = index_ct;
-      index_ct++;
-    }
-    else {
-      has_bb_ = false;
-    }
-
-    /* types of C_l's relevant only for scalars: phi-phi, T-phi, E-phi, d-d, T-d */
-
-    if ((ppt->has_cl_cmb_lensing_potential) && (ppt->has_scalars)) {
-      has_pp_      = true;
-      index_ct_pp_ = index_ct;
-      index_ct++;
-    }
-    else {
-      has_pp_ = false;
-    }
-
-    if ((ppt->has_cl_cmb_temperature) && (ppt->has_cl_cmb_lensing_potential) &&
-        (ppt->has_scalars)) {
-      has_tp_      = true;
-      index_ct_tp_ = index_ct;
-      index_ct++;
-    }
-    else {
-      has_tp_ = false;
-    }
-
-    ct_size_ = index_ct;
-
-    if ((ppt->has_cl_cmb_polarization) && (ppt->has_cl_cmb_lensing_potential) &&
-        (ppt->has_scalars)) {
-      has_ep_      = true;
-      index_ct_ep_ = index_ct;
-      index_ct++;
-    }
-    else {
-      has_ep_ = false;
-    }
-
-    if ((ppt->has_scalars) && ((ppt->has_cl_number_count) || (ppt->has_cl_lensing_potential))) {
-      d_size_ = ppt->selection_num;
-    }
-    else {
-      d_size_ = 0;
-    }
-
-    if ((ppt->has_cl_number_count) && (ppt->has_scalars)) {
-      has_dd_      = true;
-      index_ct_dd_ = index_ct;
-      index_ct +=
-          (d_size_ * (d_size_ + 1) - (d_size_ - psp->non_diag) * (d_size_ - 1 - psp->non_diag)) / 2;
-    }
-    else {
-      has_dd_ = false;
-    }
-
-    /* the computation of C_l^Td would require a very good sampling of
-       transfer functions over a wide range, and a huge computation
-       time. In the current version, we prefer to switch it off, rather
-       than either slowing down the code considerably, or producing
-       very inaccurate spectra.
-
-       if ((ppt->has_cl_cmb_temperature) && (ppt->has_cl_number_count) && (ppt->has_scalars)) {
-       has_td_ = true;
-       index_ct_td_ = index_ct;
-       index_ct += d_size_;
-       }
-       else {
-       has_td_ = false;
-       }
-    */
-    has_td_ = false;
-
-    if ((ppt->has_cl_cmb_lensing_potential) && (ppt->has_cl_number_count) && (ppt->has_scalars)) {
-      has_pd_       = true;
-      index_ct_pd_  = index_ct;
-      index_ct     += d_size_;
-    }
-    else {
-      has_pd_ = false;
-    }
-
-    has_td_ = false;
-
-    if ((ppt->has_cl_lensing_potential) && (ppt->has_scalars)) {
-      has_ll_      = true;
-      index_ct_ll_ = index_ct;
-      index_ct +=
-          (d_size_ * (d_size_ + 1) - (d_size_ - psp->non_diag) * (d_size_ - 1 - psp->non_diag)) / 2;
-    }
-    else {
-      has_ll_ = false;
-    }
-
-    /* the computation of C_l^Tl would require a very good sampling of
-       transfer functions over a wide range, and a huge computation
-       time. In the current version, we prefer to switch it off, rather
-       than either slowing down the code considerably, or producing
-       very inaccurate spectra.
-
-       if ((ppt->has_cl_cmb_temperature) && (ppt->has_cl_lensing_potential) && (ppt->has_scalars)) {
-       has_tl_ = true;
-       index_ct_tl_ = index_ct;
-       index_ct += d_size_;
-       }
-       else {
-       has_tl_ = false;
-       }
-    */
-    has_tl_ = false;
-
-    if ((ppt->has_cl_number_count) && (ppt->has_cl_lensing_potential) && (ppt->has_scalars)) {
-      has_dl_       = true;
-      index_ct_dl_  = index_ct;
-      index_ct     += d_size_ * d_size_ - (d_size_ - psp->non_diag) * (d_size_ - 1 - psp->non_diag);
-    }
-    else {
-      has_dl_ = false;
-    }
-
-    ct_size_ = index_ct;
-
-    /* infer from input quantities the l_max for each mode and type,
-       l_max_ct[index_md][index_type].  Maximize it over index_ct, and
-       then over index_md. */
-
-    l_max_.resize(md_size_);
-    l_max_ct_.resize(md_size_);
-    for (int index_md = 0; index_md < md_size_; index_md++) {
-      l_max_ct_[index_md].assign(ct_size_, 0);
-    }
-
-    if (ppt->has_scalars) {
-      /* spectra computed up to l_scalar_max */
-
-      if (has_tt_) {
-        l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_tt_] = ppt->l_scalar_max;
-      }
-      if (has_ee_) {
-        l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_ee_] = ppt->l_scalar_max;
-      }
-      if (has_te_) {
-        l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_te_] = ppt->l_scalar_max;
-      }
-      if (has_pp_) {
-        l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_pp_] = ppt->l_scalar_max;
-      }
-      if (has_tp_) {
-        l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_tp_] = ppt->l_scalar_max;
-      }
-      if (has_ep_) {
-        l_max_ct_[perturbations_module_->index_md_scalars_][index_ct_ep_] = ppt->l_scalar_max;
-      }
-
-      /* spectra computed up to l_lss_max */
-
-      if (has_dd_) {
-        for (index_ct = index_ct_dd_;
-             index_ct < index_ct_dd_ + (d_size_ * (d_size_ + 1) -
-                                        (d_size_ - psp->non_diag) * (d_size_ - 1 - psp->non_diag)) /
-                                           2;
-             index_ct++) {
-          l_max_ct_[perturbations_module_->index_md_scalars_][index_ct] = ppt->l_lss_max;
-        }
-      }
-
-      if (has_td_) {
-        for (index_ct = index_ct_td_; index_ct < index_ct_td_ + d_size_; index_ct++) {
-          l_max_ct_[perturbations_module_->index_md_scalars_][index_ct] =
-              std::min(ppt->l_scalar_max, ppt->l_lss_max);
-        }
-      }
-
-      if (has_pd_) {
-        for (index_ct = index_ct_pd_; index_ct < index_ct_pd_ + d_size_; index_ct++) {
-          l_max_ct_[perturbations_module_->index_md_scalars_][index_ct] =
-              std::min(ppt->l_scalar_max, ppt->l_lss_max);
-        }
-      }
-
-      if (has_ll_) {
-        for (index_ct = index_ct_ll_;
-             index_ct < index_ct_ll_ + (d_size_ * (d_size_ + 1) -
-                                        (d_size_ - psp->non_diag) * (d_size_ - 1 - psp->non_diag)) /
-                                           2;
-             index_ct++) {
-          l_max_ct_[perturbations_module_->index_md_scalars_][index_ct] = ppt->l_lss_max;
-        }
-      }
-
-      if (has_tl_) {
-        for (index_ct = index_ct_tl_; index_ct < index_ct_tl_ + d_size_; index_ct++) {
-          l_max_ct_[perturbations_module_->index_md_scalars_][index_ct] =
-              std::min(ppt->l_scalar_max, ppt->l_lss_max);
-        }
-      }
-
-      if (has_dl_) {
-        for (index_ct = index_ct_dl_;
-             index_ct < index_ct_dl_ + (d_size_ * d_size_ -
-                                        (d_size_ - psp->non_diag) * (d_size_ - 1 - psp->non_diag));
-             index_ct++) {
-          l_max_ct_[perturbations_module_->index_md_scalars_][index_ct] = ppt->l_lss_max;
-        }
-      }
-    }
-    if (ppt->has_vectors) {
-      /* spectra computed up to l_vector_max */
-      const int md = perturbations_module_->index_md_vectors_;
-      if (has_tt_) {
-        l_max_ct_[md][index_ct_tt_] = ppt->l_vector_max;
-      }
-      if (has_ee_) {
-        l_max_ct_[md][index_ct_ee_] = ppt->l_vector_max;
-      }
-      if (has_te_) {
-        l_max_ct_[md][index_ct_te_] = ppt->l_vector_max;
-      }
-      if (has_bb_) {
-        l_max_ct_[md][index_ct_bb_] = ppt->l_vector_max;
-      }
-    }
-    if (ppt->has_tensors) {
-      /* spectra computed up to l_tensor_max */
-
-      if (has_tt_) {
-        l_max_ct_[perturbations_module_->index_md_tensors_][index_ct_tt_] = ppt->l_tensor_max;
-      }
-      if (has_ee_) {
-        l_max_ct_[perturbations_module_->index_md_tensors_][index_ct_ee_] = ppt->l_tensor_max;
-      }
-      if (has_te_) {
-        l_max_ct_[perturbations_module_->index_md_tensors_][index_ct_te_] = ppt->l_tensor_max;
-      }
-      if (has_bb_) {
-        l_max_ct_[perturbations_module_->index_md_tensors_][index_ct_bb_] = ppt->l_tensor_max;
-      }
-    }
-
-    /* maximizations */
-    l_max_tot_ = 0.;
-    for (int index_md = 0; index_md < md_size_; index_md++) {
-      l_max_[index_md] = 0.;
-      for (index_ct = 0.; index_ct < ct_size_; index_ct++) {
-        l_max_[index_md] = std::max(l_max_[index_md], l_max_ct_[index_md][index_ct]);
-      }
-      l_max_tot_ = std::max(l_max_tot_, l_max_[index_md]);
-    }
+    l_max_tot_ = std::max(l_max_tot_, l_max_[index_md]);
   }
 }
 
 /**
  * This routine computes a table of values for all harmonic spectra \f$ C_l \f$'s,
  * given the transfer functions and primordial spectra.
- *
- * @return the error status
  */
 
 void SpectraModule::spectra_cls() {
@@ -963,7 +796,6 @@ void SpectraModule::spectra_acoustic_at_l(int index_md, double l, double* row) c
  * @param primordial_pk_cached Input: table of primordial spectrum values
  * @param transfer_ic1  Input: table of transfer function values for first initial condition
  * @param transfer_ic2  Input: table of transfer function values for second initial condition
- * @return the error status
  */
 
 void SpectraModule::spectra_compute_cl(int index_md,
@@ -1192,16 +1024,6 @@ void SpectraModule::spectra_compute_cl(int index_md,
       }
     }
 
-    if (_scalarsEXT_ && (has_td_)) {
-      for (index_d1 = 0; index_d1 < d_size_; index_d1++) {
-        cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct_td_ + index_d1] =
-            primordial_pk_value * 0.5 *
-            (transfer_ic1_temp * transfer_ic2_nc[index_d1] +
-             transfer_ic1_nc[index_d1] * transfer_ic2_temp) *
-            factor;
-      }
-    }
-
     if (_scalarsEXT_ && (has_pd_)) {
       for (index_d1 = 0; index_d1 < d_size_; index_d1++) {
         cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct_pd_ + index_d1] =
@@ -1222,16 +1044,6 @@ void SpectraModule::spectra_compute_cl(int index_md,
               transfer_ic2[transfer_module_->index_tt_lensing_ + index_d2] * factor;
           index_ct++;
         }
-      }
-    }
-
-    if (_scalarsEXT_ && (has_tl_)) {
-      for (index_d1 = 0; index_d1 < d_size_; index_d1++) {
-        cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct_tl_ + index_d1] =
-            primordial_pk_value * 0.5 *
-            (transfer_ic1_temp * transfer_ic2[transfer_module_->index_tt_lensing_ + index_d1] +
-             transfer_ic1[transfer_module_->index_tt_lensing_ + index_d1] * transfer_ic2_temp) *
-            factor;
       }
     }
 
@@ -1303,8 +1115,7 @@ void SpectraModule::spectra_compute_cl(int index_md,
         (_tensorsEXT_ || _vectorsEXT_) &&
         (((has_pp_) && (index_ct == index_ct_pp_)) || ((has_tp_) && (index_ct == index_ct_tp_)) ||
          ((has_ep_) && (index_ct == index_ct_ep_)) || ((has_dd_) && (index_ct == index_ct_dd_)) ||
-         ((has_td_) && (index_ct == index_ct_td_)) || ((has_pd_) && (index_ct == index_ct_pd_)) ||
-         ((has_ll_) && (index_ct == index_ct_ll_)) || ((has_tl_) && (index_ct == index_ct_tl_)) ||
+         ((has_pd_) && (index_ct == index_ct_pd_)) || ((has_ll_) && (index_ct == index_ct_ll_)) ||
          ((has_dl_) && (index_ct == index_ct_dl_)));
 
     if (null_beyond_cmb || (_scalarsEXT_ && (has_bb_) && (index_ct == index_ct_bb_))) {
@@ -1350,7 +1161,7 @@ void SpectraModule::spectra_compute_cl(int index_md,
 
       if (pba->sgnK == 1) {
         clvalue += cl_integrand[1 + index_ct] * transfer_module_->q_[0] /
-                   transfer_module_->k_[0][0] * sqrt(pba->K) / 2.;
+                   transfer_module_->k_[index_md][0] * sqrt(pba->K) / 2.;
       }
 
       /* we have the correct C_l now. We can store it in the transfer structure. */

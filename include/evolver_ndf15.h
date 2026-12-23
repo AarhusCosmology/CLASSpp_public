@@ -1,10 +1,9 @@
 #ifndef __EVO__
 #define __EVO__
-#include "common.h"
-// #include "perturbations.h"
 #include <memory>
 #include <vector>
 
+#include "common.h"
 #include "dense_lu.h"
 #include "evolver_options.h"
 #include "sparse.h"
@@ -17,10 +16,9 @@ struct jacobian {
   std::vector<double> jacvec; /*Stores experience gained from subsequent calls */
   DenseLu<double> lu;         /* 1 - hinvGak J and its factors, dense method */
   /*Sparse stuff:*/
-  int use_sparse               = 0;
-  int sparse_stuff_initialized = 0;
-  int max_nonzero              = 0; /*Maximal number of non-zero entries to be considered sparse */
-  int repeated_pattern         = 0;
+  int use_sparse       = 0;
+  int max_nonzero      = 0; /*Maximal number of non-zero entries to be considered sparse */
+  int repeated_pattern = 0;
   int trust_sparse =
       0; /* Number of times a pattern is repeated (actually included) before we trust it. */
   int has_grouping  = 0;
@@ -62,9 +60,7 @@ struct numjac_workspace {
 };
 
 void initialize_jacobian(struct jacobian* jac, int neq);
-void uninitialize_jacobian(struct jacobian* jac);
 void initialize_numjac_workspace(struct numjac_workspace* nj_ws, int neq);
-void uninitialize_numjac_workspace(struct numjac_workspace* nj_ws);
 void calc_C(struct jacobian* jac);
 void interp_from_dif(double tinterp,
                      double tnew,
@@ -74,10 +70,8 @@ void interp_from_dif(double tinterp,
                      int k,
                      double* yinterp,
                      double* ypinterp,
-                     double* yppinterp,
                      const int* mask,
-                     int neq,
-                     int output);
+                     int neq);
 void new_linearisation(struct jacobian* jac, double hinvGak, int neq);
 void adjust_stepsize(double** dif, double abshdivabshlast, int neq, int k);
 void eqvec(const double* datavec, double* emptyvec, int n);

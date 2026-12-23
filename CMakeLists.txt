@@ -166,7 +166,6 @@ set(CLASS_TOOLS_FILES
   tools/wigner_d.cpp
 )
 
-# hyrec/hyrec.c is the standalone HyRec driver (has its own main) and stays out.
 set(CLASS_HYREC_FILES
   hyrec/energy_injection.c
   hyrec/helium.c

@@ -88,8 +88,8 @@ jobs:
         # The regression tests PRs add to test_class.py carry no test_scenario
         # marker, so the selection above never ran a single one of them. That is
         # how the l_max_dr_col default broke: test_dncdm_dr_computes was sitting
-        # in the file, failing, unread. The classyref-comparison tests among them
-        # skip themselves when classyref is not installed, which it is not here.
+        # in the file, failing, unread. The tests that compare with classyref do
+        # carry the marker: they run in the level-2 job, which installs it.
         python -m pytest -v -m "not test_scenario" test_class.py
         python -m pytest -v test_package.py test_greybody.py test_hyperspherical.py test_transfer_totals.py test_vectors.py
         # Cobaya's own classy theory driving this wrapper. REQUIRE makes a

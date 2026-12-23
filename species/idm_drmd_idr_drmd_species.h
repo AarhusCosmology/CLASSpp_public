@@ -39,9 +39,6 @@ class IDM_DRMD_IDR_DRMD_Species : public CompositeSpecies {
   double f_idm_drmd() const {
     return f_idm_drmd_;
   }
-  double G_over_aH_drmd() const {
-    return G_over_aH_drmd_;
-  }
   double delta_Neff_drmd() const {
     return delta_Neff_drmd_;
   }
@@ -175,9 +172,8 @@ class IDM_DRMD_IDR_DRMD_Species : public CompositeSpecies {
   }
 
  private:
-  IDM_DRMDSpecies* idm_drmd_ = nullptr;
-  IDR_DRMDSpecies* idr_drmd_ = nullptr;
-  const background& pba_;
+  IDM_DRMDSpecies* idm_drmd_    = nullptr;
+  IDR_DRMDSpecies* idr_drmd_    = nullptr;
   const BackgroundModule* bgm_  = nullptr;
   bool has_idm_drmd_            = false;
   bool has_idr_drmd_            = false;

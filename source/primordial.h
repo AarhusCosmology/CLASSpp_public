@@ -222,14 +222,4 @@ struct primordial_inflation_parameters_and_workspace {
   time_definition time{};
 };
 
-/**
- * @name Some limits imposed on parameter values:
- */
-
-//@{
-
-#define _K_PER_DECADE_PRIMORDIAL_MIN_ 1.
-
-//@}
-
 #endif

@@ -38,14 +38,6 @@ class LambdaSpecies : public BaseSpecies {
     return std::nullopt;
   }
 
-  // ── Perturbation Layout ────────────────────────────────────────────────────
-  // Lambda has no perturbation slots; the layout is empty.
-  struct PerturbLayout : BaseSpecies::PerturbLayout {};
-
-  std::unique_ptr<BaseSpecies::PerturbLayout> CreatePerturbLayout() const override {
-    return std::make_unique<PerturbLayout>();
-  }
-
   // ── Background ─────────────────────────────────────────────────────────────
   void RegisterBackgroundIndices(int& index_bg) override;
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override;

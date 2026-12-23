@@ -77,9 +77,6 @@ class AxionEDEFluid : public FluidSpecies {
   double n_axion() const {
     return n_axion_;
   }
-  double omega_axion() const {
-    return omega_axion_;
-  }
   /** Unit-test hook: Cs2 needs omega_axion_, normally derived in SetBackgroundModule. */
   void SetOmegaAxionForTest(double omega_axion) {
     omega_axion_ = omega_axion;

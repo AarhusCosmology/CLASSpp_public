@@ -128,10 +128,6 @@ class BackgroundModule : public BaseModule {
   double Omega0_dcdm_ = 0.0; /**< \f$ \Omega_{0 dcdm} \f$: decaying cold dark matter */
   double Omega0_dr_   = 0.0; /**< \f$ \Omega_{0 dr} \f$: decay radiation */
 
-  double Omega0_idr_drmd_ = 0.0;
-  double Omega0_idm_drmd_ = 0.0;
-  double Omega0_idm_      = 0.0;
-
   /** True while background_functions is filling a STORED row of background_table_
    *  (return_format == long_info), false during the trial evaluations the evolver
    *  makes for derivatives, initial conditions and rejected steps.
@@ -198,10 +194,6 @@ class BackgroundModule : public BaseModule {
                                        background_parameters_and_workspace* pbpaw);
   void background_add_line_to_bg_table(double loga, double* y, double* dy, int index_loga);
   void background_output_budget();
-  void background_print_variables(double loga,
-                                  double* y,
-                                  double* dy,
-                                  background_parameters_and_workspace* pbpaw);
 
   /** @name - all indices for the vector of background quantities to be integrated (=bi)
    *
@@ -225,8 +217,7 @@ class BackgroundModule : public BaseModule {
   int index_bi_D_prime_ =
       -1; /**< {C} D satisfies \f$ [D''(\tau)=-aHD'(\tau)+3/2 a^2 \rho_M D(\tau) \f$ */
 
-  int bi_B_size_ = 0; /**< Number of {B} parameters */
-  int bi_size_   = 0; /**< Number of {B}+{C} parameters */
+  int bi_size_ = 0; /**< Number of {B}+{C} parameters */
 
   //@}
 

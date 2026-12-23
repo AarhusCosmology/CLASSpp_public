@@ -56,15 +56,6 @@ class BbnRates {
    *  independently computed Saha equilibrium without going through a rate file. */
   double ReverseOverForward(int reaction, double T9) const;
 
-  const std::string& source_file() const {
-    return source_file_;
-  }
-
-  /** Provenance label(s) carried from the data file, for the verbose printout. */
-  const std::string& provenance() const {
-    return provenance_;
-  }
-
  private:
   /** One REACLIB seven-parameter set. Several may apply to one reaction; they sum. */
   struct FitSet {
@@ -97,7 +88,6 @@ class BbnRates {
   std::vector<Table> tables_;             /**< indexed by BbnReactionIndex */
   std::vector<DetailedBalance> balance_;  /**< indexed by BbnReactionIndex */
   std::string source_file_;
-  std::string provenance_;
 };
 
 /** Temperature conversions. T9 is the natural variable for reaction rates

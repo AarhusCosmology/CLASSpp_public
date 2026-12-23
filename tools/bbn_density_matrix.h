@@ -48,17 +48,13 @@ struct NeutrinoMatricesInput {
    *  phase: it acts in the mu-tau block, where all interactions are equal, so that it changes
    *  neither N_eff, the nu_e spectrum nor the mass-basis diagonal (Froustey, Pitrou & Volpe,
    *  arXiv:2008.01074, appendix F). */
-  bool oscillations     = true;
-  double sin2_theta12   = 0.3038;
-  double sin2_theta13   = 0.02237;
-  double sin2_theta23   = 0.480;
-  double dm21           = 7.449e-5;
-  double dm31           = 2.506e-3;
-  bool matter_potential = true;
+  bool oscillations   = true;
+  double sin2_theta12 = 0.3038;
+  double sin2_theta13 = 0.02237;
+  double sin2_theta23 = 0.480;
+  double dm21         = 7.449e-5;
+  double dm31         = 2.506e-3;
 
-  /** Neutrino-electron collisions for the diagonal and for the off-diagonal entries. */
-  bool nue_diagonal    = true;
-  bool nue_offdiagonal = true;
   /** Gauss-Legendre points on each of the (at most three) smooth pieces of the electron
    *  integral of nu nubar <-> e+ e- (fortepiano-opt's lopt_ann_quad, whose 8 this is: 5 give
    *  the same N_eff to 1e-6). 0: the electron momentum on the neutrino nodes, as FortEPiaNO,
@@ -73,9 +69,6 @@ struct NeutrinoMatricesInput {
    *  ftqed_e_mth_leptondens): the energy density and the dz/dx coefficients G1, G2, and the
    *  electrons' thermal mass in the collisions and in the matter potential. */
   bool qed = true;
-
-  /** radau5 gets the analytic Jacobian (false: it differences derivs with numjac). */
-  bool analytic_jacobian = true;
 
   /** m > 0: every m-th sample of each leg is the end of a radau5 step, and the others are
    *  interpolated within at most m sample intervals (EvolverOptions::exact_sample_every;
@@ -115,8 +108,6 @@ struct NeutrinoMatricesInput {
    *  say. */
   std::function<double(double a)> other_radiation;
   double T_cmb = 2.7255; /**< K, with z_end the map from the stage's a to CLASS's */
-  /** The z_end that places other_radiation; 0: the standard history's. */
-  double z_end_guess = 0.0;
 };
 
 struct NeutrinoMatricesResult {
@@ -127,16 +118,14 @@ struct NeutrinoMatricesResult {
   EvolverStats stats;
 
   /** At the end of the stage: rho_aa for the flavours e, mu, tau, and the diagonal of
-   *  U^+ rho U for the mass eigenstates 1, 2, 3, at the nodes y; each eigenstate's N_eff,
-   *  (8/7)(11/4)^{4/3} rho_i / rho_gamma; and the largest |(U^+ rho U)_ij| over the larger
-   *  diagonal entry at a node, which free streaming leaves as it is. */
+   *  U^+ rho U for the mass eigenstates 1, 2, 3, at the nodes y; and each eigenstate's N_eff,
+   *  (8/7)(11/4)^{4/3} rho_i / rho_gamma. */
   std::array<std::vector<double>, 3> f_flavour;
   std::array<std::vector<double>, 3> f_mass;
   std::array<double, 3> neff_mass{};
-  double mass_offdiagonal = 0.0;
-  double z_end            = 0.0; /**< a T_gamma at the end */
-  double z_other          = 0.0; /**< the z_end that placed other_radiation in the last solve */
-  int solves              = 0;   /**< solves of the matrices: 2 if z_end_guess missed */
+  double z_end   = 0.0; /**< a T_gamma at the end */
+  double z_other = 0.0; /**< the z_end that placed other_radiation in the last solve */
+  int solves     = 0;   /**< solves of the matrices: 2 if the standard z_end missed */
   /** The nu-e kernels of the last solve: calculated, taken as kept, and from a straight line
    *  (NeutrinoMatricesInput::kernel_reuse). */
   long long kernels_calculated = 0;

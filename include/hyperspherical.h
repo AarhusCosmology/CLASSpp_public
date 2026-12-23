@@ -13,12 +13,10 @@
 
 #define _HYPER_OVERFLOW_ 1e200
 #define _ONE_OVER_HYPER_OVERFLOW_ 1e-200
-#define _HYPER_SAFETY_ 1e-5
 #define _TRIG_PRECISSION_ 1e-7
 #define _HYPER_BLOCK_ 8
 #define _HYPER_CHUNK_ 16
 #define _TWO_OVER_THREE_ 0.666666666666666666666666666667e0
-#define _HIS_BYTE_ALIGNMENT_ 16
 
 struct HypersphericalInterpolationStructure {
   int K          = 0;  //Sign of the curvature, (0,-1,1)
@@ -180,28 +178,7 @@ void hyperspherical_Hermite_interpolation(const HyperInterpStruct* pHIS,
                                           double* dPhi,
                                           double* d2Phi);
 
-// The definition lives in hyperspherical.cpp (same translation unit as
-// ClosedModY, which must inline into the closed-case loop); these are the
-// combinations the transfer module dispatches to.
-extern template void hyperspherical_Hermite_interpolation<4, true, false, false>(
-    const HyperInterpStruct*, int, int, const double*, double*, double*, double*);
-extern template void hyperspherical_Hermite_interpolation<4, false, true, false>(
-    const HyperInterpStruct*, int, int, const double*, double*, double*, double*);
-extern template void hyperspherical_Hermite_interpolation<4, true, true, false>(
-    const HyperInterpStruct*, int, int, const double*, double*, double*, double*);
-extern template void hyperspherical_Hermite_interpolation<4, true, false, true>(
-    const HyperInterpStruct*, int, int, const double*, double*, double*, double*);
-extern template void hyperspherical_Hermite_interpolation<4, true, true, true>(
-    const HyperInterpStruct*, int, int, const double*, double*, double*, double*);
-extern template void hyperspherical_Hermite_interpolation<6, true, false, false>(
-    const HyperInterpStruct*, int, int, const double*, double*, double*, double*);
-extern template void hyperspherical_Hermite_interpolation<6, false, true, false>(
-    const HyperInterpStruct*, int, int, const double*, double*, double*, double*);
-extern template void hyperspherical_Hermite_interpolation<6, true, true, false>(
-    const HyperInterpStruct*, int, int, const double*, double*, double*, double*);
-extern template void hyperspherical_Hermite_interpolation<6, true, false, true>(
-    const HyperInterpStruct*, int, int, const double*, double*, double*, double*);
-extern template void hyperspherical_Hermite_interpolation<6, true, true, true>(
-    const HyperInterpStruct*, int, int, const double*, double*, double*, double*);
+// Defined in hyperspherical.cpp, in one translation unit with ClosedModY, which must inline into
+// the closed-case loop, and instantiated there for the combinations the transfer module uses.
 
 #endif

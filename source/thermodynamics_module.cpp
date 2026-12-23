@@ -94,7 +94,6 @@ void ThermodynamicsModule::thermodynamics_recfast_output(
  * @param last_index Input/Output: index of the previous/current point in the interpolation array (input only for closeby mode, output for both)
  * @param pvecback   Input: vector of background quantities (used only in case z>z_initial for getting ddkappa and dddkappa; in that case, should be already allocated and filled, with format short_info or larger; in other cases, will be ignored)
  * @param pvecthermo Output: vector of thermodynamics quantities (assumed to be already allocated)
- * @return the error status
  */
 
 void ThermodynamicsModule::thermodynamics_at_z(
@@ -290,8 +289,6 @@ void ThermodynamicsModule::thermodynamics_at_z(
 /**
  * Initialize the thermo structure, and in particular the
  * thermodynamics interpolation table.
- *
- * @return the error status
  */
 void ThermodynamicsModule::thermodynamics_init() {
   /** Summary: */
@@ -1317,7 +1314,6 @@ void ThermodynamicsModule::thermodynamics_init() {
  *
  * @param preco Input/Output: pointer to recombination structure
  * @param preio Input/Output: pointer to reionization structure
- * @return the error status
  */
 
 void ThermodynamicsModule::thermodynamics_indices(recombination* preco, reionization* preio) {
@@ -1516,17 +1512,6 @@ void ThermodynamicsModule::thermodynamics_indices(recombination* preco, reioniza
 }
 
 /**
- * Infer the primordial helium fraction from standard BBN, as a
- * function of the baryon density and expansion rate during BBN.
- *
- * This module is simpler then the one used in arXiv:0712.2826 because
- * it neglects the impact of a possible significant chemical
- * potentials for electron neutrinos. The full code with xi_nu_e could
- * be introduced here later.
- *
- * @return the error status
- */
-/**
  * Extra effective number of neutrino species at the time of BBN.
  *
  * Shared by both routes to Y_He -- the interpolation table and the solved
@@ -1665,6 +1650,15 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn_network() {
   bbn_network_ran_ = true;
 }
 
+/**
+ * Infer the primordial helium fraction from standard BBN, as a
+ * function of the baryon density and expansion rate during BBN.
+ *
+ * This module is simpler then the one used in arXiv:0712.2826 because
+ * it neglects the impact of a possible significant chemical
+ * potentials for electron neutrinos. The full code with xi_nu_e could
+ * be introduced here later.
+ */
 void ThermodynamicsModule::thermodynamics_helium_from_bbn() {
   std::string line;
   const char* left;
@@ -1835,8 +1829,6 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn() {
  * @param preco Input: pointer to recombination structure
  * @param z Input: redshift
  * @param energy_rate Output: energy density injection rate
- * @param error_message Output: error message
- * @return the error status
  */
 
 void ThermodynamicsModule::thermodynamics_onthespot_energy_injection(recombination* preco,
@@ -1890,8 +1882,6 @@ void ThermodynamicsModule::thermodynamics_onthespot_energy_injection(recombinati
  * @param preco Input: pointer to recombination structure
  * @param z Input: redshift
  * @param energy_rate Output: energy density injection rate
- * @param error_message Output: error message
- * @return the error status
  */
 
 void ThermodynamicsModule::thermodynamics_energy_injection(recombination* preco,
@@ -1933,21 +1923,10 @@ void ThermodynamicsModule::thermodynamics_energy_injection(recombination* preco,
         result += dz * integrand;
 
       } while (integrand / first_integrand > 0.02);
-
-      /* uncomment these lines if you also want to compute the on-the-spot for comparison */
-      thermodynamics_onthespot_energy_injection(preco, z, &onthespot);
     }
     else {
       thermodynamics_onthespot_energy_injection(preco, z, &result);
     }
-
-    /* these test lines print the energy rate rescaled by (1+z)^6 in J/m^3/s, with or without the on-the-spot approximation */
-    /*
-      fprintf(stdout,"%e  %e  %e \n",
-      1.+z,
-      result/pow(1.+z,6),
-      onthespot/pow(1.+z,6));
-    */
 
     /* effective energy density rate in J/m^3/s  */
     *energy_rate = result;
@@ -2204,7 +2183,6 @@ void ThermodynamicsModule::thermodynamics_get_xe_before_reionization(recombinati
  * @param preco Input: pointer to filled recombination structure
  * @param preio Input/Output: pointer to reionization structure (to be filled)
  * @param pvecback   Input: vector of background quantities (used as workspace: must be already allocated, with format short_info or larger, but does not need to be filled)
- * @return the error status
  */
 
 void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
@@ -2668,7 +2646,6 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
  * @param preco Input: pointer to filled recombination structure
  * @param preio Input/Output: pointer to reionization structure (to be filled)
  * @param pvecback   Input: vector of background quantities (used as workspace: must be already allocated, with format short_info or larger, but does not need to be filled)
- * @return the error status
  */
 
 void ThermodynamicsModule::thermodynamics_reionization_sample(recombination* preco,
@@ -2829,23 +2806,13 @@ void ThermodynamicsModule::thermodynamics_reionization_sample(recombination* pre
 
   preio->rt_size = number_of_redshifts;
 
-  /** - (g) retrieve data stored in the growing buffer */
-  double* pData = reio_buffer.data();
-
-  /** - (h) copy buffer to reionization_temporary_table (invert order of lines, so that redshift is growing, like in recombination table) */
+  /** - (g) copy the buffer into it in the opposite order, so that the redshift grows as in the recombination table */
   for (int i = 0; i < preio->rt_size; i++) {
-    void* memcopy_result = memcpy(preio->reionization_table.data() + i * preio->re_size,
-                                  pData + (preio->rt_size - i - 1) * preio->re_size,
-                                  preio->re_size * sizeof(double));
-    class_test(memcopy_result != preio->reionization_table.data() + i * preio->re_size,
-               "cannot copy data back to reionization_temporary_table");
+    const auto row = reio_buffer.begin() + (preio->rt_size - i - 1) * preio->re_size;
+    std::copy(row, row + preio->re_size, preio->reionization_table.begin() + i * preio->re_size);
   }
 
-  /** - (i) release the now-finished buffer (matches the previous gt_free() lifetime;
-   *        the data lives on in reionization_table) */
-  reio_buffer = std::vector<double>();
-
-  /** - (j) another loop on z, to integrate equation for Tb and to compute cb2 */
+  /** - (h) another loop on z, to integrate equation for Tb and to compute cb2 */
   for (int i = preio->rt_size - 1; i > 0; i--) {
     z = preio->reionization_table[i * preio->re_size + preio->index_re_z];
 
@@ -2933,7 +2900,6 @@ void ThermodynamicsModule::thermodynamics_reionization_sample(recombination* pre
 
 /**
  * Integrate thermodynamics with your favorite recombination code.
- *
  */
 
 /* BBN is taken to happen at 0.1 MeV. */
@@ -3195,7 +3161,6 @@ void ThermodynamicsModule::thermodynamics_recombination_clumpy(recombination* pr
  *
  * @param preco    Output: pointer to recombination structure
  * @param pvecback Input: pointer to an allocated (but empty) vector of background variables
- * @return the error status
  */
 
 void ThermodynamicsModule::thermodynamics_recombination_integrate(recombination* preco,
@@ -3713,7 +3678,6 @@ void ThermodynamicsModule::thermodynamics_recombination_derivs(
  *
  * @param preco Input: pointer to filled recombination structure
  * @param preio Input: pointer to reionization structure
- * @return the error status
  */
 
 void ThermodynamicsModule::thermodynamics_merge_reco_and_reio(recombination* preco,
