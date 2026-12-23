@@ -432,10 +432,7 @@ void NCDMSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
       dy[idx + 2] = qk_div_epsilon / 5. * (2. * s_l[2] * y[idx + 1] - 3. * s_l[3] * y[idx + 3]) -
                     s_l[2] * metric_shear * 2. / 15. * dlnf0_dlnq;
       // l=3..lmax-1
-      for (int l = 3; l < lmax; ++l) {
-        dy[idx + l] = qk_div_epsilon / (2. * l + 1.) *
-                      (l * s_l[l] * y[idx + l - 1] - (l + 1.) * s_l[l + 1] * y[idx + l + 1]);
-      }
+      ppw->streaming.Derivs(qk_div_epsilon, 3, lmax, y + idx, dy + idx);
       // l=lmax (truncation)
       dy[idx + lmax] = qk_div_epsilon * y[idx + lmax - 1] -
                        (1. + lmax) * k * cotKgen * y[idx + lmax];

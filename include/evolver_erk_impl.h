@@ -4,12 +4,83 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 #include "common.h"  // class_test, class_stop
 #include "evolver_erk.h"
 #include "evolver_options.h"
 #include "nonfinite.h"
+
+namespace erk_detail {
+/** Coefficient number index of a tableau row times value; a zero coefficient drops out at compile
+ *  time, also without -ffast-math. */
+template <const double* kCoefficients, int index>
+inline double Term(double value) {
+  if constexpr (kCoefficients[index] == 0.) {
+    return 0.;
+  }
+  else {
+    return kCoefficients[index] * value;
+  }
+}
+
+/** out = y + h sum_j a_j k_j over the j given, with a_j = kCoefficients[offset + j]: one pass over
+ *  the state for the whole sum, rather than one per j. */
+template <const double* kCoefficients, int offset, int... j>
+inline void Combine(std::integer_sequence<int, j...> /*unused*/,
+                    const double* y,
+                    double h,
+                    const double* const* k,
+                    int neq,
+                    double* __restrict out) {
+  const double* const rows[] = {k[j]...};
+  for (int n = 0; n < neq; n++) {
+    out[n] = y[n] + h * (0. + ... + Term<kCoefficients, offset + j>(rows[j][n]));
+  }
+}
+
+/** err = h sum_j e_j k_j, and the largest |err| / max(threshold, |y|). */
+template <const double* kCoefficients, int... j>
+inline double ErrorNorm(std::integer_sequence<int, j...> /*unused*/,
+                        const double* y,
+                        double h,
+                        double threshold,
+                        const double* const* k,
+                        int neq,
+                        double* __restrict err) {
+  const double* const rows[] = {k[j]...};
+  double errmax              = 0.;
+  for (int n = 0; n < neq; n++) {
+    err[n] = h * (0. + ... + Term<kCoefficients, j>(rows[j][n]));
+    errmax = std::max(errmax, fabs(err[n]) / std::max(threshold, fabs(y[n])));
+  }
+  return errmax;
+}
+
+/** Stages 1 .. s-1: state at the stage, then its derivative. The state of the last stage of an
+ *  FSAL pair is the solution at the end of the step, so it goes straight to ynew. */
+template <class Tab, int... i>
+inline void Stages(std::integer_sequence<int, i...> /*unused*/,
+                   const EvolverDerivs& derivs,
+                   double t,
+                   const double* y,
+                   double h,
+                   double* const* k,
+                   int neq,
+                   double* ytemp,
+                   double* ynew) {
+  constexpr int s = Tab::kStages;
+  (
+      [&] {
+        constexpr int stage = i + 1;
+        double* state       = (Tab::kFsal && stage == s - 1) ? ynew : ytemp;
+        Combine<Tab::A, stage * s>(std::make_integer_sequence<int, stage>{}, y, h, k, neq, state);
+        derivs(t + Tab::c[stage] * h, state, k[stage]);
+      }(),
+      ...);
+}
+}  // namespace erk_detail
 
 /**
  * The one driver behind every embedded explicit RK evolver in CLASS.
@@ -72,33 +143,35 @@ void evolver_erk_run(EvolverDerivs derivs,
   constexpr int idx_end = Tab::kFsal ? (s - 1) : s;
   constexpr int k_rows  = Tab::kFsal ? s : (s + 1);
 
-  std::vector<double> ynew(neq);
   std::vector<double> ytemp(neq);
   std::vector<double> err(neq);
   std::vector<double> yinterp(neq);
   std::vector<double> dyinterp(neq);
-  std::vector<double> ki(static_cast<size_t>(k_rows) * neq);
   double bi_vec_y[s];
   double bi_vec_dy[s];
   double thpow[deg + 1];
 
-  /* History for the quintic Hermite interpolant: the value and the derivative at
-     the END of the step before this one. Allocated only when that interpolant is
-     selected -- it is two more vectors of the state size per workspace. */
+  /* The state at the two ends of the step and its derivatives at the stages. An accepted step
+     swaps these pointers; nothing is copied. The quintic Hermite interpolant also needs the value
+     and the derivative at the end of the step before this one: y_prev and f_prev. */
   const bool want_hermite = (cfg.interpolant == ErkInterpolant::hermite3);
-  std::vector<double> y_prev;
-  std::vector<double> f_prev;
+  std::vector<double> storage(static_cast<size_t>(k_rows + 4) * neq);
+  double* k[k_rows];
+  for (int i = 0; i < k_rows; i++) {
+    k[i] = storage.data() + static_cast<size_t>(i) * neq;
+  }
+  double* ycur   = storage.data() + static_cast<size_t>(k_rows) * neq;
+  double* ynew   = ycur + neq;
+  double* y_prev = ynew + neq;
+  double* f_prev = y_prev + neq;
   double t_prev  = 0.0;
   bool have_prev = false;
-  if (want_hermite) {
-    y_prev.resize(neq);
-    f_prev.resize(neq);
-  }
+  std::copy(y, y + neq, ycur);
 
   double t = x_ini;
 
   /* initialise k0 = f(t, y) */
-  derivs(t, y, ki.data());
+  derivs(t, ycur, k[0]);
   ++counters.derivs_evaluations;
 
   const double hmax = fabs(x_end - x_ini) / 10.0;
@@ -115,9 +188,9 @@ void evolver_erk_run(EvolverDerivs derivs,
 
   /* initial step from derivative scale */
   double rh = 0.0;
-  for (int k = 0; k < neq; k++) {
-    double maxtmp = std::max(fabs(y[k]), threshold);
-    rh            = std::max(rh, fabs(ki[k]) / maxtmp);
+  for (int n = 0; n < neq; n++) {
+    double maxtmp = std::max(fabs(ycur[n]), threshold);
+    rh            = std::max(rh, fabs(k[0][n]) / maxtmp);
   }
   rh /= cfg.safety * pow(rtol, pow_grow);
   if (absh * rh > 1.0) {
@@ -174,43 +247,28 @@ void evolver_erk_run(EvolverDerivs derivs,
       }
     }
 
-    /* stage 0 (FSAL: ki[0..neq) already holds k0) */
-    for (int k = 0; k < neq; k++) {
-      ynew[k] = y[k] + h * Tab::b[0] * ki[k];
-      err[k]  = h * Tab::e[0] * ki[k];
+    /* stage 0 is k[0], known from the step before */
+    erk_detail::Stages<Tab>(std::make_integer_sequence<int, s - 1>{},
+                            derivs,
+                            t,
+                            ycur,
+                            h,
+                            k,
+                            neq,
+                            ytemp.data(),
+                            ynew);
+    counters.derivs_evaluations += s - 1;
+    if constexpr (!Tab::kFsal) {
+      erk_detail::Combine<Tab::b, 0>(std::make_integer_sequence<int, s>{}, ycur, h, k, neq, ynew);
     }
-    for (int i = 1; i < s; i++) {
-      for (int k = 0; k < neq; k++) {
-        ytemp[k] = y[k];
-      }
-      for (int j = 0; j < i; j++) {
-        const double aij = Tab::A[i * s + j];
-        for (int k = 0; k < neq; k++) {
-          ytemp[k] += h * aij * ki[j * neq + k];
-        }
-      }
-      derivs(t + Tab::c[i] * h, ytemp.data(), ki.data() + i * neq);
-      ++counters.derivs_evaluations;
-      for (int k = 0; k < neq; k++) {
-        ynew[k] += h * Tab::b[i] * ki[i * neq + k];
-        err[k]  += h * Tab::e[i] * ki[i * neq + k];
-      }
-    }
+    const double errmax = erk_detail::ErrorNorm<Tab::e>(std::make_integer_sequence<int, s>{},
+                                                        ynew,
+                                                        h,
+                                                        threshold,
+                                                        k,
+                                                        neq,
+                                                        err.data());
 
-    /* The non-finite flag is accumulated INSIDE the error reduction, not tested on
-       errmax afterwards, because the reduction cannot carry a NaN out:
-       `errtemp > errmax` is FALSE for NaN, so a NaN component leaves errmax at 0 and
-       the step is ACCEPTED -- h then grows and the run completes, silently, with a
-       poisoned state. Inf behaves differently (inf > x is true), which is why the
-       observed decaying-NCDM failure hung on rejection instead of returning garbage.
-       Both modes have to be caught, so the test is per component. */
-    double errmax = 0.0;
-    int nonfinite = 0;
-    for (int k = 0; k < neq; k++) {
-      double errtemp  = fabs(err[k] / std::max(threshold, fabs(ynew[k])));
-      nonfinite      |= static_cast<int>(IsNonFinite(ynew[k]) || IsNonFinite(err[k]));
-      errmax          = std::max(errmax, errtemp);
-    }
     /* `errmax` stays the quantity reported in diagnostics; `errnorm` is what the
        controller acts on. They coincide unless the RMS norm is selected, which
        is a second reduction rather than a modification of the first so that the
@@ -218,15 +276,20 @@ void evolver_erk_run(EvolverDerivs derivs,
     double errnorm = errmax;
     if (cfg.norm == ErkErrorNorm::rms_norm) {
       double acc = 0.0;
-      for (int k = 0; k < neq; k++) {
-        const double e_k  = err[k] / std::max(threshold, fabs(ynew[k]));
-        acc              += e_k * e_k;
+      for (int n = 0; n < neq; n++) {
+        const double e_n  = err[n] / std::max(threshold, fabs(ynew[n]));
+        acc              += e_n * e_n;
       }
       errnorm = sqrt(acc / neq);
     }
 
-    /* A non-finite state must ABORT, not be handed back to the step controller. The
-       O(neq) search for the offending index runs only on the failure path.
+    /* A non-finite state must ABORT, not be handed back to the step controller. The test is on
+       the vectors and not on errmax, because the reduction cannot carry a NaN out:
+       `errtemp > errmax` is FALSE for NaN, so a NaN component leaves errmax at 0 and
+       the step is ACCEPTED -- h then grows and the run completes, silently, with a
+       poisoned state. Inf behaves differently (inf > x is true), which is why the
+       observed decaying-NCDM failure hung on rejection instead of returning garbage.
+       Both modes have to be caught, so the test is per component.
 
        On the Inf path the run does not stop, it GRINDS: errmax > rtol is taken, the
        step is rejected, h shrinks, and the only exit is class_test(fabs(h) < hmin)
@@ -236,16 +299,12 @@ void evolver_erk_run(EvolverDerivs derivs,
        steps rejected, repeating identically -- two multi-hour runs burned on what
        should have been an immediate error.
 
-       IsNonFinite is a bit test rather than std::isnan because classpp is built with
+       FirstNonFinite is a bit test rather than std::isnan because classpp is built with
        -ffast-math, under which std::isnan may be folded to false (see nonfinite.h). */
-    if (nonfinite != 0) {
-      int kbad = 0;
-      for (int k = 0; k < neq; k++) {
-        if (IsNonFinite(ynew[k]) || IsNonFinite(err[k])) {
-          kbad = k;
-          break;
-        }
-      }
+    const int bad_y   = FirstNonFinite(ynew, neq);
+    const int bad_err = FirstNonFinite(err.data(), neq);
+    if (bad_y >= 0 || bad_err >= 0) {
+      const int kbad = (bad_y >= 0) ? bad_y : bad_err;
       class_stop(
           "%s: non-finite state at x=%e (h=%e, errmax=%e): y[%d]=%e, err[%d]=%e. The "
           "integration cannot recover -- rejecting and shrinking h only converges onto the "
@@ -292,16 +351,13 @@ void evolver_erk_run(EvolverDerivs derivs,
     /* step accepted */
     erk_detail::Record(&counters.steps_accepted, histograms, true, t, errnorm / rtol);
 
-    if (!Tab::kFsal) {
-      for (int k = 0; k < neq; k++) {
-        ytemp[k] = ynew[k];
-      }
-      derivs(t + h, ytemp.data(), ki.data() + idx_end * neq);
+    if constexpr (!Tab::kFsal) {
+      derivs(t + h, ynew, k[idx_end]);
       ++counters.derivs_evaluations;
     }
 
     if (print_variables.has_value()) {
-      (*print_variables)(t + h, ynew.data(), ki.data() + idx_end * neq);
+      (*print_variables)(t + h, ynew, k[idx_end]);
     }
 
     if (clamped) {
@@ -345,52 +401,12 @@ void evolver_erk_run(EvolverDerivs derivs,
     for (; (idx < x_size) && ((tnew - x_sampling[idx]) * tdir >= 0.0); idx++) {
       if (tnew == x_sampling[idx]) {
         ++counters.exact_points;
-        output(tnew, ynew.data(), ki.data() + idx_end * neq, idx);
+        output(tnew, ynew, k[idx_end], idx);
       }
       else {
         ++counters.dense_points;
-        const double ti = x_sampling[idx];
-        const double th = (ti - t) / h;
-        /* theta^m, m = 0..deg. Squaring for m = 2 and m = 4 is not an
-           optimisation: it is the association the hand-written Dormand-Prince
-           interpolant used, and keeping it makes this driver reproduce the
-           previous rkdp45 output bit for bit. */
-        thpow[0] = 1.0;
-        thpow[1] = th;
-        if (deg >= 2) {
-          thpow[2] = th * th;
-        }
-        if (deg >= 3) {
-          thpow[3] = thpow[2] * th;
-        }
-        if (deg >= 4) {
-          thpow[4] = thpow[2] * thpow[2];
-        }
-        for (int m = 5; m <= deg; m++) {
-          thpow[m] = thpow[m - 1] * th;
-        }
-        for (int i = 0; i < s; i++) {
-          double vy = 0.0;
-          double vd = 0.0;
-          for (int m = 0; m < deg; m++) {
-            const double r  = Tab::R[i * deg + m];
-            vy             += r * thpow[m + 1];
-            vd             += r * (m + 1) * thpow[m];
-          }
-          bi_vec_y[i]  = vy;
-          bi_vec_dy[i] = vd;
-        }
-        for (int k = 0; k < neq; k++) {
-          if (used_in_output[k]) {
-            yinterp[k]  = y[k];
-            dyinterp[k] = 0.0;
-            for (int i = 0; i < s; i++) {
-              yinterp[k]  += h * bi_vec_y[i] * ki[i * neq + k];
-              dyinterp[k] += bi_vec_dy[i] * ki[i * neq + k];
-            }
-          }
-        }
-
+        const double ti   = x_sampling[idx];
+        bool interpolated = false;
         if (want_hermite && have_prev) {
           /* Quintic Hermite through (t_prev, t, tnew), value and derivative at
              each. The six basis functions depend only on the node positions and
@@ -410,6 +426,7 @@ void evolver_erk_run(EvolverDerivs derivs,
              node is a strictly later accepted step end) but a zero-length step
              would, so fall back rather than divide by it. */
           if (d01 != 0.0 && d02 != 0.0 && d12 != 0.0) {
+            interpolated    = true;
             const double u0 = ti - x0;
             const double u1 = ti - x1;
             const double u2 = ti - x2;
@@ -441,14 +458,58 @@ void evolver_erk_run(EvolverDerivs derivs,
             const double dv1 = L1s + u1 * 2.0 * L1 * dL1;
             const double dv2 = L2s + u2 * 2.0 * L2 * dL2;
 
-            const double* f1 = ki.data();                 /* f at t     (FSAL k0) */
-            const double* f2 = ki.data() + idx_end * neq; /* f at tnew            */
-            for (int k = 0; k < neq; k++) {
-              if (used_in_output[k]) {
-                yinterp[k]  = w0 * y_prev[k] + w1 * y[k] + w2 * ynew[k] + v0 * f_prev[k] +
-                              v1 * f1[k] + v2 * f2[k];
-                dyinterp[k] = dw0 * y_prev[k] + dw1 * y[k] + dw2 * ynew[k] + dv0 * f_prev[k] +
-                              dv1 * f1[k] + dv2 * f2[k];
+            const double* f1         = k[0];       /* f at t     (FSAL k0) */
+            const double* f2         = k[idx_end]; /* f at tnew            */
+            double* __restrict y_out = yinterp.data();
+            double* __restrict f_out = dyinterp.data();
+            /* every component, also those not used_in_output: a loop without the branch is
+               faster than one that skips them */
+            for (int n = 0; n < neq; n++) {
+              y_out[n] = w0 * y_prev[n] + w1 * ycur[n] + w2 * ynew[n] + v0 * f_prev[n] +
+                         v1 * f1[n] + v2 * f2[n];
+              f_out[n] = dw0 * y_prev[n] + dw1 * ycur[n] + dw2 * ynew[n] + dv0 * f_prev[n] +
+                         dv1 * f1[n] + dv2 * f2[n];
+            }
+          }
+        }
+        if (!interpolated) {
+          const double th = (ti - t) / h;
+          /* theta^m, m = 0..deg. Squaring for m = 2 and m = 4 is not an
+             optimisation: it is the association the hand-written Dormand-Prince
+             interpolant used, and keeping it makes this driver reproduce the
+             previous rkdp45 output bit for bit. */
+          thpow[0] = 1.0;
+          thpow[1] = th;
+          if (deg >= 2) {
+            thpow[2] = th * th;
+          }
+          if (deg >= 3) {
+            thpow[3] = thpow[2] * th;
+          }
+          if (deg >= 4) {
+            thpow[4] = thpow[2] * thpow[2];
+          }
+          for (int m = 5; m <= deg; m++) {
+            thpow[m] = thpow[m - 1] * th;
+          }
+          for (int i = 0; i < s; i++) {
+            double vy = 0.0;
+            double vd = 0.0;
+            for (int m = 0; m < deg; m++) {
+              const double r  = Tab::R[i * deg + m];
+              vy             += r * thpow[m + 1];
+              vd             += r * (m + 1) * thpow[m];
+            }
+            bi_vec_y[i]  = vy;
+            bi_vec_dy[i] = vd;
+          }
+          for (int n = 0; n < neq; n++) {
+            if (used_in_output[n]) {
+              yinterp[n]  = ycur[n];
+              dyinterp[n] = 0.0;
+              for (int i = 0; i < s; i++) {
+                yinterp[n]  += h * bi_vec_y[i] * k[i][n];
+                dyinterp[n] += bi_vec_dy[i] * k[i][n];
               }
             }
           }
@@ -457,27 +518,19 @@ void evolver_erk_run(EvolverDerivs derivs,
       }
     }
 
+    /* The right end of this step is the left end of the next (FSAL: its derivative is the next
+       k0), and the left end the history of the interpolant. */
     if (want_hermite) {
-      /* This step's LEFT end becomes the history for the next step. It must be
-         copied before y and ki are overwritten below -- and only for the
-         components the interpolant can ever be asked about, since this copy runs
-         on every accepted step while the interpolant runs on roughly half of
-         them. */
-      for (int k = 0; k < neq; k++) {
-        if (used_in_output[k]) {
-          y_prev[k] = y[k];
-          f_prev[k] = ki[k];
-        }
-      }
+      std::swap(y_prev, ycur);
+      std::swap(f_prev, k[0]);
       t_prev    = t;
       have_prev = true;
     }
-    for (int k = 0; k < neq; k++) {
-      y[k]  = ynew[k];
-      ki[k] = ki[idx_end * neq + k]; /* FSAL: last stage becomes next k0 */
-    }
+    std::swap(ycur, ynew);
+    std::swap(k[0], k[idx_end]);
     t = tnew;
   }
+  std::copy(ycur, ycur + neq, y);
 
   if (options.stats != nullptr) {
     *options.stats = counters;

@@ -950,7 +950,7 @@ struct precision {
       0.1; /**< same for polarization source function B of tensor mode */
 
   double transfer_neglect_late_source =
-      400.0; /**< value of l below which the CMB source functions can be neglected at late time, excepted when there is a Late ISW contribution */
+      1200.0; /**< value of l above which the CMB polarisation sources are neglected at late time; the temperature keeps its late sources, which hold the late ISW effect */
 
   double l_switch_limber =
       30.; /**< when to use the Limber approximation for project gravitational potential cl's */

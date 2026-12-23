@@ -23,18 +23,16 @@ class TransferModule : public BaseModule {
 
   /* class_define_index assigns only the requested types; the others stay -1, and are still
      read (transfer_type_properties passes every one of them by value) */
-  int index_tt_t0_ = -1; /**< index for transfer type = temperature (j=0 term) */
-  int index_tt_t1_ = -1; /**< index for transfer type = temperature (j=1 term) */
-  int index_tt_t2_ = -1; /**< index for transfer type = temperature (j=2 term) */
-  int index_tt_e_  = -1; /**< index for transfer type = E-polarization */
-  int index_tt_b_  = -1; /**< index for transfer type = B-polarization (tensors) */
+  int index_tt_t_ =
+      -1; /**< index for transfer type = temperature (sum of the j = 0, 1 and 2 terms) */
+  int index_tt_e_ = -1; /**< index for transfer type = E-polarization */
+  int index_tt_b_ = -1; /**< index for transfer type = B-polarization (tensors) */
   /* Vectors have their own j = 1 temperature and B indices: the types of each mode are numbered
      from the common ones, so a shared index would hold whichever mode came last. */
-  int index_tt_vector_t1_ = -1; /**< temperature (j=1 term), vectors */
-  int index_tt_vector_b_  = -1; /**< B-polarization, vectors */
-  int index_tt_lcmb_      = -1; /**< index for transfer type = CMB lensing */
-  int index_tt_density_   = -1; /**< index for first bin of transfer type = matter density */
-  int index_tt_lensing_   = -1; /**< index for first bin of transfer type = galaxy lensing */
+  int index_tt_vector_b_ = -1; /**< B-polarization, vectors */
+  int index_tt_lcmb_     = -1; /**< index for transfer type = CMB lensing */
+  int index_tt_density_  = -1; /**< index for first bin of transfer type = matter density */
+  int index_tt_lensing_  = -1; /**< index for first bin of transfer type = galaxy lensing */
 
   int index_tt_rsd_ =
       -1; /**< index for first bin of transfer type = redshift space distortion of number count */
@@ -182,8 +180,11 @@ class TransferModule : public BaseModule {
                                     const double* pert_source,
                                     const double* pert_source_spline,
                                     double* interpolated_sources);
-  void transfer_sources(
-      const double* interpolated_sources, double k, int index_md, int index_tt, double* sources);
+  void transfer_sources(const double* interpolated_sources,
+                        double k,
+                        int index_md,
+                        int index_tt,
+                        double* sources) const;
   void transfer_selection_function(int bin, double z, double* selection);
   void transfer_dNdz_analytic(double z, double* dNdz, double* dln_dNdz_dz);
   void transfer_selection_compute(double* selection,
@@ -204,9 +205,9 @@ class TransferModule : public BaseModule {
                                         const TransferTimeSampling& sampling,
                                         const int* last_nonzero_source,
                                         bool use_full_limber,
-                                        double tau0_minus_tau_min_bessel,
+                                        int index_tau_max_bessel,
                                         int* index_tau_max,
-                                        char* bessel_truncation);
+                                        unsigned* active_parts);
   void transfer_integrate(struct transfer_workspace* ptw,
                           int index_l,
                           double k,
@@ -214,9 +215,20 @@ class TransferModule : public BaseModule {
                           const TransferTimeSampling& sampling,
                           const double* sources,
                           int index_tau_max,
-                          bool bessel_truncation,
-                          double tau0_minus_tau_min_bessel,
                           double* trsf);
+  /** the transfer source of a part of the n-th (initial condition, type) pair, in the workspace */
+  double* transfer_source_of_part(struct transfer_workspace* ptw,
+                                  int index_n,
+                                  int index_part) const {
+    return ptw->sources.data() +
+           static_cast<size_t>(index_n * parts_max_ + index_part) * tau_size_max_;
+  }
+  double transfer_project(struct transfer_workspace* ptw,
+                          int index_l,
+                          const TransferType& type,
+                          const TransferTimeSampling& sampling,
+                          int index_n,
+                          double x_min);
   void transfer_limber(struct transfer_workspace* ptw,
                        double l,
                        double q,
@@ -236,13 +248,10 @@ class TransferModule : public BaseModule {
     bool d2Phi;
   };
   static BesselNeeds transfer_radial_function_needs(radial_function_type radial_type);
+  static BesselNeeds transfer_radial_function_needs(const TransferType& type);
   double transfer_bessel_cut(struct transfer_workspace* ptw, int index_q, int index_l, double k);
-  void transfer_bessel_interpolate(struct transfer_workspace* ptw,
-                                   int index_q,
-                                   int index_l,
-                                   int tau_size,
-                                   int x_size,
-                                   BesselNeeds needs);
+  void transfer_bessel_interpolate(
+      struct transfer_workspace* ptw, int index_q, int index_l, int x_size, BesselNeeds needs);
   void transfer_radial_function(struct transfer_workspace* ptw,
                                 double k,
                                 int index_l,
@@ -296,6 +305,7 @@ class TransferModule : public BaseModule {
       samplings_; /**< distinct time samplings of each mode, samplings_[index_md][index_ts] */
   int tau_size_max_  = 0; /**< largest number of sampled times over all samplings */
   int tt_per_ts_max_ = 0; /**< largest number of types sharing a time sampling */
+  int parts_max_     = 0; /**< largest number of parts of a type */
   std::vector<double>
       selection_tau_min_; /**< smallest time at which the selection function of each bin is non-zero */
   std::vector<double> selection_tau_mean_; /**< time at the mean redshift of each bin */

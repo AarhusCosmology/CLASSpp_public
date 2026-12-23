@@ -628,10 +628,7 @@ void WdmDecayProductSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& bas
                   epsilon * metric_euler / (3. * q * k) * g;
     dy[idx + 2] = qk_div_epsilon / 5. * (2. * s_l[2] * y[idx + 1] - 3. * s_l[3] * y[idx + 3]) -
                   s_l[2] * metric_shear * 2. / 15. * g;
-    for (int l = 3; l < lmax; ++l) {
-      dy[idx + l] = qk_div_epsilon / (2. * l + 1.) *
-                    (l * s_l[l] * y[idx + l - 1] - (l + 1.) * s_l[l + 1] * y[idx + l + 1]);
-    }
+    ppw->streaming.Derivs(qk_div_epsilon, 3, lmax, y + idx, dy + idx);
     // Truncation, closed at the Limber distance rather than at the current one.
     // Inverting this branch gives the recurrence it asserts,
     //   F_{L+1} = (2L+1) C F_L - F_{L-1},

@@ -9,6 +9,7 @@
 #include "../species/base_species.h"
 #include "evolver_ndf15.h"
 #include "evolver_options.h"
+#include "free_streaming.h"
 #include "thermodynamics.h"
 
 #define _scalars_ (ppt->has_scalars && (index_md == index_md_scalars_))
@@ -444,6 +445,12 @@ struct perturb_workspace {
   double rsa_theta_idr =
       0.0; /**< interacting dark radiation velocity in dark radiation streaming approximation */
 
+  /** Stress-energy of the cold and of the other species that cluster as matter, from
+   *  perturb_total_stress_energy(). perturb_matter_sources() makes delta_m, theta_m, delta_cb and
+   *  theta_cb of it, for the sources only. */
+  BaseSpecies::StressEnergyContribution matter_cold;
+  BaseSpecies::StressEnergyContribution matter_warm;
+
   double delta_m = 0.0; /**< relative density perturbation of all non-relativistic species */
   double theta_m = 0.0; /**< velocity divergence theta of all non-relativistic species */
 
@@ -486,6 +493,8 @@ struct perturb_workspace {
 
   int last_index_back =
       0; /**< the background interpolation function background_at_tau() keeps memory of the last point called through this index */
+  double tau_tables =
+      -1.; /**< time at which perturb_tables_at_tau() filled pvecback and pvecthermo, -1 for none: valid during a run of the evolver, whose callbacks fill them in no other way */
   int last_index_thermo =
       0; /**< the thermodynamics interpolation function thermodynamics_at_z() keeps memory of the last point called through this index */
 
@@ -515,6 +524,7 @@ struct perturb_workspace {
   int max_l_max = 0; /**< maximum l_max for any multipole */
   std::vector<double>
       s_l; /**< array of freestreaming coefficients \f$ s_l = \sqrt{1-K*(l^2-1)/k^2} \f$*/
+  FreeStreaming streaming; /**< the couplings of neighbouring multipoles that follow from s_l */
   double cotKgen =
       0.0; /**< generalised cot(sqrt(|K|)*tau)/k, for closing free-streaming hierarchies; valid for all modes */
 

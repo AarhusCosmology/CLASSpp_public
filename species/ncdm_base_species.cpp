@@ -856,7 +856,6 @@ void NCDMBaseSpecies::PerturbTensorDerivs(const BaseSpecies::PerturbLayout& base
   const perturb_workspace* ppw = ppaw.ppw;
   const perturb_vector* pv     = ppw->pv.get();
   const double* pvecback       = ppw->pvecback.data();
-  const double* s_l            = ppw->s_l.data();
   const double k               = ppaw.k;
   const double a               = pvecback[bgm_->index_bg_a_];
   const double a2              = a * a;
@@ -873,11 +872,7 @@ void NCDMBaseSpecies::PerturbTensorDerivs(const BaseSpecies::PerturbLayout& base
     dy[ncdm_idx] = -qk_div_epsilon * y[ncdm_idx + 1] -
                    0.25 * _SQRT6_ * y[pv->index_pt_gwdot] * dlnf0_dlnq;
 
-    for (int l = 1; l < lmax; ++l) {
-      dy[ncdm_idx + l] = qk_div_epsilon / (2. * l + 1.0) *
-                         (l * s_l[l] * y[ncdm_idx + (l - 1)] -
-                          (l + 1.) * s_l[l + 1] * y[ncdm_idx + (l + 1)]);
-    }
+    ppw->streaming.Derivs(qk_div_epsilon, 1, lmax, y + ncdm_idx, dy + ncdm_idx);
 
     dy[ncdm_idx + lmax] = qk_div_epsilon * y[ncdm_idx + lmax - 1] -
                           (1. + lmax) * k * cotKgen * y[ncdm_idx + lmax];
@@ -1020,10 +1015,7 @@ void NCDMBaseSpecies::PerturbVectorDerivs(const BaseSpecies::PerturbLayout& base
       dy[idx + 1] += minus_quarter_dlnf0 * 4. / (3. * _SQRT2_) * ssqrt3 * (-k * V);
     }
 
-    for (int l = 2; l < lmax; ++l) {
-      dy[idx + l] = qk_div_epsilon / (2. * l + 1.) *
-                    (l * s_l[l] * y[idx + l - 1] - (l + 1.) * s_l[l + 1] * y[idx + l + 1]);
-    }
+    ppw->streaming.Derivs(qk_div_epsilon, 2, lmax, y + idx, dy + idx);
     dy[idx + lmax] = qk_div_epsilon * s_l[lmax] * y[idx + lmax - 1] -
                      (1. + lmax) * k * cotKgen * y[idx + lmax];
   }

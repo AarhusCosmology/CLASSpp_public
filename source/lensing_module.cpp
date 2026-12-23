@@ -388,13 +388,13 @@ void LensingModule::lensing_init() {
       wigner::Nodes Cgl{};
       wigner::Nodes Cgl2{};
       for (int l = 2; l <= l_unlensed_max_; l++) {
-        for (int j = 0; j < n; j++) {
+        for (int j = 0; j < wigner::kChunk; j++) {
           Cgl[j]  += (2. * l + 1.) * l * (l + 1.) * cl_pp[l] * at(d11, l, j);
           Cgl2[j] += (2. * l + 1.) * l * (l + 1.) * cl_pp[l] * at(d1m1, l, j);
         }
       }
       wigner::Nodes sigma2{};
-      for (int j = 0; j < n; j++) {
+      for (int j = 0; j < wigner::kChunk; j++) {
         Cgl[j]    /= 4. * _PI_;
         Cgl2[j]   /= 4. * _PI_;
         sigma2[j]  = Cgl_at_1 - Cgl[j];
@@ -406,17 +406,35 @@ void LensingModule::lensing_init() {
       wigner::Nodes ksip{};
       wigner::Nodes ksim{};
 
+      /* exp(-l(l+1) sigma2/4) by recurrence in l, which unlike a call of exp() vectorises: it grows
+         by the factor exp(-l sigma2/2), and that by the factor exp(-sigma2/2). Both factors are
+         close to 1 and are kept as their difference from 1: the rounding error of exp(-sigma2/2)
+         itself would enter l^2/2 times. */
+      wigner::Nodes gauss{};
+      wigner::Nodes step_minus_one{};       /* exp(-l sigma2/2) - 1 */
+      wigner::Nodes first_step_minus_one{}; /* exp(-sigma2/2) - 1 */
+      for (int j = 0; j < wigner::kChunk; j++) {
+        first_step_minus_one[j] = expm1(-0.5 * sigma2[j]);
+        step_minus_one[j]       = first_step_minus_one[j];
+        gauss[j]                = exp(-0.5 * sigma2[j]); /* l = 1 */
+      }
+
       for (int l = 2; l <= l_unlensed_max_; l++) {
         double ll = static_cast<double>(l);
+
+        for (int j = 0; j < wigner::kChunk; j++) {
+          step_minus_one[j] += first_step_minus_one[j] * (1. + step_minus_one[j]);
+          gauss[j]          += gauss[j] * step_minus_one[j];
+        }
 
         double fac  = ll * (ll + 1) / 4.;
         double fac1 = (2 * ll + 1) / (4. * _PI_);
 
-        for (int j = 0; j < n; j++) {
+        for (int j = 0; j < wigner::kChunk; j++) {
           /* In the following we will keep terms of the form (sigma2)^k*(Cgl2)^m
              with k+m <= 2 */
 
-          double X_000  = exp(-fac * sigma2[j]);
+          double X_000  = gauss[j];
           double X_p000 = -fac * X_000;
           /* X_220 = 0.25*sqrt1[l] * exp(-(fac-0.5)*sigma2); */
           double X_220 = 0.25 * sqrt1[l] * X_000; /* Order 0 */

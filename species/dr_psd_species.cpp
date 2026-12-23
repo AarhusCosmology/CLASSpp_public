@@ -557,10 +557,7 @@ void DrPsdSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
       dy[idx + 1]   = k / 3. * (y[idx] - 2. * s_l[2] * y[idx + 2]) - metric_euler / (3. * k) * D[j];
       dy[idx + 2]   = k / 5. * (2. * s_l[2] * y[idx + 1] - 3. * s_l[3] * y[idx + 3]) -
                       s_l[2] * metric_shear * 2. / 15. * D[j];
-      for (int l = 3; l < lmax; ++l) {
-        dy[idx + l] = k / (2. * l + 1.) *
-                      (l * s_l[l] * y[idx + l - 1] - (l + 1.) * s_l[l + 1] * y[idx + l + 1]);
-      }
+      ppw->streaming.Derivs(k, 3, lmax, y + idx, dy + idx);
       dy[idx + lmax] = k * y[idx + lmax - 1] - (1. + lmax) * k * cotKgen * y[idx + lmax];
     }
     return;
@@ -584,10 +581,7 @@ void DrPsdSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                   epsilon * metric_euler / (3. * q * k) * df0_dlnq;
     dy[idx + 2] = qk_div_epsilon / 5. * (2. * s_l[2] * y[idx + 1] - 3. * s_l[3] * y[idx + 3]) -
                   s_l[2] * metric_shear * 2. / 15. * df0_dlnq;
-    for (int l = 3; l < lmax; ++l) {
-      dy[idx + l] = qk_div_epsilon / (2. * l + 1.) *
-                    (l * s_l[l] * y[idx + l - 1] - (l + 1.) * s_l[l + 1] * y[idx + l + 1]);
-    }
+    ppw->streaming.Derivs(qk_div_epsilon, 3, lmax, y + idx, dy + idx);
     dy[idx + lmax] = qk_div_epsilon * y[idx + lmax - 1] - (1. + lmax) * k * cotKgen * y[idx + lmax];
   }
 }

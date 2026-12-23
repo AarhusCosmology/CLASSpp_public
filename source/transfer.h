@@ -3,9 +3,11 @@
 #ifndef __TRANSFER__
 #define __TRANSFER__
 
+#include <array>
 #include <string>
 #include <vector>
 
+#include "bessel_projection.h"
 #include "hyperspherical.h"
 #include "nonlinear.h"
 
@@ -78,7 +80,7 @@ struct transfers {
  * see transfer_radial_function()
  */
 
-using radial_function_type = enum {
+enum radial_function_type {
   SCALAR_TEMPERATURE_0,
   SCALAR_TEMPERATURE_1,
   SCALAR_TEMPERATURE_2,
@@ -99,9 +101,7 @@ using radial_function_type = enum {
  * or of the galaxy lensing potential in a given redshift bin.
  */
 enum class TransferTerm {
-  cmb_t0,
-  cmb_t1,
-  cmb_t2,
+  cmb_t,
   cmb_e,
   cmb_b,
   cmb_lensing,
@@ -142,29 +142,41 @@ enum class TransferMethod {
   line_of_sight /**< line-of-sight integral of the transfer source times a radial function */
 };
 
-/**
- * Everything that distinguishes a transfer type X, defined once for all
- * in TransferModule::transfer_type_properties(). The transfer source is
- * \f$ S^{Y(X)}(k(q),\tau) \, W^X(\tau) \, (k/k_{pivot})^{k_{power}} \f$ for every type.
- */
-struct TransferType {
-  TransferTerm term{};                   /**< physical contribution */
-  int index_tp                     = -1; /**< index of the perturbation source Y(X) */
-  int bin                          = -1; /**< redshift bin (-1 for CMB types) */
-  int l_max                        = 0;  /**< largest multipole needed */
+/** One perturbation source of a transfer type, and the radial function that goes with it. */
+struct TransferPart {
+  int index_tp                     = -1; /**< index of the perturbation source Y */
   radial_function_type radial_type = SCALAR_TEMPERATURE_0; /**< radial function */
-  TransferWindow window_type       = TransferWindow::none; /**< kind of window W(tau) */
-  double k_power                   = 0.;                   /**< power of the factor (k/k_pivot) */
-  double k_pivot                   = 1.;                   /**< pivot of the factor (k/k_pivot) */
-  double l_limber        = _HUGE_; /**< the Limber approximation is used for l >= l_limber */
   double delta_k_neglect = _HUGE_; /**< Delta_l(q)=0 for l < (q-delta_k_neglect) r_a(tau_rec) */
   double l_half_neglect =
       0.; /**< if > 0, the margin at l is delta_k_neglect sqrt(l/(l+l_half_neglect)) */
   bool late_source_cut =
       false; /**< sources at tau > tau_cut can be neglected for l > ppr->transfer_neglect_late_source */
-  bool full_limber = false;   /**< also computed on the full-Limber grid q_limber */
-  int index_ts     = -1;      /**< index of its time sampling */
-  std::vector<double> window; /**< W(tau) on this time sampling */
+};
+
+/**
+ * Everything that distinguishes a transfer type X, defined once for all
+ * in TransferModule::transfer_type_properties(). Its transfer function is the sum over its parts
+ * of the integrals of \f$ S^Y(k(q),\tau) \, W^X(\tau) \, (k/k_{pivot})^{k_{power}} \f$ times the
+ * radial function of the part. Only the CMB temperature has several, its j = 0, 1 and 2 terms: the
+ * spectra need nothing but their sum, and one line-of-sight integral gives it. Each part
+ * has its own range of k: outside it a part is not only small, the time sampling may not resolve it
+ * (the slip of a modified gravity, in T1, oscillates at the frequency k).
+ */
+struct TransferType {
+  TransferTerm term{};             /**< physical contribution */
+  std::vector<TransferPart> parts; /**< at least one */
+  std::vector<std::vector<double>>
+      delta_k_neglect; /**< delta_k_neglect[index_part][index_l]: the margin of a part at this l, set by transfer_get_l_list() */
+  bool late_source_cut       = false; /**< can the late sources of all the parts be neglected? */
+  int bin                    = -1;    /**< redshift bin (-1 for CMB types) */
+  int l_max                  = 0;     /**< largest multipole needed */
+  TransferWindow window_type = TransferWindow::none; /**< kind of window W(tau) */
+  double k_power             = 0.;                   /**< power of the factor (k/k_pivot) */
+  double k_pivot             = 1.;                   /**< pivot of the factor (k/k_pivot) */
+  double l_limber            = _HUGE_; /**< the Limber approximation is used for l >= l_limber */
+  bool full_limber           = false;  /**< also computed on the full-Limber grid q_limber */
+  int index_ts               = -1;     /**< index of its time sampling */
+  std::vector<double> window;          /**< W(tau) on this time sampling */
 };
 
 /**
@@ -212,12 +224,10 @@ struct transfer_workspace {
   std::vector<char>
       is_interpolated; /**< has the previous source been interpolated at the current k? */
   std::vector<double>
-      sources; /**< sources[index_n*tau_size_max+index_tau]: transfer source of the n-th (initial condition, type) pair using the current time sampling */
+      sources; /**< sources[(index_n*parts_max+index_part)*tau_size_max+index_tau]: transfer source of a part of the n-th (initial condition, type) pair using the current time sampling */
   std::vector<TransferMethod> method; /**< method[index_n] for the current l */
   std::vector<int>
       index_tau_max; /**< index_tau_max[index_n]: last sampled time contributing to the line-of-sight integral */
-  std::vector<char>
-      bessel_truncation; /**< bessel_truncation[index_n]: is the integral truncated by the lower cut of the Bessel function? */
 
   std::vector<double> chi;     /**< chi[index_tau]: value of argument of bessel
                                     function: k(tau0-tau) (flat case)
@@ -241,13 +251,20 @@ struct transfer_workspace {
       rescale_function; /**< amplitude rescaling of the flat rescaling approximation (curved space) */
   std::vector<double>
       radial_function; /**< radial_function[index_tau]: output of transfer_radial_function */
-  std::vector<double> chi_full_reverse; /**< workspace: reversed chi array */
   std::vector<int>
       last_nonzero_source; /**< per (initial condition, type) of a time sampling: the last
-                                           time index at or before i with a nonzero source, or -1 */
-  HermiteLocations
-      bessel_location; /**< flat case: where each chi_full_reverse falls in the Bessel table, found once per
-                          wavenumber and time sampling and shared by every multipole */
+                                           time index at or before i where a part has a nonzero source, or -1 */
+  /** Flat case: the line-of-sight integrals projected onto the Bessel table (BesselProjection),
+   *  for the times up to tau_cut [0] and after it [1] separately, because the CMB sources after
+   *  tau_cut are neglected at high l. */
+  int index_tau_cut; /**< last sampled time at or before tau_cut, or -1 */
+  std::array<BesselNodes, 2> bessel_nodes;
+  std::vector<unsigned>
+      active_parts; /**< active_parts[index_n]: the parts not neglected at the current l, one bit each */
+  /** projections[index_n*2^parts_max+active_parts]: the parts are integrated together, and which
+   *  of them count changes a few times at most over the multipoles of a wavenumber */
+  std::vector<std::array<BesselProjection, 2>> projections;
+  std::vector<char> is_projected; /**< has this projection been computed at this q? */
 
   //@}
 

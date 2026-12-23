@@ -1,0 +1,21 @@
+# CLASS++ precision: the defaults as they were from 2026-11-27 to 2026-12-23.
+#
+# On 2026-12-23 transfer_neglect_late_source went from 400 to 1200. Above that l the CMB
+# polarisation sources after the end of the visibility peak are neglected (the temperature
+# keeps its late sources, which hold the late ISW effect). Against a run without the cut, EE was
+# up to 1.1e-3 off at l = 400-800 and 2.5e-4 at l = 801-1500, TE 2.6e-4 and 3e-5, tensor BB
+# 1.5e-3 at l = 400-800 and vector EE 1.2e-4. Everything is within a few 1e-6 now, in open and
+# closed space too (Omega_k = +-0.05).
+#
+# The same day two other things changed, which this file does not restore: the late sources of
+# the temperature terms T1 and T2 were cut at the same l and are always kept now (TT changes by
+# 1e-4 in flat space and up to 3e-4 for Omega_k = -0.1), and the late end of the line-of-sight
+# integral (up to 1e-3 at l = 2, 5e-3 for tensors with Omega_scf = 0.1).
+#
+# Pass this file to reproduce a result computed in that period, or to bisect.
+#
+# For earlier periods use precision_pre_2026_11_27.pre, precision_pre_2026_11_16.pre,
+# precision_pre_2026_11_05.pre, precision_pre_2026_10_27.pre, precision_pre_2026_10_21.pre,
+# precision_pre_2026_10_09.pre or precision_pre_2026_08_21.pre. See
+# docs/superpowers/specs/2026-12-23-transfer-bessel-projection-design.md.
+transfer_neglect_late_source = 400

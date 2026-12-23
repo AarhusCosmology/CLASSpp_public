@@ -175,12 +175,7 @@ void PhotonsOptimalSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base
   }
 
   /* l = 4 .. l_max_g - 1 */
-  for (int l = 4; l < layout.l_max; l++) {
-    dy[layout.idx_delta + l] = k / (2. * l + 1.) *
-                                   (l * s_l[l] * y[layout.idx_delta + l - 1] -
-                                    (l + 1.) * s_l[l + 1] * y[layout.idx_delta + l + 1]) -
-                               dkappa * y[layout.idx_delta + l];
-  }
+  ppw->streaming.Derivs(k, 4, layout.l_max, y + layout.idx_delta, dy + layout.idx_delta, dkappa);
 
   /* l = l_max_g (free-streaming truncation) */
   {
@@ -203,12 +198,7 @@ void PhotonsOptimalSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base
       dkappa * (y[layout.idx_pol2] - 4. / 5. * P0);
 
   /* Polarization l = 3 .. l_max_pol_g - 1 */
-  for (int l = 3; l < layout.l_max_pol; l++) {
-    dy[layout.idx_pol0 + l] = k / (2. * l + 1.) *
-                                  (l * s_l[l] * y[layout.idx_pol0 + l - 1] -
-                                   (l + 1.) * s_l[l + 1] * y[layout.idx_pol0 + l + 1]) -
-                              dkappa * y[layout.idx_pol0 + l];
-  }
+  ppw->streaming.Derivs(k, 3, layout.l_max_pol, y + layout.idx_pol0, dy + layout.idx_pol0, dkappa);
 
   /* Polarization l = l_max_pol_g (truncation) */
   {
@@ -262,10 +252,7 @@ void PhotonsOptimalSpecies::PerturbVectorDerivs(
   }
 
   /* l >= 2: free streaming */
-  for (int l = 2; l < layout.l_max; l++) {
-    dF[l] = k / (2. * l + 1.) * (l * s_l[l] * F[l - 1] - (l + 1.) * s_l[l + 1] * F[l + 1]) -
-            dkappa * F[l];
-  }
+  ppw->streaming.Derivs(k, 2, layout.l_max, F, dF, dkappa);
   {
     const int l = layout.l_max;
     dF[l]       = k * (s_l[l] * F[l - 1] - (1. + l) * cotKgen * F[l]) - dkappa * F[l];
@@ -274,10 +261,7 @@ void PhotonsOptimalSpecies::PerturbVectorDerivs(
   /* Polarisation, l = 0. 1305.3261 has the term in P^(1) right in its (2.15b) but with the
      wrong sign in (2.36); this is the sign of (2.15b) (C. Pitrou). */
   dG[0] = -k * G[1] - dkappa * (G[0] + 2. * _SQRT6_ * P1);
-  for (int l = 1; l < layout.l_max_pol; l++) {
-    dG[l] = k / (2. * l + 1.) * (l * s_l[l] * G[l - 1] - (l + 1.) * s_l[l + 1] * G[l + 1]) -
-            dkappa * G[l];
-  }
+  ppw->streaming.Derivs(k, 1, layout.l_max_pol, G, dG, dkappa);
   {
     const int l = layout.l_max_pol;
     dG[l]       = k * (s_l[l] * G[l - 1] - (l + 1.) * cotKgen * G[l]) - dkappa * G[l];
@@ -326,12 +310,7 @@ void PhotonsOptimalSpecies::PerturbTensorDerivs(
                       dkappa * y[layout.idx_l3];
 
   /* l = 4 .. l_max_g - 1 */
-  for (int l = 4; l < layout.l_max; l++) {
-    dy[layout.idx_delta + l] = k / (2. * l + 1.) *
-                                   (l * s_l[l] * y[layout.idx_delta + l - 1] -
-                                    (l + 1.) * s_l[l + 1] * y[layout.idx_delta + l + 1]) -
-                               dkappa * y[layout.idx_delta + l];
-  }
+  ppw->streaming.Derivs(k, 4, layout.l_max, y + layout.idx_delta, dy + layout.idx_delta, dkappa);
 
   /* l = l_max_g (truncation) */
   {
@@ -345,12 +324,7 @@ void PhotonsOptimalSpecies::PerturbTensorDerivs(
   dy[layout.idx_pol0] = -k * y[layout.idx_pol0 + 1] - dkappa * (y[layout.idx_pol0] - _SQRT6_ * P2);
 
   /* Polarization l = 1 .. l_max_pol_g - 1 */
-  for (int l = 1; l < layout.l_max_pol; l++) {
-    dy[layout.idx_pol0 + l] = k / (2. * l + 1.) *
-                                  (l * s_l[l] * y[layout.idx_pol0 + l - 1] -
-                                   (l + 1.) * s_l[l + 1] * y[layout.idx_pol0 + l + 1]) -
-                              dkappa * y[layout.idx_pol0 + l];
-  }
+  ppw->streaming.Derivs(k, 1, layout.l_max_pol, y + layout.idx_pol0, dy + layout.idx_pol0, dkappa);
 
   /* Polarization l = l_max_pol_g (truncation) */
   {
@@ -630,9 +604,7 @@ void PhotonsOptimalSpecies::VectorFreeStreamingDerivs(
   else {
     dF[0] -= 2. * _SQRT2_ * V_prime;
   }
-  for (int l = 2; l < l_max; l++) {
-    dF[l] = k / (2. * l + 1.) * (l * s_l[l] * F[l - 1] - (l + 1.) * s_l[l + 1] * F[l + 1]);
-  }
+  ppw->streaming.Derivs(k, 2, l_max, F, dF);
   dF[l_max] = k * (s_l[l_max] * F[l_max - 1] - (1. + l_max) * ppw->cotKgen * F[l_max]);
 }
 

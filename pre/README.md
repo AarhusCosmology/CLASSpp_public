@@ -20,7 +20,7 @@ exactly that. S ≈ 2 × the induced parameter bias in σ, so S = 0.5 is roughly
 
 | file | S | speed vs defaults | use it for |
 |---|---|---|---|
-| *(compiled defaults)* | 0.387 ³ ⁴ ⁵ ⁶ ⁷ ⁸ | 1.00× | everything |
+| *(compiled defaults)* | 0.387 ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ | 1.00× | everything |
 | `precision_precise.pre` | 0.009 | ~60× slower | reference-grade, for convergence tests |
 | `precision_pre_2026_08_21.pre` | 1.725 | 2.2× slower | reproducing results from before 2026-08-21 |
 | `precision_pre_2026_10_09.pre` | 0.387 | 2% faster on one thread | reproducing results from 2026-08-21 to 2026-10-09 |
@@ -29,6 +29,7 @@ exactly that. S ≈ 2 × the induced parameter bias in σ, so S = 0.5 is roughly
 | `precision_pre_2026_11_05.pre` | 0.387 ³ | as fast | reproducing results from 2026-10-27 to 2026-11-05 |
 | `precision_pre_2026_11_16.pre` | 0.387 ³ | 2% slower on one thread | reproducing results from 2026-11-05 to 2026-11-16 |
 | `precision_pre_2026_11_27.pre` | 0.387 ³ | as fast; with tensors 17% faster | reproducing results from 2026-11-16 to 2026-11-27 |
+| `precision_pre_2026_12_23.pre` | 0.387 ³ | as fast | reproducing results from 2026-11-27 to 2026-12-23 |
 | `act_dr6.pre` | — ¹ | 3.3× slower ² | ACT DR6 and SPT-3G D1: temperature, polarisation and lensing |
 
 ¹ Not scored on `plik_lite`. Its own metric is the distance to a converged reference
@@ -114,6 +115,15 @@ the cut sets that error, and it does not depend on `l_max_tensors`. Vector EE wa
 ℓ ≤ 450 for `l_max_vectors = 500`, 1.4e-4 now. Scalars do not change, so S does not. A lensed
 run with scalars and tensors is 20% slower on one thread and 17% on eight. See
 `docs/superpowers/specs/2026-11-27-tensor-vector-k-range-design.md`.
+
+⁹ On 2026-12-23 `transfer_neglect_late_source` went from 400 to 1200: the ℓ above which the CMB
+polarisation sources after the end of the visibility peak are neglected. Against a run without
+the cut, EE was up to 1.1e-3 off at ℓ = 400–800 and 2.5e-4 at ℓ = 801–1500, and tensor BB 1.5e-3
+at ℓ = 400–800. All spectra are within a few 1e-6 now. One thread is as fast. The same day the late
+temperature sources T1 and T2, which obeyed the same cut, began to be kept at every ℓ: TT changes
+by 1e-4, up to 3e-4 in closed space, and the preset does not restore that.
+Not re-measured on `plik_lite`. See
+`docs/superpowers/specs/2026-12-23-transfer-bessel-projection-design.md`.
 
 ## Two things these files do not cover
 

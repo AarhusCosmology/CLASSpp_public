@@ -2,6 +2,8 @@
 
 **Status 2026-10-27:** implemented as described below (branch `transfer/los-hermite-kernel`, on top of #474).
 Evidence tags: [M] measured here, [C] stated by the code, [?] not measured.
+**Superseded (2026-12-23)** in flat space by `2026-12-23-transfer-bessel-projection-design.md`: the
+locate/evaluate kernel described here is removed.
 
 ## Problem
 

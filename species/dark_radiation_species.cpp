@@ -92,11 +92,7 @@ void DarkRadiationSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                         (l + 1.) * s_l[l + 1] * y[base_idx + l + 1]);
   }
   // l=4..lmax-1
-  for (int l = 4; l < lmax; ++l) {
-    dy[base_idx + l] = k / (2. * l + 1.) *
-                       (l * s_l[l] * y[base_idx + l - 1] -
-                        (l + 1.) * s_l[l + 1] * y[base_idx + l + 1]);
-  }
+  ppw->streaming.Derivs(k, 4, lmax, y + base_idx, dy + base_idx);
   // l=lmax (truncation). Inverting this branch shows it asserts the hyperspherical
   // recurrence s_{l+1}F_{l+1} + s_l F_{l-1} = (2l+1) k cot_K F_l, so the only thing a
   // closure has to supply is the argument cot_K is evaluated at. Ma & Bertschinger use

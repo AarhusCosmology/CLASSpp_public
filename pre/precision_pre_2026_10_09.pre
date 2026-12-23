@@ -59,3 +59,6 @@ l_switch_limber = 40
 # precision_pre_2026_11_27.pre).
 k_max_tau0_above_l_max_tensors = 0
 k_max_tau0_above_l_max_vectors = 0
+# On 2026-12-23 the late CMB polarisation sources began to be neglected above l = 1200 instead of
+# 400 (see precision_pre_2026_12_23.pre).
+transfer_neglect_late_source = 400

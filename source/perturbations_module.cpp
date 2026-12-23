@@ -769,7 +769,8 @@ void PerturbationsModule::perturb_init() {
                "For the moment this must be done manually by commenting the line 'ppw->delta_m += "
                "3. "
                "*ppw->pvecback[background_module_->index_bg_a_]*ppw->pvecback[background_module_->"
-               "index_bg_H_] * ppw->theta_m/k2;' in perturb_sources(). In the future there will be "
+               "index_bg_H_] * ppw->theta_m/k2;' in perturb_matter_sources(). In the future there "
+               "will be "
                "an option for doing it in an easier way.",
                ppt->z_max_pk,
                thermodynamics_module_->z_rec_);
@@ -2106,6 +2107,7 @@ void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace
   for (l = 0; l <= ppw->max_l_max; l++) {
     ppw->s_l[l] = 1.0;
   }
+  ppw->streaming.Set(ppw->s_l);
 
   /** - define indices of metric perturbations obeying constraint
       equations (this can be done once and for all, because the
@@ -2319,6 +2321,7 @@ void PerturbationsModule::perturb_solve(int index_md,
     for (l = 0; l <= ppw->max_l_max; l++) {
       ppw->s_l[l] = sqrt(std::max(1.0 - pba->K * (l * l - 1.0) / k / k, 0.));
     }
+    ppw->streaming.Set(ppw->s_l);
   }
 
   /** - maximum value of tau for which sources are calculated for this wavenumber */
@@ -2623,6 +2626,8 @@ void PerturbationsModule::perturb_solve(int index_md,
       options.histograms = &call_histograms;
     }
 
+    /* what found the switches and set the initial conditions used the tables as well */
+    ppw->tau_tables = -1.;
     generic_evolver(derivs,
                     interval_limit[index_interval],
                     interval_limit[index_interval + 1],
@@ -4887,43 +4892,6 @@ void PerturbationsModule::perturb_einstein(
                   : -2. * a_prime_over_a * ppw->pvecmetric[ppw->index_mt_alpha] +
                         y[ppw->pv->index_pt_eta] - 4.5 * (a2 / k2) * ppw->rho_plus_p_shear;
     }
-
-    /* transform (delta_m, theta_m) of the current gauge into
-       gauge-independent variables (you could comment this out if you
-       really want gauge-dependent results) */
-
-    // The comoving density is delta + 3aH sum[(rho+p) theta]/(k^2 sum rho). theta_m is
-    // weighted by sum(rho+p), hence the factor (1+w_m): exact for any stable species.
-    // Before #497 it was taken as 1, which a relativistic ncdm in delta_m violates by
-    // its p/rho_m, about 1e-5 for m = 1e-3 eV today; Newtonian gauge cancels its
-    // delta and velocity terms to (k/aH)^2 on super-horizon scales and turned that
-    // into a 2.5% gap at k = 1e-5 h/Mpc. (Until 2.4.3 the factor was (-2 H'/H)
-    // instead of 3aH, from a confusion between (1+w_total) and (1+w_matter), the
-    // relevant one; the same typo is in the CLASSgal paper 1307.1459v1-v3.)
-    //
-    // Still exact only for stable species: a decaying one has rho' != -3aH(rho+p).
-    if (has_source_delta_m_) {
-      ppw->delta_m += 3. * ppw->pvecback[background_module_->index_bg_a_] *
-                      ppw->pvecback[background_module_->index_bg_H_] * ppw->one_plus_w_m *
-                      ppw->theta_m / k2;
-    }
-
-    if (has_source_delta_cb_) {
-      ppw->delta_cb += 3. * ppw->pvecback[background_module_->index_bg_a_] *
-                       ppw->pvecback[background_module_->index_bg_H_] * ppw->one_plus_w_cb *
-                       ppw->theta_cb / k2;
-    }
-
-    if (has_source_theta_m_) {
-      if (ppt->gauge == possible_gauges::synchronous) {
-        ppw->theta_m += ppw->pvecmetric[ppw->index_mt_alpha] * k2;
-      }
-    }
-    if (has_source_theta_cb_) {
-      if (ppt->gauge == possible_gauges::synchronous) {
-        ppw->theta_cb += ppw->pvecmetric[ppw->index_mt_alpha] * k2;  //check gauge transformation
-      }
-    }
   }
   /** - for vector modes */
 
@@ -4972,8 +4940,8 @@ void PerturbationsModule::perturb_total_stress_energy(int index_md,
     ppw->scalar_ctx.idr_nature = resolved_.idr_nature;
 
     BaseSpecies::StressEnergyContribution total;
-    BaseSpecies::StressEnergyContribution total_cold;
-    BaseSpecies::StressEnergyContribution total_warm;  // module-owned accumulators
+    ppw->matter_cold = {};
+    ppw->matter_warm = {};
 
     /* Single pass: each species (or composite, via DelegateTally over its children)
        accumulates its stress-energy into `total` and folds its matter contribution
@@ -4984,7 +4952,8 @@ void PerturbationsModule::perturb_total_stress_energy(int index_md,
        species. See docs/superpowers/specs/2026-06-27-composite-child-iteration-and-matter-tally-design.md */
     ppw->rho_plus_p_shear = 0.;
     for (const auto& e : pv->active_species) {
-      e.species->TallyStressEnergy(*e.layout, pv, y, pb, ppw, total, total_cold, total_warm);
+      e.species
+          ->TallyStressEnergy(*e.layout, pv, y, pb, ppw, total, ppw->matter_cold, ppw->matter_warm);
       // Sync per active species (not per child): a composite's whole shear contribution
       // lands here at once. A scalar-field child inside a composite that needed the
       // running shear for Newtonian psi reconstruction would see a total missing its
@@ -4999,32 +4968,12 @@ void PerturbationsModule::perturb_total_stress_energy(int index_md,
     ppw->rho_plus_p_tot   = total.rho + total.p;
     // ppw->rho_plus_p_shear already holds total.rho_plus_p_shear (last sync above).
 
-    if (has_source_delta_m_ && has_source_delta_cb_) {
-      ppw->delta_cb = total_cold.delta_rho / total_cold.rho;
-    }
-    if ((has_source_delta_m_ || has_source_theta_m_) &&
-        (has_source_delta_cb_ || has_source_theta_cb_)) {
-      ppw->theta_cb      = total_cold.rho_plus_p_theta / (total_cold.rho + total_cold.p);
-      ppw->one_plus_w_cb = (total_cold.rho + total_cold.p) / total_cold.rho;
-    }
-
     /* The PPF component's background rho + p is already in rho_plus_p_tot: its tally holds it. */
     if (const auto* c = ppf()) {
       c->ComputePpf(k, a, a_prime_over_a, ppr, y, ppw);
       ppw->delta_rho        += ppw->delta_rho_ppf;
       ppw->rho_plus_p_theta += ppw->rho_plus_p_theta_ppf;
       ppw->delta_p          += ppw->delta_p_ppf;
-    }
-
-    if (has_source_delta_m_) {
-      ppw->delta_m = (total_cold.delta_rho + total_warm.delta_rho) /
-                     (total_cold.rho + total_warm.rho);
-    }
-    if (has_source_delta_m_ || has_source_theta_m_) {
-      ppw->theta_m      = (total_cold.rho_plus_p_theta + total_warm.rho_plus_p_theta) /
-                          ((total_cold.rho + total_cold.p) + (total_warm.rho + total_warm.p));
-      ppw->one_plus_w_m = ((total_cold.rho + total_cold.p) + (total_warm.rho + total_warm.p)) /
-                          (total_cold.rho + total_warm.rho);
     }
   }
 
@@ -5134,6 +5083,74 @@ void PerturbationsModule::perturb_total_stress_energy(int index_md,
 }
 
 /**
+ * The density and velocity of matter, and of its cold part, as gauge-independent variables, from
+ * the tallies of perturb_total_stress_energy() and the metric of perturb_einstein(). Only the
+ * sources need them, so the derivatives do not pay for them.
+ *
+ * @param k   Input: wavenumber
+ * @param ppw Input/Output: workspace; in output, delta_m, theta_m, delta_cb and theta_cb
+ */
+void PerturbationsModule::perturb_matter_sources(double k, perturb_workspace* ppw) const {
+  const BaseSpecies::StressEnergyContribution& cold = ppw->matter_cold;
+  const BaseSpecies::StressEnergyContribution& warm = ppw->matter_warm;
+  const double k2                                   = k * k;
+
+  if (has_source_delta_m_ && has_source_delta_cb_) {
+    ppw->delta_cb = cold.delta_rho / cold.rho;
+  }
+  if ((has_source_delta_m_ || has_source_theta_m_) &&
+      (has_source_delta_cb_ || has_source_theta_cb_)) {
+    ppw->theta_cb      = cold.rho_plus_p_theta / (cold.rho + cold.p);
+    ppw->one_plus_w_cb = (cold.rho + cold.p) / cold.rho;
+  }
+
+  if (has_source_delta_m_) {
+    ppw->delta_m = (cold.delta_rho + warm.delta_rho) / (cold.rho + warm.rho);
+  }
+  if (has_source_delta_m_ || has_source_theta_m_) {
+    ppw->theta_m      = (cold.rho_plus_p_theta + warm.rho_plus_p_theta) /
+                        ((cold.rho + cold.p) + (warm.rho + warm.p));
+    ppw->one_plus_w_m = ((cold.rho + cold.p) + (warm.rho + warm.p)) / (cold.rho + warm.rho);
+  }
+  /* transform (delta_m, theta_m) of the current gauge into
+     gauge-independent variables (you could comment this out if you
+     really want gauge-dependent results) */
+
+  // The comoving density is delta + 3aH sum[(rho+p) theta]/(k^2 sum rho). theta_m is
+  // weighted by sum(rho+p), hence the factor (1+w_m): exact for any stable species.
+  // Before #497 it was taken as 1, which a relativistic ncdm in delta_m violates by
+  // its p/rho_m, about 1e-5 for m = 1e-3 eV today; Newtonian gauge cancels its
+  // delta and velocity terms to (k/aH)^2 on super-horizon scales and turned that
+  // into a 2.5% gap at k = 1e-5 h/Mpc. (Until 2.4.3 the factor was (-2 H'/H)
+  // instead of 3aH, from a confusion between (1+w_total) and (1+w_matter), the
+  // relevant one; the same typo is in the CLASSgal paper 1307.1459v1-v3.)
+  //
+  // Still exact only for stable species: a decaying one has rho' != -3aH(rho+p).
+  if (has_source_delta_m_) {
+    ppw->delta_m += 3. * ppw->pvecback[background_module_->index_bg_a_] *
+                    ppw->pvecback[background_module_->index_bg_H_] * ppw->one_plus_w_m *
+                    ppw->theta_m / k2;
+  }
+
+  if (has_source_delta_cb_) {
+    ppw->delta_cb += 3. * ppw->pvecback[background_module_->index_bg_a_] *
+                     ppw->pvecback[background_module_->index_bg_H_] * ppw->one_plus_w_cb *
+                     ppw->theta_cb / k2;
+  }
+
+  if (has_source_theta_m_) {
+    if (ppt->gauge == possible_gauges::synchronous) {
+      ppw->theta_m += ppw->pvecmetric[ppw->index_mt_alpha] * k2;
+    }
+  }
+  if (has_source_theta_cb_) {
+    if (ppt->gauge == possible_gauges::synchronous) {
+      ppw->theta_cb += ppw->pvecmetric[ppw->index_mt_alpha] * k2;  //check gauge transformation
+    }
+  }
+}
+
+/**
  * Compute the source functions (three terms for temperature, one for
  * E or B modes, etc.)
  *
@@ -5164,19 +5181,9 @@ void PerturbationsModule::perturb_sources(
 
   /** - get background/thermo quantities in this point */
 
-  background_module_->background_at_tau(tau,
-                                        pba->normal_info,
-                                        pba->inter_closeby,
-                                        &(ppw->last_index_back),
-                                        pvecback);
+  perturb_tables_at_tau(tau, ppw);
 
   double z = 1. / pvecback[background_module_->index_bg_a_] - 1.;
-
-  thermodynamics_module_->thermodynamics_at_z(z,
-                                              thermodynamics_module_->inter_closeby_,
-                                              &(ppw->last_index_thermo),
-                                              pvecback,
-                                              pvecthermo);
 
   double a  = ppw->pvecback[background_module_->index_bg_a_];
   double a2 = a * a;
@@ -5195,6 +5202,7 @@ void PerturbationsModule::perturb_sources(
     /** - --> compute metric perturbations */
 
     perturb_einstein(index_md, k, tau, y, ppw);
+    perturb_matter_sources(k, ppw);
 
     /** - --> compute quantities depending on approximation schemes */
 
@@ -5633,17 +5641,7 @@ void PerturbationsModule::perturb_print_variables(double tau,
 
   /** - update background/thermo quantities in this point */
 
-  background_module_->background_at_tau(tau,
-                                        pba->normal_info,
-                                        pba->inter_closeby,
-                                        &(ppw->last_index_back),
-                                        pvecback);
-
-  thermodynamics_module_->thermodynamics_at_z(1. / pvecback[background_module_->index_bg_a_] - 1.,
-                                              thermodynamics_module_->inter_closeby_,
-                                              &(ppw->last_index_thermo),
-                                              pvecback,
-                                              pvecthermo);
+  perturb_tables_at_tau(tau, ppw);
 
   /** - update metric perturbations in this point */
 
@@ -5823,6 +5821,35 @@ void PerturbationsModule::perturb_print_variables(double tau,
  */
 
 /**
+ * Background and thermodynamics quantities at tau, in ppw->pvecback and ppw->pvecthermo.
+ *
+ * Every callback of the evolver (derivatives, their diagonal, sources, output) gets them here,
+ * and a call at the time of the call before it finds them in place: the last two stages of an
+ * explicit step are both at its end, and an implicit evolver takes a whole Jacobian at one time.
+ *
+ * @param tau Input: conformal time
+ * @param ppw Input/Output: workspace
+ */
+void PerturbationsModule::perturb_tables_at_tau(double tau, perturb_workspace* ppw) const {
+  if (tau == ppw->tau_tables) {
+    return;
+  }
+  double* pvecback = ppw->pvecback.data();
+  background_module_->background_at_tau(tau,
+                                        pba->normal_info,
+                                        pba->inter_closeby,
+                                        &(ppw->last_index_back),
+                                        pvecback);
+  thermodynamics_module_->thermodynamics_at_z(1. / pvecback[background_module_->index_bg_a_] -
+                                                  1., /* redshift z=1/a-1 */
+                                              thermodynamics_module_->inter_closeby_,
+                                              &(ppw->last_index_thermo),
+                                              pvecback,
+                                              ppw->pvecthermo.data());
+  ppw->tau_tables = tau;
+}
+
+/**
  * Jacobian diagonal d(dy_i)/d(y_i) of the scalar perturbation RHS, for
  * evolver_etd. Species that report nothing leave their slots at zero, where the
  * phi functions reduce ETDRK4 to its explicit counterpart -- so the standard
@@ -5833,21 +5860,13 @@ void PerturbationsModule::perturb_derivs_diagonal(double tau,
                                                   double* diag,
                                                   perturb_parameters_and_workspace* pppaw) {
   perturb_workspace* ppw = pppaw->ppw;
-  double* pvecback       = ppw->pvecback.data();
 
   std::fill(diag, diag + ppw->pv->pt_size, 0.);
 
-  /* Same interpolation the RHS does, with the same flags and the same closeby
-     hint: the two calls are at the same tau, so the hint stays warm. The
-     diagonal deliberately re-derives its own background rather than reading
-     whatever the last RHS left behind -- a diagonal paired with a DIFFERENT
-     state than the RHS it linearises is the failure mode that stays stable
-     while degrading the step for reasons nothing reports. */
-  background_module_->background_at_tau(tau,
-                                        pba->normal_info,
-                                        pba->inter_closeby,
-                                        &(ppw->last_index_back),
-                                        pvecback);
+  /* Asks for the tables at its own tau rather than reading whatever the last RHS left behind: a
+     diagonal paired with a DIFFERENT state than the RHS it linearises is the failure mode that
+     stays stable while degrading the step for reasons nothing reports. */
+  perturb_tables_at_tau(tau, ppw);
 
   for (const auto& [species, layout] : ppw->pv->active_species) {
     species->PerturbDerivsDiagonal(*layout, tau, y, diag, *pppaw);
@@ -5882,18 +5901,7 @@ void PerturbationsModule::perturb_derivs(double tau,
 
   /** - get background/thermo quantities in this point */
 
-  background_module_->background_at_tau(tau,
-                                        pba->normal_info,
-                                        pba->inter_closeby,
-                                        &(ppw->last_index_back),
-                                        pvecback);
-
-  thermodynamics_module_->thermodynamics_at_z(1. / pvecback[background_module_->index_bg_a_] -
-                                                  1., /* redshift z=1/a-1 */
-                                              thermodynamics_module_->inter_closeby_,
-                                              &(ppw->last_index_thermo),
-                                              pvecback,
-                                              pvecthermo);
+  perturb_tables_at_tau(tau, ppw);
 
   /** - get metric perturbations with perturb_einstein() */
   perturb_einstein(index_md, k, tau, y, ppw);
@@ -6206,11 +6214,7 @@ void PerturbationsModule::perturb_derivs(double tau,
                    (l * 2. * s_l[l] * s_l[2] * y[idx_shear] -
                     (l + 1.) * s_l[l + 1] * y[idx_l3 + 1]);
 
-      for (l = 4; l < l_max; l++) {
-        dy[idx_delta + l] = k / (2. * l + 1) *
-                            (l * s_l[l] * y[idx_delta + l - 1] -
-                             (l + 1.) * s_l[l + 1] * y[idx_delta + l + 1]);
-      }
+      ppw->streaming.Derivs(k, 4, l_max, y + idx_delta, dy + idx_delta);
 
       l                 = l_max;
       dy[idx_delta + l] = k *

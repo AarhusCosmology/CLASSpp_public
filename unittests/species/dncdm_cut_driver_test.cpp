@@ -83,8 +83,9 @@ int Run(bool normalise) {
   std::vector<double> dy(N * (l_max + 1), 0.);
 
   perturb_workspace ppw;
-  ppw.pvecback                     = pvecback;
-  ppw.s_l                          = std::vector<double>(l_max + 2, 1.);
+  ppw.pvecback = pvecback;
+  ppw.s_l      = std::vector<double>(l_max + 2, 1.);
+  ppw.streaming.Set(ppw.s_l);
   ppw.scalar_ctx.k                 = 0.01;
   ppw.scalar_ctx.a                 = 1e-2;
   ppw.scalar_ctx.a2                = 1e-4;

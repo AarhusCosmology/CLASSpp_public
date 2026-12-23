@@ -186,11 +186,7 @@ void IDRSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                     (l + 1.) * s_l[l + 1] * y[idx_l3 + 1]);
 
       // idr l>3
-      for (l = 4; l < l_max; l++) {
-        dy[idx_delta + l] = k / (2. * l + 1) *
-                            (l * s_l[l] * y[idx_delta + l - 1] -
-                             (l + 1.) * s_l[l + 1] * y[idx_delta + l + 1]);
-      }
+      ppw->streaming.Derivs(k, 4, l_max, y + idx_delta, dy + idx_delta);
 
       // idr lmax
       l                 = l_max;

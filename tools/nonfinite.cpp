@@ -19,12 +19,23 @@ bool IsNonFinite(double x) {
 }
 
 int FirstNonFinite(const double* x, int n) {
+  // The whole vector first, in a loop the compiler can vectorise: this runs on healthy states
+  // once per integration step. The search is for the failure path.
+  constexpr std::uint64_t kExponent = 0x7FF0000000000000ULL;
+  std::uint64_t found               = 0;
   for (int i = 0; i < n; ++i) {
-    if (IsNonFinite(x[i])) {
-      return i;
-    }
+    std::uint64_t bits = 0;
+    std::memcpy(&bits, x + i, sizeof bits);
+    found |= static_cast<std::uint64_t>((bits & kExponent) == kExponent);
   }
-  return -1;
+  if (found == 0) {
+    return -1;
+  }
+  int i = 0;
+  while (!IsNonFinite(x[i])) {
+    ++i;
+  }
+  return i;
 }
 
 bool StepMakesNoProgress(double t, double h) {

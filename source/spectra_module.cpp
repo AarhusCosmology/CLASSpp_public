@@ -1035,26 +1035,8 @@ void SpectraModule::spectra_compute_cl(int index_md,
     /* define combinations of transfer functions */
 
     if (ppt->has_cl_cmb_temperature) {
-      if (_scalarsEXT_) {
-        transfer_ic1_temp = transfer_ic1[transfer_module_->index_tt_t0_] +
-                            transfer_ic1[transfer_module_->index_tt_t1_] +
-                            transfer_ic1[transfer_module_->index_tt_t2_];
-        transfer_ic2_temp = transfer_ic2[transfer_module_->index_tt_t0_] +
-                            transfer_ic2[transfer_module_->index_tt_t1_] +
-                            transfer_ic2[transfer_module_->index_tt_t2_];
-      }
-
-      if (_vectorsEXT_) {
-        transfer_ic1_temp = transfer_ic1[transfer_module_->index_tt_vector_t1_] +
-                            transfer_ic1[transfer_module_->index_tt_t2_];
-        transfer_ic2_temp = transfer_ic2[transfer_module_->index_tt_vector_t1_] +
-                            transfer_ic2[transfer_module_->index_tt_t2_];
-      }
-
-      if (_tensorsEXT_) {
-        transfer_ic1_temp = transfer_ic1[transfer_module_->index_tt_t2_];
-        transfer_ic2_temp = transfer_ic2[transfer_module_->index_tt_t2_];
-      }
+      transfer_ic1_temp = transfer_ic1[transfer_module_->index_tt_t_];
+      transfer_ic2_temp = transfer_ic2[transfer_module_->index_tt_t_];
     }
 
     if ((_scalarsEXT_) && (ppt->has_cl_number_count)) {

@@ -161,11 +161,7 @@ void UltraRelativisticSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& b
                  (l * 2. * s_l[l] * s_l[2] * y[idx_shear] - (l + 1.) * s_l[l + 1] * y[idx_l3 + 1]);
 
     /* ── l = 4 .. l_max - 1 ──────────────────────────────────────────── */
-    for (l = 4; l < l_max; l++) {
-      dy[idx_delta + l] = k / (2. * l + 1) *
-                          (l * s_l[l] * y[idx_delta + l - 1] -
-                           (l + 1.) * s_l[l + 1] * y[idx_delta + l + 1]);
-    }
+    ppw->streaming.Derivs(k, 4, l_max, y + idx_delta, dy + idx_delta);
 
     /* ── l = l_max (truncation) ──────────────────────────────────────── */
     l                 = l_max;

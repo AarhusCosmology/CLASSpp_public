@@ -354,6 +354,9 @@ class PerturbationsModule : public BaseModule {
                                double* dy,
                                perturb_parameters_and_workspace* pppaw);
   void perturb_derivs(double tau, double* y, double* dy, perturb_parameters_and_workspace* pppaw);
+  void perturb_tables_at_tau(double tau, perturb_workspace* ppw) const;
+  void perturb_matter_sources(double k, perturb_workspace* ppw) const;
+
   void perturb_derivs_diagonal(double tau,
                                double* y,
                                double* diag,
