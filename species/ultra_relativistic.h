@@ -47,7 +47,6 @@ class UltraRelativisticSpecies : public BaseSpecies {
   // ── Background ─────────────────────────────────────────────────────────────
   void RegisterBackgroundIndices(int& index_bg) override;
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
-  double Rho(const double* pvecback) const override;
   double P(const double* pvecback) const override;
   double PPrime(double a,
                 double H,

@@ -1,6 +1,8 @@
 #include "species/species_input.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -21,6 +23,35 @@ SpeciesInput::SpeciesInput(FileContent* pfc, std::string instance_name)
 
 std::string SpeciesInput::qualify(const std::string& field) const {
   return instance_name_ + "." + field;
+}
+
+double SpeciesInput::get_decay_rate() const {
+  const auto Gamma         = get<double>("Gamma");
+  const auto log10Gamma    = get<double>("log10Gamma");
+  const auto lifetime      = get<double>("lifetime");
+  const auto log10lifetime = get<double>("log10lifetime");
+
+  const int n_provided = static_cast<int>(Gamma.has_value()) +
+                         static_cast<int>(log10Gamma.has_value()) +
+                         static_cast<int>(lifetime.has_value()) +
+                         static_cast<int>(log10lifetime.has_value());
+  class_test_severe(n_provided != 1,
+                    "species '%s': specify exactly one of Gamma, log10Gamma, lifetime, "
+                    "log10lifetime",
+                    instance_name_.c_str());
+
+  double Gamma_kms_mpc;
+  if (Gamma) {
+    Gamma_kms_mpc = *Gamma;
+  }
+  else if (log10Gamma) {
+    Gamma_kms_mpc = std::pow(10., *log10Gamma);
+  }
+  else {
+    const double years = lifetime ? *lifetime : std::pow(10., *log10lifetime);
+    Gamma_kms_mpc      = 1. / years / (365 * 24 * 60 * 60) * _Mpc_over_m_ * 1e-3;
+  }
+  return Gamma_kms_mpc * (1.e3 / _c_);
 }
 
 namespace {
@@ -65,6 +96,16 @@ const std::vector<SingleInstanceSpec>& SingleInstanceTable() {
 }
 
 }  // namespace
+
+void RequireSynchronousGauge(const FileContent& fc, const std::string& who) {
+  std::string gauge = fc.get<std::string>("gauge").value_or("");
+  std::transform(gauge.begin(), gauge.end(), gauge.begin(), [](unsigned char c) {
+    return std::tolower(c);
+  });
+  class_test_severe(gauge.rfind("new", 0) == 0,
+                    "%s supports the synchronous gauge only",
+                    who.c_str());
+}
 
 std::vector<std::string> CollectInstanceFieldValues(FileContent* pfc,
                                                     const std::vector<std::string>& instances,

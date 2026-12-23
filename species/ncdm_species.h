@@ -33,23 +33,6 @@ class NCDMSpecies : public NCDMBaseSpecies {
     return true;
   }
 
-  // ── Background ──────────────────────────────────────────────────────────
-  void RegisterBackgroundIndices(int& index_bg) override;
-  void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
-
-  double Rho(const double* pvecback) const override {
-    return pvecback[index_bg_rho_];
-  }
-  double P(const double* pvecback) const override {
-    return pvecback[index_bg_p_];
-  }
-  double PPrime(double a,
-                double H,
-                const double* /*pvecback_B*/,
-                const double* pvecback) const override {
-    return a * H * (pvecback[index_bg_pseudo_p_] - 5. * pvecback[index_bg_p_]);
-  }
-
   // ── Perturbations ────────────────────────────────────────────────────────
 
   void RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
@@ -64,11 +47,6 @@ class NCDMSpecies : public NCDMBaseSpecies {
                      const double* y,
                      double* dy,
                      const perturb_parameters_and_workspace& ppaw) const override;
-
-  void FillSources(const BaseSpecies::PerturbLayout& layout,
-                   const double* y,
-                   const double* dy,
-                   PerturbSourceContext& ctx) const override;
 
   void ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
                               double* y,
@@ -112,10 +90,6 @@ class NCDMSpecies : public NCDMBaseSpecies {
                                    const double* y,
                                    const double* pvecback) const override;
 
-  int bg_number_index() const {
-    return index_bg_number_;
-  }
-
  protected:
   /** Rho() over the density of the perturbation quadrature at the start, -1/4 factor/a^4 sum_q q^2 eps w dlnf0/dlnq:
       the factor by which the initial Psi_l are scaled (see ApplyInitialConditions). */
@@ -133,7 +107,4 @@ class NCDMSpecies : public NCDMBaseSpecies {
   // Standard-NCDM mass/Omega closure (factored out of the public constructor so
   // GreyBodyNCDMSpecies can re-run it after rebuilding quadrature).
   void ResolveMassOmegaClosure(const NcdmSettings& settings);
-
-  int index_bg_number_   = -1;
-  int index_bg_pseudo_p_ = -1;
 };

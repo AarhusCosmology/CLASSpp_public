@@ -43,9 +43,6 @@ class NEDEFluidSpecies : public BaseSpecies {
   }
   void RegisterBackgroundIndices(int& index_bg) override;
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
-  double Rho(const double* pvecback) const override {
-    return pvecback[index_bg_rho_];
-  }
   double P(const double* pvecback) const override;
   double PPrime(double a,
                 double H,
@@ -146,11 +143,6 @@ class NEDESpecies : public CompositeSpecies {
   /** m_NEDE, then the children's z_star, phi_ini and z_switch. */
   std::optional<double> GetParam(const std::string& name) const override;
 
-  void SetBackgroundModule(const BackgroundModule* bgm) override {
-    bgm_ = bgm;
-    CompositeSpecies::SetBackgroundModule(bgm);
-  }
-
   /** The fluid's (.)rho_NEDE, and the trigger's columns. */
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override {
     fluid_->AddBackgroundOutput(row, pvecback);
@@ -189,5 +181,4 @@ class NEDESpecies : public CompositeSpecies {
  private:
   NEDEFluidSpecies* fluid_;
   UltraLightAxionSpecies* trigger_;
-  const BackgroundModule* bgm_ = nullptr;
 };

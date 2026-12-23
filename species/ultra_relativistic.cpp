@@ -33,10 +33,6 @@ void UltraRelativisticSpecies::ComputeBackground(double a,
   pvecback[index_bg_rho_] = Omega0_ur_ * H0_ * H0_ / a4;
 }
 
-double UltraRelativisticSpecies::Rho(const double* pvecback) const {
-  return pvecback[index_bg_rho_];
-}
-
 double UltraRelativisticSpecies::P(const double* pvecback) const {
   return pvecback[index_bg_rho_] / 3.;
 }
@@ -166,22 +162,6 @@ void UltraRelativisticSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& b
     /* ── l = l_max (truncation) ──────────────────────────────────────── */
     l                 = l_max;
     dy[idx_delta + l] = k * (s_l[l] * y[idx_delta + l - 1] - (1. + l) * cotKgen * y[idx_delta + l]);
-
-    /* ── optional self-interaction (G_eff_ur) damping ─────────────────── */
-    if (ppt->G_eff_ur > 0.) {
-      const double a = ctx.a;
-      double taudot  = pow(a, -4) * pow(pow(4. / 11., 1. / 3.) * pba->T_cmb * _k_B_, 5) *
-                       pow(ppt->G_eff_ur / (1e12 * _eV_ * _eV_), 2) * (2. * _PI_ / _h_P_) / _c_ *
-                       _Mpc_over_m_;
-      taudot         = std::min(taudot, a_prime_over_a * 1e9);
-      if (taudot > 0.) {
-        const double alpha_RTA[5] = {0.40, 0.43, 0.46, 0.47, 0.48};
-        for (l = 2; l <= l_max; l++) {
-          int alpha_index    = std::min(4, l - 2);
-          dy[idx_delta + l] -= alpha_RTA[alpha_index] * taudot * y[idx_delta + l];
-        }
-      }
-    }
   }
   else {
     /* ── UFA: fluid approximation for shear only ──────────────────────── */
@@ -196,15 +176,18 @@ void UltraRelativisticSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& b
     else { /* ufa_CLASS (default) */
       dy[idx_shear] = -3. / tau * y[idx_shear] + 2. / 3. * (y[idx_theta] + metric_ufa_class);
     }
+  }
 
-    /* optional G_eff_ur damping on shear */
-    if (ppt->G_eff_ur > 0.) {
-      const double a  = ctx.a;
-      double taudot   = pow(a, -4) * pow(pow(4. / 11., 1. / 3.) * pba->T_cmb * _k_B_, 5) *
-                        pow(ppt->G_eff_ur / (1e12 * _eV_ * _eV_), 2) * (2. * _PI_ / _h_P_) / _c_ *
-                        _Mpc_over_m_;
-      taudot          = std::min(taudot, a_prime_over_a * 1e9);
-      dy[idx_shear]  -= 0.40 * taudot * y[idx_shear];
+  /* ── optional self-interaction (G_eff_ur) damping of l >= 2 (l_max = 2 in the fluid
+     approximation) ─────────────────────────────────────────────────────── */
+  if (ppt->G_eff_ur > 0.) {
+    double taudot = pow(ctx.a, -4) * pow(pow(4. / 11., 1. / 3.) * pba->T_cmb * _k_B_, 5) *
+                    pow(ppt->G_eff_ur / (1e12 * _eV_ * _eV_), 2) * (2. * _PI_ / _h_P_) / _c_ *
+                    _Mpc_over_m_;
+    taudot        = std::min(taudot, a_prime_over_a * 1e9);
+    const double alpha_RTA[5] = {0.40, 0.43, 0.46, 0.47, 0.48};
+    for (int l = 2; l <= l_max; l++) {
+      dy[idx_delta + l] -= alpha_RTA[std::min(4, l - 2)] * taudot * y[idx_delta + l];
     }
   }
 }
@@ -257,38 +240,13 @@ void UltraRelativisticSpecies::FillSources(const BaseSpecies::PerturbLayout& bas
                                            const double* y,
                                            const double* /*dy*/,
                                            PerturbSourceContext& ctx) const {
-  const auto& layout         = static_cast<const PerturbLayout&>(base);
-  PerturbationsModule* p_mod = ctx.p_mod;
-  perturb_workspace* ppw     = ctx.ppw;
-
-  const double a_prime_over_a = ctx.a_prime_over_a;
-
-  if (ctx.index_md != p_mod->index_md_scalars_) {
-    return;
-  }
-
-  // ── delta_ur ───────────────────────────────────────────────────────────────
-  if (index_tp_delta_ >= 0) {
-    const double delta_ur = (layout.idx_delta >= 0) ? y[layout.idx_delta] : ppw->rsa_delta_ur;
-    p_mod->SetSourceValue(ctx.index_md,
-                          ctx.index_ic,
-                          index_tp_delta_,
-                          ctx.index_tau,
-                          ctx.index_k,
-                          delta_ur +
-                              4. * a_prime_over_a * ctx.theta_over_k2);  // N-body gauge correction
-  }
-
-  // ── theta_ur ───────────────────────────────────────────────────────────────
-  if (index_tp_theta_ >= 0) {
-    const double theta_ur = (layout.idx_theta >= 0) ? y[layout.idx_theta] : ppw->rsa_theta_ur;
-    p_mod->SetSourceValue(ctx.index_md,
-                          ctx.index_ic,
-                          index_tp_theta_,
-                          ctx.index_tau,
-                          ctx.index_k,
-                          theta_ur + ctx.theta_shift);  // N-body gauge correction
-  }
+  const auto& layout   = static_cast<const PerturbLayout&>(base);
+  const bool streaming = layout.idx_delta < 0;  // the radiation streaming approximation
+  const double delta   = streaming ? ctx.ppw->rsa_delta_ur : y[layout.idx_delta];
+  const double theta   = streaming ? ctx.ppw->rsa_theta_ur : y[layout.idx_theta];
+  /* with the shift to the N-body gauge */
+  ctx.SetSource(index_tp_delta_, delta + 4. * ctx.a_prime_over_a * ctx.theta_over_k2);
+  ctx.SetSource(index_tp_theta_, theta + ctx.theta_shift);
 }
 
 // ── Newtonian-gauge transform ─────────────────────────────────────────────────
@@ -331,28 +289,13 @@ void UltraRelativisticSpecies::CopyPerturbationsAcrossSwitch(
 
 void UltraRelativisticSpecies::AddTransferOutput(OutputTable& row,
                                                  const double* tk,
-                                                 const PerturbationsModule& mod,
+                                                 const PerturbationsModule& /*mod*/,
                                                  file_format fmt,
                                                  BaseSpecies::TransferColumnSection section) const {
-  if (fmt == file_format::class_format) {
-    const perturbs* ppt = mod.GetPerturbs();
-    if (section != TransferColumnSection::velocity && ppt->has_density_transfers) {
-      if (index_tp_delta_ >= 0) {
-        row.Set("d_" + label_, tk[index_tp_delta_]);
-      }
-    }
-    if (section != TransferColumnSection::density && ppt->has_velocity_transfers) {
-      if (index_tp_theta_ >= 0) {
-        row.Set("t_" + label_, tk[index_tp_theta_]);
-      }
-    }
-  }
-  else if (fmt == file_format::camb_format) {
-    if (section != TransferColumnSection::velocity) {
-      if (index_tp_delta_ >= 0) {
-        row.Set("-T_" + label_ + "/k2", tk[index_tp_delta_]);
-      }
-    }
+  AddDeltaThetaColumns(row, tk, fmt, section, index_tp_delta_, index_tp_theta_, label_);
+  if (fmt == file_format::camb_format && section != TransferColumnSection::velocity &&
+      index_tp_delta_ >= 0) {
+    row.Set("-T_" + label_ + "/k2", tk[index_tp_delta_]);
   }
 }
 
@@ -436,73 +379,36 @@ std::vector<Named> UltraRelativisticSpecies::CreateAll(const SpeciesBuildContext
   // At most one of the three forms may be specified; if none is given, the
   // standard default N_ur = 3.046 is used.
 
-  // (a) Try to read N_ur (and deprecated N_eff alias).
-  double n_ur    = 0.;
-  double n_eff   = 0.;
-  auto n_ur_opt  = ctx.pfc->get<double>("N_ur");
-  auto n_eff_opt = ctx.pfc->get<double>("N_eff");
-  bool flag_nur  = n_ur_opt.has_value();
-  bool flag_neff = n_eff_opt.has_value();
-  if (flag_nur) {
-    n_ur = *n_ur_opt;
-  }
-  if (flag_neff) {
-    n_eff = *n_eff_opt;
-  }
-
-  // N_eff is a deprecated synonym for N_ur — only one may be present.
+  const auto N_ur     = ctx.pfc->get<double>("N_ur");
+  const auto N_eff    = ctx.pfc->get<double>("N_eff");  // deprecated synonym of N_ur
+  const auto Omega_ur = ctx.pfc->get<double>("Omega_ur");
+  const auto omega_ur = ctx.pfc->get<double>("omega_ur");
   class_test_severe(
-      flag_nur && flag_neff,
+      N_ur && N_eff,
       "In input file, you can only enter one of N_eff (deprecated syntax) or N_ur (up-to-date "
       "syntax), since they both describe the same, i.e. the contribution of ultra-relativistic "
       "species to the effective neutrino number");
-  // Normalise: treat N_eff as N_ur going forward.
-  if (flag_neff) {
-    n_ur     = n_eff;
-    flag_nur = true;
-  }
-
-  // (b) Try to read Omega_ur and omega_ur.
-  double omega_ur_big   = 0.;  // Omega_ur
-  double omega_ur_small = 0.;  // omega_ur (= Omega_ur * h^2)
-  auto omega_big_opt    = ctx.pfc->get<double>("Omega_ur");
-  auto omega_small_opt  = ctx.pfc->get<double>("omega_ur");
-  bool flag_Omega       = omega_big_opt.has_value();
-  bool flag_omega       = omega_small_opt.has_value();
-  if (flag_Omega) {
-    omega_ur_big = *omega_big_opt;
-  }
-  if (flag_omega) {
-    omega_ur_small = *omega_small_opt;
-  }
-
-  // At most one of the three forms may be specified.
-  const int n_specified = (flag_nur ? 1 : 0) + (flag_Omega ? 1 : 0) + (flag_omega ? 1 : 0);
-  class_test_severe(n_specified >= 2,
+  const bool has_number = N_ur || N_eff;
+  class_test_severe((has_number && Omega_ur) || (has_number && omega_ur) || (Omega_ur && omega_ur),
                     "In input file, you can only enter one of N_ur (or deprecated N_eff), "
                     "Omega_ur, or omega_ur, choose one");
 
-  // (c) Compute Omega0_ur from whichever form was provided.
-  double omega0_ur      = 0.;
   const double omega0_g = ctx.pba->Omega0_g;
-
-  if (n_specified == 0) {
-    // Default: standard 3.046 massless neutrinos, unless the density-matrix sector provides
-    // the Standard-Model neutrinos (species/bbn_neutrino_sector.h).
-    omega0_ur = ctx.pba->bbn_neutrino_sector ? 0.
-                                             : 3.046 * 7. / 8. * pow(4. / 11., 4. / 3.) * omega0_g;
+  double omega0_ur      = 0.;
+  if (Omega_ur) {
+    omega0_ur = *Omega_ur;
   }
-  else if (flag_nur) {
-    omega0_ur = n_ur * 7. / 8. * pow(4. / 11., 4. / 3.) * omega0_g;
+  else if (omega_ur) {
+    omega0_ur = *omega_ur / ctx.pba->h / ctx.pba->h;
   }
-  else if (flag_Omega) {
-    omega0_ur = omega_ur_big;
-  }
-  else {
-    omega0_ur = omega_ur_small / ctx.pba->h / ctx.pba->h;
+  else if (has_number || !ctx.pba->bbn_neutrino_sector) {
+    /* The default is 3.046, or none if the density-matrix sector provides the Standard-Model
+       neutrinos (species/bbn_neutrino_sector.h). */
+    const double number = N_ur.value_or(N_eff.value_or(3.046));
+    omega0_ur           = number * 7. / 8. * pow(4. / 11., 4. / 3.) * omega0_g;
   }
 
-  // (d) A varying electron mass heats the Standard-Model neutrinos more or less as
+  // A varying electron mass heats the Standard-Model neutrinos more or less as
   // they decouple; the massless ones carry that N_eff shift, whatever form gave their
   // density. Design: docs/superpowers/specs/2026-11-28-electron-mass-bbn-design.md
   const double shift = ctx.pba->delta_neff_electron_mass;

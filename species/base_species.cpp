@@ -1,7 +1,9 @@
 #include "base_species.h"
 
+#include "background_module.h"
 #include "ncdm_base_species.h"
 #include "perturbations.h"
+#include "perturbations_module.h"
 
 BudgetBucket BudgetBucketOf(const BaseSpecies& s) {
   // NCDM-family species carry EnergyType::Other (they tally into both rho_r and
@@ -73,4 +75,44 @@ double BaseSpecies::BackgroundDensityOverH0Sq(double a, double /*H0*/) const {
       "species '%s' cannot give its density before the background is solved, which NEDE "
       "and ultra-light axions need for their own solve",
       name().c_str());
+}
+
+void PerturbSourceContext::SetSource(int index_tp, double value) const {
+  if (index_tp >= 0) {
+    p_mod->SetSourceValue(index_md, index_ic, index_tp, index_tau, index_k, value);
+  }
+}
+
+void BaseSpecies::ToNewtonianGauge(double& delta,
+                                   double& theta,
+                                   const PerturbationsModule& mod,
+                                   const perturb_workspace* ppw) const {
+  if (mod.GetPerturbs()->gauge != possible_gauges::synchronous) {
+    return;
+  }
+  const BackgroundModule& bgm  = *mod.GetBackgroundModule();
+  const double* pvecback       = ppw->pvecback.data();
+  const double aH              = pvecback[bgm.index_bg_a_] * pvecback[bgm.index_bg_H_];
+  const double k               = ppw->scalar_ctx.k;
+  const double alpha           = ppw->pvecmetric[ppw->index_mt_alpha];
+  delta                       += RhoPrimeOverRho(pvecback, aH) * alpha;
+  theta                       += k * k * alpha;
+}
+
+void BaseSpecies::AddDeltaThetaColumns(OutputTable& row,
+                                       const double* tk,
+                                       file_format fmt,
+                                       TransferColumnSection section,
+                                       int index_tp_delta,
+                                       int index_tp_theta,
+                                       const std::string& label) {
+  if (fmt != file_format::class_format) {
+    return;
+  }
+  if (section != TransferColumnSection::velocity && index_tp_delta >= 0) {
+    row.Set("d_" + label, tk[index_tp_delta]);
+  }
+  if (section != TransferColumnSection::density && index_tp_theta >= 0) {
+    row.Set("t_" + label, tk[index_tp_theta]);
+  }
 }

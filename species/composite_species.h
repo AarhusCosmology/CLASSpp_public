@@ -329,6 +329,7 @@ class CompositeSpecies : public BaseSpecies {
 
  protected:
   std::vector<std::unique_ptr<BaseSpecies>> children_;
+  const BackgroundModule* bgm_ = nullptr;
 
   /**
    * Override in concrete subclasses to add coupling terms to dy after

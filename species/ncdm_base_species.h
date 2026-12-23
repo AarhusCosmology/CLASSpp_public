@@ -72,9 +72,9 @@ class NCDMBaseSpecies : public BaseSpecies {
     int l_max  = -1;
     int q_size = -1;
     std::vector<int> index_per_q;  // absolute offsets into pv->y, one per momentum bin
-    int total_size() const {
-      return q_size * (l_max + 1);
-    }
+
+    /** Reserves l_max + 1 slots for each of q_size bins, from index_pt on. */
+    void Assign(int l_max_in, int q_size_in, int& index_pt);
   };
 
   std::unique_ptr<BaseSpecies::PerturbLayout> CreatePerturbLayout() const override {
@@ -188,7 +188,26 @@ class NCDMBaseSpecies : public BaseSpecies {
 
   void SetDeg_from_Omega_ini(double z_ini, double H0, double Omega_ini);
 
-  // Background overrides (shared by NCDMSpecies and DNCDMSpecies)
+  // ── Background ────────────────────────────────────────────────────────────
+  /** Number density, density, pressure and pseudo-pressure, from the background grid. A species
+   *  whose distribution evolves registers more after these, and sets w_bg_ before calling
+   *  ComputeBackground. */
+  void RegisterBackgroundIndices(int& index_bg) override;
+  void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
+
+  double P(const double* pvecback) const override {
+    return pvecback[index_bg_p_];
+  }
+  double PPrime(double a,
+                double H,
+                const double* /*pvecback_B*/,
+                const double* pvecback) const override {
+    return a * H * (pvecback[index_bg_pseudo_p_] - 5. * pvecback[index_bg_p_]);
+  }
+  int bg_number_index() const {
+    return index_bg_number_;
+  }
+
   void SetBackgroundModule(const BackgroundModule* bgm) override {
     bgm_ = bgm;
   }
@@ -197,6 +216,19 @@ class NCDMBaseSpecies : public BaseSpecies {
   }
 
   void RegisterTransferSourceIndices(int& index_tp, const SourceRequestContext& ctx) override;
+  /** delta and theta, with the N-body gauge corrections, from this species' StressEnergy. */
+  void FillSources(const BaseSpecies::PerturbLayout& layout,
+                   const double* y,
+                   const double* dy,
+                   PerturbSourceContext& ctx) const override;
+
+  /** The full hierarchy: LMax multipoles in each momentum bin. */
+  void RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
+                                   perturb_vector* pv,
+                                   const precision* ppr,
+                                   int& index_pt,
+                                   const perturb_workspace* ppw,
+                                   int gauge) override;
 
   // ── Layout-based tensor register (shared by NCDM and DNCDM) ──────────────
   void RegisterTensorPerturbationIndices(BaseSpecies::PerturbLayout& base,
@@ -263,6 +295,18 @@ class NCDMBaseSpecies : public BaseSpecies {
                          const perturb_workspace* ppw,
                          int* used_in_sources) const override;
 
+  /** Psi_l, l = 0 .. 3, of one momentum bin for the density contrast delta and velocity
+   *  divergence theta of the massless free-streaming species (shear and l = 3 do not depend on
+   *  the gauge). `driver` is d ln f0/d ln q, or its counterpart where the state is not
+   *  Psi_l; y points to the bin's l = 0. */
+  static void SeedMassless(double q,
+                           double epsilon,
+                           double driver,
+                           double delta,
+                           double theta,
+                           const PerturbIcContext& ctx,
+                           double* y);
+
   void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
                                      double* y,
                                      const PerturbIcContext& ctx) override;
@@ -284,6 +328,9 @@ class NCDMBaseSpecies : public BaseSpecies {
  protected:
   /** `<name>.l_max`, or what a composite set; -1 runs the hierarchy to l_max_ncdm (see LMax). */
   int l_max_input_ = -1;
+
+  int index_bg_number_   = -1;
+  int index_bg_pseudo_p_ = -1;
 
   int index_tp_delta_ = -1;  // #309 transfer-source slot (this ncdm flavor)
   int index_tp_theta_ = -1;

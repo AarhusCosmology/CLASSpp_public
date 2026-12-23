@@ -65,9 +65,6 @@ class DarkRadiationSpecies : public BaseSpecies {
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
   void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
 
-  double Rho(const double* pvecback) const override {
-    return pvecback[index_bg_rho_];
-  }
   double P(const double* pvecback) const override {
     return pvecback[index_bg_rho_] / 3.;
   }
@@ -140,6 +137,14 @@ class DarkRadiationSpecies : public BaseSpecies {
                          TransferColumnSection section = TransferColumnSection::all) const override;
 
  private:
+  /** F_l = r_dr times the massless free-streaming species' multipoles, l = 0 .. 3, for its
+   *  density contrast delta and velocity divergence theta. */
+  void SeedMassless(const PerturbLayout& layout,
+                    double* y,
+                    const PerturbIcContext& ctx,
+                    double delta,
+                    double theta) const;
+
   const background* pba_;
   const BackgroundModule* bgm_;
 

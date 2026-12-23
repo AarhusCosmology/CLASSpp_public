@@ -271,6 +271,43 @@ void PhotonsTamSpecies::MarkUsedInSources(const BaseSpecies::PerturbLayout& base
   }
 }
 
+// ── The polarisation of vector (m = 1) and tensor (m = 2) modes ───────────────
+
+/* (34) of astro-ph/9709066: E and B mix through 2 m q / (l (l+1)). @p P is the combination of
+   Theta_2 and E_2 that Thomson scattering feeds back. */
+void PhotonsTamSpecies::PolarisationDerivs(int m,
+                                           const PerturbLayout& layout,
+                                           const Coefficients& c,
+                                           double k,
+                                           double cotKgen,
+                                           double dkappa,
+                                           double P,
+                                           const double* y,
+                                           double* dy) {
+  const double* kappa2 = c.kappa2.data();
+  const double* E      = y + layout.idx_e2 - 2;
+  double* dE           = dy + layout.idx_e2 - 2;
+  const double* B      = y + layout.idx_b2 - 2;
+  double* dB           = dy + layout.idx_b2 - 2;
+  const double mq      = m * c.q;
+  dE[2] = -2. * mq / 6. * B[2] - kappa2[3] / 7. * E[3] - dkappa * (E[2] + _SQRT6_ * P);
+  dB[2] = 2. * mq / 6. * E[2] - kappa2[3] / 7. * B[3] - dkappa * B[2];
+  for (int l = 3; l < layout.l_max_pol; l++) {
+    const double mix = 2. * mq / l / (l + 1.);
+    dE[l]            = kappa2[l] / (2. * l - 1.) * E[l - 1] - mix * B[l] -
+                       kappa2[l + 1] / (2. * l + 3.) * E[l + 1] - dkappa * E[l];
+    dB[l]            = kappa2[l] / (2. * l - 1.) * B[l - 1] + mix * E[l] -
+                       kappa2[l + 1] / (2. * l + 3.) * B[l + 1] - dkappa * B[l];
+  }
+  /* l = l_max_pol: (10) of 2005.12119 holds for every m: (l + 3), 1/(l - 2) and m q / l, whose
+     mixing differs from the hierarchy's. For vector modes class_public v3.4.0 uses the
+     temperature's (l + 2) and 1/(l - 1) here, and 2 q / l, which agree with (10) only for m = 2. */
+  const int l       = layout.l_max_pol;
+  const double down = kappa2[l] * (2. * l + 1.) / (2. * l - 1.) / (l - 2.);
+  dE[l] = down * E[l - 1] + mq / l * B[l] - (l + 3.) * k * cotKgen * E[l] - dkappa * E[l];
+  dB[l] = down * B[l - 1] - mq / l * E[l] - (l + 3.) * k * cotKgen * B[l] - dkappa * B[l];
+}
+
 // ── Vector modes ──────────────────────────────────────────────────────────────
 
 void PhotonsTamSpecies::PerturbVectorDerivs(const BaseSpecies::PerturbLayout& base,
@@ -300,16 +337,10 @@ void PhotonsTamSpecies::PerturbVectorDerivs(const BaseSpecies::PerturbLayout& ba
   const int l_max        = layout.l_max;
   const int l_max_pol    = layout.l_max_pol;
   const Coefficients& c  = CoefficientsFor(ppw, k, 1, std::max(l_max, l_max_pol));
-  const double q         = c.q;
   const double* kappa0   = c.kappa0.data();
-  const double* kappa2   = c.kappa2.data();
   const double P1        = VectorPolarisationSource(layout, y);
   const double* T        = y + layout.idx_t1 - 1; /* T[l] = Theta_l, l >= 1 */
   double* dT             = dy + layout.idx_t1 - 1;
-  const double* E        = y + layout.idx_e2 - 2;
-  double* dE             = dy + layout.idx_e2 - 2;
-  const double* B        = y + layout.idx_b2 - 2;
-  double* dB             = dy + layout.idx_b2 - 2;
 
   /* Temperature, l = 1 and 2 */
   dT[1] = -kappa0[2] / 5. * T[2] - dkappa * (T[1] - theta_b);
@@ -331,25 +362,7 @@ void PhotonsTamSpecies::PerturbVectorDerivs(const BaseSpecies::PerturbLayout& ba
                   (l + 2.) * k * cotKgen * T[l] - dkappa * T[l];
   }
 
-  /* Polarisation: E and B mix through 2 m q / (l (l+1)) */
-  dE[2] = -q * 2. / 6. * B[2] - kappa2[3] / 7. * E[3] - dkappa * (E[2] + _SQRT6_ * P1);
-  dB[2] = q * 2. / 6. * E[2] - kappa2[3] / 7. * B[3] - dkappa * B[2];
-  for (int l = 3; l < l_max_pol; l++) {
-    const double mix = q * 2. / l / (l + 1.);
-    dE[l]            = kappa2[l] / (2. * l - 1.) * E[l - 1] - mix * B[l] -
-                       kappa2[l + 1] / (2. * l + 3.) * E[l + 1] - dkappa * E[l];
-    dB[l]            = kappa2[l] / (2. * l - 1.) * B[l - 1] + mix * E[l] -
-                       kappa2[l + 1] / (2. * l + 3.) * B[l + 1] - dkappa * B[l];
-  }
-  /* l = l_max_pol: (10) of 2005.12119 holds for every m: (l + 3), 1/(l - 2) and m q / l = q / l.
-     class_public v3.4.0 uses the temperature's (l + 2) and 1/(l - 1) here, and 2 q / l, which
-     agree with (10) only for m = 2. */
-  {
-    const int l       = l_max_pol;
-    const double down = kappa2[l] * (2. * l + 1.) / (2. * l - 1.) / (l - 2.);
-    dE[l] = down * E[l - 1] + q / l * B[l] - (l + 3.) * k * cotKgen * E[l] - dkappa * E[l];
-    dB[l] = down * B[l - 1] - q / l * E[l] - (l + 3.) * k * cotKgen * B[l] - dkappa * B[l];
-  }
+  PolarisationDerivs(1, layout, c, k, cotKgen, dkappa, P1, y, dy);
 }
 
 // ── Tensor modes ──────────────────────────────────────────────────────────────
@@ -374,16 +387,10 @@ void PhotonsTamSpecies::PerturbTensorDerivs(const BaseSpecies::PerturbLayout& ba
   const int l_max       = layout.l_max;
   const int l_max_pol   = layout.l_max_pol;
   const Coefficients& c = CoefficientsFor(ppw, k, 2, std::max(l_max, l_max_pol));
-  const double q        = c.q;
   const double* kappa0  = c.kappa0.data();
-  const double* kappa2  = c.kappa2.data();
   const double P2       = TensorPolarisationSource(layout, y);
   const double* T       = y + layout.idx_t2 - 2; /* T[l] = Theta_l, l >= 2 */
   double* dT            = dy + layout.idx_t2 - 2;
-  const double* E       = y + layout.idx_e2 - 2;
-  double* dE            = dy + layout.idx_e2 - 2;
-  const double* B       = y + layout.idx_b2 - 2;
-  double* dB            = dy + layout.idx_b2 - 2;
 
   /* Temperature: (33) of astro-ph/9709066 with m = 2, sourced by the gravitational waves */
   dT[2] = -kappa0[3] / 7. * T[3] - dkappa * (T[2] - P2) - y[ppw->pv->index_pt_gwdot];
@@ -400,25 +407,7 @@ void PhotonsTamSpecies::PerturbTensorDerivs(const BaseSpecies::PerturbLayout& ba
                   (l + 3.) * k * cotKgen * T[l] - dkappa * T[l];
   }
 
-  /* Polarisation: (34) of astro-ph/9709066 with m = 2; E and B mix through q */
-  dE[2] = -q * 4. / 6. * B[2] - kappa2[3] / 7. * E[3] - dkappa * (E[2] + _SQRT6_ * P2);
-  dB[2] = q * 4. / 6. * E[2] - kappa2[3] / 7. * B[3] - dkappa * B[2];
-
-  for (int l = 3; l < l_max_pol; l++) {
-    const double mix = q * 4. / l / (l + 1.);
-    dE[l]            = kappa2[l] / (2. * l - 1.) * E[l - 1] - mix * B[l] -
-                       kappa2[l + 1] / (2. * l + 3.) * E[l + 1] - dkappa * E[l];
-    dB[l]            = kappa2[l] / (2. * l - 1.) * B[l - 1] + mix * E[l] -
-                       kappa2[l + 1] / (2. * l + 3.) * B[l + 1] - dkappa * B[l];
-  }
-
-  /* l = l_max_pol: (10) of 2005.12119, whose E-B term, m q / l, differs from the hierarchy's */
-  {
-    const int l       = l_max_pol;
-    const double down = kappa2[l] * (2. * l + 1.) / (2. * l - 1.) / (l - 2.);
-    dE[l] = down * E[l - 1] + q * 2. / l * B[l] - (l + 3.) * k * cotKgen * E[l] - dkappa * E[l];
-    dB[l] = down * B[l - 1] - q * 2. / l * E[l] - (l + 3.) * k * cotKgen * B[l] - dkappa * B[l];
-  }
+  PolarisationDerivs(2, layout, c, k, cotKgen, dkappa, P2, y, dy);
 }
 
 double PhotonsTamSpecies::TensorPolarisationSource(const PhotonsSpecies::PerturbLayout& base,

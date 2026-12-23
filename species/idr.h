@@ -104,9 +104,6 @@ class IDRSpecies : public BaseSpecies {
     pvecback[index_bg_rho_] = Omega0_idr_ * pba_.H0 * pba_.H0 / (a * a * a * a);
   }
 
-  double Rho(const double* pvecback) const override {
-    return pvecback[index_bg_rho_];
-  }
   double P(const double* pvecback) const override {
     return pvecback[index_bg_rho_] / 3.;
   }
@@ -143,9 +140,8 @@ class IDRSpecies : public BaseSpecies {
 
   /**
    * IDR shear under TCA with IDM_DR. Returns the TCA shear prediction if all
-   * TCA guards are satisfied; otherwise returns 0. Called by StressEnergy
-   * (when shear_idr is not in the y-vector) and by external code
-   * that needs the TCA shear (perturb_vector_init, IDM_DR_IDR_Species::AddPerturbationOutput).
+   * TCA guards are satisfied; otherwise returns 0. For where shear_idr is not in the
+   * y-vector: StressEnergy, AddPerturbationOutput, and perturb_vector_init, which seeds it.
    *
    * `layout` must be the IDR child's PerturbLayout (nested inside the
    * IDM_DR_IDR composite layout). We read layout.idx_shear / layout.idx_theta
@@ -192,6 +188,23 @@ class IDRSpecies : public BaseSpecies {
                                      double* new_y,
                                      const PerturbSwitchContext& ctx) const override;
 
+  void RegisterTransferSourceIndices(int& index_tp, const SourceRequestContext& ctx) override;
+  void FillSources(const BaseSpecies::PerturbLayout& base,
+                   const double* y,
+                   const double* dy,
+                   PerturbSourceContext& ctx) const override;
+  void AddTransferOutput(OutputTable& row,
+                         const double* tk,
+                         const PerturbationsModule& mod,
+                         file_format fmt,
+                         TransferColumnSection section = TransferColumnSection::all) const override;
+  void AddPerturbationOutput(OutputTable& row,
+                             const BaseSpecies::PerturbLayout& base,
+                             double tau,
+                             const double* y,
+                             const PerturbationsModule& mod,
+                             const perturb_workspace* ppw) const override;
+
  private:
   const background& pba_;
   double Omega0_idr_;
@@ -204,4 +217,6 @@ class IDRSpecies : public BaseSpecies {
   int idr_nature_                  = 0;
   std::vector<double> alpha_idm_dr_;
   std::vector<double> beta_idr_;
+  int index_tp_delta_ = -1;  // transfer-source slots
+  int index_tp_theta_ = -1;
 };

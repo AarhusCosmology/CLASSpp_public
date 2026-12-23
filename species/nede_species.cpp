@@ -209,37 +209,16 @@ std::vector<Named> NEDESpecies::CreateAll(const SpeciesBuildContext& ctx) {
              "field at the transition",
              m_over_H_switch,
              1. / H_over_m);
-  if (ctx.all_species == nullptr) {
-    throw std::logic_error("NEDE needs the species collection (internal: all_species missing)");
-  }
 
-  /* H^2 without NEDE and its trigger, in units of H0^2: every species is built by now but the
-     closure, which is dark energy, closes the budget around Omega_trigger_NEDE and stands in as
-     a cosmological constant (NEDE's fluid today, ~1e-9, is left out of it). */
-  const double H0    = ctx.pba->H0;
-  double Omega_built = 0.;
-  for (const auto& sp : *ctx.all_species) {
-    Omega_built += sp->GetOmega0();
-  }
-  const double Omega_Lambda = (ctx.pba->closure_species != ClosureSpecies::None)
-                                  ? 1. - ctx.pba->Omega0_k - Omega_built - Omega_target
-                                  : 0.;
-  auto H2_others            = [&](double a) {
-    double sum = ctx.pba->Omega0_k / (a * a) + Omega_Lambda;
-    for (const auto& sp : *ctx.all_species) {
-      sum += sp->BackgroundDensityOverH0Sq(a, H0);
-    }
-    return sum * H0 * H0;
-  };
+  /* H^2/H0^2 without NEDE and its trigger (NEDE's fluid today, ~1e-9, is left out). */
+  const double H0       = ctx.pba->H0;
+  const auto H2_others  = BuiltSpeciesH2(ctx, Omega_target);
   const double ln_a_ini = std::log(ctx.ppr->a_ini_over_a_today_default);
   UlaProblem problem;
   problem.tracer          = (Omega_target == 0.);
   problem.m_over_H_switch = m_over_H_switch;
   problem.H0              = H0;
-  const UlaOtherExpansion others(ctx,
-                                 Omega_Lambda,
-                                 ln_a_ini,
-                                 problem.ln_a_end + UlaOtherExpansion::kStep);
+  const UlaOtherExpansion others(H2_others, ln_a_ini, problem.ln_a_end + UlaOtherExpansion::kStep);
   problem.others = &others;
 
   /* The transition is where H = H_*: where everything but NEDE, the trigger included, gives
@@ -249,7 +228,8 @@ std::vector<Named> NEDESpecies::CreateAll(const SpeciesBuildContext& ctx) {
   double ln_a_star = ln_a_c.value_or(0.);
   auto place       = [&](const UlaSolution* trigger) {
     auto H2_rest = [&](double ln_a) {
-      return H2_others(std::exp(ln_a)) + ((trigger != nullptr) ? trigger->RhoAt(ln_a) : 0.);
+      return H2_others(std::exp(ln_a)) * H0 * H0 +
+             ((trigger != nullptr) ? trigger->RhoAt(ln_a) : 0.);
     };
     if (ln_a_c) {
       H_star = std::sqrt(H2_rest(*ln_a_c) / (1. - f));

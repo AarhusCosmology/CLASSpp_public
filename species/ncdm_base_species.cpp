@@ -607,10 +607,47 @@ std::vector<double> NCDMBaseSpecies::FreeStreamingWavenumbers() const {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// RegisterTensorPerturbationIndices (layout-based)
-// Reads ppr->l_max_ncdm and q_size() directly; no caller pre-setup required.
-// Thread-safe: layout/pv are per-thread.
+// Background
 // ─────────────────────────────────────────────────────────────────────────────
+
+void NCDMBaseSpecies::RegisterBackgroundIndices(int& index_bg) {
+  index_bg_number_   = index_bg++;
+  index_bg_rho_      = index_bg++;
+  index_bg_p_        = index_bg++;
+  index_bg_pseudo_p_ = index_bg++;
+}
+
+void NCDMBaseSpecies::ComputeBackground(double a, const double* /*pvecback_B*/, double* pvecback) {
+  ComputeMomenta(1. / a - 1.,
+                 &pvecback[index_bg_number_],
+                 &pvecback[index_bg_rho_],
+                 &pvecback[index_bg_p_],
+                 nullptr,
+                 &pvecback[index_bg_pseudo_p_]);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Layout registration. Thread-safe: layout/pv are per-thread.
+// ─────────────────────────────────────────────────────────────────────────────
+
+void NCDMBaseSpecies::PerturbLayout::Assign(int l_max_in, int q_size_in, int& index_pt) {
+  l_max  = l_max_in;
+  q_size = q_size_in;
+  index_per_q.resize(q_size);
+  for (int iq = 0; iq < q_size; ++iq) {
+    index_per_q[iq]  = index_pt;
+    index_pt        += l_max + 1;
+  }
+}
+
+void NCDMBaseSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
+                                                  perturb_vector* /*pv*/,
+                                                  const precision* ppr,
+                                                  int& index_pt,
+                                                  const perturb_workspace* /*ppw*/,
+                                                  int /*gauge*/) {
+  static_cast<PerturbLayout&>(base).Assign(LMax(ppr), q_size(), index_pt);
+}
 
 void NCDMBaseSpecies::RegisterTensorPerturbationIndices(BaseSpecies::PerturbLayout& base,
                                                         perturb_vector* /*pv*/,
@@ -618,8 +655,6 @@ void NCDMBaseSpecies::RegisterTensorPerturbationIndices(BaseSpecies::PerturbLayo
                                                         int& index_pt,
                                                         const perturb_workspace* /*ppw*/,
                                                         int /*gauge*/) {
-  auto& layout = static_cast<PerturbLayout&>(base);
-
   /* NCDM tensor slots are only reserved when tensor_method == tm_exact.
      Other tensor methods (photons-only, massless approximation) do not
      need NCDM tensor multipoles. */
@@ -627,16 +662,7 @@ void NCDMBaseSpecies::RegisterTensorPerturbationIndices(BaseSpecies::PerturbLayo
     return;
   }
 
-  layout.l_max  = LMax(ppr);
-  layout.q_size = q_size();
-
-  layout.index_per_q.clear();
-  layout.index_per_q.reserve(layout.q_size);
-  for (int iq = 0; iq < layout.q_size; ++iq) {
-    layout.index_per_q.push_back(index_pt + iq * (layout.l_max + 1));
-  }
-
-  index_pt += layout.total_size();
+  static_cast<PerturbLayout&>(base).Assign(LMax(ppr), q_size(), index_pt);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -669,6 +695,20 @@ void NCDMBaseSpecies::MarkUsedInSources(const BaseSpecies::PerturbLayout& base,
 // as radiation (delta: -4ℋα; theta: +k²α). shear_ur/l3_ur are gauge-invariant.
 // ─────────────────────────────────────────────────────────────────────────────
 
+void NCDMBaseSpecies::SeedMassless(double q,
+                                   double epsilon,
+                                   double driver,
+                                   double delta,
+                                   double theta,
+                                   const PerturbIcContext& ctx,
+                                   double* y) {
+  y[0] = -0.25 * delta * driver;
+  y[1] = -epsilon / 3. / q / ctx.k * theta * driver;
+  /* F_2 = 2 s_2 shear_ur in curved space (see the ur shear equation) */
+  y[2] = -0.5 * ctx.ppw->s_l[2] * ctx.shear_ur * driver;
+  y[3] = -0.25 * ctx.l3_ur * driver;
+}
+
 void NCDMBaseSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
                                                     double* y,
                                                     const PerturbIcContext& ctx) {
@@ -679,22 +719,16 @@ void NCDMBaseSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLa
   const double* pvecback = ctx.ppw->pvecback.data();
   const double delta_ur  = ctx.delta_ur - 4. * ctx.a_prime_over_a * ctx.alpha;
   const double theta_ur  = ctx.theta_ur + ctx.k * ctx.k * ctx.alpha;
-  const int lmax         = layout.l_max;
   for (int index_q = 0; index_q < layout.q_size; ++index_q) {
-    const int idx           = layout.index_per_q[index_q];
-    const double q          = q_[index_q];
-    const double epsilon    = std::sqrt(q * q + ctx.a * ctx.a * M_ * M_);
-    const double dlnf0_dlnq = GetDlnf0Dlnq(index_q, pvecback);
-    y[idx + 0]              = -0.25 * delta_ur * dlnf0_dlnq;
-    if (lmax >= 1) {
-      y[idx + 1] = -epsilon / 3. / q / ctx.k * theta_ur * dlnf0_dlnq;
-    }
-    if (lmax >= 2) {
-      y[idx + 2] = -0.5 * ctx.ppw->s_l[2] * ctx.shear_ur * dlnf0_dlnq;
-    }
-    if (lmax >= 3) {
-      y[idx + 3] = -0.25 * ctx.l3_ur * dlnf0_dlnq;
-    }
+    const double q       = q_[index_q];
+    const double epsilon = std::sqrt(q * q + ctx.a * ctx.a * M_ * M_);
+    SeedMassless(q,
+                 epsilon,
+                 GetDlnf0Dlnq(index_q, pvecback),
+                 delta_ur,
+                 theta_ur,
+                 ctx,
+                 y + layout.index_per_q[index_q]);
   }
 }
 
@@ -833,18 +867,10 @@ void NCDMBaseSpecies::RegisterVectorPerturbationIndices(BaseSpecies::PerturbLayo
                                                         int& index_pt,
                                                         const perturb_workspace* /*ppw*/,
                                                         int /*gauge*/) {
-  auto& layout = static_cast<PerturbLayout&>(base);
   if (ppt_ == nullptr || ppt_->vector_method != vm_exact) {
     return;
   }
-  layout.l_max  = LMax(ppr);
-  layout.q_size = q_size();
-  layout.index_per_q.clear();
-  layout.index_per_q.reserve(layout.q_size);
-  for (int iq = 0; iq < layout.q_size; ++iq) {
-    layout.index_per_q.push_back(index_pt + iq * (layout.l_max + 1));
-  }
-  index_pt += layout.total_size();
+  static_cast<PerturbLayout&>(base).Assign(LMax(ppr), q_size(), index_pt);
 }
 
 void NCDMBaseSpecies::PerturbVectorDerivs(const BaseSpecies::PerturbLayout& base,
@@ -950,6 +976,36 @@ void NCDMBaseSpecies::RegisterTransferSourceIndices(int& index_tp,
                                                     const SourceRequestContext& ctx) {
   class_define_index(index_tp_delta_, ctx.wants_density, index_tp, 1);
   class_define_index(index_tp_theta_, ctx.wants_velocity, index_tp, 1);
+}
+
+void NCDMBaseSpecies::FillSources(const BaseSpecies::PerturbLayout& layout,
+                                  const double* y,
+                                  const double* /*dy*/,
+                                  PerturbSourceContext& ctx) const {
+  if (ctx.index_md != ctx.p_mod->index_md_scalars_) {
+    return;
+  }
+  if (index_tp_delta_ < 0 && index_tp_theta_ < 0) {
+    return;
+  }
+
+  // y is the state at this sampling time; ppw->pv->y is the evolver's committed one (#136).
+  const double* pvecback = ctx.ppw->pvecback.data();
+  const auto se          = StressEnergy(layout, ctx.ppw->pv.get(), y, pvecback, ctx.ppw);
+
+  // A decayed parent and a daughter that has not been fed yet have rho = 0.
+  if (index_tp_delta_ >= 0) {
+    const double src = (se.rho > 0.)
+                           ? se.delta_rho / se.rho -
+                                 RhoPrimeOverRho(pvecback, ctx.a_prime_over_a) * ctx.theta_over_k2
+                           : 0.;
+    ctx.SetSource(index_tp_delta_, src);
+  }
+  if (index_tp_theta_ >= 0) {
+    const double rho_plus_p = se.rho + se.p;
+    const double src = (rho_plus_p > 0.) ? se.rho_plus_p_theta / rho_plus_p + ctx.theta_shift : 0.;
+    ctx.SetSource(index_tp_theta_, src);
+  }
 }
 
 double NCDMBaseSpecies::BackgroundDensityOverH0Sq(double a, double H0) const {

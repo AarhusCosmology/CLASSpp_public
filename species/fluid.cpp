@@ -21,20 +21,14 @@ FluidSpecies::FluidSpecies(const background& pba,
                            double wa_fld,
                            double cs2_fld,
                            double Delta_pede)
-    : BaseSpecies("Fluid", EnergyType::DarkEnergy), pba_(pba), Omega0_fld_(omega0_fld),
+    : DeltaThetaSpecies("Fluid", EnergyType::DarkEnergy, "fld"), pba_(pba), Omega0_fld_(omega0_fld),
       fluid_eos_(fluid_eos), w0_fld_(w0_fld), wa_fld_(wa_fld), cs2_fld_(cs2_fld),
       Delta_pede_(Delta_pede) {}
 
 void FluidSpecies::RegisterBackgroundIndices(int& index_bg) {
-  class_define_index(index_bg_rho_fld_, true, index_bg, 1);
-  index_bg_rho_ = index_bg_rho_fld_;
+  class_define_index(index_bg_rho_, true, index_bg, 1);
   class_define_index(index_bg_w_fld_, true, index_bg, 1);
   class_define_index(index_bg_dw_over_da_fld_, true, index_bg, 1);
-}
-
-void FluidSpecies::RegisterTransferSourceIndices(int& index_tp, const SourceRequestContext& ctx) {
-  class_define_index(index_tp_delta_, ctx.wants_density, index_tp, 1);
-  class_define_index(index_tp_theta_, ctx.wants_velocity, index_tp, 1);
 }
 
 void FluidSpecies::ComputeBackground(double a, const double* /*pvecback_B*/, double* pvecback) {
@@ -50,15 +44,11 @@ void FluidSpecies::ComputeBackground(double a, const double* /*pvecback_B*/, dou
      whenever w0 + wa << -1, because the density then climbs ~100 decades from a_ini: at
      tol_background_integration = 1e-7, |H(z=0)/H0 - 1| reached 2.6e-4 near the DESI
      best fit and 6e-2 at wa = -3.6. */
-  pvecback[index_bg_rho_fld_] = GetOmega0() * pow(pba_.H0, 2) * exp(integral_fld);
-}
-
-double FluidSpecies::Rho(const double* pvecback) const {
-  return pvecback[index_bg_rho_fld_];
+  pvecback[index_bg_rho_] = GetOmega0() * pow(pba_.H0, 2) * exp(integral_fld);
 }
 
 double FluidSpecies::P(const double* pvecback) const {
-  return pvecback[index_bg_w_fld_] * pvecback[index_bg_rho_fld_];
+  return pvecback[index_bg_w_fld_] * pvecback[index_bg_rho_];
 }
 
 double FluidSpecies::PPrime(double a,
@@ -67,23 +57,12 @@ double FluidSpecies::PPrime(double a,
                             const double* pvecback) const {
   const double w_fld          = pvecback[index_bg_w_fld_];
   const double dw_over_da_fld = pvecback[index_bg_dw_over_da_fld_];
-  return a * H * (a * dw_over_da_fld - 3. * (1. + w_fld) * w_fld) * pvecback[index_bg_rho_fld_];
+  return a * H * (a * dw_over_da_fld - 3. * (1. + w_fld) * w_fld) * pvecback[index_bg_rho_];
 }
 
 void FluidSpecies::AddBackgroundOutput(OutputTable& row, const double* pvecback) const {
-  row.Set("(.)rho_fld", pvecback[index_bg_rho_fld_]);
+  row.Set("(.)rho_fld", pvecback[index_bg_rho_]);
   row.Set("(.)w_fld", pvecback[index_bg_w_fld_]);
-}
-
-void FluidSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
-                                               perturb_vector* /*pv*/,
-                                               const precision* /*ppr*/,
-                                               int& index_pt,
-                                               const perturb_workspace* /*ppw*/,
-                                               int /*gauge*/) {
-  auto& layout = static_cast<PerturbLayout&>(base);
-  class_define_index(layout.idx_delta, true, index_pt, 1);
-  class_define_index(layout.idx_theta, true, index_pt, 1);
 }
 
 void FluidSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
@@ -116,45 +95,6 @@ void FluidSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                          cs2 * k2 / one_plus_w * y[layout.idx_delta] + metric_euler;
 }
 
-void FluidSpecies::FillSources(const BaseSpecies::PerturbLayout& base,
-                               const double* y,
-                               const double* /*dy*/,
-                               PerturbSourceContext& ctx) const {
-  const auto& layout         = static_cast<const PerturbLayout&>(base);
-  PerturbationsModule* p_mod = ctx.p_mod;
-  perturb_workspace* ppw     = ctx.ppw;
-  const double* pvecback     = ppw->pvecback.data();
-
-  // Fluid sources are scalar-only
-  if (ctx.index_md != p_mod->index_md_scalars_) {
-    return;
-  }
-
-  // ── delta_fld ─────────────────────────────────────────────────────────────
-  if (index_tp_delta_ >= 0) {
-    const double w_fld     = W(pvecback);
-    const double delta_fld = y[layout.idx_delta];
-    p_mod->SetSourceValue(ctx.index_md,
-                          ctx.index_ic,
-                          index_tp_delta_,
-                          ctx.index_tau,
-                          ctx.index_k,
-                          delta_fld + 3. * ctx.a_prime_over_a * (1. + w_fld) *
-                                          ctx.theta_over_k2);  // N-body gauge correction
-  }
-
-  // ── theta_fld ─────────────────────────────────────────────────────────────
-  if (index_tp_theta_ >= 0) {
-    const double theta_fld = y[layout.idx_theta];
-    p_mod->SetSourceValue(ctx.index_md,
-                          ctx.index_ic,
-                          index_tp_theta_,
-                          ctx.index_tau,
-                          ctx.index_k,
-                          theta_fld + ctx.theta_shift);  // N-body gauge correction
-  }
-}
-
 void FluidSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
                                           double* y,
                                           const PerturbIcContext& ctx) {
@@ -169,8 +109,7 @@ void FluidSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base
   double w_fld;
   double dw_over_da;
   double integral;
-  const auto* bgm = ctx.p_mod->GetBackgroundModule().get();
-  bgm->background_w_fld(ctx.a, &w_fld, &dw_over_da, &integral);
+  ComputeWFld(ctx.a, &w_fld, &dw_over_da, &integral);
   const double cs2 = Cs2(ctx.k * ctx.k, ctx.a);
 
   y[layout.idx_delta] = -ctx.ktau_two / 4. * (1. + w_fld) * (4. - 3. * cs2) /
@@ -180,45 +119,16 @@ void FluidSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base
                         ctx.ppr->curvature_ini * ctx.s2_squared;
 }
 
-void FluidSpecies::AddTransferOutput(OutputTable& row,
-                                     const double* tk,
-                                     const PerturbationsModule& mod,
-                                     file_format fmt,
-                                     BaseSpecies::TransferColumnSection section) const {
-  if (fmt == file_format::class_format) {
-    const perturbs* ppt = mod.GetPerturbs();
-    if (section != TransferColumnSection::velocity && ppt->has_density_transfers) {
-      if (index_tp_delta_ >= 0) {
-        row.Set("d_fld", tk[index_tp_delta_]);
-      }
-    }
-    if (section != TransferColumnSection::density && ppt->has_velocity_transfers) {
-      if (index_tp_theta_ >= 0) {
-        row.Set("t_fld", tk[index_tp_theta_]);
-      }
-    }
-  }
-}
-
 void FluidSpecies::AddPerturbationOutput(OutputTable& row,
                                          const BaseSpecies::PerturbLayout& base,
                                          double /*tau*/,
                                          const double* y,
                                          const PerturbationsModule& mod,
                                          const perturb_workspace* ppw) const {
-  double delta_rho_fld        = 0.;
-  double rho_plus_p_theta_fld = 0.;
-  double delta_p_fld          = 0.;
-
-  const auto& layout   = static_cast<const PerturbLayout&>(base);
-  const auto se        = StressEnergy(layout, ppw->pv.get(), y, ppw->pvecback.data(), ppw);
-  delta_rho_fld        = se.delta_rho;
-  rho_plus_p_theta_fld = se.rho_plus_p_theta;
-  delta_p_fld          = se.delta_p;
-
-  row.Set("delta_rho_fld", delta_rho_fld);
-  row.Set("rho_plus_p_theta_fld", rho_plus_p_theta_fld);
-  row.Set("delta_p_fld", delta_p_fld);
+  const auto se = StressEnergy(base, ppw->pv.get(), y, ppw->pvecback.data(), ppw);
+  row.Set("delta_rho_fld", se.delta_rho);
+  row.Set("rho_plus_p_theta_fld", se.rho_plus_p_theta);
+  row.Set("delta_p_fld", se.delta_p);
 }
 
 BaseSpecies::StressEnergyContribution FluidSpecies::StressEnergy(
@@ -230,47 +140,25 @@ BaseSpecies::StressEnergyContribution FluidSpecies::StressEnergy(
   const auto& layout = static_cast<const PerturbLayout&>(base);
   StressEnergyContribution se;
 
-  // rho, p
-  se.rho = pvecback[index_bg_rho_fld_];
-  se.p   = pvecback[index_bg_w_fld_] * pvecback[index_bg_rho_fld_];
-
-  // delta_rho: body of DeltaRho
-  se.delta_rho = (layout.idx_delta >= 0) ? pvecback[index_bg_rho_fld_] * y[layout.idx_delta] : 0.;
-
-  // rho_plus_p_theta: body of RhoPlusPTheta
-  se.rho_plus_p_theta = (layout.idx_theta >= 0)
-                            ? (pvecback[index_bg_rho_fld_] +
-                               pvecback[index_bg_w_fld_] * pvecback[index_bg_rho_fld_]) *
-                                  y[layout.idx_theta]
-                            : 0.;
-
-  // delta_p: body of DeltaP (PPF uses a dedicated path; this branch is only reached
-  // for non-PPF fluid where idx_delta and idx_theta are registered).
+  const double rho = pvecback[index_bg_rho_];
+  const double w   = pvecback[index_bg_w_fld_];
+  se.rho           = rho;
+  se.p             = w * rho;
   if (layout.idx_delta < 0 || layout.idx_theta < 0) {
-    se.delta_p = 0.;
-  }
-  else {
-    const double k2             = ppw->scalar_ctx.k2;
-    const double a              = ppw->scalar_ctx.a;
-    const double a_prime_over_a = pvecback[bgm_->index_bg_H_] * a;
-    const double cs2            = Cs2(k2, a);
-
-    double w_fld;
-    double dw_over_da_fld;
-    double integral_fld;
-    ComputeWFld(a, &w_fld, &dw_over_da_fld, &integral_fld);
-    const double rho                  = pvecback[index_bg_rho_fld_];
-    const double delta_rho_fld        = rho * y[layout.idx_delta];
-    const double rho_plus_p_theta_fld = OnePlusW(a, w_fld) * rho * y[layout.idx_theta];
-    const double ca2_fld              = Ca2(a, a_prime_over_a, w_fld, dw_over_da_fld);
-
-    se.delta_p = cs2 * delta_rho_fld +
-                 (cs2 - ca2_fld) * (3. * a_prime_over_a * rho_plus_p_theta_fld / k2);
+    return se;  // the PPF fluid, whose perturbations ComputePpf adds
   }
 
-  // rho_plus_p_shear: always 0 for fluid
-  se.rho_plus_p_shear = 0.;
+  const double k2             = ppw->scalar_ctx.k2;
+  const double a              = ppw->scalar_ctx.a;
+  const double a_prime_over_a = pvecback[bgm_->index_bg_H_] * a;
+  const double cs2            = Cs2(k2, a);
+  const double ca2            = Ca2(a, a_prime_over_a, w, pvecback[index_bg_dw_over_da_fld_]);
+  const double theta          = y[layout.idx_theta];
 
+  se.delta_rho        = rho * y[layout.idx_delta];
+  se.rho_plus_p_theta = (se.rho + se.p) * theta;
+  se.delta_p          = cs2 * se.delta_rho +
+                        (cs2 - ca2) * (3. * a_prime_over_a * OnePlusW(a, w) * rho * theta / k2);
   return se;
 }
 
@@ -314,34 +202,6 @@ bool FluidSpecies::ReachesPhantomDivide() const {
   ComputeWFld(0., &w_ini, &dw_over_da, &integral);
   ComputeWFld(1., &w_0, &dw_over_da, &integral);
   return (w_ini + 1.) * (w_0 + 1.) <= 0.;
-}
-
-// ── Newtonian-gauge transform ─────────────────────────────────────────────────
-
-void FluidSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
-                                                 double* y,
-                                                 const PerturbIcContext& ctx) {
-  // Non-PPF only: in PPF mode idx_delta/idx_theta are unregistered (== -1) and
-  // the helper is a no-op. delta uses the universal ρ̇/ρ shift = -3(1+w)ℋα, which
-  // corrects the historical opposite-sign bug.
-  const auto& l = static_cast<const PerturbLayout&>(base);
-  ApplyFluidLikeNewtonianShift(y, l.idx_delta, l.idx_theta, ctx.ppw->pvecback.data(), ctx);
-}
-
-void FluidSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
-                                                 const BaseSpecies::PerturbLayout& new_base,
-                                                 const double* old_y,
-                                                 double* new_y,
-                                                 const PerturbSwitchContext& /*ctx*/) const {
-  const auto& old_l = static_cast<const PerturbLayout&>(old_base);
-  const auto& new_l = static_cast<const PerturbLayout&>(new_base);
-  // Vector/tensor pv: all -1 -> no-op.
-  if (old_l.idx_delta >= 0 && new_l.idx_delta >= 0) {
-    new_y[new_l.idx_delta] = old_y[old_l.idx_delta];
-  }
-  if (old_l.idx_theta >= 0 && new_l.idx_theta >= 0) {
-    new_y[new_l.idx_theta] = old_y[old_l.idx_theta];
-  }
 }
 
 // ── Factory ───────────────────────────────────────────────────────────────────

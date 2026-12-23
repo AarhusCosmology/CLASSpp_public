@@ -65,11 +65,6 @@ class BackgroundModule;
  */
 class DNCDMProxySpecies : public DNCDMSector {
  public:
-  /** The parent keeps its momentum-resolved hierarchy; only the daughters collapse. */
-  bool HasNcdm() const override {
-    return true;
-  }
-
   enum ChildIndex { kParent = 0, kFermion = 1, kBoson = 2 };
 
   /** Layout: parent gets the NCDM per-q layout, both daughters the DR layout. */
@@ -99,12 +94,7 @@ class DNCDMProxySpecies : public DNCDMSector {
    *  dr_representation = proxy. */
   static Named Create(std::unique_ptr<DNCDMSpecies> parent, const SpeciesBuildContext& ctx);
 
-  DNCDMSpecies& parent() {
-    return *parent_;
-  }
-
   // ── Background ─────────────────────────────────────────────────────────────
-  void SetBackgroundModule(const BackgroundModule* bgm) override;
   void RegisterBackgroundIndices(int& index_bg) override;
   void RegisterIntegrationIndices(int& index_bi) override;
   void SetBackgroundInitialConditions(const BackgroundICContext& ctx) override;
@@ -341,6 +331,12 @@ class DNCDMProxySpecies : public DNCDMSector {
    *  parent's thermal shape), before the positivity floor. */
   std::vector<double> InitialDaughterOccupation(bool boson) const;
 
+  /** Fills fH_bare_ from the state y; returns a checksum of the three PSDs. */
+  double GatherBackgroundState(const double* y);
+  /** One pass of the background kernel at the state GatherBackgroundState(y) has gathered:
+   *  fills df_H_ (bare units), df_l_ and df_phi_. */
+  void EvaluateBackgroundKernel(double a, const double* y, double a_prime_over_a, double state_sum);
+
   /** Gather the three background PSDs into bare-occupation buffers, run the
    *  kernel, and hand back the per-species number/energy sources. */
   void ApplyKernelBackgroundDerivs(double a, const double* y, double* dy, double a_prime_over_a);
@@ -398,8 +394,7 @@ class DNCDMProxySpecies : public DNCDMSector {
   DarkRadiationSpecies* fermion_ = nullptr;
   DarkRadiationSpecies* boson_   = nullptr;
 
-  const background* pba_       = nullptr;
-  const BackgroundModule* bgm_ = nullptr;
+  const background* pba_ = nullptr;
 
   // Daughter momentum grid (shared by both daughters — they are produced in pairs
   // at q2 + q3 = eps1, so a common grid is what makes the two-bin deposit exact in

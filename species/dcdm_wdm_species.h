@@ -56,8 +56,6 @@ class DCDM_WDM_Species : public CompositeSpecies {
 
   static std::vector<Named> CreateAll(const SpeciesBuildContext& ctx);
 
-  void SetBackgroundModule(const BackgroundModule* bgm) override;
-
   // Injection wiring (see class doc)
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
   void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
@@ -112,14 +110,10 @@ class DCDM_WDM_Species : public CompositeSpecies {
                                                          const std::string& nm,
                                                          const DaughterFactory& make_daughter,
                                                          const CompositeFactory& make_composite);
-  /** Refuses the Newtonian gauge for `type` (the injection source and the gauge
-   *  transform of the injected distribution exist in synchronous gauge only). */
-  static void RequireSynchronousGauge(const SpeciesBuildContext& ctx, std::string_view type);
 
   DCDMSpecies* dcdm_           = nullptr;  // non-owning pointers into children_
   WdmDecayProductSpecies* wdm_ = nullptr;
   const background* pba_;
-  const BackgroundModule* bgm_ = nullptr;
 
   ShootingTarget shooting_target_{};
   bool needs_shooting_ = false;

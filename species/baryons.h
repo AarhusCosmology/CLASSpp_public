@@ -1,13 +1,13 @@
 #pragma once
 #include <string_view>
 
-#include "../species/base_species.h"
 #include "background.h"
+#include "delta_theta_species.h"
 #include "perturbations.h"
 #include "species_build_context.h"
 
 /** Baryons: rho ~ a^{-3}. Two perturbation variables: delta_b, theta_b. */
-class BaryonsSpecies : public BaseSpecies {
+class BaryonsSpecies : public DeltaThetaSpecies {
  public:
   /** Benchmarked against ndf15 across the standard parameter range; see
    *  BaseSpecies::SupportsExplicitPerturbationEvolver(). */
@@ -17,18 +17,7 @@ class BaryonsSpecies : public BaseSpecies {
   static constexpr std::string_view kTypeName = "baryons";
 
   explicit BaryonsSpecies(const background& pba)
-      : BaseSpecies("Baryons", EnergyType::Matter), pba_(pba) {}
-
-  // ── PerturbLayout ──────────────────────────────────────────────────────────
-
-  struct PerturbLayout : BaseSpecies::PerturbLayout {
-    int idx_delta = -1;  ///< index_pt_delta_b
-    int idx_theta = -1;  ///< index_pt_theta_b
-  };
-
-  std::unique_ptr<BaseSpecies::PerturbLayout> CreatePerturbLayout() const override {
-    return std::make_unique<PerturbLayout>();
-  }
+      : DeltaThetaSpecies("Baryons", EnergyType::Matter, "b"), pba_(pba) {}
 
   static std::vector<Named> CreateAll(const SpeciesBuildContext& ctx);
 
@@ -44,9 +33,6 @@ class BaryonsSpecies : public BaseSpecies {
     pvecback[index_bg_rho_] = pba_.Omega0_b * pba_.H0 * pba_.H0 / (a * a * a);
   }
 
-  double Rho(const double* pvecback) const override {
-    return pvecback[index_bg_rho_];
-  }
   double P(const double* /*pvecback*/) const override {
     return 0.;
   }
@@ -56,15 +42,6 @@ class BaryonsSpecies : public BaseSpecies {
   }
 
   // ── Perturbation index registration ────────────────────────────────────────
-
-  void RegisterTransferSourceIndices(int& index_tp, const SourceRequestContext& ctx) override;
-
-  void RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
-                                   perturb_vector* pv,
-                                   const precision* ppr,
-                                   int& index_pt,
-                                   const perturb_workspace* ppw,
-                                   int gauge) override;
 
   void RegisterVectorPerturbationIndices(BaseSpecies::PerturbLayout& base,
                                          perturb_vector* pv,
@@ -83,36 +60,9 @@ class BaryonsSpecies : public BaseSpecies {
 
   // ── Source filling and initial conditions ──────────────────────────────────
 
-  void FillSources(const BaseSpecies::PerturbLayout& base,
-                   const double* y,
-                   const double* dy,
-                   PerturbSourceContext& ctx) const override;
-
   void ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
                               double* y,
                               const PerturbIcContext& ctx) override;
-
-  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
-                                     double* y,
-                                     const PerturbIcContext& ctx) override;
-
-  void CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
-                                     const BaseSpecies::PerturbLayout& new_base,
-                                     const double* old_y,
-                                     double* new_y,
-                                     const PerturbSwitchContext& ctx) const override;
-
-  void AddTransferOutput(OutputTable& row,
-                         const double* tk,
-                         const PerturbationsModule& mod,
-                         file_format fmt,
-                         TransferColumnSection section = TransferColumnSection::all) const override;
-  void AddPerturbationOutput(OutputTable& row,
-                             const BaseSpecies::PerturbLayout& base,
-                             double tau,
-                             const double* y,
-                             const PerturbationsModule& mod,
-                             const perturb_workspace* ppw) const override;
 
   // ── Stress-energy observables ───────────────────────────────────────────────
 
@@ -133,7 +83,4 @@ class BaryonsSpecies : public BaseSpecies {
   const background& pba_;
   const ThermodynamicsModule* thm_ = nullptr;
   const perturbs* ppt_             = nullptr;
-
-  int index_tp_delta_ = -1;  // #309 transfer-source slot
-  int index_tp_theta_ = -1;
 };

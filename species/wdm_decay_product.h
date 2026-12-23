@@ -145,12 +145,6 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
   void SetBackgroundInitialConditions(const BackgroundICContext& ctx) override;
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
 
-  double Rho(const double* pvecback) const override {
-    return pvecback[index_bg_rho_];
-  }
-  double P(const double* pvecback) const override {
-    return pvecback[index_bg_p_];
-  }
   double PPrime(double a,
                 double H,
                 const double* pvecback_B,
@@ -221,10 +215,6 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
                                         const double* y,
                                         const double* pvecback,
                                         const perturb_workspace* ppw) const override;
-  void FillSources(const BaseSpecies::PerturbLayout& base,
-                   const double* y,
-                   const double* dy,
-                   PerturbSourceContext& ctx) const override;
   void AddTransferOutput(OutputTable& row,
                          const double* tk,
                          const PerturbationsModule& mod,
@@ -254,9 +244,6 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
   }
   int bg_inj_index() const {
     return index_bg_inj_;
-  }
-  int bg_number_index() const {
-    return index_bg_number_;
   }
   int bi_f_index() const {
     return index_bi_f_;
@@ -310,13 +297,11 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
   std::optional<double> Omega_combined_pending_;
 
   // Background indices (per-bin arrays are n_bins_ long)
-  int index_bg_number_   = -1;
-  int index_bg_pseudo_p_ = -1;
-  int index_bg_f_        = -1;
-  int index_bg_dfdlnq_   = -1;
-  int index_bg_inj_      = -1;
-  int index_bi_f_        = -1;
-  int index_bi_dfdlnq_   = -1;
+  int index_bg_f_      = -1;
+  int index_bg_dfdlnq_ = -1;
+  int index_bg_inj_    = -1;
+  int index_bi_f_      = -1;
+  int index_bi_dfdlnq_ = -1;
 
   mutable std::vector<double> scratch_w_;  // erf energy-deposit weights (background thread only)
 };

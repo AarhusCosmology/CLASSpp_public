@@ -75,6 +75,10 @@ class SpeciesInput {
     return *v;
   }
 
+  /** A decay rate in 1/Mpc, from exactly one of Gamma [km/s/Mpc], log10Gamma, lifetime [yr]
+   *  and log10lifetime. */
+  double get_decay_rate() const;
+
   /** Required accessor: throws std::invalid_argument if the field is absent. */
   template <class T>
   T require(const std::string& field) const {
@@ -92,6 +96,10 @@ class SpeciesInput {
   FileContent* pfc_;
   std::string instance_name_;
 };
+
+/** Stops when the input asks for the Newtonian gauge (any value starting with "new"), whatever
+ *  is computed: `who` supports the synchronous gauge only. */
+void RequireSynchronousGauge(const FileContent& fc, const std::string& who);
 
 std::vector<std::string> CollectInstanceFieldValues(FileContent* pfc,
                                                     const std::vector<std::string>& instances,

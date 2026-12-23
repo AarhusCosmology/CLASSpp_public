@@ -562,13 +562,9 @@ void ScalarTensorSpecies::AddPerturbationOutput(OutputTable& row,
                                                 const double* y,
                                                 const PerturbationsModule& /*mod*/,
                                                 const perturb_workspace* /*ppw*/) const {
-  double dphi        = 0.;
-  double dphi_prime  = 0.;
   const auto& layout = static_cast<const PerturbLayout&>(base);
-  dphi               = y[layout.idx_phi];
-  dphi_prime         = y[layout.idx_phi_prime];
-  row.Set("delta_phi_" + output_suffix_, dphi);
-  row.Set("delta_phi_prime_" + output_suffix_, dphi_prime);
+  row.Set("delta_phi_" + output_suffix_, y[layout.idx_phi]);
+  row.Set("delta_phi_prime_" + output_suffix_, y[layout.idx_phi_prime]);
 }
 
 // ── Factory ───────────────────────────────────────────────────────────────────

@@ -91,17 +91,13 @@ std::vector<Named> DNCDM_DR_Species::CreateAll(const SpeciesBuildContext& ctx) {
 DNCDM_DR_Species::DNCDM_DR_Species(std::unique_ptr<DNCDMSpecies> dncdm_arg,
                                    const background* pba,
                                    const BackgroundModule* bgm)
-    : DNCDMSector(dncdm_arg.get()), pba_(pba), bgm_(bgm) {
+    : DNCDMSector(dncdm_arg.get()), pba_(pba) {
+  bgm_       = bgm;
   auto dr_sp = std::make_unique<DarkRadiationSpecies>(dncdm_arg->name() + "_DR", pba, bgm);
   dncdm_     = dncdm_arg.get();
   dr_sp_     = dr_sp.get();
   children_.push_back(std::move(dncdm_arg));
   children_.push_back(std::move(dr_sp));
-}
-
-void DNCDM_DR_Species::SetBackgroundModule(const BackgroundModule* bgm) {
-  bgm_ = bgm;
-  CompositeSpecies::SetBackgroundModule(bgm);
 }
 
 void DNCDM_DR_Species::BackgroundDerivs(double tau,

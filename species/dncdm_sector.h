@@ -7,6 +7,7 @@
 #include "dncdm_species.h"
 #include "species/shooting_target.h"
 #include "species/species_build_context.h"
+#include "species/species_input.h"
 
 /**
  * What the three ncdm_decay_dr representations (integrated, psd, proxy) share: a decaying
@@ -27,6 +28,11 @@
  */
 class DNCDMSector : public CompositeSpecies {
  public:
+  /** The parent is a momentum-resolved NCDM hierarchy in every representation. */
+  bool HasNcdm() const override {
+    return true;
+  }
+
   /** The reserve once the shooter has written it, the requested density in combined mode.
    *  Only a discovery build, before any shooting, falls back to the children's sum. */
   double GetOmega0() const override;
@@ -45,6 +51,15 @@ class DNCDMSector : public CompositeSpecies {
 
  protected:
   explicit DNCDMSector(DNCDMSpecies* parent);
+
+  /** What the two representations driven by DecayTransitionKernel (psd and proxy) ask of the
+   *  input: synchronous gauge, no tensors, and a parent with one momentum grid and a single
+   *  Fermi-Dirac distribution. `representation` names the asker in the messages. */
+  static void RequireKernelSetup(const DNCDMSpecies& parent,
+                                 const SpeciesBuildContext& ctx,
+                                 const char* representation);
+  /** dr_n_daughter: how many daughter mass eigenstates the sector has. Refuses dr_n_parent > 1. */
+  static int ReadDaughterMultiplicity(const SpeciesInput& in);
 
   /** The daughters' initial populations as free radiation today, a^4 rho / H0^2. 0 when they
    *  start empty. */

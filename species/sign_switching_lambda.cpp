@@ -22,11 +22,11 @@ void SignSwitchingLambdaSpecies::RegisterBackgroundIndices(int& index_bg) {
 void SignSwitchingLambdaSpecies::ComputeBackground(double a,
                                                    const double* /*pvecback_B*/,
                                                    double* pvecback) {
-  const double t                 = std::tanh(eta_ * (std::log(a) - ln_a_switch_));
-  const double rho0              = Omega0_lambda_ * H0_ * H0_;
-  pvecback[index_bg_rho_lambda_] = rho0 * t / S_today_;
+  const double t          = std::tanh(eta_ * (std::log(a) - ln_a_switch_));
+  const double rho0       = Omega0_lambda_ * H0_ * H0_;
+  pvecback[index_bg_rho_] = rho0 * t / S_today_;
   /* continuity: p = -rho - (1/3) d rho / d ln a */
-  pvecback[index_bg_p_lambda_] = -pvecback[index_bg_rho_lambda_] -
+  pvecback[index_bg_p_lambda_] = -pvecback[index_bg_rho_] -
                                  rho0 * eta_ * (1. - t * t) / (3. * S_today_);
 }
 

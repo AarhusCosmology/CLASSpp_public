@@ -17,11 +17,6 @@ class BackgroundModule;
  */
 class DNCDM_DR_Species : public DNCDMSector {
  public:
-  /** The parent is a momentum-resolved NCDM hierarchy. */
-  bool HasNcdm() const override {
-    return true;
-  }
-
   /** Non-adiabatic initial conditions are not coded for decaying dark matter. */
   bool SupportsIsocurvatureInitialConditions() const override {
     return false;
@@ -49,8 +44,6 @@ class DNCDM_DR_Species : public DNCDMSector {
                    const BackgroundModule* bgm);
 
   static std::vector<Named> CreateAll(const SpeciesBuildContext& ctx);
-
-  void SetBackgroundModule(const BackgroundModule* bgm) override;
 
   // Override to add DNCDM->DR decay source after children
   void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
@@ -105,5 +98,4 @@ class DNCDM_DR_Species : public DNCDMSector {
   DNCDMSpecies* dncdm_         = nullptr;
   DarkRadiationSpecies* dr_sp_ = nullptr;
   const background* pba_;
-  const BackgroundModule* bgm_ = nullptr;
 };

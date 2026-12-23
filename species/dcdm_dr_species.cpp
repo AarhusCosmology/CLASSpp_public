@@ -11,18 +11,14 @@ DCDM_DR_Species::DCDM_DR_Species(const background* pba,
                                  double omega0_dcdmdr,
                                  double Gamma_dcdm,
                                  double Omega_ini_dcdm)
-    : CompositeSpecies("DCDM_DR", BaseSpecies::EnergyType::Other), pba_(pba), bgm_(bgm) {
+    : CompositeSpecies("DCDM_DR", BaseSpecies::EnergyType::Other), pba_(pba) {
+  bgm_       = bgm;
   auto dcdm  = std::make_unique<DCDMSpecies>(*pba, omega0_dcdmdr, Gamma_dcdm, Omega_ini_dcdm);
   auto dr_sp = std::make_unique<DarkRadiationSpecies>("DR", pba, bgm);
   dcdm_      = dcdm.get();
   dr_sp_     = dr_sp.get();
   children_.push_back(std::move(dcdm));
   children_.push_back(std::move(dr_sp));
-}
-
-void DCDM_DR_Species::SetBackgroundModule(const BackgroundModule* bgm) {
-  bgm_ = bgm;
-  CompositeSpecies::SetBackgroundModule(bgm);
 }
 
 void DCDM_DR_Species::AddBackgroundOutput(OutputTable& row, const double* pvecback) const {

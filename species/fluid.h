@@ -3,7 +3,7 @@
 #include <string_view>
 
 #include "background.h"
-#include "base_species.h"
+#include "delta_theta_species.h"
 #include "species_build_context.h"
 
 class BackgroundModule;
@@ -19,7 +19,7 @@ class BackgroundModule;
  *   dy[delta_fld] = -(1+w)(theta_fld + metric_continuity)
  *   dy[theta_fld] = -(1-3*cs2)*H'*theta_fld + cs2*k^2/(1+w)*delta_fld + metric_euler
  */
-class FluidSpecies : public BaseSpecies {
+class FluidSpecies : public DeltaThetaSpecies {
  public:
   /** Benchmarked against ndf15 on 2026-10-22 and 2026-10-27: CPL w0wa with and without PPF,
    *  constant w with cs2 = 1, 0.01 and 1e-6, (G)PEDE, the pheno-axion fluid, and the newtonian
@@ -30,15 +30,6 @@ class FluidSpecies : public BaseSpecies {
     return true;
   }
   static constexpr std::string_view kTypeName = "fluid";
-
-  struct PerturbLayout : BaseSpecies::PerturbLayout {
-    int idx_delta = -1;
-    int idx_theta = -1;
-  };
-
-  std::unique_ptr<BaseSpecies::PerturbLayout> CreatePerturbLayout() const override {
-    return std::make_unique<PerturbLayout>();
-  }
 
   FluidSpecies(const background& pba,
                double omega0_fld,
@@ -75,7 +66,6 @@ class FluidSpecies : public BaseSpecies {
   }
   void RegisterBackgroundIndices(int& index_bg) override;
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
-  double Rho(const double* pvecback) const override;
   double P(const double* pvecback) const override;
   double PPrime(double a,
                 double H,
@@ -125,35 +115,14 @@ class FluidSpecies : public BaseSpecies {
 
   // ── Perturbations ──────────────────────────────────────────────────────────
 
-  void RegisterTransferSourceIndices(int& index_tp, const SourceRequestContext& ctx) override;
-
-  // Layout-based signatures: do the real work.
-  void RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
-                                   perturb_vector* pv,
-                                   const precision* ppr,
-                                   int& index_pt,
-                                   const perturb_workspace* ppw,
-                                   int gauge) override;
   void PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                      double tau,
                      const double* y,
                      double* dy,
                      const perturb_parameters_and_workspace& ppaw) const override;
-  void FillSources(const BaseSpecies::PerturbLayout& base,
-                   const double* y,
-                   const double* dy,
-                   PerturbSourceContext& ctx) const override;
   void ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
                               double* y,
                               const PerturbIcContext& ctx) override;
-  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
-                                     double* y,
-                                     const PerturbIcContext& ctx) override;
-  void CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
-                                     const BaseSpecies::PerturbLayout& new_base,
-                                     const double* old_y,
-                                     double* new_y,
-                                     const PerturbSwitchContext& ctx) const override;
 
   static std::vector<Named> CreateAll(const SpeciesBuildContext& ctx);
 
@@ -166,12 +135,6 @@ class FluidSpecies : public BaseSpecies {
                                         const double* pvecback,
                                         const perturb_workspace* ppw) const override;
 
-  void AddTransferOutput(OutputTable& row,
-                         const double* tk,
-                         const PerturbationsModule& mod,
-                         file_format fmt,
-                         TransferColumnSection section = TransferColumnSection::all) const override;
-
   void AddPerturbationOutput(OutputTable& row,
                              const BaseSpecies::PerturbLayout& base,
                              double tau,
@@ -181,13 +144,9 @@ class FluidSpecies : public BaseSpecies {
 
  protected:
   const BackgroundModule* bgm_ = nullptr;
-  int index_bg_rho_fld_        = -1;
   int index_bg_w_fld_          = -1;
   int index_bg_dw_over_da_fld_ = -1;
   double cs2_fld_              = 1.;
-
-  int index_tp_delta_ = -1;  // #309 transfer-source slot
-  int index_tp_theta_ = -1;
 
  private:
   const background& pba_;

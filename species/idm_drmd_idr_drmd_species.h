@@ -141,16 +141,6 @@ class IDM_DRMD_IDR_DRMD_Species : public CompositeSpecies {
                               double* y,
                               const PerturbIcContext& ctx) override;
 
-  void FillSources(const BaseSpecies::PerturbLayout& base,
-                   const double* y,
-                   const double* dy,
-                   PerturbSourceContext& ctx) const override;
-  void AddTransferOutput(OutputTable& row,
-                         const double* tk,
-                         const PerturbationsModule& mod,
-                         file_format fmt,
-                         TransferColumnSection section = TransferColumnSection::all) const override;
-
   void AddPerturbationOutput(OutputTable& row,
                              const BaseSpecies::PerturbLayout& base,
                              double tau,
@@ -166,15 +156,9 @@ class IDM_DRMD_IDR_DRMD_Species : public CompositeSpecies {
                          double* dy,
                          const perturb_parameters_and_workspace& ppaw) const override;
 
-  void SetBackgroundModule(const BackgroundModule* bgm) override {
-    bgm_ = bgm;
-    CompositeSpecies::SetBackgroundModule(bgm);
-  }
-
  private:
   IDM_DRMDSpecies* idm_drmd_    = nullptr;
   IDR_DRMDSpecies* idr_drmd_    = nullptr;
-  const BackgroundModule* bgm_  = nullptr;
   bool has_idm_drmd_            = false;
   bool has_idr_drmd_            = false;
   double f_idm_drmd_            = 0.;
@@ -183,11 +167,6 @@ class IDM_DRMD_IDR_DRMD_Species : public CompositeSpecies {
   double z_stop_                = 0.;
   double tca_trigger_G_over_aH_ = 0.;
   int restart_decades_          = 0;  // decades of Gint/(aH) from the trigger to the floor
-
-  int index_tp_delta_idm_drmd_ = -1;  // #309 transfer-source slots (composite-owned)
-  int index_tp_theta_idm_drmd_ = -1;
-  int index_tp_delta_idr_drmd_ = -1;
-  int index_tp_theta_idr_drmd_ = -1;
 
   int index_bg_G_over_aH_drmd_ = -1;    // bg-table slot (this species owns it)
   double Gamma0_drmd_ic_       = 0.;    // interaction rate today, computed at IC time

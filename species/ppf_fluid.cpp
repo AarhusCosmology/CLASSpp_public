@@ -37,33 +37,15 @@ void PpfFluid::FillSources(const BaseSpecies::PerturbLayout& /*base*/,
                            const double* /*y*/,
                            const double* /*dy*/,
                            PerturbSourceContext& ctx) const {
-  PerturbationsModule* p_mod = ctx.p_mod;
-  perturb_workspace* ppw     = ctx.ppw;
-  const double* pvecback     = ppw->pvecback.data();
-  if (ctx.index_md != p_mod->index_md_scalars_) {
-    return;
-  }
-
-  if (index_tp_delta_ >= 0) {
-    const double w_fld     = W(pvecback);
-    const double delta_fld = ppw->delta_rho_ppf / Rho(pvecback);
-    p_mod->SetSourceValue(ctx.index_md,
-                          ctx.index_ic,
-                          index_tp_delta_,
-                          ctx.index_tau,
-                          ctx.index_k,
-                          delta_fld + 3. * ctx.a_prime_over_a * (1. + w_fld) * ctx.theta_over_k2);
-  }
-  if (index_tp_theta_ >= 0) {
-    const double w_fld     = W(pvecback);
-    const double theta_fld = ppw->rho_plus_p_theta_ppf / (1. + w_fld) / Rho(pvecback);
-    p_mod->SetSourceValue(ctx.index_md,
-                          ctx.index_ic,
-                          index_tp_theta_,
-                          ctx.index_tau,
-                          ctx.index_k,
-                          theta_fld + ctx.theta_shift);
-  }
+  const perturb_workspace* ppw = ctx.ppw;
+  const double* pvecback       = ppw->pvecback.data();
+  const double rho             = Rho(pvecback);
+  const double one_plus_w      = 1. + W(pvecback);
+  /* with the shift to the N-body gauge, as DeltaThetaSpecies::FillSources */
+  ctx.SetSource(index_tp_delta_,
+                ppw->delta_rho_ppf / rho +
+                    3. * ctx.a_prime_over_a * one_plus_w * ctx.theta_over_k2);
+  ctx.SetSource(index_tp_theta_, ppw->rho_plus_p_theta_ppf / one_plus_w / rho + ctx.theta_shift);
 }
 
 void PpfFluid::AddPerturbationOutput(OutputTable& row,
@@ -72,15 +54,9 @@ void PpfFluid::AddPerturbationOutput(OutputTable& row,
                                      const double* /*y*/,
                                      const PerturbationsModule& /*mod*/,
                                      const perturb_workspace* ppw) const {
-  double delta_rho_fld        = 0.;
-  double rho_plus_p_theta_fld = 0.;
-  double delta_p_fld          = 0.;
-  delta_rho_fld               = ppw->delta_rho_ppf;
-  rho_plus_p_theta_fld        = ppw->rho_plus_p_theta_ppf;
-  delta_p_fld                 = ppw->delta_p_ppf;
-  row.Set("delta_rho_fld", delta_rho_fld);
-  row.Set("rho_plus_p_theta_fld", rho_plus_p_theta_fld);
-  row.Set("delta_p_fld", delta_p_fld);
+  row.Set("delta_rho_fld", ppw->delta_rho_ppf);
+  row.Set("rho_plus_p_theta_fld", ppw->rho_plus_p_theta_ppf);
+  row.Set("delta_p_fld", ppw->delta_p_ppf);
 }
 
 void PpfFluid::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
@@ -101,17 +77,10 @@ void PpfFluid::ComputePpf(double k,
                           const precision* ppr,
                           const double* y,
                           perturb_workspace* ppw) const {
-  double w_fld;
-  double dw_over_da_fld;
-  double integral_fld;
-  ComputeWFld(a, &w_fld, &dw_over_da_fld, &integral_fld);
-  const double rho     = Rho(ppw->pvecback.data());
-  const double p       = w_fld * rho;
-  const double w_prime = dw_over_da_fld * a_prime_over_a * a;
-  const double p_prime = w_prime * rho - 3 * a_prime_over_a * (1 + w_fld) * p;
-  const auto& layout   = static_cast<const PerturbLayout&>(
+  const double* pvecback = ppw->pvecback.data();
+  const auto& layout     = static_cast<const PerturbLayout&>(
       *ppw->pv->species_layouts[collection_index_]);
-  Close({rho, p, p_prime},
+  Close({Rho(pvecback), P(pvecback), PPrime(a, pvecback[bgm_->index_bg_H_], nullptr, pvecback)},
         y[layout.idx_Gamma],
         cs2_fld_,
         c_gamma_over_c_fld_,

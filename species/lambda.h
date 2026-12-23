@@ -42,7 +42,6 @@ class LambdaSpecies : public BaseSpecies {
   void RegisterBackgroundIndices(int& index_bg) override;
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override;
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
-  double Rho(const double* pvecback) const override;
   double P(const double* pvecback) const override;
 
   static std::vector<Named> CreateAll(const SpeciesBuildContext& ctx);
@@ -69,6 +68,4 @@ class LambdaSpecies : public BaseSpecies {
  protected:  // SignSwitchingLambdaSpecies replaces the density law
   double Omega0_lambda_;
   double H0_;
-
-  int index_bg_rho_lambda_ = -1;
 };

@@ -1,8 +1,8 @@
 #pragma once
 #include <memory>
 
-#include "../species/base_species.h"
 #include "background.h"
+#include "delta_theta_species.h"
 
 class BackgroundModule;
 
@@ -10,17 +10,8 @@ class BackgroundModule;
  * Decaying Cold Dark Matter (DCDM).
  * Background density stored in the ODE integration vector.
  */
-class DCDMSpecies : public BaseSpecies {
+class DCDMSpecies : public DeltaThetaSpecies {
  public:
-  struct PerturbLayout : BaseSpecies::PerturbLayout {
-    int idx_delta = -1;
-    int idx_theta = -1;
-  };
-
-  std::unique_ptr<BaseSpecies::PerturbLayout> CreatePerturbLayout() const override {
-    return std::make_unique<PerturbLayout>();
-  }
-
   DCDMSpecies(const background& pba,
               double omega0_dcdmdr,
               double Gamma_dcdm,
@@ -52,17 +43,10 @@ class DCDMSpecies : public BaseSpecies {
     return index_bi_rho_dcdm_;
   }
   void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
-  double Rho(const double* pvecback) const override;
   double P(const double* pvecback) const override;
   double RhoPrimeOverRho(const double* pvecback, double a_prime_over_a) const override;
 
   // ── Perturbations ──────────────────────────────────────────────────────────
-  void RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
-                                   perturb_vector* pv,
-                                   const precision* ppr,
-                                   int& index_pt,
-                                   const perturb_workspace* ppw,
-                                   int gauge) override;
   void PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                      double tau,
                      const double* y,
@@ -79,34 +63,6 @@ class DCDMSpecies : public BaseSpecies {
                               double* y,
                               const PerturbIcContext& ctx) override;
 
-  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
-                                     double* y,
-                                     const PerturbIcContext& ctx) override;
-
-  void CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
-                                     const BaseSpecies::PerturbLayout& new_base,
-                                     const double* old_y,
-                                     double* new_y,
-                                     const PerturbSwitchContext& ctx) const override;
-
-  void RegisterTransferSourceIndices(int& index_tp, const SourceRequestContext& ctx) override;
-
-  void FillSources(const BaseSpecies::PerturbLayout& base,
-                   const double* y,
-                   const double* dy,
-                   PerturbSourceContext& ctx) const override;
-  void AddTransferOutput(OutputTable& row,
-                         const double* tk,
-                         const PerturbationsModule& mod,
-                         file_format fmt,
-                         TransferColumnSection section = TransferColumnSection::all) const override;
-  void AddPerturbationOutput(OutputTable& row,
-                             const BaseSpecies::PerturbLayout& base,
-                             double tau,
-                             const double* y,
-                             const PerturbationsModule& mod,
-                             const perturb_workspace* ppw) const override;
-
  private:
   const background& pba_;
   const BackgroundModule* bgm_ = nullptr;
@@ -116,10 +72,4 @@ class DCDMSpecies : public BaseSpecies {
 
   // Integration indices
   int index_bi_rho_dcdm_ = -1;
-
-  // Background indices
-  int index_bg_rho_dcdm_ = -1;
-
-  int index_tp_delta_ = -1;  // #309 transfer-source slot
-  int index_tp_theta_ = -1;
 };

@@ -109,9 +109,6 @@ class ScalarFieldSpecies : public BaseSpecies {
 
   void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
 
-  double Rho(const double* pvecback) const override {
-    return pvecback[index_bg_rho_];
-  }
   double P(const double* pvecback) const override {
     return pvecback[index_bg_p_];
   }

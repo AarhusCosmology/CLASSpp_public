@@ -279,67 +279,12 @@ void ScalarFieldSpecies::FillSources(const BaseSpecies::PerturbLayout& base,
                                      const double* y,
                                      const double* /*dy*/,
                                      PerturbSourceContext& ctx) const {
-  const auto& layout         = static_cast<const PerturbLayout&>(base);
-  PerturbationsModule* p_mod = ctx.p_mod;
-  perturb_workspace* ppw     = ctx.ppw;
-  const double* pvecback     = ppw->pvecback.data();
-
-  // Scalar field sources are scalar-only
-  if (ctx.index_md != p_mod->index_md_scalars_) {
-    return;
-  }
-
-  const double phi_prime_bg = pvecback[index_bg_phi_prime_scf_];
-  const double dV_bg        = pvecback[index_bg_dV_scf_];
-  const double rho_scf      = Rho(pvecback);
-  const double p_scf        = P(pvecback);
-  const perturbs* ppt       = p_mod->GetPerturbs();
-  const double a2           = ctx.a2;
-  const double k2 = ctx.k *
-                    ctx.k;  // PerturbSourceContext has no k2 field (unlike PerturbScalarContext)
-  double delta_phi_prime = y[layout.idx_phi_prime];
-  if (ppt->gauge == possible_gauges::newtonian) {
-    const double phi  = y[ppw->pv->index_pt_phi];
-    const double psi  = ppw->pvecmetric[ppw->index_mt_psi];
-    delta_phi_prime  += phi_prime_bg * (psi + 3. * phi);
-  }
-
-  // ── delta_scf ─────────────────────────────────────────────────────────────
-  if (index_tp_delta_ >= 0) {
-    double delta_rho_scf;
-    if (ppt->gauge == possible_gauges::synchronous) {
-      delta_rho_scf = 1. / 3. *
-                      ((1. - 2. * beta_) / a2 * phi_prime_bg * delta_phi_prime +
-                       dV_bg * y[layout.idx_phi]);
-    }
-    else {
-      delta_rho_scf = 1. / 3. *
-                      ((1. - 2. * beta_) / a2 * phi_prime_bg * delta_phi_prime +
-                       dV_bg * y[layout.idx_phi] -
-                       1. / a2 * phi_prime_bg * phi_prime_bg * ppw->pvecmetric[ppw->index_mt_psi]);
-    }
-    p_mod->SetSourceValue(ctx.index_md,
-                          ctx.index_ic,
-                          index_tp_delta_,
-                          ctx.index_tau,
-                          ctx.index_k,
-                          delta_rho_scf / rho_scf -
-                              RhoPrimeOverRho(pvecback, ctx.a_prime_over_a) *
-                                  ctx.theta_over_k2);  // N-body gauge correction
-  }
-
-  // ── theta_scf ─────────────────────────────────────────────────────────────
-  if (index_tp_theta_ >= 0) {
-    const double rho_plus_p_theta_scf = 1. / 3. * k2 / a2 * phi_prime_bg * y[layout.idx_phi];
-
-    p_mod->SetSourceValue(ctx.index_md,
-                          ctx.index_ic,
-                          index_tp_theta_,
-                          ctx.index_tau,
-                          ctx.index_k,
-                          rho_plus_p_theta_scf / (rho_scf + p_scf) +
-                              ctx.theta_shift);  // N-body gauge correction
-  }
+  const double* pvecback = ctx.ppw->pvecback.data();
+  const auto se          = StressEnergy(base, ctx.ppw->pv.get(), y, pvecback, ctx.ppw);
+  const double R         = RhoPrimeOverRho(pvecback, ctx.a_prime_over_a);
+  /* with the shift to the N-body gauge */
+  ctx.SetSource(index_tp_delta_, se.delta_rho / se.rho - R * ctx.theta_over_k2);
+  ctx.SetSource(index_tp_theta_, se.rho_plus_p_theta / (se.rho + se.p) + ctx.theta_shift);
 }
 
 void ScalarFieldSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
@@ -379,21 +324,17 @@ void ScalarFieldSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::Pertur
 
 void ScalarFieldSpecies::AddTransferOutput(OutputTable& row,
                                            const double* tk,
-                                           const PerturbationsModule& mod,
+                                           const PerturbationsModule& /*mod*/,
                                            file_format fmt,
                                            BaseSpecies::TransferColumnSection section) const {
-  if (fmt == file_format::class_format) {
-    const perturbs* ppt = mod.GetPerturbs();
-    if (section != TransferColumnSection::velocity && ppt->has_density_transfers) {
-      if (index_tp_delta_ >= 0) {
-        row.Set("d_" + column_tag_, tk[index_tp_delta_]);
-      }
-    }
-    if (section != TransferColumnSection::density && ppt->has_velocity_transfers) {
-      if (index_tp_theta_ >= 0) {
-        row.Set("t__" + column_tag_, tk[index_tp_theta_]);
-      }
-    }
+  if (fmt != file_format::class_format) {
+    return;
+  }
+  if (section != TransferColumnSection::velocity && index_tp_delta_ >= 0) {
+    row.Set("d_" + column_tag_, tk[index_tp_delta_]);
+  }
+  if (section != TransferColumnSection::density && index_tp_theta_ >= 0) {
+    row.Set("t__" + column_tag_, tk[index_tp_theta_]);
   }
 }
 
@@ -403,61 +344,12 @@ void ScalarFieldSpecies::AddPerturbationOutput(OutputTable& row,
                                                const double* y,
                                                const PerturbationsModule& mod,
                                                const perturb_workspace* ppw) const {
-  double delta_scf = 0.;
-  double theta_scf = 0.;
-
-  const perturb_vector* pv = ppw->pv.get();
-  const double* pvecback   = ppw->pvecback.data();
-  const double* pvecmetric = ppw->pvecmetric.data();
-  const double k           = ppw->scalar_ctx.k;
-  const double H           = pvecback[mod.GetBackgroundModule()->index_bg_H_];
-  const double a           = pvecback[mod.GetBackgroundModule()->index_bg_a_];
-  const double a2          = ppw->scalar_ctx.a2;
-  const perturbs* ppt      = mod.GetPerturbs();
-
-  // beta_ is the Type-3 momentum-transfer coupling and is 0 for a plain scalar
-  // field, so this is the standard expression unless Type3Species built us.
-  const double phi_prime_bg = pvecback[index_bg_phi_prime_scf_];
-  const double dV_bg        = pvecback[index_bg_dV_scf_];
-  const double rho_scf      = Rho(pvecback);
-  const double p_scf        = P(pvecback);
-
-  const auto& layout = static_cast<const PerturbLayout&>(base);
-
-  double delta_phi_prime = y[layout.idx_phi_prime];
-  if (ppt->gauge == possible_gauges::newtonian) {
-    const double phi  = y[pv->index_pt_phi];
-    delta_phi_prime  += phi_prime_bg * (pvecmetric[ppw->index_mt_psi] + 3. * phi);
-  }
-
-  double delta_rho_scf = 0.;
-  if (ppt->gauge == possible_gauges::synchronous) {
-    delta_rho_scf = 1. / 3. *
-                    ((1. - 2. * beta_) / a2 * phi_prime_bg * delta_phi_prime +
-                     dV_bg * y[layout.idx_phi]);
-  }
-  else {
-    delta_rho_scf = 1. / 3. *
-                    ((1. - 2. * beta_) / a2 * phi_prime_bg * delta_phi_prime +
-                     dV_bg * y[layout.idx_phi] -
-                     1. / a2 * phi_prime_bg * phi_prime_bg * pvecmetric[ppw->index_mt_psi]);
-  }
-
-  const double rho_plus_p_theta_scf = 1. / 3. * ppw->scalar_ctx.k2 / a2 * phi_prime_bg *
-                                      y[layout.idx_phi];
-
-  delta_scf = delta_rho_scf / rho_scf;
-  theta_scf = rho_plus_p_theta_scf / (rho_scf + p_scf);
-
-  if (ppt->gauge == possible_gauges::synchronous) {
-    const double alpha  = pvecmetric[ppw->index_mt_alpha];
-    const double w_scf  = p_scf / rho_scf;
-    delta_scf          += alpha * (-3. * a * H * (1. + w_scf));
-    theta_scf          += k * k * alpha;
-  }
-
-  row.Set("delta_" + column_tag_, delta_scf);
-  row.Set("theta_" + column_tag_, theta_scf);
+  const auto se = StressEnergy(base, ppw->pv.get(), y, ppw->pvecback.data(), ppw);
+  double delta  = se.delta_rho / se.rho;
+  double theta  = se.rho_plus_p_theta / (se.rho + se.p);
+  ToNewtonianGauge(delta, theta, mod, ppw);
+  row.Set("delta_" + column_tag_, delta);
+  row.Set("theta_" + column_tag_, theta);
 }
 
 BaseSpecies::StressEnergyContribution ScalarFieldSpecies::StressEnergy(
@@ -668,6 +560,14 @@ AxionPeakSeed SeedAxionPeak(
   return seed;
 }
 
+/** Omega today of a field given by Omega_scf: the closure value where the field closes the budget
+ *  (Omega_scf < 0 asks for it; it comes in Pass 2 of ConstructSpecies), else a positive Omega_scf,
+ *  which the field then has to shoot for, else 0, no field. */
+double ReadOmegaScf(const SpeciesBuildContext& ctx) {
+  const double omega_scf = ctx.pfc->get_or("Omega_scf", 0.);
+  return ctx.omega0_closure_override.value_or(std::max(omega_scf, 0.));
+}
+
 }  // namespace
 
 std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx) {
@@ -716,15 +616,6 @@ std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx)
     return result;  // the Type3 composite owns the legacy scalar field
   }
 
-  // Decide our Omega0_scf and whether shooting may apply.
-  // Three cases:
-  //   (i) Closure-Scf: Pass 2 of ConstructSpecies hands us the closure value via
-  //       omega0_closure_override. Use it; no shooting.
-  //  (ii) Non-closure, user gave Omega_scf > 0 in the input file → use it; shooting
-  //       applies when scf_shooting_parameter is absent.
-  // (iii) Otherwise (no override, Omega_scf absent or negative or zero) → no Scf species.
-  //       (A negative Omega_scf in the input is the user's "scf is closure" signal,
-  //       which is handled separately by ConstructSpecies via the override path.)
   // The axion field by its peak refuses Omega_scf, so it never closes the budget: it is
   // built in Pass 1 like any other species.
   const InputKeys legacy = InputKeys::Legacy();
@@ -735,27 +626,8 @@ std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx)
     return result;
   }
 
-  double omega_scf_val   = 0.;
-  auto omega_scf_opt     = ctx.pfc->get<double>("Omega_scf");
-  bool omega_scf_present = omega_scf_opt.has_value();
-  if (omega_scf_present) {
-    omega_scf_val = *omega_scf_opt;
-  }
-
-  double omega0_scf     = 0.;
-  bool shooting_allowed = false;
-
-  if (ctx.omega0_closure_override.has_value()) {
-    omega0_scf = *ctx.omega0_closure_override;
-  }
-  else if (omega_scf_present && omega_scf_val > 0.) {
-    omega0_scf       = omega_scf_val;
-    shooting_allowed = true;
-  }
-  else {
-    return result;
-  }
-
+  const double omega0_scf     = ReadOmegaScf(ctx);
+  const bool shooting_allowed = !ctx.omega0_closure_override.has_value();
   if (omega0_scf == 0.) {
     return result;
   }
@@ -1030,26 +902,8 @@ std::vector<Named> ScalarFieldSpecies::CreateAllForComposite(const SpeciesBuildC
   // quintessence default potential + attractor ICs and must stay byte-identical.
   std::vector<Named> result;
 
-  // Resolve Omega0_scf (closure override, or user Omega_scf > 0 ⇒ shooting V0).
-  double omega_scf_val   = 0.;
-  auto omega_scf_opt     = ctx.pfc->get<double>("Omega_scf");
-  bool omega_scf_present = omega_scf_opt.has_value();
-  if (omega_scf_present) {
-    omega_scf_val = *omega_scf_opt;
-  }
-
-  double omega0_scf     = 0.;
-  bool shooting_allowed = false;
-  if (ctx.omega0_closure_override.has_value()) {
-    omega0_scf = *ctx.omega0_closure_override;
-  }
-  else if (omega_scf_present && omega_scf_val > 0.) {
-    omega0_scf       = omega_scf_val;
-    shooting_allowed = true;
-  }
-  else {
-    return result;
-  }
+  const double omega0_scf     = ReadOmegaScf(ctx);
+  const bool shooting_allowed = !ctx.omega0_closure_override.has_value();
   if (omega0_scf == 0.) {
     return result;
   }
@@ -1112,7 +966,7 @@ std::vector<Named> ScalarFieldSpecies::CreateAllForComposite(const SpeciesBuildC
   if (shooting_allowed) {
     bool shooting_param_present = ctx.pfc->get<double>("scf_shooting_parameter").has_value();
     if (!shooting_param_present) {
-      field->shooting_targets_ = {{"Omega_scf", "scf_shooting_parameter", omega_scf_val}};
+      field->shooting_targets_ = {{"Omega_scf", "scf_shooting_parameter", omega0_scf}};
       field->needs_shooting_   = true;
 
       std::vector<double> g;

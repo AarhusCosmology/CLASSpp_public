@@ -59,9 +59,6 @@ class PhotonsSpecies : public BaseSpecies {
     pvecback[index_bg_rho_] = pba_.Omega0_g * pba_.H0 * pba_.H0 / (a * a * a * a);
   }
 
-  double Rho(const double* pvecback) const override {
-    return pvecback[index_bg_rho_];
-  }
   double P(const double* pvecback) const override {
     return pvecback[index_bg_rho_] / 3.;
   }

@@ -161,27 +161,6 @@ class DrPsdSpecies : public NCDMBaseSpecies {
    *  a^4 rho / H0^2: the quadrature ComputeBackground integrates, before anything decays. */
   double InitialRadiationOmega0(double H0) const;
 
-  double Rho(const double* pvecback) const override {
-    return pvecback[index_bg_rho_];
-  }
-  double P(const double* pvecback) const override {
-    return pvecback[index_bg_p_];
-  }
-  /** Comoving-number density n (already accumulated by ComputeMomenta in
-   *  ComputeBackground). Published so the exact transition-network identity
-   *  n_H + ½(n_φ + n_l) = const (arXiv:2011.01502 fig. 11) can be read straight
-   *  off background.dat for all three species, as the reference implementation
-   *  does — instead of being reconstructed from the per-bin f columns. */
-  double Number(const double* pvecback) const {
-    return pvecback[index_bg_number_];
-  }
-  double PPrime(double a,
-                double H,
-                const double* pvecback_B,
-                const double* pvecback) const override {
-    return a * H * (pvecback[index_bg_pseudo_p_] - 5. * pvecback[index_bg_p_]);
-  }
-
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override;
 
   // ── Decay-product neutrality overrides (mirror wdm_decay_product.h:148-167) ──
@@ -274,10 +253,6 @@ class DrPsdSpecies : public NCDMBaseSpecies {
                                         const double* y,
                                         const double* pvecback,
                                         const perturb_workspace* ppw) const override;
-  void FillSources(const BaseSpecies::PerturbLayout& base,
-                   const double* y,
-                   const double* dy,
-                   PerturbSourceContext& ctx) const override;
   void AddTransferOutput(OutputTable& row,
                          const double* tk,
                          const PerturbationsModule& mod,
@@ -392,11 +367,9 @@ class DrPsdSpecies : public NCDMBaseSpecies {
   std::vector<double> dq_;     // pt-grid cell widths (half-weight endpoints, step h_pt)
   std::vector<double> dq_bg_;  // bg-grid cell widths
 
-  int index_bg_number_   = -1;
-  int index_bg_pseudo_p_ = -1;
-  int index_bg_f_        = -1;
-  int index_bg_dfdlnq_   = -1;
-  int index_bi_f_        = -1;
+  int index_bg_f_      = -1;
+  int index_bg_dfdlnq_ = -1;
+  int index_bi_f_      = -1;
   // Running severity of the negative occupations ComputeBackground sees on STORED
   // rows, i.e. before kFFloor hides them; they drive the one-per-decade warning
   // there and nothing else. Mutable because ComputeBackground is logically const on

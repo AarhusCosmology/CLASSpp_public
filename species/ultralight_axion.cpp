@@ -49,12 +49,18 @@ constexpr double kShootingTol   = 1e-11;
 
 // ── The rest of the universe ──────────────────────────────────────────────────
 
-namespace {
-std::function<double(double)> BuiltSpeciesH2(const SpeciesBuildContext& ctx, double Omega_Lambda) {
+std::function<double(double)> BuiltSpeciesH2(const SpeciesBuildContext& ctx, double Omega_target) {
   if (ctx.all_species == nullptr) {
     throw std::logic_error(
-        "an ultra-light axion needs the species collection (internal: all_species missing)");
+        "H^2 of the species built so far needs their collection (internal: all_species missing)");
   }
+  double Omega_built = 0.;
+  for (const auto& sp : *ctx.all_species) {
+    Omega_built += sp->GetOmega0();
+  }
+  const double Omega_Lambda = (ctx.pba->closure_species != ClosureSpecies::None)
+                                  ? 1. - ctx.pba->Omega0_k - Omega_built - Omega_target
+                                  : 0.;
   return [&ctx, Omega_Lambda](double a) {
     double H2 = ctx.pba->Omega0_k / (a * a) + Omega_Lambda;
     for (const auto& sp : *ctx.all_species) {
@@ -63,13 +69,6 @@ std::function<double(double)> BuiltSpeciesH2(const SpeciesBuildContext& ctx, dou
     return H2;
   };
 }
-}  // namespace
-
-UlaOtherExpansion::UlaOtherExpansion(const SpeciesBuildContext& ctx,
-                                     double Omega_Lambda,
-                                     double ln_a_min,
-                                     double ln_a_max)
-    : UlaOtherExpansion(BuiltSpeciesH2(ctx, Omega_Lambda), ln_a_min, ln_a_max) {}
 
 UlaOtherExpansion::UlaOtherExpansion(const std::function<double(double a)>& H2_over_H02,
                                      double ln_a_min,
@@ -825,51 +824,23 @@ void UltraLightAxionSpecies::FillSources(const BaseSpecies::PerturbLayout& base,
                                          const double* y,
                                          const double* /*dy*/,
                                          PerturbSourceContext& ctx) const {
-  const auto& layout         = static_cast<const PerturbLayout&>(base);
-  PerturbationsModule* p_mod = ctx.p_mod;
-  if (ctx.index_md != p_mod->index_md_scalars_ || solution_.tracer) {
-    return;
-  }
+  const auto& layout     = static_cast<const PerturbLayout&>(base);
   const double* pvecback = ctx.ppw->pvecback.data();
+  const double w         = pvecback[index_bg_w_];
   double delta;
   double theta;
   DeltaTheta(layout, y, pvecback, ctx.k, delta, theta);
-  const double w = pvecback[index_bg_w_];
-  if (index_tp_delta_ >= 0) {
-    p_mod->SetSourceValue(ctx.index_md,
-                          ctx.index_ic,
-                          index_tp_delta_,
-                          ctx.index_tau,
-                          ctx.index_k,
-                          delta + 3. * ctx.a_prime_over_a * (1. + w) * ctx.theta_over_k2);
-  }
-  if (index_tp_theta_ >= 0) {
-    p_mod->SetSourceValue(ctx.index_md,
-                          ctx.index_ic,
-                          index_tp_theta_,
-                          ctx.index_tau,
-                          ctx.index_k,
-                          theta + ctx.theta_shift);
-  }
+  /* with the shift to the N-body gauge */
+  ctx.SetSource(index_tp_delta_, delta + 3. * ctx.a_prime_over_a * (1. + w) * ctx.theta_over_k2);
+  ctx.SetSource(index_tp_theta_, theta + ctx.theta_shift);
 }
 
 void UltraLightAxionSpecies::AddTransferOutput(OutputTable& row,
                                                const double* tk,
-                                               const PerturbationsModule& mod,
+                                               const PerturbationsModule& /*mod*/,
                                                file_format fmt,
                                                BaseSpecies::TransferColumnSection section) const {
-  if (fmt != file_format::class_format) {
-    return;
-  }
-  const perturbs* ppt = mod.GetPerturbs();
-  if (section != TransferColumnSection::velocity && ppt->has_density_transfers &&
-      index_tp_delta_ >= 0) {
-    row.Set("d_" + label_, tk[index_tp_delta_]);
-  }
-  if (section != TransferColumnSection::density && ppt->has_velocity_transfers &&
-      index_tp_theta_ >= 0) {
-    row.Set("t_" + label_, tk[index_tp_theta_]);
-  }
+  AddDeltaThetaColumns(row, tk, fmt, section, index_tp_delta_, index_tp_theta_, label_);
 }
 
 void UltraLightAxionSpecies::AddPerturbationOutput(OutputTable& row,
@@ -924,27 +895,11 @@ std::vector<Named> UltraLightAxionSpecies::CreateAll(const SpeciesBuildContext& 
   if (Omega_target == 0.) {
     return result;
   }
-  if (ctx.all_species == nullptr) {
-    throw std::logic_error(
-        "an ultra-light axion needs the species collection (internal: all_species missing)");
-  }
-
-  /* The closure species is built after every other one, but its density is known in advance:
-     it closes the budget around this species' Omega_target. It stands in as a cosmological
-     constant. */
-  double Omega_built = 0.;
-  for (const auto& sp : *ctx.all_species) {
-    Omega_built += sp->GetOmega0();
-  }
-  const double Omega_Lambda = (ctx.pba->closure_species != ClosureSpecies::None)
-                                  ? 1. - ctx.pba->Omega0_k - Omega_built - Omega_target
-                                  : 0.;
   UlaProblem problem;
   problem.m               = *m_eV * InverseMpcPerEv();
   problem.m_over_H_switch = m_over_H_switch;
   problem.H0              = ctx.pba->H0;
-  const UlaOtherExpansion others(ctx,
-                                 Omega_Lambda,
+  const UlaOtherExpansion others(BuiltSpeciesH2(ctx, Omega_target),
                                  std::log(ctx.ppr->a_ini_over_a_today_default),
                                  problem.ln_a_end + UlaOtherExpansion::kStep);
   problem.others = &others;

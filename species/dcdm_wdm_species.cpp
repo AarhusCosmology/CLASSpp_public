@@ -1,12 +1,12 @@
 #include "dcdm_wdm_species.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 
 #include "background_module.h"
 #include "errors.h"
 #include "perturbations_module.h"
+#include "species/species_input.h"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constructor
@@ -17,7 +17,8 @@ DCDM_WDM_Species::DCDM_WDM_Species(std::unique_ptr<WdmDecayProductSpecies> wdm_a
                                    const BackgroundModule* bgm,
                                    double omega0_combined,
                                    double Omega_ini_dcdm)
-    : CompositeSpecies(wdm_arg->name(), BaseSpecies::EnergyType::Other), pba_(pba), bgm_(bgm) {
+    : CompositeSpecies(wdm_arg->name(), BaseSpecies::EnergyType::Other), pba_(pba) {
+  bgm_ = bgm;
   auto dcdm =
       std::make_unique<DCDMSpecies>(*pba, omega0_combined, wdm_arg->Gamma(), Omega_ini_dcdm);
   dcdm_ = dcdm.get();
@@ -28,11 +29,6 @@ DCDM_WDM_Species::DCDM_WDM_Species(std::unique_ptr<WdmDecayProductSpecies> wdm_a
   children_.push_back(std::move(wdm_arg));
   scratch_J_.assign(wdm_->q_size(), 0.);
   scratch_dJ_.assign(wdm_->q_size(), 0.);
-}
-
-void DCDM_WDM_Species::SetBackgroundModule(const BackgroundModule* bgm) {
-  bgm_ = bgm;
-  CompositeSpecies::SetBackgroundModule(bgm);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -127,20 +123,6 @@ double DCDM_WDM_Species::ComputeShootingResidual(const ShootingResidualContext& 
 // Factory
 // ─────────────────────────────────────────────────────────────────────────────
 
-void DCDM_WDM_Species::RequireSynchronousGauge(const SpeciesBuildContext& ctx,
-                                               std::string_view type) {
-  // Mirror the Type3 guard: any gauge value starting with "new" (case-insensitive)
-  // is Newtonian.
-  if (auto gauge = ctx.pfc->get<std::string>("gauge")) {
-    std::string g = *gauge;
-    std::transform(g.begin(), g.end(), g.begin(), [](unsigned char c) { return std::tolower(c); });
-    class_test_severe(g.rfind("new", 0) == 0,
-                      "%.*s supports the synchronous gauge only",
-                      static_cast<int>(type.size()),
-                      type.data());
-  }
-}
-
 std::unique_ptr<DCDM_WDM_Species> DCDM_WDM_Species::BuildInstance(
     const SpeciesBuildContext& ctx,
     const std::string& nm,
@@ -204,7 +186,7 @@ std::vector<Named> DCDM_WDM_Species::CreateAll(const SpeciesBuildContext& ctx) {
   // Synchronous gauge only (the l=1 injection source and the gauge transform of
   // the injected distribution are not implemented; the reference paper works in
   // synchronous gauge).
-  RequireSynchronousGauge(ctx, kTypeName);
+  RequireSynchronousGauge(*ctx.pfc, std::string(kTypeName));
 
   result.reserve(instances.size());
   for (const auto& nm : instances) {

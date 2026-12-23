@@ -12,12 +12,29 @@
 #include "thermodynamics.h"
 #include "thermodynamics_module.h"
 
+/* A part without density has neither sources nor columns. */
 void IDM_DR_IDR_Species::RegisterTransferSourceIndices(int& index_tp,
                                                        const SourceRequestContext& ctx) {
-  class_define_index(index_tp_delta_idm_dr_, ctx.wants_density && has_idm_dr(), index_tp, 1);
-  class_define_index(index_tp_delta_idr_, ctx.wants_density && has_idr(), index_tp, 1);
-  class_define_index(index_tp_theta_idm_dr_, ctx.wants_velocity && has_idm_dr(), index_tp, 1);
-  class_define_index(index_tp_theta_idr_, ctx.wants_velocity && has_idr(), index_tp, 1);
+  if (has_idm_dr()) {
+    idm_dr_->RegisterTransferSourceIndices(index_tp, ctx);
+  }
+  if (has_idr()) {
+    idr_->RegisterTransferSourceIndices(index_tp, ctx);
+  }
+}
+
+void IDM_DR_IDR_Species::AddPerturbationOutput(OutputTable& row,
+                                               const BaseSpecies::PerturbLayout& base,
+                                               double tau,
+                                               const double* y,
+                                               const PerturbationsModule& mod,
+                                               const perturb_workspace* ppw) const {
+  if (has_idr()) {
+    idr_->AddPerturbationOutput(row, idr_layout(base), tau, y, mod, ppw);
+  }
+  if (has_idm_dr()) {
+    idm_dr_->AddPerturbationOutput(row, idm_dr_layout(base), tau, y, mod, ppw);
+  }
 }
 
 std::optional<double> IDM_DR_IDR_Species::GetParam(const std::string& name) const {
@@ -86,174 +103,6 @@ void IDM_DR_IDR_Species::ApplyInitialConditions(const BaseSpecies::PerturbLayout
         y[idr_lay.idx_l3] = ctx.l3_ur;
       }
     }
-  }
-}
-
-void IDM_DR_IDR_Species::FillSources(const BaseSpecies::PerturbLayout& base,
-                                     const double* y,
-                                     const double* /*dy*/,
-                                     PerturbSourceContext& ctx) const {
-  PerturbationsModule* p_mod = ctx.p_mod;
-  perturb_workspace* ppw     = ctx.ppw;
-
-  // These sources are scalar-only
-  if (ctx.index_md != p_mod->index_md_scalars_) {
-    return;
-  }
-
-  auto set_source = [&](int index_tp, double value) {
-    p_mod->SetSourceValue(ctx.index_md, ctx.index_ic, index_tp, ctx.index_tau, ctx.index_k, value);
-  };
-
-  // ── IDM_DR ────────────────────────────────────────────────────────────────
-  const auto& idm_dr_lay = idm_dr_layout(base);
-  const auto& idr_lay    = idr_layout(base);
-  if (index_tp_delta_idm_dr_ >= 0) {
-    set_source(index_tp_delta_idm_dr_,
-               y[idm_dr_lay.idx_delta] +
-                   3. * ctx.a_prime_over_a * ctx.theta_over_k2);  // N-body gauge correction
-  }
-
-  if (index_tp_theta_idm_dr_ >= 0) {
-    set_source(index_tp_theta_idm_dr_,
-               y[idm_dr_lay.idx_theta] + ctx.theta_shift);  // N-body gauge correction
-  }
-
-  // ── IDR ───────────────────────────────────────────────────────────────────
-  if (index_tp_delta_idr_ >= 0) {
-    if (ppw->approx[ppw->index_ap_rsa_idr] == static_cast<int>(rsa_idr_off)) {
-      set_source(index_tp_delta_idr_,
-                 y[idr_lay.idx_delta] +
-                     4. * ctx.a_prime_over_a * ctx.theta_over_k2);  // N-body gauge correction
-    }
-    else {
-      set_source(index_tp_delta_idr_,
-                 ppw->rsa_delta_idr +
-                     4. * ctx.a_prime_over_a * ctx.theta_over_k2);  // N-body gauge correction
-    }
-  }
-
-  if (index_tp_theta_idr_ >= 0) {
-    if (ppw->approx[ppw->index_ap_rsa_idr] == static_cast<int>(rsa_idr_off)) {
-      set_source(index_tp_theta_idr_,
-                 y[idr_lay.idx_theta] + ctx.theta_shift);  // N-body gauge correction
-    }
-    else {
-      set_source(index_tp_theta_idr_,
-                 ppw->rsa_theta_idr + ctx.theta_shift);  // N-body gauge correction
-    }
-  }
-}
-
-void IDM_DR_IDR_Species::AddTransferOutput(OutputTable& row,
-                                           const double* tk,
-                                           const PerturbationsModule& mod,
-                                           file_format fmt,
-                                           BaseSpecies::TransferColumnSection section) const {
-  // This composite owns its transfer slots directly, but chain anyway so a
-  // child that later registers its own is named without editing this.
-  CompositeSpecies::AddTransferOutput(row, tk, mod, fmt, section);
-  if (fmt == file_format::class_format) {
-    const perturbs* ppt = mod.GetPerturbs();
-    if (section != TransferColumnSection::velocity && ppt->has_density_transfers) {
-      if (index_tp_delta_idm_dr_ >= 0) {
-        row.Set("d_idm_dr", tk[index_tp_delta_idm_dr_]);
-      }
-      if (index_tp_delta_idr_ >= 0) {
-        row.Set("d_idr", tk[index_tp_delta_idr_]);
-      }
-    }
-    if (section != TransferColumnSection::density && ppt->has_velocity_transfers) {
-      if (index_tp_theta_idm_dr_ >= 0) {
-        row.Set("t_idm_dr", tk[index_tp_theta_idm_dr_]);
-      }
-      if (index_tp_theta_idr_ >= 0) {
-        row.Set("t_idr", tk[index_tp_theta_idr_]);
-      }
-    }
-  }
-  else if (fmt == file_format::camb_format) {
-    if (section != TransferColumnSection::velocity) {
-      if (index_tp_delta_idm_dr_ >= 0) {
-        row.Set("-T_idm_dr/k2", tk[index_tp_delta_idm_dr_]);
-      }
-    }
-  }
-}
-
-void IDM_DR_IDR_Species::AddPerturbationOutput(OutputTable& row,
-                                               const BaseSpecies::PerturbLayout& base,
-                                               double tau,
-                                               const double* y,
-                                               const PerturbationsModule& mod,
-                                               const perturb_workspace* ppw) const {
-  // Chain first (children currently publish nothing) so a child that later gains
-  // AddPerturbationOutput is picked up without editing this.
-  CompositeSpecies::AddPerturbationOutput(row, base, tau, y, mod, ppw);
-  double delta_idm_dr = 0.;
-  double theta_idm_dr = 0.;
-  double delta_idr    = 0.;
-  double theta_idr    = 0.;
-  double shear_idr    = 0.;
-
-  const double* pvecback   = ppw->pvecback.data();
-  const double* pvecmetric = ppw->pvecmetric.data();
-  const double k           = ppw->scalar_ctx.k;
-  const double H           = pvecback[mod.GetBackgroundModule()->index_bg_H_];
-  const double a           = pvecback[mod.GetBackgroundModule()->index_bg_a_];
-  const perturbs* ppt      = mod.GetPerturbs();
-
-  const auto& idm_dr_lay = idm_dr_layout(base);
-  const auto& idr_lay    = idr_layout(base);
-
-  if (has_idm_dr()) {
-    delta_idm_dr = y[idm_dr_lay.idx_delta];
-    theta_idm_dr = y[idm_dr_lay.idx_theta];
-  }
-
-  if (has_idr()) {
-    if (ppw->approx[ppw->index_ap_rsa_idr] == static_cast<int>(rsa_idr_off)) {
-      delta_idr = y[idr_lay.idx_delta];
-      theta_idr = y[idr_lay.idx_theta];
-      if (idr_->idr_nature() == idr_free_streaming) {
-        if (has_idm_dr() &&
-            (ppw->approx[ppw->index_ap_tca_idm_dr] == static_cast<int>(tca_idm_dr_on))) {
-          shear_idr = idr_->TcaShearIdr(idr_lay, y, ppw);
-        }
-        else {
-          shear_idr = y[idr_lay.idx_shear];
-        }
-      }
-    }
-    else {
-      delta_idr = ppw->rsa_delta_idr;
-      theta_idr = ppw->rsa_theta_idr;
-      shear_idr = 0.;
-    }
-  }
-
-  if (ppt->gauge == possible_gauges::synchronous) {
-    const double alpha = pvecmetric[ppw->index_mt_alpha];
-    if (has_idm_dr()) {
-      delta_idm_dr -= 3. * H * a * alpha;
-      theta_idm_dr += k * k * alpha;
-    }
-    if (has_idr()) {
-      delta_idr -= 4. * H * a * alpha;
-      theta_idr += k * k * alpha;
-    }
-  }
-
-  if (has_idr()) {
-    row.Set("delta_idr", delta_idr);
-    row.Set("theta_idr", theta_idr);
-    if (idr_->idr_nature() == idr_free_streaming) {
-      row.Set("shear_idr", shear_idr);
-    }
-  }
-  if (has_idm_dr()) {
-    row.Set("delta_idm_dr", delta_idm_dr);
-    row.Set("theta_idm_dr", theta_idm_dr);
   }
 }
 
@@ -394,6 +243,39 @@ void IDM_DR_IDR_Species::AddCouplingDerivs(double /*tau*/,
 
 // ── Factory ───────────────────────────────────────────────────────────────────
 
+namespace {
+
+/** A number with two names in the input, of which at most one may be used. */
+double ReadOneOf(const FileContent& fc, const char* name, const char* alias, double fallback) {
+  const auto value       = fc.get<double>(name);
+  const auto alias_value = fc.get<double>(alias);
+  class_test_severe(value && alias_value,
+                    "In input file, you can only enter one of %s, %s, choose one",
+                    name,
+                    alias);
+  return value.value_or(alias_value.value_or(fallback));
+}
+
+/** The n coefficients of the multipoles l = 2, 3, ... of a collision term: those of the input,
+ *  the last one repeated or the surplus dropped, or 1.5 for all of them. */
+std::vector<double> ReadCoefficients(const FileContent& fc,
+                                     const char* name,
+                                     const char* alias,
+                                     int n) {
+  auto values = fc.get<std::vector<double>>(name);
+  if (!values) {
+    values = fc.get<std::vector<double>>(alias);
+  }
+  std::vector<double> defaults(n, 1.5);
+  if (!values) {
+    return defaults;
+  }
+  values->resize(n, values->back());
+  return *values;
+}
+
+}  // namespace
+
 std::vector<Named> IDM_DR_IDR_Species::CreateAll(const SpeciesBuildContext& ctx) {
   std::vector<Named> result;
   // Read both slots from the resolved coupled-species budget.  Missing budget
@@ -421,71 +303,44 @@ std::vector<Named> IDM_DR_IDR_Species::CreateAll(const SpeciesBuildContext& ctx)
     //    child) and b_idr/idr_nature/alpha_idm_dr/beta_idr (onto the IDR
     //    child).  Thermodynamics and perturbation modules consume these values
     //    via the species' typed accessors. ──
-    int input_verbose = 0;
-    input_verbose     = ctx.pfc->get_or("input_verbose", input_verbose);
-    const double h2   = ctx.pba->h * ctx.pba->h;
+    const int input_verbose = ctx.pfc->get_or("input_verbose", 0);
+    const double h2         = ctx.pba->h * ctx.pba->h;
 
     // a_idm_dr / a_dark / Gamma_0_nadm — at most one may be set.
-    double a_idm_dr      = 0.;
-    double nindex_idm_dr = 4.;  // thermo struct default
-    double m_idm         = 1.e11;
-    double b_idr         = 0.;
-    int idr_nature       = idr_free_streaming;  // perturbs struct default (== 0)
-
-    double a_param   = 0.;
-    double a_dark    = 0.;
-    double gamma0    = 0.;
-    auto a_param_opt = ctx.pfc->get<double>("a_idm_dr");
-    auto a_dark_opt  = ctx.pfc->get<double>("a_dark");
-    auto gamma0_opt  = ctx.pfc->get<double>("Gamma_0_nadm");
-    const bool f_a   = a_param_opt.has_value();
-    const bool f_ad  = a_dark_opt.has_value();
-    const bool f_g   = gamma0_opt.has_value();
-    if (f_a) {
-      a_param = *a_param_opt;
-    }
-    if (f_ad) {
-      a_dark = *a_dark_opt;
-    }
-    if (f_g) {
-      gamma0 = *gamma0_opt;
-    }
-    class_test_severe(((int) f_a + (int) f_ad + (int) f_g) >= 2,
+    const auto a_param = ctx.pfc->get<double>("a_idm_dr");
+    const auto a_dark  = ctx.pfc->get<double>("a_dark");
+    const auto gamma0  = ctx.pfc->get<double>("Gamma_0_nadm");
+    class_test_severe((int) a_param.has_value() + (int) a_dark.has_value() +
+                              (int) gamma0.has_value() >=
+                          2,
                       "In input file, you can only enter one of a_idm_dr, a_dark or Gamma_0_nadm, "
                       "choose one");
-
-    if (f_a) {
-      a_idm_dr = a_param;
+    const double a_to_gamma = (4. / 3.) * (h2 * omega0_idr);
+    double a_idm_dr         = 0.;
+    if (a_param || a_dark) {
+      a_idm_dr = a_param ? *a_param : *a_dark;
       if (input_verbose > 1) {
         printf(
             "You passed a_idm_dr = a_dark = %e, this is equivalent to Gamma_0_nadm = %e in the "
             "NADM notation. \n",
-            a_param,
-            a_param * (4. / 3.) * (h2 * omega0_idr));
+            a_idm_dr,
+            a_idm_dr * a_to_gamma);
       }
     }
-    else if (f_ad) {
-      a_idm_dr = a_dark;
-      if (input_verbose > 1) {
-        printf(
-            "You passed a_dark = a_idm_dr = %e, this is equivalent to Gamma_0_nadm = %e in the "
-            "NADM notation. \n",
-            a_dark,
-            a_dark * (4. / 3.) * (h2 * omega0_idr));
-      }
-    }
-    else if (f_g) {
-      a_idm_dr = gamma0 * (3. / 4.) / (h2 * omega0_idr);
+    else if (gamma0) {
+      a_idm_dr = *gamma0 * (3. / 4.) / (h2 * omega0_idr);
       if (input_verbose > 1) {
         printf(
             "You passed Gamma_0_nadm = %e, this is equivalent to a_idm_dr = a_dark = %e in the "
             "ETHOS notation. \n",
-            gamma0,
+            *gamma0,
             a_idm_dr);
       }
     }
 
-    if (f_g) {
+    double nindex_idm_dr = 4.;                  // thermo struct default
+    int idr_nature       = idr_free_streaming;  // perturbs struct default (== 0)
+    if (gamma0) {
       // If the user passed Gamma_0_nadm, assume they want nadm parameterisation.
       nindex_idm_dr = 0.;
       idr_nature    = idr_fluid;
@@ -495,28 +350,7 @@ std::vector<Named> IDM_DR_IDR_Species::CreateAll(const SpeciesBuildContext& ctx)
       }
     }
     else {
-      // nindex_dark / nindex_idm_dr — at most one may be set.
-      double nd_dark       = 0.;
-      double nd_idm        = 0.;
-      auto nd_dark_opt     = ctx.pfc->get<double>("nindex_dark");
-      auto nd_idm_opt      = ctx.pfc->get<double>("nindex_idm_dr");
-      const bool h_nd_dark = nd_dark_opt.has_value();
-      const bool h_nd_idm  = nd_idm_opt.has_value();
-      if (h_nd_dark) {
-        nd_dark = *nd_dark_opt;
-      }
-      if (h_nd_idm) {
-        nd_idm = *nd_idm_opt;
-      }
-      class_test_severe(h_nd_dark && h_nd_idm,
-                        "In input file, you can only enter one of nindex_dark, nindex_idm_dr, "
-                        "choose one");
-      if (h_nd_dark) {
-        nindex_idm_dr = nd_dark;
-      }
-      if (h_nd_idm) {
-        nindex_idm_dr = nd_idm;
-      }
+      nindex_idm_dr = ReadOneOf(*ctx.pfc, "nindex_dark", "nindex_idm_dr", nindex_idm_dr);
 
       if (auto nature_opt = ctx.pfc->get<std::string>("idr_nature")) {
         const std::string& nature = *nature_opt;
@@ -534,96 +368,17 @@ std::vector<Named> IDM_DR_IDR_Species::CreateAll(const SpeciesBuildContext& ctx)
       }
     }
 
-    // m_idm / m_dm — at most one may be set.
-    {
-      double m1              = 0.;
-      double m2              = 0.;
-      auto m1_opt            = ctx.pfc->get<double>("m_idm");
-      auto m2_opt            = ctx.pfc->get<double>("m_dm");
-      const bool found_m_idm = m1_opt.has_value();
-      const bool found_m_dm  = m2_opt.has_value();
-      if (found_m_idm) {
-        m1 = *m1_opt;
-      }
-      if (found_m_dm) {
-        m2 = *m2_opt;
-      }
-      class_test_severe(found_m_idm && found_m_dm,
-                        "In input file, you can only enter one of m_idm, m_dm, choose one");
-      if (found_m_idm) {
-        m_idm = m1;
-      }
-      if (found_m_dm) {
-        m_idm = m2;
-      }
-    }
-
-    // b_dark / b_idr — at most one may be set.
-    {
-      double b1               = 0.;
-      double b2               = 0.;
-      auto b1_opt             = ctx.pfc->get<double>("b_dark");
-      auto b2_opt             = ctx.pfc->get<double>("b_idr");
-      const bool found_b_dark = b1_opt.has_value();
-      const bool found_b_idr  = b2_opt.has_value();
-      if (found_b_dark) {
-        b1 = *b1_opt;
-      }
-      if (found_b_idr) {
-        b2 = *b2_opt;
-      }
-      class_test_severe(found_b_dark && found_b_idr,
-                        "In input file, you can only enter one of b_dark, b_idr, choose one");
-      if (found_b_dark) {
-        b_idr = b1;
-      }
-      if (found_b_idr) {
-        b_idr = b2;
-      }
-    }
+    const double m_idm = ReadOneOf(*ctx.pfc, "m_idm", "m_dm", 1.e11);
+    const double b_idr = ReadOneOf(*ctx.pfc, "b_dark", "b_idr", 0.);
 
     // Number of l>=2 angular coefficients (one per multipole l = 2..l_max_idr).
     // Clamp at 0: l_max_idr <= 1 means no such multipoles, so the coefficient
     // arrays are empty (guards the (l_max_idr - 1) int->size_t underflow).
     const int n_idr_coeff = (ctx.ppr->l_max_idr > 1) ? ctx.ppr->l_max_idr - 1 : 0;
 
-    // alpha_idm_dr / alpha_dark — list, default 1.5, resized to n_idr_coeff.
-    std::vector<double> alpha_idm_dr;
-    {
-      auto alpha = ctx.pfc->get<std::vector<double>>("alpha_idm_dr");
-      if (!alpha) {
-        alpha = ctx.pfc->get<std::vector<double>>("alpha_dark");
-      }
-      if (alpha) {
-        alpha_idm_dr           = *alpha;
-        const int entries_read = static_cast<int>(alpha_idm_dr.size());
-        if (entries_read != n_idr_coeff) {
-          alpha_idm_dr.resize(n_idr_coeff, alpha_idm_dr[entries_read - 1]);
-        }
-      }
-      else {
-        alpha_idm_dr.assign(n_idr_coeff, 1.5);
-      }
-    }
-
-    // beta_idr / beta_dark — list, default 1.5, resized to n_idr_coeff.
-    std::vector<double> beta_idr;
-    {
-      auto beta = ctx.pfc->get<std::vector<double>>("beta_idr");
-      if (!beta) {
-        beta = ctx.pfc->get<std::vector<double>>("beta_dark");
-      }
-      if (beta) {
-        beta_idr               = *beta;
-        const int entries_read = static_cast<int>(beta_idr.size());
-        if (entries_read != n_idr_coeff) {
-          beta_idr.resize(n_idr_coeff, beta_idr[entries_read - 1]);
-        }
-      }
-      else {
-        beta_idr.assign(n_idr_coeff, 1.5);
-      }
-    }
+    std::vector<double> alpha_idm_dr =
+        ReadCoefficients(*ctx.pfc, "alpha_idm_dr", "alpha_dark", n_idr_coeff);
+    std::vector<double> beta_idr = ReadCoefficients(*ctx.pfc, "beta_idr", "beta_dark", n_idr_coeff);
 
     result.push_back({"IDM_DR_IDR",
                       std::make_unique<IDM_DR_IDR_Species>(*ctx.pba,

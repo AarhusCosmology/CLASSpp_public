@@ -15,18 +15,19 @@ struct background;
 class BackgroundModule;
 
 /**
- * H^2/H0^2 of the universe without an ultra-light axion, before the background is solved: the
- * species built before it (BackgroundDensityOverH0Sq), the curvature, and a cosmological constant
- * Omega_Lambda that stands in for the closure species, which is built after. Tabulated once in
- * ln a, as a cubic spline in ln(H^2/H0^2), for the many private solves of a shooting.
+ * H^2(a)/H0^2 of the universe without the species being built, before the background is solved:
+ * the species built so far (BackgroundDensityOverH0Sq) and the curvature. The closure species, if
+ * there is one, is built last; a cosmological constant stands in for it, which closes the budget
+ * around Omega_target, the density today of the species being built. ctx must outlive the result.
+ */
+std::function<double(double a)> BuiltSpeciesH2(const SpeciesBuildContext& ctx, double Omega_target);
+
+/**
+ * H^2/H0^2 without an ultra-light axion (BuiltSpeciesH2), tabulated once in ln a, as a cubic spline
+ * in ln(H^2/H0^2), for the many private solves of a shooting.
  */
 class UlaOtherExpansion {
  public:
-  UlaOtherExpansion(const SpeciesBuildContext& ctx,
-                    double Omega_Lambda,
-                    double ln_a_min,
-                    double ln_a_max);
-  /** From any H^2(a)/H0^2 (the unit test's). */
   UlaOtherExpansion(const std::function<double(double a)>& H2_over_H02,
                     double ln_a_min,
                     double ln_a_max);
@@ -194,9 +195,6 @@ class UltraLightAxionSpecies : public BaseSpecies {
   }
   void RegisterBackgroundIndices(int& index_bg) override;
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
-  double Rho(const double* pvecback) const override {
-    return pvecback[index_bg_rho_];
-  }
   double P(const double* pvecback) const override {
     return pvecback[index_bg_p_];
   }

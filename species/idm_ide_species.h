@@ -2,8 +2,8 @@
 
 #include <string_view>
 
-#include "base_species.h"
 #include "composite_species.h"
+#include "delta_theta_species.h"
 #include "species_build_context.h"
 
 struct background;
@@ -59,19 +59,11 @@ void IdeAttractorCoefficients(double w, double xi, double& A, double& B);
 /** The dark matter: dust whose background takes the exchange. Its perturbations are those of CDM
  *  (delta, and theta in Newtonian gauge); IDM_IDE_Species adds the transfer. Synchronous gauge is
  *  comoving with it: the transfer is along its velocity, so theta_idm' = -H theta_idm there too. */
-class InteractingDarkMatterSpecies : public BaseSpecies {
+class InteractingDarkMatterSpecies : public DeltaThetaSpecies {
  public:
-  struct PerturbLayout : BaseSpecies::PerturbLayout {
-    int idx_delta = -1;
-    int idx_theta = -1;  // Newtonian gauge only
-  };
-
   InteractingDarkMatterSpecies(const IdmIdeBackground& bg)
-      : BaseSpecies("IDM", EnergyType::Matter), bg_(bg) {}
+      : DeltaThetaSpecies("IDM", EnergyType::Matter, "idm"), bg_(bg) {}
 
-  std::unique_ptr<BaseSpecies::PerturbLayout> CreatePerturbLayout() const override {
-    return std::make_unique<PerturbLayout>();
-  }
   /** As CDM. */
   bool SupportsExplicitPerturbationEvolver() const override {
     return true;
@@ -91,9 +83,6 @@ class InteractingDarkMatterSpecies : public BaseSpecies {
   }
   void RegisterBackgroundIndices(int& index_bg) override;
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
-  double Rho(const double* pvecback) const override {
-    return pvecback[index_bg_rho_];
-  }
   double P(const double* /*pvecback*/) const override {
     return 0.;
   }
@@ -121,53 +110,20 @@ class InteractingDarkMatterSpecies : public BaseSpecies {
   void ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
                               double* y,
                               const PerturbIcContext& ctx) override;
-  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
-                                     double* y,
-                                     const PerturbIcContext& ctx) override;
-  void CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
-                                     const BaseSpecies::PerturbLayout& new_base,
-                                     const double* old_y,
-                                     double* new_y,
-                                     const PerturbSwitchContext& ctx) const override;
-  void FillSources(const BaseSpecies::PerturbLayout& base,
-                   const double* y,
-                   const double* dy,
-                   PerturbSourceContext& ctx) const override;
-  void AddTransferOutput(OutputTable& row,
-                         const double* tk,
-                         const PerturbationsModule& mod,
-                         file_format fmt,
-                         TransferColumnSection section = TransferColumnSection::all) const override;
-  void AddPerturbationOutput(OutputTable& row,
-                             const BaseSpecies::PerturbLayout& base,
-                             double tau,
-                             const double* y,
-                             const PerturbationsModule& mod,
-                             const perturb_workspace* ppw) const override;
 
  private:
   IdmIdeBackground bg_;
   const BackgroundModule* bgm_ = nullptr;
-  int index_tp_delta_          = -1;
-  int index_tp_theta_          = -1;  // Newtonian gauge only
 };
 
 /** The dark energy: a fluid of constant w and rest-frame sound speed c_s^2 = 1 whose background
  *  takes the exchange, rho'/rho = R = -(3(1+w) + xi) aH. Its own equations are those of a fluid with
  *  that background (R enters its non-adiabatic pressure); IDM_IDE_Species adds the transfer. */
-class InteractingDarkEnergySpecies : public BaseSpecies {
+class InteractingDarkEnergySpecies : public DeltaThetaSpecies {
  public:
-  struct PerturbLayout : BaseSpecies::PerturbLayout {
-    int idx_delta = -1;
-    int idx_theta = -1;
-  };
-
   InteractingDarkEnergySpecies(const IdmIdeBackground& bg)
-      : BaseSpecies("IDE", EnergyType::DarkEnergy), bg_(bg) {}
+      : DeltaThetaSpecies("IDE", EnergyType::DarkEnergy, "ide"), bg_(bg) {}
 
-  std::unique_ptr<BaseSpecies::PerturbLayout> CreatePerturbLayout() const override {
-    return std::make_unique<PerturbLayout>();
-  }
   /** theta_ide is damped at the rate 2 |xi| aH/(1 + w), ~1000 aH at xi = -0.5 and w = -0.999: stiff
    *  for an explicit method unless xi = 0, where this is the fluid with constant w. */
   bool SupportsExplicitPerturbationEvolver() const override {
@@ -197,9 +153,6 @@ class InteractingDarkEnergySpecies : public BaseSpecies {
   }
   void RegisterBackgroundIndices(int& index_bg) override;
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
-  double Rho(const double* pvecback) const override {
-    return pvecback[index_bg_rho_];
-  }
   double P(const double* pvecback) const override {
     return bg_.w * pvecback[index_bg_rho_];
   }
@@ -213,13 +166,6 @@ class InteractingDarkEnergySpecies : public BaseSpecies {
   }
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override;
 
-  void RegisterTransferSourceIndices(int& index_tp, const SourceRequestContext& ctx) override;
-  void RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
-                                   perturb_vector* pv,
-                                   const precision* ppr,
-                                   int& index_pt,
-                                   const perturb_workspace* ppw,
-                                   int gauge) override;
   void PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                      double tau,
                      const double* y,
@@ -234,35 +180,10 @@ class InteractingDarkEnergySpecies : public BaseSpecies {
   void ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
                               double* y,
                               const PerturbIcContext& ctx) override;
-  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
-                                     double* y,
-                                     const PerturbIcContext& ctx) override;
-  void CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
-                                     const BaseSpecies::PerturbLayout& new_base,
-                                     const double* old_y,
-                                     double* new_y,
-                                     const PerturbSwitchContext& ctx) const override;
-  void FillSources(const BaseSpecies::PerturbLayout& base,
-                   const double* y,
-                   const double* dy,
-                   PerturbSourceContext& ctx) const override;
-  void AddTransferOutput(OutputTable& row,
-                         const double* tk,
-                         const PerturbationsModule& mod,
-                         file_format fmt,
-                         TransferColumnSection section = TransferColumnSection::all) const override;
-  void AddPerturbationOutput(OutputTable& row,
-                             const BaseSpecies::PerturbLayout& base,
-                             double tau,
-                             const double* y,
-                             const PerturbationsModule& mod,
-                             const perturb_workspace* ppw) const override;
 
  private:
   IdmIdeBackground bg_;
   const BackgroundModule* bgm_ = nullptr;
-  int index_tp_delta_          = -1;
-  int index_tp_theta_          = -1;
 };
 
 /**

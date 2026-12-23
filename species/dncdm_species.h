@@ -89,27 +89,7 @@ class DNCDMSpecies : public NCDMBaseSpecies {
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
   void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
 
-  double Rho(const double* pvecback) const override {
-    return pvecback[index_bg_rho_];
-  }
-  double P(const double* pvecback) const override {
-    return pvecback[index_bg_p_];
-  }
-  double PPrime(double a,
-                double H,
-                const double* /*pvecback_B*/,
-                const double* pvecback) const override {
-    return a * H * (pvecback[index_bg_pseudo_p_] - 5. * pvecback[index_bg_p_]);
-  }
-
   // ── Perturbations ────────────────────────────────────────────────────────
-
-  void RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
-                                   perturb_vector* pv,
-                                   const precision* ppr,
-                                   int& index_pt,
-                                   const perturb_workspace* ppw,
-                                   int gauge) override;
 
   // Scalar PerturbDerivs (called by DNCDM_DR_Species composite with my.dncdm).
   void PerturbDerivs(const BaseSpecies::PerturbLayout& base,
@@ -131,15 +111,6 @@ class DNCDMSpecies : public NCDMBaseSpecies {
                                         const double* pvecback,
                                         const perturb_workspace* ppw) const override;
 
-  /** Transfer sources for the parent's own delta/theta. The slots have always been
-   *  allocated (NCDMBaseSpecies::RegisterTransferSourceIndices) but were never filled
-   *  and never named, so the decaying parent was the one member of its own sector
-   *  absent from mTk/vTk output while both daughters were present — which made the
-   *  sector's total delta unassemblable from a single run. Mirrors DrPsdSpecies. */
-  void FillSources(const BaseSpecies::PerturbLayout& layout,
-                   const double* y,
-                   const double* dy,
-                   PerturbSourceContext& ctx) const override;
   void AddTransferOutput(OutputTable& row,
                          const double* tk,
                          const PerturbationsModule& mod,
@@ -152,9 +123,6 @@ class DNCDMSpecies : public NCDMBaseSpecies {
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override;
 
   // ── Accessors for DNCDM_DR_Species coupling ───────────────────────────────
-  int bg_number_index() const {
-    return index_bg_number_;
-  }
   int bg_lnf_index() const {
     return index_bg_lnf_decay_dr1_;
   }
@@ -304,9 +272,6 @@ class DNCDMSpecies : public NCDMBaseSpecies {
 
  private:
   // Background indices
-  int index_bg_number_   = -1;
-  int index_bg_pseudo_p_ = -1;
-
   int index_bi_lnf_decay_dr1_           = -1;
   int index_bi_dlnfdlnq_separate_decay_ = -1;
   int index_bi_f_parent_                = -1;  // collision-owned: single f-per-bin variable

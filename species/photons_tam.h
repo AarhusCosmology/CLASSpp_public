@@ -193,4 +193,14 @@ class PhotonsTamSpecies final : public PhotonsSpecies {
                                       double k,
                                       int m,
                                       int l_max) const;
+
+  static void PolarisationDerivs(int m,
+                                 const PerturbLayout& layout,
+                                 const Coefficients& c,
+                                 double k,
+                                 double cotKgen,
+                                 double dkappa,
+                                 double P,
+                                 const double* y,
+                                 double* dy);
 };

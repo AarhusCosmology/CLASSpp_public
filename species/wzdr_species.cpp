@@ -214,8 +214,9 @@ WzdrThermoTable::Values WzdrThermoTable::At(double x) const {
 // ── Species ───────────────────────────────────────────────────────────────────
 
 WZDRSpecies::WZDRSpecies(const background& pba, double N_IR, double z_t, double r_g, int spinstat)
-    : BaseSpecies("WZDR", EnergyType::Other), pba_(pba), N_IR_(N_IR), z_t_(z_t), r_g_(r_g),
-      spinstat_(spinstat), Omega_IR_(N_IR * 7. / 8. * std::pow(4. / 11., 4. / 3.) * pba.Omega0_g) {}
+    : DeltaThetaSpecies("WZDR", EnergyType::Other, "wzdr"), pba_(pba), N_IR_(N_IR), z_t_(z_t),
+      r_g_(r_g), spinstat_(spinstat),
+      Omega_IR_(N_IR * 7. / 8. * std::pow(4. / 11., 4. / 3.) * pba.Omega0_g) {}
 
 WZDRSpecies::State WZDRSpecies::StateAt(double a) const {
   const WzdrThermoTable& table = WzdrThermoTable::For(spinstat_);
@@ -340,22 +341,6 @@ void WZDRSpecies::AddBackgroundOutput(OutputTable& row, const double* pvecback) 
 
 // ── Perturbations ─────────────────────────────────────────────────────────────
 
-void WZDRSpecies::RegisterTransferSourceIndices(int& index_tp, const SourceRequestContext& ctx) {
-  class_define_index(index_tp_delta_, ctx.wants_density, index_tp, 1);
-  class_define_index(index_tp_theta_, ctx.wants_velocity, index_tp, 1);
-}
-
-void WZDRSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
-                                              perturb_vector* /*pv*/,
-                                              const precision* /*ppr*/,
-                                              int& index_pt,
-                                              const perturb_workspace* /*ppw*/,
-                                              int /*gauge*/) {
-  auto& layout = static_cast<PerturbLayout&>(base);
-  class_define_index(layout.idx_delta, true, index_pt, 1);
-  class_define_index(layout.idx_theta, true, index_pt, 1);
-}
-
 void WZDRSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                                 double /*tau*/,
                                 const double* y,
@@ -413,101 +398,6 @@ void WZDRSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
   const double w         = pvecback[index_bg_p_] / pvecback[index_bg_rho_];
   y[layout.idx_delta]    = 0.75 * (1. + w) * ctx.delta_g_ic;
   y[layout.idx_theta]    = ctx.theta_g_ic;
-}
-
-void WZDRSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
-                                                double* y,
-                                                const PerturbIcContext& ctx) {
-  const auto& l = static_cast<const PerturbLayout&>(base);
-  ApplyFluidLikeNewtonianShift(y, l.idx_delta, l.idx_theta, ctx.ppw->pvecback.data(), ctx);
-}
-
-void WZDRSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
-                                                const BaseSpecies::PerturbLayout& new_base,
-                                                const double* old_y,
-                                                double* new_y,
-                                                const PerturbSwitchContext& /*ctx*/) const {
-  const auto& old_l = static_cast<const PerturbLayout&>(old_base);
-  const auto& new_l = static_cast<const PerturbLayout&>(new_base);
-  if (old_l.idx_delta >= 0 && new_l.idx_delta >= 0) {
-    new_y[new_l.idx_delta] = old_y[old_l.idx_delta];
-  }
-  if (old_l.idx_theta >= 0 && new_l.idx_theta >= 0) {
-    new_y[new_l.idx_theta] = old_y[old_l.idx_theta];
-  }
-}
-
-void WZDRSpecies::FillSources(const BaseSpecies::PerturbLayout& base,
-                              const double* y,
-                              const double* /*dy*/,
-                              PerturbSourceContext& ctx) const {
-  const auto& layout         = static_cast<const PerturbLayout&>(base);
-  PerturbationsModule* p_mod = ctx.p_mod;
-  if (ctx.index_md != p_mod->index_md_scalars_) {
-    return;
-  }
-  const double* pvecback = ctx.ppw->pvecback.data();
-  if (index_tp_delta_ >= 0) {
-    const double w = pvecback[index_bg_p_] / pvecback[index_bg_rho_];
-    p_mod->SetSourceValue(ctx.index_md,
-                          ctx.index_ic,
-                          index_tp_delta_,
-                          ctx.index_tau,
-                          ctx.index_k,
-                          y[layout.idx_delta] + 3. * ctx.a_prime_over_a * (1. + w) *
-                                                    ctx.theta_over_k2);  // N-body gauge
-  }
-  if (index_tp_theta_ >= 0) {
-    p_mod->SetSourceValue(ctx.index_md,
-                          ctx.index_ic,
-                          index_tp_theta_,
-                          ctx.index_tau,
-                          ctx.index_k,
-                          y[layout.idx_theta] + ctx.theta_shift);  // N-body gauge
-  }
-}
-
-void WZDRSpecies::AddTransferOutput(OutputTable& row,
-                                    const double* tk,
-                                    const PerturbationsModule& mod,
-                                    file_format fmt,
-                                    BaseSpecies::TransferColumnSection section) const {
-  if (fmt != file_format::class_format) {
-    return;
-  }
-  const perturbs* ppt = mod.GetPerturbs();
-  if (section != TransferColumnSection::velocity && ppt->has_density_transfers &&
-      index_tp_delta_ >= 0) {
-    row.Set("d_wzdr", tk[index_tp_delta_]);
-  }
-  if (section != TransferColumnSection::density && ppt->has_velocity_transfers &&
-      index_tp_theta_ >= 0) {
-    row.Set("t_wzdr", tk[index_tp_theta_]);
-  }
-}
-
-void WZDRSpecies::AddPerturbationOutput(OutputTable& row,
-                                        const BaseSpecies::PerturbLayout& base,
-                                        double /*tau*/,
-                                        const double* y,
-                                        const PerturbationsModule& mod,
-                                        const perturb_workspace* ppw) const {
-  const auto& layout     = static_cast<const PerturbLayout&>(base);
-  const double* pvecback = ppw->pvecback.data();
-  double delta           = y[layout.idx_delta];
-  double theta           = y[layout.idx_theta];
-  /* in the Newtonian gauge, as the other species' columns */
-  if (mod.GetPerturbs()->gauge == possible_gauges::synchronous) {
-    const double alpha  = ppw->pvecmetric[ppw->index_mt_alpha];
-    const double aH     = pvecback[mod.GetBackgroundModule()->index_bg_H_] *
-                          pvecback[mod.GetBackgroundModule()->index_bg_a_];
-    const double w      = pvecback[index_bg_p_] / pvecback[index_bg_rho_];
-    const double k      = ppw->scalar_ctx.k;
-    delta              -= 3. * (1. + w) * aH * alpha;
-    theta              += k * k * alpha;
-  }
-  row.Set("delta_wzdr", delta);
-  row.Set("theta_wzdr", theta);
 }
 
 // ── Factory ───────────────────────────────────────────────────────────────────

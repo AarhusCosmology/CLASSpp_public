@@ -158,21 +158,8 @@ void DarkRadiationSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayo
     return;
   }
 
-  const double* pvecback   = ctx.ppw->pvecback.data();
-  const double r_prefactor = std::pow(std::pow(ctx.a, 2) / pba_->H0, 2);
-  const double r_dr        = r_prefactor * pvecback[index_bg_rho_];
-
   /* Adiabatic only (DCDM_DR refuses isocurvature modes): the dark radiation starts as ur does. */
-  y[layout.idx_F0 + 0] = ctx.delta_ur * r_dr;
-  if (layout.l_max >= 1) {
-    y[layout.idx_F0 + 1] = 4. / (3. * ctx.k) * ctx.theta_ur * r_dr;
-  }
-  if (layout.l_max >= 2) {
-    y[layout.idx_F0 + 2] = 2. * ctx.shear_ur * r_dr;
-  }
-  if (layout.l_max >= 3) {
-    y[layout.idx_F0 + 3] = ctx.l3_ur * r_dr;
-  }
+  SeedMassless(layout, y, ctx, ctx.delta_ur, ctx.theta_ur);
 }
 
 void DarkRadiationSpecies::PerturbNewtonianReseed(const PerturbLayout& layout,
@@ -182,20 +169,25 @@ void DarkRadiationSpecies::PerturbNewtonianReseed(const PerturbLayout& layout,
   if (layout.idx_F0 < 0) {
     return;
   }
-  const double* pvecback = ctx.ppw->pvecback.data();
-  const double r_dr      = std::pow(std::pow(ctx.a, 2) / pba_->H0, 2) * pvecback[index_bg_rho_];
-  const double delta_dr  = ctx.delta_ur + (-4. * ctx.a_prime_over_a + decay_corr) * ctx.alpha;
-  const double theta_ur  = ctx.theta_ur + ctx.k * ctx.k * ctx.alpha;
-  y[layout.idx_F0 + 0]   = delta_dr * r_dr;
-  if (layout.l_max >= 1) {
-    y[layout.idx_F0 + 1] = 4. / (3. * ctx.k) * theta_ur * r_dr;
-  }
-  if (layout.l_max >= 2) {
-    y[layout.idx_F0 + 2] = 2. * ctx.shear_ur * r_dr;  // shear/l3 gauge-invariant
-  }
-  if (layout.l_max >= 3) {
-    y[layout.idx_F0 + 3] = ctx.l3_ur * r_dr;
-  }
+  // shear and l = 3 are gauge-invariant
+  SeedMassless(layout,
+               y,
+               ctx,
+               ctx.delta_ur + (-4. * ctx.a_prime_over_a + decay_corr) * ctx.alpha,
+               ctx.theta_ur + ctx.k * ctx.k * ctx.alpha);
+}
+
+void DarkRadiationSpecies::SeedMassless(const PerturbLayout& layout,
+                                        double* y,
+                                        const PerturbIcContext& ctx,
+                                        double delta,
+                                        double theta) const {
+  const double r_dr = std::pow(std::pow(ctx.a, 2) / pba_->H0, 2) * ctx.ppw->pvecback[index_bg_rho_];
+  double* F         = y + layout.idx_F0;
+  F[0]              = delta * r_dr;
+  F[1]              = 4. / (3. * ctx.k) * theta * r_dr;
+  F[2]              = 2. * ctx.shear_ur * r_dr;
+  F[3]              = ctx.l3_ur * r_dr;
 }
 
 void DarkRadiationSpecies::CopyPerturbationsAcrossSwitch(

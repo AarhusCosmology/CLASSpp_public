@@ -22,6 +22,7 @@ void CompositeSpecies::RegisterTransferSourceIndices(int& index_tp,
 }
 
 void CompositeSpecies::SetBackgroundModule(const BackgroundModule* bgm) {
+  bgm_ = bgm;
   for (auto& child : children_) {
     child->SetBackgroundModule(bgm);
   }

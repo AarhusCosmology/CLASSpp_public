@@ -45,11 +45,6 @@ class BackgroundModule;
  */
 class DNCDMInvSpecies : public DNCDMSector {
  public:
-  /** Parent and both daughters are momentum-resolved NCDM hierarchies. */
-  bool HasNcdm() const override {
-    return true;
-  }
-
   enum ChildIndex { kParent = 0, kFermion = 1, kBoson = 2 };  // children_ order
 
   static const NCDMBaseSpecies::PerturbLayout& parent_layout(const BaseSpecies::PerturbLayout& my) {
@@ -79,9 +74,6 @@ class DNCDMInvSpecies : public DNCDMSector {
    *  the kernel. Called by DNCDM_DR_Species::CreateAll when inverse_decays=yes. */
   static Named Create(std::unique_ptr<DNCDMSpecies> parent, const SpeciesBuildContext& ctx);
 
-  DNCDMSpecies& parent() {
-    return *parent_;
-  }
   DrPsdSpecies& fermion() {
     return *fermion_;
   }
@@ -105,7 +97,6 @@ class DNCDMInvSpecies : public DNCDMSector {
   }
 
   // ── Background ─────────────────────────────────────────────────────────────
-  void SetBackgroundModule(const BackgroundModule* bgm) override;
   void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
 
   /** The collision's per-bin self-coupling, for the exponential evolver. This is the
@@ -398,6 +389,14 @@ class DNCDMInvSpecies : public DNCDMSector {
   }
 
  private:
+  /** A kernel that deposits on the daughters' perturbation grids and reads their background
+   *  occupations on the background grids. */
+  std::unique_ptr<DecayTransitionKernel> MakePerturbationKernel() const;
+
+  /** One pass of the background kernel at the state y: fills df_H_ (bare units), df_l_ and
+   *  df_phi_. */
+  void EvaluateBackgroundKernel(double a, const double* y, double a_prime_over_a);
+
   /** Builds the frozen reduced-moment basis and hands it to both daughters. Called from
    *  ProcessBackgroundTable, which is the first hook with a solved background — the basis
    *  is a functional of the daughter PSDs, so it cannot be built any earlier.
@@ -522,6 +521,5 @@ class DNCDMInvSpecies : public DNCDMSector {
   // of the raw (stored) f-slot pointer. Ctor-sized (parent q_size), never resized.
   std::vector<double> fH_bare_;
 
-  const background* pba_       = nullptr;
-  const BackgroundModule* bgm_ = nullptr;
+  const background* pba_ = nullptr;
 };

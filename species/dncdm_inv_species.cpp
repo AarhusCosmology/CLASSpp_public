@@ -1,7 +1,6 @@
 #include "dncdm_inv_species.h"
 
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -54,6 +53,18 @@ void WarnTableSpacingUnset(const std::string& name, double gamma_kms_mpc) {
           gamma_kms_mpc);
 }
 
+/** The daughters' background grid, and the coarser one of their perturbations. */
+GridView BackgroundGrid(const DrPsdSpecies& daughter) {
+  return {daughter.q_bg().data(), daughter.dq_bg().data(), daughter.q_size_bg()};
+}
+GridView PerturbationGrid(const DrPsdSpecies& daughter) {
+  return {daughter.q().data(), daughter.dq().data(), daughter.q_size()};
+}
+/** The parent has one grid for both. */
+GridView ParentGrid(const DNCDMSpecies& parent) {
+  return {parent.GetQ().data(), parent.dq().data(), parent.q_size()};
+}
+
 }  // namespace
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -84,55 +95,7 @@ Named DNCDMInvSpecies::Create(std::unique_ptr<DNCDMSpecies> parent,
                     "terms are only meaningful with both decay and inverse present)",
                     name.c_str());
 
-  // Synchronous gauge only (mirror dcdm_wdm): any gauge starting with "new".
-  if (auto gauge = ctx.pfc->get<std::string>("gauge")) {
-    std::string g = *gauge;
-    std::transform(g.begin(), g.end(), g.begin(), [](unsigned char c) { return std::tolower(c); });
-    class_test_severe(g.rfind("new", 0) == 0,
-                      "species '%s': inverse decays support the synchronous gauge only "
-                      "(arXiv:2011.01502)",
-                      name.c_str());
-  }
-
-  // No tensor modes with inverse decays (the tensor collision operator is out of
-  // scope for v1); "modes" containing t/T requests tensors.
-  if (auto modes = ctx.pfc->get<std::string>("modes")) {
-    const bool has_tensor = modes->find('t') != std::string::npos ||
-                            modes->find('T') != std::string::npos;
-    class_test_severe(has_tensor,
-                      "species '%s': inverse decays do not support tensor modes (scalars only)",
-                      name.c_str());
-  }
-
-  // The parent must be a single momentum grid: its f-per-bin variable and its
-  // ComputeMomenta integration share one grid (design §5). qm_auto with differing
-  // tol_ncdm/tol_ncdm_bg breaks this — pin momenta_bins_bg == momenta_bins.
-  class_test_severe(parent->q_size() != parent->q_size_bg(),
-                    "species '%s': inverse decays require a single parent momentum grid "
-                    "(q_size=%d != q_size_bg=%d); set momenta_bins_bg == momenta_bins (or a "
-                    "manual quadrature_strategy, or tol_ncdm == tol_ncdm_bg)",
-                    name.c_str(),
-                    parent->q_size(),
-                    parent->q_size_bg());
-
-  // Kernel boundary (#385): KappaStoredToBare assumes the parent's stored f is a
-  // single deg_H-suppressed Fermi-Dirac; a file-based PSD (arbitrary shape) has no
-  // such reading. Structural (key-presence) check.
-  class_test_severe(parent->UsesPsdFile(),
-                    "species '%s': inverse decays require an analytic (non-file) parent PSD; "
-                    "remove '%s.use_psd_file' (the kernel boundary's bare-occupation reading "
-                    "assumes a single Fermi-Dirac shape, #385)",
-                    name.c_str(),
-                    name.c_str());
-
-  // Nonzero ksi: the stored f_H = FD(q-ksi)+FD(q+ksi) sum has no single bare-
-  // occupation reading (the kappa conversion assumes ONE FD shape). Numeric
-  // (sampler-varyable) check, not structural.
-  class_test(parent->GetKsi() != 0.,
-             "species '%s': inverse decays require the parent's chemical potential ksi = 0 "
-             "(FD(q-ksi)+FD(q+ksi) has no single bare-occupation reading at the kernel "
-             "boundary, #385)",
-             name.c_str());
+  RequireKernelSetup(*parent, ctx, "inverse decays (dr_representation = psd)");
 
   // dr_T is pinned to the parent's T for kernel-unit consistency (#385): every
   // species must report occupation at the SAME dimensionless q = p/T at the kernel
@@ -215,56 +178,11 @@ Named DNCDMInvSpecies::Create(std::unique_ptr<DNCDMSpecies> parent,
   // approximation of unquantified accuracy. DNCDMProxySpecies, whose whole point is
   // cheapness, does cap -- see its dr_rate_cap.
 
-  // ── channel multiplicity (scenario B) ────────────────────────────────────────
-  // Same two keys, same counting and the same guard as DNCDMProxySpecies; see
-  // DecayTransitionKernel::Config::n_parent and
-  // docs/superpowers/specs/2026-09-11-dncdm-scenario-b-multiplicity-design.md.
-  //
-  // The exact scheme needs these MORE than the proxy does, not less: scenario B's
-  // whole claim is that its rate can be measured against a q-resolved reference
-  // rather than inherited from arXiv:2203.09075's analytic factor of two, and that
-  // reference is this class.
-  const int n_parent   = in.get_or("dr_n_parent", 1);
-  const int n_daughter = in.get_or("dr_n_daughter", 1);
-  class_test_severe(n_parent < 1 || n_daughter < 1,
-                    "species '%s': dr_n_parent (=%d) and dr_n_daughter (=%d) are counts "
-                    "of mass eigenstates and must both be >= 1",
-                    name.c_str(),
-                    n_parent,
-                    n_daughter);
-  // dr_n_parent > 1 IS NOT SUPPORTED, and the reason is worth stating because the
-  // obvious workaround is wrong.
-  //
-  // `deg` cannot carry a species count. In the Omega_dncdmdr shooting path it is a PSD
-  // AMPLITUDE -- a genuinely diluted population, for which f_bare = deg * f0 IS the
-  // physical occupation and KappaStoredToBare() is right to carry GetDeg(). A species
-  // count is the opposite: n identical species share ONE per-dof occupation. Setting
-  // deg = n to weight the parent therefore also scales the occupation the kernel sees,
-  // and the collision is nonlinear in it (Lambda carries f_l f_phi and f_H(f_l - f_phi)),
-  // so the rate comes out far more than n times too large.
-  //
-  // MEASURED (proxy background, m = 0.06, Gamma = 1e7), sector a^4 rho drift across the
-  // decay epoch: 0.0043% at (deg 1, n_p 1); 0.0207% at (deg 2, n_p 1); 3.64% at
-  // (deg 2, n_p 2). And rho_phi, which starts empty and is pure decay product, is 7.4x
-  // at deg = 2 where a pure weight would give 2x.
-  //
-  // Supporting it properly means giving the parent a species count SEPARATE from deg --
-  // one that multiplies factor() (hence rho/n/Pi) without touching the kernel boundary.
-  // That is a change to NCDMBaseSpecies, not to this file, and it is deliberately not
-  // bundled here. Until then scenario B2 (inverted ordering, two parents) cannot be run;
-  // B1 (normal ordering, two daughters) is unaffected and IS supported, because
-  // dr_n_daughter is applied to rho/n outside the kernel and never reaches the boundary.
-  class_test_severe(n_parent != 1,
-                    "species '%s': dr_n_parent (=%d) > 1 is not supported yet. `deg` is a "
-                    "PSD amplitude, not a species count, so it cannot weight a second "
-                    "parent without also scaling the occupation the collision kernel "
-                    "sees -- measured, that leaks 3.64%% of the sector's comoving energy "
-                    "across the decay epoch. Use dr_n_daughter for scenario B1 (normal "
-                    "ordering); B2 needs a parent species count separate from deg.",
-                    name.c_str(),
-                    n_parent);
-  cfg.n_parent   = n_parent;
-  cfg.n_daughter = n_daughter;
+  // Same reading as DNCDMProxySpecies: scenario B's whole claim is that its rate can be measured
+  // against a q-resolved reference rather than inherited from arXiv:2203.09075's analytic factor
+  // of two, and that reference is this class.
+  const int n_daughter = ReadDaughterMultiplicity(in);
+  cfg.n_daughter       = n_daughter;
 
   // Daughter grid sizing. The emission band's top is closed-form (see
   // MaxDaughterMomentum) and SATURATES at a = 1, so the daughters can be sized once,
@@ -417,7 +335,8 @@ DNCDMInvSpecies::DNCDMInvSpecies(std::unique_ptr<DNCDMSpecies> parent,
                                  const background* pba,
                                  const BackgroundModule* bgm)
     : DNCDMSector(parent.get()), parent_(parent.get()), fermion_(fermion.get()),
-      boson_(boson.get()), cfg_(cfg), pba_(pba), bgm_(bgm) {
+      boson_(boson.get()), cfg_(cfg), pba_(pba) {
+  bgm_ = bgm;
   parent_->SetCollisionOwned(true);  // before any index registration (design §3 table)
 
   // Pin both daughters' T to the parent's (#385 kernel-unit consistency): the
@@ -428,22 +347,13 @@ DNCDMInvSpecies::DNCDMInvSpecies(std::unique_ptr<DNCDMSpecies> parent,
   fermion_->PinTemperature(parent_->GetT());
   boson_->PinTemperature(parent_->GetT());
 
-  // Grid views (single-grid parent: q_/dq_; daughters own their log-trapezoid
-  // background grids). The pointed-to buffers outlive the kernel (owned by the
-  // children, never resized after construction).
-  const GridView parent_view{parent_->GetQ().data(), parent_->dq().data(), parent_->q_size()};
-  const GridView fermion_view{fermion_->q_bg().data(),
-                              fermion_->dq_bg().data(),
-                              static_cast<int>(fermion_->q_bg().size())};
-  const GridView boson_view{boson_->q_bg().data(),
-                            boson_->dq_bg().data(),
-                            static_cast<int>(boson_->q_bg().size())};
   // cfg_ also builds the per-k perturbation kernels: both legs must see ONE Config, or
   // f-bar and delta-f evolve under different effective rates -- i.e. two different
   // physical models.
-  kernel_ = std::make_unique<DecayTransitionKernel>(parent_view,
-                                                    fermion_view,
-                                                    boson_view,
+  // The views point to buffers owned by the children, never resized after construction.
+  kernel_ = std::make_unique<DecayTransitionKernel>(ParentGrid(*parent_),
+                                                    BackgroundGrid(*fermion_),
+                                                    BackgroundGrid(*boson_),
                                                     fermion_->statistics(),
                                                     boson_->statistics(),
                                                     cfg_);
@@ -467,39 +377,25 @@ DNCDMInvSpecies::DNCDMInvSpecies(std::unique_ptr<DNCDMSpecies> parent,
   diag_phi_.assign(boson_->q_bg().size(), 0.);
 }
 
-void DNCDMInvSpecies::SetBackgroundModule(const BackgroundModule* bgm) {
-  bgm_ = bgm;
-  CompositeSpecies::SetBackgroundModule(bgm);
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Background RHS: kernel source into the parent+daughter f-slots
 // ─────────────────────────────────────────────────────────────────────────────
 
-void DNCDMInvSpecies::ApplyKernelBackgroundDerivs(double a,
-                                                  const double* y,
-                                                  double* dy,
-                                                  double a_prime_over_a) {
-  const double m     = parent_->GetMass();
-  const double Gamma = parent_->Gamma();
-  const int Np       = parent_->q_size();
+void DNCDMInvSpecies::EvaluateBackgroundKernel(double a, const double* y, double a_prime_over_a) {
   // Kernel boundary (#385): the kernel's (1±f) coefficients and cubic-cancelling
   // band factor physically require BARE per-dof occupation; the parent's f-slot
-  // is STORED occupation (deg_H-suppressed). Convert in (kappa*), then the
-  // write-back converts the kernel's bare rate back to stored units (/kappa) —
-  // the daughters already store bare occupation, so their legs are untouched.
+  // is STORED occupation (deg_H-suppressed). The daughters already store bare occupation.
   //
   // The parent's INTEGRATION slot additionally carries DNCDMSpecies::kFScale (the
-  // published ln f column does not), so this leg — and only this leg — folds that
-  // in. KappaStoredToBare() itself stays column-semantics, because that is what the
-  // perturbation gather and the tests read.
+  // published ln f column does not). KappaStoredToBare() itself stays column-semantics,
+  // because that is what the perturbation gather and the tests read.
   const double kappa = KappaStoredToBare() / DNCDMSpecies::kFScale;
-  for (int i = 0; i < Np; ++i) {
+  for (int i = 0; i < parent_->q_size(); ++i) {
     fH_bare_[i] = kappa * y[parent_->bi_f_parent_index() + i];
   }
   kernel_->ComputeBackgroundDerivs(a,
-                                   m,
-                                   Gamma,
+                                   parent_->GetMass(),
+                                   parent_->Gamma(),
                                    fH_bare_.data(),
                                    &y[fermion_->bi_f_index()],
                                    &y[boson_->bi_f_index()],
@@ -507,17 +403,28 @@ void DNCDMInvSpecies::ApplyKernelBackgroundDerivs(double a,
                                    df_l_.data(),
                                    df_phi_.data(),
                                    a_prime_over_a);
+}
+
+void DNCDMInvSpecies::ApplyKernelBackgroundDerivs(double a,
+                                                  const double* y,
+                                                  double* dy,
+                                                  double a_prime_over_a) {
+  EvaluateBackgroundKernel(a, y, a_prime_over_a);
+
+  // The write-back converts the kernel's bare rate to the units of the parent's slot.
+  const double kappa = KappaStoredToBare() / DNCDMSpecies::kFScale;
+  const int Np       = parent_->q_size();
   // Assign (=) the kernel source: the parent's decay-only diagonal term is not
   // registered in collision-owned mode, and massless daughters have no comoving
   // dilution term, so the kernel source IS the full f-RHS for all three.
   for (int i = 0; i < Np; ++i) {
     dy[parent_->bi_f_parent_index() + i] = df_H_[i] / kappa;
   }
-  const int Nf = static_cast<int>(fermion_->q_bg().size());
+  const int Nf = fermion_->q_size_bg();
   for (int i = 0; i < Nf; ++i) {
     dy[fermion_->bi_f_index() + i] = df_l_[i];
   }
-  const int Nb = static_cast<int>(boson_->q_bg().size());
+  const int Nb = boson_->q_size_bg();
   for (int i = 0; i < Nb; ++i) {
     dy[boson_->bi_f_index() + i] = df_phi_[i];
   }
@@ -549,36 +456,21 @@ void DNCDMInvSpecies::BackgroundDerivsDiagonal(double tau,
   // stays stable while converging to the wrong attractor, and the guarantee is worth
   // more than one kernel pass per step (the evolver takes several RHS evaluations
   // per step regardless).
-  const double m     = parent_->GetMass();
-  const double Gamma = parent_->Gamma();
-  const int Np       = parent_->q_size();
-  const double kappa = KappaStoredToBare() / DNCDMSpecies::kFScale;
-  for (int i = 0; i < Np; ++i) {
-    fH_bare_[i] = kappa * y[parent_->bi_f_parent_index() + i];
-  }
-  kernel_->ComputeBackgroundDerivs(a_bg,
-                                   m,
-                                   Gamma,
-                                   fH_bare_.data(),
-                                   &y[fermion_->bi_f_index()],
-                                   &y[boson_->bi_f_index()],
-                                   df_H_.data(),
-                                   df_l_.data(),
-                                   df_phi_.data(),
-                                   a_bg * pvecback[bgm_->index_bg_H_]);
+  EvaluateBackgroundKernel(a_bg, y, a_bg * pvecback[bgm_->index_bg_H_]);
   kernel_->CollisionDiagonal(diag_H_.data(), diag_l_.data(), diag_phi_.data());
 
   // d(dy_i)/d(y_i) is INVARIANT under the parent's stored/bare rescaling: the write
   // back divides the rate by the same kappa the read multiplies the occupation by,
   // so the two cancel. The daughters store bare occupation and need no conversion.
+  const int Np = parent_->q_size();
   for (int i = 0; i < Np; ++i) {
     diag[parent_->bi_f_parent_index() + i] += diag_H_[i];
   }
-  const int Nf = static_cast<int>(fermion_->q_bg().size());
+  const int Nf = fermion_->q_size_bg();
   for (int i = 0; i < Nf; ++i) {
     diag[fermion_->bi_f_index() + i] += diag_l_[i];
   }
-  const int Nb = static_cast<int>(boson_->q_bg().size());
+  const int Nb = boson_->q_size_bg();
   for (int i = 0; i < Nb; ++i) {
     diag[boson_->bi_f_index() + i] += diag_phi_[i];
   }
@@ -607,32 +499,16 @@ DecayTransitionKernel::Moments DNCDMInvSpecies::ConservationMoments(double a,
 void DNCDMInvSpecies::BuildReducedBasis(const double* background_table,
                                         int n_rows,
                                         int row_stride) {
-  const int Np = parent_->q_size();
-  const int Nf = fermion_->q_size();
-  const int Nb = boson_->q_size();
-  const GridView parent_view{parent_->GetQ().data(), parent_->dq().data(), Np};
-  const GridView fermion_view{fermion_->q().data(), fermion_->dq().data(), Nf};
-  const GridView boson_view{boson_->q().data(), boson_->dq().data(), Nb};
-  const GridView fermion_bg_view{fermion_->q_bg().data(),
-                                 fermion_->dq_bg().data(),
-                                 static_cast<int>(fermion_->q_bg().size())};
-  const GridView boson_bg_view{boson_->q_bg().data(),
-                               boson_->dq_bg().data(),
-                               static_cast<int>(boson_->q_bg().size())};
+  const int Np       = parent_->q_size();
+  const int Nf       = fermion_->q_size();
+  const int Nb       = boson_->q_size();
   const double m     = parent_->GetMass();
   const double kappa = KappaStoredToBare();
   const int pf       = parent_->bg_lnf_index();
   const int fbase    = fermion_->bg_f_index();
   const int bbase    = boson_->bg_f_index();
 
-  reduced_basis_kernel_ = std::make_unique<DecayTransitionKernel>(parent_view,
-                                                                  fermion_view,
-                                                                  boson_view,
-                                                                  fermion_->statistics(),
-                                                                  boson_->statistics(),
-                                                                  cfg_,
-                                                                  fermion_bg_view,
-                                                                  boson_bg_view);
+  reduced_basis_kernel_ = MakePerturbationKernel();
   std::vector<double> fH(Np);
 
   // Find the DECAY EPOCH: the row where the parent's comoving number falls fastest.
@@ -692,9 +568,9 @@ void DNCDMInvSpecies::BuildReducedBasis(const double* background_table,
   }
 
   reduced_op_ = std::make_unique<ReducedCollisionOperator>(*reduced_basis_kernel_,
-                                                           parent_view,
-                                                           fermion_view,
-                                                           boson_view,
+                                                           ParentGrid(*parent_),
+                                                           PerturbationGrid(*fermion_),
+                                                           PerturbationGrid(*boson_),
                                                            fermion_->statistics(),
                                                            boson_->statistics(),
                                                            ReducedCollisionOperator::Config{
@@ -757,18 +633,9 @@ void DNCDMInvSpecies::BuildReducedBasis(const double* background_table,
 void DNCDMInvSpecies::BuildReducedTable(const double* background_table,
                                         int n_rows,
                                         int row_stride) {
-  const int Np = parent_->q_size();
-  const int Nf = fermion_->q_size();
-  const int Nb = boson_->q_size();
-  const GridView parent_view{parent_->GetQ().data(), parent_->dq().data(), Np};
-  const GridView fermion_view{fermion_->q().data(), fermion_->dq().data(), Nf};
-  const GridView boson_view{boson_->q().data(), boson_->dq().data(), Nb};
-  const GridView fermion_bg_view{fermion_->q_bg().data(),
-                                 fermion_->dq_bg().data(),
-                                 static_cast<int>(fermion_->q_bg().size())};
-  const GridView boson_bg_view{boson_->q_bg().data(),
-                               boson_->dq_bg().data(),
-                               static_cast<int>(boson_->q_bg().size())};
+  const int Np       = parent_->q_size();
+  const int Nf       = fermion_->q_size();
+  const int Nb       = boson_->q_size();
   const double m     = parent_->GetMass();
   const double Gamma = parent_->Gamma();
   const double kappa = KappaStoredToBare();
@@ -780,14 +647,7 @@ void DNCDMInvSpecies::BuildReducedTable(const double* background_table,
 
   // Pass 1: bound the window, by the kernel's own diagonal against the expansion rate.
   // Only the FIRST and LAST row are needed, because the table has to be contiguous in a.
-  DecayTransitionKernel probe(parent_view,
-                              fermion_view,
-                              boson_view,
-                              fermion_->statistics(),
-                              boson_->statistics(),
-                              cfg_,
-                              fermion_bg_view,
-                              boson_bg_view);
+  const std::unique_ptr<DecayTransitionKernel> probe = MakePerturbationKernel();
   std::vector<double> fH(Np);
   std::vector<double> diagH(Np);
   std::vector<double> diagl(Nf);
@@ -800,8 +660,8 @@ void DNCDMInvSpecies::BuildReducedTable(const double* background_table,
     for (int i = 0; i < Np; ++i) {
       fH[i] = kappa * std::exp(bg[pf + i]);
     }
-    probe.PrepareTransitions(a, m, Gamma, fH.data(), &bg[fbase], &bg[bbase], aH);
-    probe.CollisionDiagonal(diagH.data(), diagl.data(), diagp.data());
+    probe->PrepareTransitions(a, m, Gamma, fH.data(), &bg[fbase], &bg[bbase], aH);
+    probe->CollisionDiagonal(diagH.data(), diagl.data(), diagp.data());
     double rate = 0.;
     for (double d : diagH) {
       rate = std::fmax(rate, std::fabs(d));
@@ -912,18 +772,11 @@ void DNCDMInvSpecies::BuildReducedTable(const double* background_table,
     // only after the last one returns.
     chunk_a[c].reserve(static_cast<size_t>(hi - lo));
     chunk_M[c].reserve(static_cast<size_t>(hi - lo) * block);
-    DecayTransitionKernel k2(parent_view,
-                             fermion_view,
-                             boson_view,
-                             fermion_->statistics(),
-                             boson_->statistics(),
-                             cfg_,
-                             fermion_bg_view,
-                             boson_bg_view);
-    ReducedCollisionOperator op(k2,
-                                parent_view,
-                                fermion_view,
-                                boson_view,
+    const std::unique_ptr<DecayTransitionKernel> k2 = MakePerturbationKernel();
+    ReducedCollisionOperator op(*k2,
+                                ParentGrid(*parent_),
+                                PerturbationGrid(*fermion_),
+                                PerturbationGrid(*boson_),
                                 fermion_->statistics(),
                                 boson_->statistics(),
                                 ReducedCollisionOperator::Config{reduced_moments_});
@@ -973,7 +826,7 @@ void DNCDMInvSpecies::BuildReducedTable(const double* background_table,
         f_l_src   = f_l.data();
         f_phi_src = f_phi.data();
       }
-      k2.PrepareTransitions(a, m, Gamma, f.data(), f_l_src, f_phi_src, aH);
+      k2->PrepareTransitions(a, m, Gamma, f.data(), f_l_src, f_phi_src, aH);
 
       // The BASIS is the frozen one -- SetBackground here would rebuild it per row and
       // silently make every row's moments mean something different. Only the operator
@@ -1061,27 +914,20 @@ void DNCDMInvSpecies::ProcessBackgroundTable(const double* background_table,
 // Perturbations: per-ℓ collision coupling (design §4.3)
 // ─────────────────────────────────────────────────────────────────────────────
 
+std::unique_ptr<DecayTransitionKernel> DNCDMInvSpecies::MakePerturbationKernel() const {
+  return std::make_unique<DecayTransitionKernel>(ParentGrid(*parent_),
+                                                 PerturbationGrid(*fermion_),
+                                                 PerturbationGrid(*boson_),
+                                                 fermion_->statistics(),
+                                                 boson_->statistics(),
+                                                 cfg_,
+                                                 BackgroundGrid(*fermion_),
+                                                 BackgroundGrid(*boson_));
+}
+
 std::unique_ptr<BaseSpecies::PerturbScratch> DNCDMInvSpecies::CreatePerturbScratch() const {
-  auto s = std::make_unique<Scratch>();
-  // A private kernel on the same grids and Config as the background one. GridView is
-  // non-owning, so this duplicates the per-node scratch only, never the grids.
-  const GridView parent_view{parent_->GetQ().data(), parent_->dq().data(), parent_->q_size()};
-  const GridView fermion_pt_view{fermion_->q().data(), fermion_->dq().data(), fermion_->q_size()};
-  const GridView boson_pt_view{boson_->q().data(), boson_->dq().data(), boson_->q_size()};
-  const GridView fermion_bg_view{fermion_->q_bg().data(),
-                                 fermion_->dq_bg().data(),
-                                 static_cast<int>(fermion_->q_bg().size())};
-  const GridView boson_bg_view{boson_->q_bg().data(),
-                               boson_->dq_bg().data(),
-                               static_cast<int>(boson_->q_bg().size())};
-  s->kernel_pt = std::make_unique<DecayTransitionKernel>(parent_view,
-                                                         fermion_pt_view,
-                                                         boson_pt_view,
-                                                         fermion_->statistics(),
-                                                         boson_->statistics(),
-                                                         cfg_,
-                                                         fermion_bg_view,
-                                                         boson_bg_view);
+  auto s       = std::make_unique<Scratch>();
+  s->kernel_pt = MakePerturbationKernel();
   s->fH_gather.assign(parent_->q_size(), 0.);
   s->F_H.assign(parent_->q_size(), 0.);
   s->dF_H.assign(parent_->q_size(), 0.);
@@ -1531,7 +1377,7 @@ void DNCDMInvSpecies::AddBackgroundOutput(OutputTable& row, const double* pvecba
   // the single scalar that makes the onset visible without post-processing 100
   // columns, and its dependence on dr_q_min is the whole q_min-convergence question.
   const double* f_phi = pvecback + boson_->bg_f_index();
-  const int N         = static_cast<int>(boson_->q_bg().size());
+  const int N         = boson_->q_size_bg();
   double f_max        = f_phi[0];
   for (int i = 1; i < N; ++i) {
     f_max = std::max(f_max, f_phi[i]);
@@ -1571,9 +1417,18 @@ void DNCDMInvSpecies::AddPerturbationOutput(OutputTable& row,
   // Composite-owned (mirrors Type3Species::AddPerturbationOutput): the children are not
   // separately registered in the collection, so their layouts are reached through
   // this composite's nested layout, never through their own collection_index_.
-  double pi_H   = 0.;
-  double pi_l   = 0.;
-  double pi_phi = 0.;
+  const perturb_vector* pv = ppw->pv.get();
+  const double* pvecback   = ppw->pvecback.data();
+  const double a           = pvecback[mod.GetBackgroundModule()->index_bg_a_];
+  const double a4          = a * a * a * a;
+  const auto& my           = static_cast<const CompositeSpecies::PerturbLayout&>(base);
+  const auto se_H     = parent_->StressEnergy(*my.child_layouts[kParent], pv, y, pvecback, ppw);
+  const auto se_l     = fermion_->StressEnergy(*my.child_layouts[kFermion], pv, y, pvecback, ppw);
+  const auto se_phi   = boson_->StressEnergy(*my.child_layouts[kBoson], pv, y, pvecback, ppw);
+  const double pi_H   = a4 * se_H.rho_plus_p_shear;
+  const double pi_l   = a4 * se_l.rho_plus_p_shear;
+  const double pi_phi = a4 * se_phi.rho_plus_p_shear;
+
   // The sector's OTHER two moments, on the same footing as a4Pi: δ is ρ-weighted,
   // θ and σ are (ρ+p)-weighted, all three summed over {H, l, φ}. Assembled here
   // rather than downstream from three published ratios because the sum has to be
@@ -1582,41 +1437,19 @@ void DNCDMInvSpecies::AddPerturbationOutput(OutputTable& row,
   // Γ=1e5) and any weighting applied to the published ratio inherits that noise,
   // while Σδρ / Σρ never forms it. The per-component columns are published too, so
   // the decomposition stays checkable — they are the ones to distrust late.
-  double d_sec             = 0.;
-  double t_sec             = 0.;
-  double s_sec             = 0.;
-  double d_H               = 0.;
-  double d_l               = 0.;
-  double d_phi             = 0.;
-  double t_H               = 0.;
-  double t_l               = 0.;
-  double t_phi             = 0.;
-  const perturb_vector* pv = ppw->pv.get();
-  const double* pvecback   = ppw->pvecback.data();
-  const double a           = pvecback[mod.GetBackgroundModule()->index_bg_a_];
-  const double a4          = a * a * a * a;
-  const auto& my           = static_cast<const CompositeSpecies::PerturbLayout&>(base);
-  const auto se_H   = parent_->StressEnergy(*my.child_layouts[kParent], pv, y, pvecback, ppw);
-  const auto se_l   = fermion_->StressEnergy(*my.child_layouts[kFermion], pv, y, pvecback, ppw);
-  const auto se_phi = boson_->StressEnergy(*my.child_layouts[kBoson], pv, y, pvecback, ppw);
-  pi_H              = a4 * se_H.rho_plus_p_shear;
-  pi_l              = a4 * se_l.rho_plus_p_shear;
-  pi_phi            = a4 * se_phi.rho_plus_p_shear;
-
   StressEnergyContribution tot  = se_H;
   tot                          += se_l;
   tot                          += se_phi;
-  auto ratio       = [](double num, double den) { return (den > 0.) ? num / den : 0.; };
-  const double rpp = tot.rho + tot.p;
-  d_sec            = ratio(tot.delta_rho, tot.rho);
-  t_sec            = ratio(tot.rho_plus_p_theta, rpp);
-  s_sec            = ratio(tot.rho_plus_p_shear, rpp);
-  d_H              = ratio(se_H.delta_rho, se_H.rho);
-  d_l              = ratio(se_l.delta_rho, se_l.rho);
-  d_phi            = ratio(se_phi.delta_rho, se_phi.rho);
-  t_H              = ratio(se_H.rho_plus_p_theta, se_H.rho + se_H.p);
-  t_l              = ratio(se_l.rho_plus_p_theta, se_l.rho + se_l.p);
-  t_phi            = ratio(se_phi.rho_plus_p_theta, se_phi.rho + se_phi.p);
+  auto ratio         = [](double num, double den) { return (den > 0.) ? num / den : 0.; };
+  double d_sec       = ratio(tot.delta_rho, tot.rho);
+  double t_sec       = ratio(tot.rho_plus_p_theta, tot.rho + tot.p);
+  const double s_sec = ratio(tot.rho_plus_p_shear, tot.rho + tot.p);
+  double d_H         = ratio(se_H.delta_rho, se_H.rho);
+  double d_l         = ratio(se_l.delta_rho, se_l.rho);
+  double d_phi       = ratio(se_phi.delta_rho, se_phi.rho);
+  double t_H         = ratio(se_H.rho_plus_p_theta, se_H.rho + se_H.p);
+  double t_l         = ratio(se_l.rho_plus_p_theta, se_l.rho + se_l.p);
+  double t_phi       = ratio(se_phi.rho_plus_p_theta, se_phi.rho + se_phi.p);
 
   // Synchronous → Newtonian, exactly as NCDMSpecies::AddPerturbationOutput does it for a
   // stand-alone ncdm. Without this the decaying sector's δ and θ would not be

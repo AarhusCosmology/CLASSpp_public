@@ -90,6 +90,7 @@ set(CLASS_SPECIES_FILES
   species/dcdm_dr_species.cpp
   species/dcdm_wdm_dr_species.cpp
   species/dcdm_wdm_species.cpp
+  species/delta_theta_species.cpp
   species/dncdm_dr_species.cpp
   species/dncdm_sector.cpp
   species/dncdm_inv_species.cpp

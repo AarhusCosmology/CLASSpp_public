@@ -91,7 +91,7 @@ std::vector<Named> DCDM_WDM_DR_Species::CreateAll(const SpeciesBuildContext& ctx
   if (instances.empty()) {
     return result;
   }
-  RequireSynchronousGauge(ctx, kTypeName);
+  RequireSynchronousGauge(*ctx.pfc, std::string(kTypeName));
 
   result.reserve(instances.size());
   for (const auto& nm : instances) {

@@ -111,41 +111,13 @@ void PhotonsSpecies::FillSources(const BaseSpecies::PerturbLayout& base,
                                  const double* y,
                                  const double* /*dy*/,
                                  PerturbSourceContext& ctx) const {
-  const auto& layout         = static_cast<const PerturbLayout&>(base);
-  PerturbationsModule* p_mod = ctx.p_mod;
-  perturb_workspace* ppw     = ctx.ppw;
-
-  if (ctx.index_md != p_mod->index_md_scalars_) {
-    return;
-  }
-
-  // Convenient lambda to write into source table
-  auto set_source = [&](int index_tp, double value) {
-    p_mod->SetSourceValue(ctx.index_md, ctx.index_ic, index_tp, ctx.index_tau, ctx.index_k, value);
-  };
-
-  double delta_g;
-  if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on)) {
-    delta_g = ppw->rsa_delta_g;
-  }
-  else {
-    delta_g = y[layout.idx_delta];
-  }
-
-  if (index_tp_delta_ >= 0) {
-    set_source(index_tp_delta_, delta_g + 4. * ctx.a_prime_over_a * ctx.theta_over_k2);
-  }
-
-  if (index_tp_theta_ >= 0) {
-    double theta_g;
-    if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_off)) {
-      theta_g = y[layout.idx_theta];
-    }
-    else {
-      theta_g = ppw->rsa_theta_g;
-    }
-    set_source(index_tp_theta_, theta_g + ctx.theta_shift);
-  }
+  const auto& layout   = static_cast<const PerturbLayout&>(base);
+  const bool streaming = ctx.ppw->approx[ctx.ppw->index_ap_rsa] == static_cast<int>(rsa_on);
+  const double delta   = streaming ? ctx.ppw->rsa_delta_g : y[layout.idx_delta];
+  const double theta   = streaming ? ctx.ppw->rsa_theta_g : y[layout.idx_theta];
+  /* with the shift to the N-body gauge */
+  ctx.SetSource(index_tp_delta_, delta + 4. * ctx.a_prime_over_a * ctx.theta_over_k2);
+  ctx.SetSource(index_tp_theta_, theta + ctx.theta_shift);
 }
 
 // ── Newtonian-gauge transform ─────────────────────────────────────────────────
@@ -166,23 +138,10 @@ void PhotonsSpecies::RegisterTransferSourceIndices(int& index_tp, const SourceRe
 
 void PhotonsSpecies::AddTransferOutput(OutputTable& row,
                                        const double* tk,
-                                       const PerturbationsModule& mod,
+                                       const PerturbationsModule& /*mod*/,
                                        file_format fmt,
                                        BaseSpecies::TransferColumnSection section) const {
-  if (fmt == file_format::class_format) {
-    const perturbs* ppt = mod.GetPerturbs();
-    if (section != TransferColumnSection::velocity && ppt->has_density_transfers) {
-      if (index_tp_delta_ >= 0) {
-        row.Set("d_g", tk[index_tp_delta_]);
-      }
-    }
-    if (section != TransferColumnSection::density && ppt->has_velocity_transfers) {
-      if (index_tp_theta_ >= 0) {
-        row.Set("t_g", tk[index_tp_theta_]);
-      }
-    }
-  }
-  // file_format::camb_format: photons not written separately
+  AddDeltaThetaColumns(row, tk, fmt, section, index_tp_delta_, index_tp_theta_, "g");
 }
 
 void PhotonsSpecies::AddPerturbationOutput(OutputTable& row,
@@ -200,8 +159,6 @@ void PhotonsSpecies::AddPerturbationOutput(OutputTable& row,
   // before the print callback fires, so it equals pppaw->k at this call site.
   const double k           = ppw->scalar_ctx.k;
   const double* pvecthermo = ppw->pvecthermo.data();
-  const double* pvecback   = ppw->pvecback.data();
-  const double* pvecmetric = ppw->pvecmetric.data();
   const double dkappa      = pvecthermo[mod.GetThermodynamicsModule()->index_th_dkappa_];
 
   if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_off)) {
@@ -220,16 +177,7 @@ void PhotonsSpecies::AddPerturbationOutput(OutputTable& row,
     theta_g = ppw->rsa_theta_g;
   }
 
-  // Synchronous → Newtonian gauge conversion
-  const perturbs* ppt = mod.GetPerturbs();
-  if (ppt->gauge == possible_gauges::synchronous) {
-    const double alpha  = pvecmetric[ppw->index_mt_alpha];
-    const double H      = pvecback[mod.GetBackgroundModule()->index_bg_H_];
-    const double a      = pvecback[mod.GetBackgroundModule()->index_bg_a_];
-    delta_g            -= 4. * H * a * alpha;
-    theta_g            += k * k * alpha;
-  }
-
+  ToNewtonianGauge(delta_g, theta_g, mod, ppw);
   row.Set("delta_g", delta_g);
   row.Set("theta_g", theta_g);
   row.Set("shear_g", shear_g);

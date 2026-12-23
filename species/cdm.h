@@ -2,7 +2,7 @@
 
 #include <string_view>
 
-#include "base_species.h"
+#include "delta_theta_species.h"
 #include "species_build_context.h"
 
 struct background;
@@ -15,7 +15,7 @@ struct background;
  *   Newtonian gauge: evolves delta_cdm and theta_cdm.
  *   Synchronous gauge: evolves delta_cdm only (theta = 0 by gauge choice).
  */
-class CDMSpecies : public BaseSpecies {
+class CDMSpecies : public DeltaThetaSpecies {
  public:
   /** Benchmarked against ndf15 across the standard parameter range; see
    *  BaseSpecies::SupportsExplicitPerturbationEvolver(). */
@@ -23,15 +23,6 @@ class CDMSpecies : public BaseSpecies {
     return true;
   }
   static constexpr std::string_view kTypeName = "cdm";
-
-  struct PerturbLayout : BaseSpecies::PerturbLayout {
-    int idx_delta = -1;
-    int idx_theta = -1;  // newtonian gauge, or synchronous when coupled
-  };
-
-  std::unique_ptr<BaseSpecies::PerturbLayout> CreatePerturbLayout() const override {
-    return std::make_unique<PerturbLayout>();
-  }
 
   explicit CDMSpecies(const background& pba, double omega0_cdm, bool coupled = false);
 
@@ -51,7 +42,6 @@ class CDMSpecies : public BaseSpecies {
   void RegisterBackgroundIndices(int& index_bg) override;
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override;
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
-  double Rho(const double* pvecback) const override;
   double P(const double* pvecback) const override;
 
   // ── Perturbations ──────────────────────────────────────────────────────────
@@ -72,41 +62,19 @@ class CDMSpecies : public BaseSpecies {
                          const PerturbationsModule& mod,
                          file_format fmt,
                          TransferColumnSection section = TransferColumnSection::all) const override;
-  void AddPerturbationOutput(OutputTable& row,
-                             const BaseSpecies::PerturbLayout& base,
-                             double tau,
-                             const double* y,
-                             const PerturbationsModule& mod,
-                             const perturb_workspace* ppw) const override;
   StressEnergyContribution StressEnergy(const BaseSpecies::PerturbLayout& base,
                                         const perturb_vector* pv,
                                         const double* y,
                                         const double* pvecback,
                                         const perturb_workspace* ppw) const override;
-  void FillSources(const BaseSpecies::PerturbLayout& base,
-                   const double* y,
-                   const double* dy,
-                   PerturbSourceContext& ctx) const override;
   void ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
                               double* y,
                               const PerturbIcContext& ctx) override;
-  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
-                                     double* y,
-                                     const PerturbIcContext& ctx) override;
-  void CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
-                                     const BaseSpecies::PerturbLayout& new_base,
-                                     const double* old_y,
-                                     double* new_y,
-                                     const PerturbSwitchContext& ctx) const override;
 
   static std::vector<Named> CreateAll(const SpeciesBuildContext& ctx);
 
  private:
   double Omega0_cdm_;
   double H0_;
-  bool coupled_         = false;
-  int index_bg_rho_cdm_ = -1;
-
-  int index_tp_delta_ = -1;  // #309 transfer-source slot
-  int index_tp_theta_ = -1;  // registered only when gauge != synchronous (or when coupled)
+  bool coupled_ = false;
 };

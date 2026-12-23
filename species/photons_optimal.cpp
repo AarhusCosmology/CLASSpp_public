@@ -58,30 +58,18 @@ void PhotonsOptimalSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayo
   }
 }
 
-void PhotonsOptimalSpecies::RegisterVectorPerturbationIndices(BaseSpecies::PerturbLayout& base,
-                                                              perturb_vector* /*pv*/,
-                                                              const precision* ppr,
-                                                              int& index_pt,
-                                                              const perturb_workspace* ppw,
-                                                              int /*gauge*/) {
-  auto& layout = static_cast<PerturbLayout&>(base);
-
-  layout.idx_delta = layout.idx_theta = layout.idx_shear = layout.idx_l3 = -1;
-  layout.idx_pol0 = layout.idx_pol1 = layout.idx_pol2 = layout.idx_pol3 = -1;
-
-  layout.l_max     = ppr->l_max_g_vec;
-  layout.l_max_pol = ppr->l_max_pol_g_vec;
-
-  /* Under tight coupling the photons are the baryon-photon fluid of the module; under radiation
-     streaming they are not evolved. */
-  if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on)) {
+namespace {
+/** Vector and tensor modes: F_0^(m) .. F_l_max^(m) and G_0^(m) .. G_l_max_pol^(m), contiguous and
+ *  unscaled. No slots under tight coupling, where the photons follow the baryons (for vector modes
+ *  they are the module's baryon-photon fluid), and under radiation streaming, where they are not
+ *  evolved. */
+void RegisterFullHierarchy(PhotonsOptimalSpecies::PerturbLayout& layout,
+                           const perturb_workspace* ppw,
+                           int& index_pt) {
+  if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on) ||
+      ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_on)) {
     return;
   }
-  if (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_on)) {
-    return;
-  }
-
-  /* F_0^(1) .. F_l_max^(1) and G_0^(1) .. G_l_max_pol^(1), contiguous and unscaled */
   layout.idx_delta  = index_pt++;
   layout.idx_theta  = index_pt++;
   layout.idx_shear  = index_pt++;
@@ -94,6 +82,20 @@ void PhotonsOptimalSpecies::RegisterVectorPerturbationIndices(BaseSpecies::Pertu
   layout.idx_pol3  = index_pt;
   index_pt        += layout.l_max_pol - 2;
 }
+}  // namespace
+
+void PhotonsOptimalSpecies::RegisterVectorPerturbationIndices(BaseSpecies::PerturbLayout& base,
+                                                              perturb_vector* /*pv*/,
+                                                              const precision* ppr,
+                                                              int& index_pt,
+                                                              const perturb_workspace* ppw,
+                                                              int /*gauge*/) {
+  auto& layout     = static_cast<PerturbLayout&>(base);
+  layout           = PerturbLayout{};
+  layout.l_max     = ppr->l_max_g_vec;
+  layout.l_max_pol = ppr->l_max_pol_g_vec;
+  RegisterFullHierarchy(layout, ppw, index_pt);
+}
 
 void PhotonsOptimalSpecies::RegisterTensorPerturbationIndices(BaseSpecies::PerturbLayout& base,
                                                               perturb_vector* /*pv*/,
@@ -101,33 +103,11 @@ void PhotonsOptimalSpecies::RegisterTensorPerturbationIndices(BaseSpecies::Pertu
                                                               int& index_pt,
                                                               const perturb_workspace* ppw,
                                                               int /*gauge*/) {
-  auto& layout = static_cast<PerturbLayout&>(base);
-
-  layout.idx_delta = layout.idx_theta = layout.idx_shear = layout.idx_l3 = -1;
-  layout.idx_pol0 = layout.idx_pol1 = layout.idx_pol2 = layout.idx_pol3 = -1;
-
-  /* Photons read their own l_max values from ppr — no caller pre-setup. */
+  auto& layout     = static_cast<PerturbLayout&>(base);
+  layout           = PerturbLayout{};
   layout.l_max     = ppr->l_max_g_ten;
   layout.l_max_pol = ppr->l_max_pol_g_ten;
-
-  if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on)) {
-    return;
-  }
-  if (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_on)) {
-    return;
-  }
-
-  layout.idx_delta  = index_pt++;
-  layout.idx_theta  = index_pt++;
-  layout.idx_shear  = index_pt++;
-  layout.idx_l3     = index_pt;
-  index_pt         += layout.l_max - 2;
-
-  layout.idx_pol0  = index_pt++;
-  layout.idx_pol1  = index_pt++;
-  layout.idx_pol2  = index_pt++;
-  layout.idx_pol3  = index_pt;
-  index_pt        += layout.l_max_pol - 2;
+  RegisterFullHierarchy(layout, ppw, index_pt);
 }
 
 // ── PerturbDerivs ─────────────────────────────────────────────────────────────

@@ -12,25 +12,6 @@
 
 // ── IDM_DR ─────────────────────────────────────────────────────────────────
 
-// ── RegisterPerturbationIndices ──────────────
-
-void IDM_DRSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
-                                                perturb_vector* /*pv*/,
-                                                const precision* /*ppr*/,
-                                                int& index_pt,
-                                                const perturb_workspace* /*ppw*/,
-                                                int /*gauge*/) {
-  auto& layout = static_cast<PerturbLayout&>(base);
-
-  layout.idx_delta = index_pt;
-  ++index_pt;
-
-  layout.idx_theta = index_pt;
-  ++index_pt;
-}
-
-// ── PerturbDerivs ────────────────────────────
-
 void IDM_DRSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                                   double /*tau*/,
                                   const double* y,
@@ -66,29 +47,16 @@ BaseSpecies::StressEnergyContribution IDM_DRSpecies::StressEnergy(
           /*rho_plus_p_shear=*/0.};
 }
 
-// ── PerturbSynchronousToNewtonian ─────────────────────────────────────────
-
-void IDM_DRSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
-                                                  double* y,
-                                                  const PerturbIcContext& ctx) {
-  const auto& l = static_cast<const PerturbLayout&>(base);
-  ApplyFluidLikeNewtonianShift(y, l.idx_delta, l.idx_theta, ctx.ppw->pvecback.data(), ctx);
-}
-
-// ── CopyPerturbationsAcrossSwitch ─────────────────────────────────────────
-
-void IDM_DRSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
-                                                  const BaseSpecies::PerturbLayout& new_base,
-                                                  const double* old_y,
-                                                  double* new_y,
-                                                  const PerturbSwitchContext& /*ctx*/) const {
-  const auto& old_l = static_cast<const PerturbLayout&>(old_base);
-  const auto& new_l = static_cast<const PerturbLayout&>(new_base);
-  if (old_l.idx_delta < 0 || new_l.idx_delta < 0) {
-    return;
+void IDM_DRSpecies::AddTransferOutput(OutputTable& row,
+                                      const double* tk,
+                                      const PerturbationsModule& mod,
+                                      file_format fmt,
+                                      TransferColumnSection section) const {
+  DeltaThetaSpecies::AddTransferOutput(row, tk, mod, fmt, section);
+  if (fmt == file_format::camb_format && section != TransferColumnSection::velocity &&
+      index_tp_delta_ >= 0) {
+    row.Set("-T_idm_dr/k2", tk[index_tp_delta_]);
   }
-  new_y[new_l.idx_delta] = old_y[old_l.idx_delta];
-  new_y[new_l.idx_theta] = old_y[old_l.idx_theta];
 }
 
 // ── IDR ───────────────────────────────────────────────────────────────────
@@ -282,6 +250,57 @@ void IDRSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout&
   }
 }
 
+// ── Transfer sources and output ────────────────────────────────────────────
+
+void IDRSpecies::RegisterTransferSourceIndices(int& index_tp, const SourceRequestContext& ctx) {
+  class_define_index(index_tp_delta_, ctx.wants_density, index_tp, 1);
+  class_define_index(index_tp_theta_, ctx.wants_velocity, index_tp, 1);
+}
+
+void IDRSpecies::FillSources(const BaseSpecies::PerturbLayout& base,
+                             const double* y,
+                             const double* /*dy*/,
+                             PerturbSourceContext& ctx) const {
+  const auto& layout   = static_cast<const PerturbLayout&>(base);
+  const bool streaming = layout.idx_delta < 0;  // the radiation streaming approximation
+  const double delta   = streaming ? ctx.ppw->rsa_delta_idr : y[layout.idx_delta];
+  const double theta   = streaming ? ctx.ppw->rsa_theta_idr : y[layout.idx_theta];
+  /* with the shift to the N-body gauge */
+  ctx.SetSource(index_tp_delta_, delta + 4. * ctx.a_prime_over_a * ctx.theta_over_k2);
+  ctx.SetSource(index_tp_theta_, theta + ctx.theta_shift);
+}
+
+void IDRSpecies::AddTransferOutput(OutputTable& row,
+                                   const double* tk,
+                                   const PerturbationsModule& /*mod*/,
+                                   file_format fmt,
+                                   TransferColumnSection section) const {
+  AddDeltaThetaColumns(row, tk, fmt, section, index_tp_delta_, index_tp_theta_, "idr");
+}
+
+void IDRSpecies::AddPerturbationOutput(OutputTable& row,
+                                       const BaseSpecies::PerturbLayout& base,
+                                       double /*tau*/,
+                                       const double* y,
+                                       const PerturbationsModule& mod,
+                                       const perturb_workspace* ppw) const {
+  const auto& layout = static_cast<const PerturbLayout&>(base);
+  double delta       = ppw->rsa_delta_idr;
+  double theta       = ppw->rsa_theta_idr;
+  double shear       = 0.;
+  if (layout.idx_delta >= 0) {
+    delta = y[layout.idx_delta];
+    theta = y[layout.idx_theta];
+    shear = (layout.idx_shear >= 0) ? y[layout.idx_shear] : TcaShearIdr(layout, y, ppw);
+  }
+  ToNewtonianGauge(delta, theta, mod, ppw);
+  row.Set("delta_idr", delta);
+  row.Set("theta_idr", theta);
+  if (idr_nature_ == idr_free_streaming) {
+    row.Set("shear_idr", shear);
+  }
+}
+
 // ── TcaShearIdr ────────────────────────────────────────────────────────────
 
 double IDRSpecies::TcaShearIdr(const PerturbLayout& layout,
@@ -316,25 +335,6 @@ double IDRSpecies::TcaShearIdr(const PerturbLayout& layout,
 
 // ── IDM_DRMD ───────────────────────────────────────────────────────────────
 
-// ── RegisterPerturbationIndices ──────────────
-
-void IDM_DRMDSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
-                                                  perturb_vector* /*pv*/,
-                                                  const precision* /*ppr*/,
-                                                  int& index_pt,
-                                                  const perturb_workspace* /*ppw*/,
-                                                  int /*gauge*/) {
-  auto& layout = static_cast<PerturbLayout&>(base);
-
-  layout.idx_delta = index_pt;
-  ++index_pt;
-
-  layout.idx_theta = index_pt;
-  ++index_pt;
-}
-
-// ── PerturbDerivs ────────────────────────────
-
 void IDM_DRMDSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                                     double /*tau*/,
                                     const double* y,
@@ -368,51 +368,7 @@ BaseSpecies::StressEnergyContribution IDM_DRMDSpecies::StressEnergy(
           /*rho_plus_p_shear=*/0.};
 }
 
-// ── PerturbSynchronousToNewtonian ─────────────────────────────────────────
-
-void IDM_DRMDSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
-                                                    double* y,
-                                                    const PerturbIcContext& ctx) {
-  const auto& l = static_cast<const PerturbLayout&>(base);
-  ApplyFluidLikeNewtonianShift(y, l.idx_delta, l.idx_theta, ctx.ppw->pvecback.data(), ctx);
-}
-
-// ── CopyPerturbationsAcrossSwitch ─────────────────────────────────────────
-
-void IDM_DRMDSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
-                                                    const BaseSpecies::PerturbLayout& new_base,
-                                                    const double* old_y,
-                                                    double* new_y,
-                                                    const PerturbSwitchContext& /*ctx*/) const {
-  const auto& old_l = static_cast<const PerturbLayout&>(old_base);
-  const auto& new_l = static_cast<const PerturbLayout&>(new_base);
-  if (old_l.idx_delta < 0 || new_l.idx_delta < 0) {
-    return;
-  }
-  new_y[new_l.idx_delta] = old_y[old_l.idx_delta];
-  new_y[new_l.idx_theta] = old_y[old_l.idx_theta];
-}
-
 // ── IDR_DRMD ───────────────────────────────────────────────────────────────
-
-// ── RegisterPerturbationIndices ──────────────
-
-void IDR_DRMDSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
-                                                  perturb_vector* /*pv*/,
-                                                  const precision* /*ppr*/,
-                                                  int& index_pt,
-                                                  const perturb_workspace* /*ppw*/,
-                                                  int /*gauge*/) {
-  auto& layout = static_cast<PerturbLayout&>(base);
-
-  layout.idx_delta = index_pt;
-  ++index_pt;
-
-  layout.idx_theta = index_pt;
-  ++index_pt;
-}
-
-// ── PerturbDerivs ────────────────────────────
 
 void IDR_DRMDSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                                     double /*tau*/,
@@ -453,29 +409,4 @@ BaseSpecies::StressEnergyContribution IDR_DRMDSpecies::StressEnergy(
   }
   /* rho_plus_p_shear = 0. always (no shear slot registered) */
   return sec;
-}
-
-// ── PerturbSynchronousToNewtonian ─────────────────────────────────────────
-
-void IDR_DRMDSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
-                                                    double* y,
-                                                    const PerturbIcContext& ctx) {
-  const auto& l = static_cast<const PerturbLayout&>(base);
-  ApplyFluidLikeNewtonianShift(y, l.idx_delta, l.idx_theta, ctx.ppw->pvecback.data(), ctx);
-}
-
-// ── CopyPerturbationsAcrossSwitch ─────────────────────────────────────────
-
-void IDR_DRMDSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
-                                                    const BaseSpecies::PerturbLayout& new_base,
-                                                    const double* old_y,
-                                                    double* new_y,
-                                                    const PerturbSwitchContext& /*ctx*/) const {
-  const auto& old_l = static_cast<const PerturbLayout&>(old_base);
-  const auto& new_l = static_cast<const PerturbLayout&>(new_base);
-  if (old_l.idx_delta < 0 || new_l.idx_delta < 0) {
-    return;
-  }
-  new_y[new_l.idx_delta] = old_y[old_l.idx_delta];
-  new_y[new_l.idx_theta] = old_y[old_l.idx_theta];
 }

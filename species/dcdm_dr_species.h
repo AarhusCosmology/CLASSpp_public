@@ -49,7 +49,6 @@ class DCDM_DR_Species : public CompositeSpecies {
                   double Gamma_dcdm,
                   double Omega_ini_dcdm);
 
-  void SetBackgroundModule(const BackgroundModule* bgm) override;
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override;
   void SetBackgroundInitialConditions(const BackgroundICContext& ctx) override;
 
@@ -97,7 +96,6 @@ class DCDM_DR_Species : public CompositeSpecies {
   DCDMSpecies* dcdm_           = nullptr;  // non-owning pointer into children_
   DarkRadiationSpecies* dr_sp_ = nullptr;  // non-owning pointer into children_
   const background* pba_;
-  const BackgroundModule* bgm_ = nullptr;
 
   ShootingTarget shooting_target_{};  // unknown_param empty => no shooting target
   bool needs_shooting_ = false;       // true iff the direct unknown was absent (we guessed)

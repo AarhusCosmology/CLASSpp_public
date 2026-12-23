@@ -17,6 +17,7 @@
 #include "../species/species_collection.h"
 #include "arrays.h"
 #include "background.h"
+#include "cubic_spline.h"
 #include "errors.h"
 #include "nonfinite.h"
 #include "parser.h"
@@ -44,23 +45,6 @@ constexpr int kQuadratureNodes = 6;
 /* ln(e^t + 1), without overflow. */
 double LogOnePlusExp(double t) {
   return t > 0.0 ? t + std::log1p(std::exp(-t)) : std::log1p(std::exp(t));
-}
-
-/* The cubic spline through (x, y) with second derivatives dd, at u inside [x0, x_last]. */
-double SplineAt(const std::vector<double>& x,
-                const std::vector<double>& y,
-                const std::vector<double>& dd,
-                double u) {
-  std::size_t hi = 1;
-  while (hi + 1 < x.size() && x[hi] < u) {
-    ++hi;
-  }
-  const std::size_t lo = hi - 1;
-  const double h       = x[hi] - x[lo];
-  const double a       = (x[hi] - u) / h;
-  const double b       = (u - x[lo]) / h;
-  return a * y[lo] + b * y[hi] +
-         ((a * a * a - a) * dd[lo] + (b * b * b - b) * dd[hi]) * h * h / 6.0;
 }
 
 /* The stage depends on its inputs and on the other species' radiation; a shooting rebuilds
@@ -281,7 +265,8 @@ double BbnNeutrinoEigenstate::EvaluatePsdAnalytic(double q) const {
     throw std::logic_error("BbnNeutrinoEigenstate::EvaluatePsdAnalytic called before its spectrum");
   }
   const double y     = std::clamp(q * temperature_, y_.front(), y_.back());
-  const double ratio = std::exp(SplineAt(y_, log_ratio_, log_ratio_dd_, y));
+  const int lo       = SplineInterval(y_, y);
+  const double ratio = std::exp(SplineAt(y_, log_ratio_.data(), log_ratio_dd_.data(), 1, 0, lo, y));
   /* CLASS's normalisation (NCDMBaseSpecies::EvaluatePsdAnalytic): neutrinos and antineutrinos,
      over (2 pi)^3. */
   return 2.0 / (8.0 * kPi * kPi * kPi) * ratio / (std::exp(q) + 1.0);

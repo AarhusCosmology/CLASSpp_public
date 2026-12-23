@@ -4,7 +4,7 @@
 #include <vector>
 
 #include "background.h"
-#include "base_species.h"
+#include "delta_theta_species.h"
 #include "species_build_context.h"
 
 class BackgroundModule;
@@ -43,21 +43,12 @@ class BackgroundModule;
  * massive complex scalar over its massless Weyl fermion), spinstat_wzdr (default -1).
  * See docs/superpowers/specs/2026-11-29-wess-zumino-dark-radiation-design.md.
  */
-class WZDRSpecies : public BaseSpecies {
+class WZDRSpecies : public DeltaThetaSpecies {
  public:
   static constexpr std::string_view kTypeName = "wzdr";
   /** The Wess-Zumino model's step: a massive complex scalar (g = 2) over a massless Weyl fermion
    *  (g_* = 2 x 7/8). */
   static constexpr double kDefaultRg = 8. / 7.;
-
-  struct PerturbLayout : BaseSpecies::PerturbLayout {
-    int idx_delta = -1;
-    int idx_theta = -1;
-  };
-
-  std::unique_ptr<BaseSpecies::PerturbLayout> CreatePerturbLayout() const override {
-    return std::make_unique<PerturbLayout>();
-  }
 
   WZDRSpecies(const background& pba, double N_IR, double z_t, double r_g, int spinstat);
 
@@ -96,9 +87,6 @@ class WZDRSpecies : public BaseSpecies {
 
   void RegisterBackgroundIndices(int& index_bg) override;
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
-  double Rho(const double* pvecback) const override {
-    return pvecback[index_bg_rho_];
-  }
   double P(const double* pvecback) const override {
     return pvecback[index_bg_p_];
   }
@@ -109,13 +97,6 @@ class WZDRSpecies : public BaseSpecies {
                 const double* pvecback) const override;
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override;
 
-  void RegisterTransferSourceIndices(int& index_tp, const SourceRequestContext& ctx) override;
-  void RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
-                                   perturb_vector* pv,
-                                   const precision* ppr,
-                                   int& index_pt,
-                                   const perturb_workspace* ppw,
-                                   int gauge) override;
   void PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                      double tau,
                      const double* y,
@@ -129,29 +110,6 @@ class WZDRSpecies : public BaseSpecies {
   void ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
                               double* y,
                               const PerturbIcContext& ctx) override;
-  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
-                                     double* y,
-                                     const PerturbIcContext& ctx) override;
-  void CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
-                                     const BaseSpecies::PerturbLayout& new_base,
-                                     const double* old_y,
-                                     double* new_y,
-                                     const PerturbSwitchContext& ctx) const override;
-  void FillSources(const BaseSpecies::PerturbLayout& base,
-                   const double* y,
-                   const double* dy,
-                   PerturbSourceContext& ctx) const override;
-  void AddTransferOutput(OutputTable& row,
-                         const double* tk,
-                         const PerturbationsModule& mod,
-                         file_format fmt,
-                         TransferColumnSection section = TransferColumnSection::all) const override;
-  void AddPerturbationOutput(OutputTable& row,
-                             const BaseSpecies::PerturbLayout& base,
-                             double tau,
-                             const double* y,
-                             const PerturbationsModule& mod,
-                             const perturb_workspace* ppw) const override;
 
   /** The sector's state at scale factor a. Public for the unit test. */
   struct State {
@@ -171,8 +129,6 @@ class WZDRSpecies : public BaseSpecies {
   double Omega_IR_;
   const BackgroundModule* bgm_ = nullptr;
   int index_bg_cs2_            = -1;
-  int index_tp_delta_          = -1;
-  int index_tp_theta_          = -1;
 };
 
 /**

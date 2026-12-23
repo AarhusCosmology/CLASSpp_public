@@ -366,7 +366,8 @@ DNCDMProxySpecies::DNCDMProxySpecies(std::unique_ptr<DNCDMSpecies> parent,
                                      const background* pba,
                                      const BackgroundModule* bgm)
     : DNCDMSector(parent.get()), parent_(parent.get()), fermion_(fermion.get()),
-      boson_(boson.get()), pba_(pba), bgm_(bgm), q_d_(std::move(q_d)), dq_d_(std::move(dq_d)) {
+      boson_(boson.get()), pba_(pba), q_d_(std::move(q_d)), dq_d_(std::move(dq_d)) {
+  bgm_ = bgm;
   parent_->SetCollisionOwned(true);  // before any index registration (design §3 table)
 
   // ONE grid for BOTH daughters. They are emitted in pairs at q2 + q3 = eps1, so a
@@ -396,57 +397,12 @@ DNCDMProxySpecies::DNCDMProxySpecies(std::unique_ptr<DNCDMSpecies> parent,
   diag_phi_.assign(Nd, 0.);
 }
 
-void DNCDMProxySpecies::SetBackgroundModule(const BackgroundModule* bgm) {
-  bgm_ = bgm;
-  CompositeSpecies::SetBackgroundModule(bgm);
-}
-
 Named DNCDMProxySpecies::Create(std::unique_ptr<DNCDMSpecies> parent,
                                 const SpeciesBuildContext& ctx) {
   const std::string name = parent->name();
   SpeciesInput in(ctx.pfc, name);
 
-  // Same structural guards as the exact composite, for the same reasons: the RTA
-  // is written in the synchronous gauge, has no tensor counterpart, and the fluid
-  // approximation would throw away the very multipoles it damps.
-  if (auto gauge = ctx.pfc->get<std::string>("gauge")) {
-    std::string g = *gauge;
-    std::transform(g.begin(), g.end(), g.begin(), [](unsigned char c) { return std::tolower(c); });
-    class_test_severe(g.rfind("new", 0) == 0,
-                      "species '%s': dr_representation = proxy supports the synchronous gauge only",
-                      name.c_str());
-  }
-  if (auto modes = ctx.pfc->get<std::string>("modes")) {
-    const bool has_tensor = modes->find('t') != std::string::npos ||
-                            modes->find('T') != std::string::npos;
-    class_test_severe(has_tensor,
-                      "species '%s': dr_representation = proxy does not support tensor modes",
-                      name.c_str());
-  }
-  class_test_severe(parent->q_size() != parent->q_size_bg(),
-                    "species '%s': dr_representation = proxy requires a single parent momentum "
-                    "grid (q_size=%d != q_size_bg=%d)",
-                    name.c_str(),
-                    parent->q_size(),
-                    parent->q_size_bg());
-
-  // The same two kernel-boundary preconditions DNCDMInvSpecies::Create enforces, for
-  // the same reason: this representation converts the parent's stored occupation to
-  // bare with the SAME scalar KappaStoredToBare(), and that reading assumes one
-  // Fermi-Dirac shape. It matters more here, not less -- `inverse_decays` and
-  // `quantum_statistics` both default to TRUE under proxy, so the conversion is on
-  // unless the user turns it off.
-  class_test_severe(parent->UsesPsdFile(),
-                    "species '%s': dr_representation = proxy requires an analytic (non-file) "
-                    "parent PSD; remove '%s.use_psd_file' (the kernel boundary's bare-occupation "
-                    "reading assumes a single Fermi-Dirac shape, #385)",
-                    name.c_str(),
-                    name.c_str());
-  class_test(parent->GetKsi() != 0.,
-             "species '%s': dr_representation = proxy requires the parent's chemical potential "
-             "ksi = 0 (FD(q-ksi)+FD(q+ksi) has no single bare-occupation reading at the kernel "
-             "boundary, #385)",
-             name.c_str());
+  RequireKernelSetup(*parent, ctx, "inverse decays (dr_representation = proxy)");
 
   // kLMaxScratch sizes the fixed per-multipole stack arrays in the RTA closure. Reject
   // at construction rather than let AddCouplingDerivs bail out: bailing there drops the
@@ -598,56 +554,8 @@ Named DNCDMProxySpecies::Create(std::unique_ptr<DNCDMSpecies> parent,
                     "negative -- no integrator can repair that",
                     name.c_str());
 
-  // ── channel multiplicity (scenario B) ────────────────────────────────────────
-  // How many parent / daughter mass eigenstates are in the sector. (1,1) is the
-  // two-state system and Chen et al.'s scenario A; (1,2) is their B1 (normal
-  // ordering, nu_3 -> nu_1, nu_2) and (2,1) their B2 (inverted, nu_1, nu_2 -> nu_3).
-  // The kernel's Config::n_parent documents the per-leg counting.
-  //
-  // Structural (it names the sector's content, not a value a sampler varies), so a
-  // bad one is severe rather than clamped.
-  const int n_parent   = in.get_or("dr_n_parent", 1);
-  const int n_daughter = in.get_or("dr_n_daughter", 1);
-  class_test_severe(n_parent < 1 || n_daughter < 1,
-                    "species '%s': dr_n_parent (=%d) and dr_n_daughter (=%d) are counts "
-                    "of mass eigenstates and must both be >= 1",
-                    name.c_str(),
-                    n_parent,
-                    n_daughter);
-
-  // dr_n_parent > 1 IS NOT SUPPORTED, and the reason is worth stating because the
-  // obvious workaround is wrong.
-  //
-  // `deg` cannot carry a species count. In the Omega_dncdmdr shooting path it is a PSD
-  // AMPLITUDE -- a genuinely diluted population, for which f_bare = deg * f0 IS the
-  // physical occupation and KappaStoredToBare() is right to carry GetDeg(). A species
-  // count is the opposite: n identical species share ONE per-dof occupation. Setting
-  // deg = n to weight the parent therefore also scales the occupation the kernel sees,
-  // and the collision is nonlinear in it (Lambda carries f_l f_phi and f_H(f_l - f_phi)),
-  // so the rate comes out far more than n times too large.
-  //
-  // MEASURED (proxy background, m = 0.06, Gamma = 1e7), sector a^4 rho drift across the
-  // decay epoch: 0.0043% at (deg 1, n_p 1); 0.0207% at (deg 2, n_p 1); 3.64% at
-  // (deg 2, n_p 2). And rho_phi, which starts empty and is pure decay product, is 7.4x
-  // at deg = 2 where a pure weight would give 2x.
-  //
-  // Supporting it properly means giving the parent a species count SEPARATE from deg --
-  // one that multiplies factor() (hence rho/n/Pi) without touching the kernel boundary.
-  // That is a change to NCDMBaseSpecies, not to this file, and it is deliberately not
-  // bundled here. Until then scenario B2 (inverted ordering, two parents) cannot be run;
-  // B1 (normal ordering, two daughters) is unaffected and IS supported, because
-  // dr_n_daughter is applied to rho/n outside the kernel and never reaches the boundary.
-  class_test_severe(n_parent != 1,
-                    "species '%s': dr_n_parent (=%d) > 1 is not supported yet. `deg` is a "
-                    "PSD amplitude, not a species count, so it cannot weight a second "
-                    "parent without also scaling the occupation the collision kernel "
-                    "sees -- measured, that leaks 3.64%% of the sector's comoving energy "
-                    "across the decay epoch. Use dr_n_daughter for scenario B1 (normal "
-                    "ordering); B2 needs a parent species count separate from deg.",
-                    name.c_str(),
-                    n_parent);
-  cfg.n_parent   = n_parent;
-  cfg.n_daughter = n_daughter;
+  const int n_daughter = ReadDaughterMultiplicity(in);
+  cfg.n_daughter       = n_daughter;
   // Stiffness cap, ON here and off in the exact scheme.
   //
   // The per-bin collision rate is K/eps -> a*Gamma once the parent is
@@ -982,25 +890,29 @@ double DNCDMProxySpecies::BareFactorNumber(double a) const {
   return BareFactor() / (a * a * a);
 }
 
-void DNCDMProxySpecies::ApplyKernelBackgroundDerivs(double a,
-                                                    const double* y,
-                                                    double* dy,
-                                                    double a_prime_over_a) {
-  const double m     = parent_->GetMass();
-  const double Gamma = parent_->Gamma();
-  const int Np       = parent_->q_size();
-  const int Nd       = static_cast<int>(q_d_.size());
-
+double DNCDMProxySpecies::GatherBackgroundState(const double* y) {
   // Kernel boundary (#385): the band factor and the (1±f) coefficients need BARE
   // per-dof occupation. The parent's integration slot is stored occupation times
   // DNCDMSpecies::kFScale; the daughters here already store bare occupation.
   const double kappa = KappaStoredToBare() / DNCDMSpecies::kFScale;
-  for (int i = 0; i < Np; ++i) {
-    fH_bare_[i] = kappa * y[parent_->bi_f_parent_index() + i];
+  double sum         = 0.;
+  for (int i = 0; i < parent_->q_size(); ++i) {
+    fH_bare_[i]  = kappa * y[parent_->bi_f_parent_index() + i];
+    sum         += fH_bare_[i];
   }
+  for (size_t i = 0; i < q_d_.size(); ++i) {
+    sum += y[index_bi_f_l_ + i] + y[index_bi_f_phi_ + i];
+  }
+  return sum;
+}
+
+void DNCDMProxySpecies::EvaluateBackgroundKernel(double a,
+                                                 const double* y,
+                                                 double a_prime_over_a,
+                                                 double state_sum) {
   kernel_->ComputeBackgroundDerivs(a,
-                                   m,
-                                   Gamma,
+                                   parent_->GetMass(),
+                                   parent_->Gamma(),
                                    fH_bare_.data(),
                                    &y[index_bi_f_l_],
                                    &y[index_bi_f_phi_],
@@ -1008,6 +920,18 @@ void DNCDMProxySpecies::ApplyKernelBackgroundDerivs(double a,
                                    df_l_.data(),
                                    df_phi_.data(),
                                    a_prime_over_a);
+  prep_a_   = a;
+  prep_sum_ = state_sum;
+}
+
+void DNCDMProxySpecies::ApplyKernelBackgroundDerivs(double a,
+                                                    const double* y,
+                                                    double* dy,
+                                                    double a_prime_over_a) {
+  EvaluateBackgroundKernel(a, y, a_prime_over_a, GatherBackgroundState(y));
+  const double kappa = KappaStoredToBare() / DNCDMSpecies::kFScale;
+  const int Np       = parent_->q_size();
+  const int Nd       = static_cast<int>(q_d_.size());
 
   // Assign (=): in collision-owned mode the parent's own background RHS is a no-op
   // and a comoving PSD has no dilution term, so the kernel source IS the full RHS.
@@ -1033,19 +957,6 @@ void DNCDMProxySpecies::ApplyKernelBackgroundDerivs(double a,
   }
   dy[fermion_->bi_rho_index()] += n_daughter_ * fac * e_l;
   dy[boson_->bi_rho_index()]   += fac * 0.5 * e_phi;
-
-  // Fingerprint the state this kernel pass was prepared at, so the diagonal can
-  // reuse the cached transitions instead of paying for a second pass (see
-  // BackgroundDerivsDiagonal). Deterministic: same values, same summation order.
-  prep_a_  = a;
-  double c = 0.;
-  for (int i = 0; i < Np; ++i) {
-    c += fH_bare_[i];
-  }
-  for (int i = 0; i < Nd; ++i) {
-    c += y[index_bi_f_l_ + i] + y[index_bi_f_phi_ + i];
-  }
-  prep_sum_ = c;
 }
 
 void DNCDMProxySpecies::BackgroundDerivs(double tau,
@@ -1069,56 +980,25 @@ void DNCDMProxySpecies::BackgroundDerivsDiagonal(double tau,
   // integrate it EXACTLY instead of resolving it with the step size, which is the
   // entire reason that evolver exists.
   //
-  // Re-prepares the transitions rather than reading the kernel's cache, for the
-  // same reason the exact composite does: a diagonal taken from a DIFFERENT state
-  // than the RHS it is paired with is the failure mode that stays stable while
-  // converging to the wrong attractor.
-  const double a_bg  = pvecback[bgm_->index_bg_a_];
-  const double m     = parent_->GetMass();
-  const double Gamma = parent_->Gamma();
-  const int Np       = parent_->q_size();
-  const int Nd       = static_cast<int>(q_d_.size());
-  const double kappa = KappaStoredToBare() / DNCDMSpecies::kFScale;
-  for (int i = 0; i < Np; ++i) {
-    fH_bare_[i] = kappa * y[parent_->bi_f_parent_index() + i];
-  }
-  // Reuse the transitions the RHS just prepared, when the state is provably the
-  // same one. The exact composite re-prepares unconditionally, and its reason is
-  // sound -- a diagonal taken from a DIFFERENT state than the RHS it is paired with
-  // is the failure mode that stays stable while converging to the wrong attractor.
-  // The fix is not to trust the evolver's calling order but to CHECK it: a exactly
-  // equal and the state checksum exactly equal means the kernel's cache is the same
-  // object the RHS produced, so re-preparing would recompute it bit for bit.
-  // Worth ~1.25x, because the diagonal is one pass in five per ETDRK4 step.
-  double c = 0.;
-  for (int i = 0; i < Np; ++i) {
-    c += fH_bare_[i];
-  }
-  for (int i = 0; i < Nd; ++i) {
-    c += y[index_bi_f_l_ + i] + y[index_bi_f_phi_ + i];
-  }
-  if (a_bg != prep_a_ || c != prep_sum_) {
-    kernel_->ComputeBackgroundDerivs(a_bg,
-                                     m,
-                                     Gamma,
-                                     fH_bare_.data(),
-                                     &y[index_bi_f_l_],
-                                     &y[index_bi_f_phi_],
-                                     df_H_.data(),
-                                     df_l_.data(),
-                                     df_phi_.data(),
-                                     a_bg * pvecback[bgm_->index_bg_H_]);
-    prep_a_   = a_bg;
-    prep_sum_ = c;
+  // The kernel still holds the transitions of its last pass. They are reused when that pass
+  // was provably at this state: a exactly equal and the state checksum exactly equal. Checked
+  // rather than taken from the evolver's calling order, because a diagonal of a DIFFERENT
+  // state than the RHS it is paired with is the failure mode that stays stable while
+  // converging to the wrong attractor. Worth ~1.25x, because the diagonal is one pass in five
+  // per ETDRK4 step.
+  const double a_bg = pvecback[bgm_->index_bg_a_];
+  const double sum  = GatherBackgroundState(y);
+  if (a_bg != prep_a_ || sum != prep_sum_) {
+    EvaluateBackgroundKernel(a_bg, y, a_bg * pvecback[bgm_->index_bg_H_], sum);
   }
   kernel_->CollisionDiagonal(diag_H_.data(), diag_l_.data(), diag_phi_.data());
 
   // d(dy_i)/d(y_i) is INVARIANT under the parent's stored/bare rescaling: the write
   // back divides the rate by the same kappa the read multiplies the occupation by.
-  for (int i = 0; i < Np; ++i) {
+  for (int i = 0; i < parent_->q_size(); ++i) {
     diag[parent_->bi_f_parent_index() + i] += diag_H_[i];
   }
-  for (int i = 0; i < Nd; ++i) {
+  for (size_t i = 0; i < q_d_.size(); ++i) {
     diag[index_bi_f_l_ + i]   += diag_l_[i];
     diag[index_bi_f_phi_ + i] += diag_phi_[i];
   }
@@ -1357,20 +1237,17 @@ void DNCDMProxySpecies::AddPerturbationOutput(OutputTable& row,
   // the daughters from their integrated F_2 — so this only sums the three and
   // multiplies by a⁴. Column names match DNCDMInvSpecies exactly, which is the
   // point: it lets one script read a proxy run against an exact one.
-  double pi_H              = 0.;
-  double pi_l              = 0.;
-  double pi_phi            = 0.;
   const perturb_vector* pv = ppw->pv.get();
   const double* pvecback   = ppw->pvecback.data();
   const double a           = pvecback[mod.GetBackgroundModule()->index_bg_a_];
   const double a4          = a * a * a * a;
   const auto& my           = static_cast<const CompositeSpecies::PerturbLayout&>(base);
-  pi_H = a4 *
-         parent_->StressEnergy(*my.child_layouts[kParent], pv, y, pvecback, ppw).rho_plus_p_shear;
-  pi_l = a4 *
-         fermion_->StressEnergy(*my.child_layouts[kFermion], pv, y, pvecback, ppw).rho_plus_p_shear;
-  pi_phi = a4 *
-           boson_->StressEnergy(*my.child_layouts[kBoson], pv, y, pvecback, ppw).rho_plus_p_shear;
+  const auto se_H     = parent_->StressEnergy(*my.child_layouts[kParent], pv, y, pvecback, ppw);
+  const auto se_l     = fermion_->StressEnergy(*my.child_layouts[kFermion], pv, y, pvecback, ppw);
+  const auto se_phi   = boson_->StressEnergy(*my.child_layouts[kBoson], pv, y, pvecback, ppw);
+  const double pi_H   = a4 * se_H.rho_plus_p_shear;
+  const double pi_l   = a4 * se_l.rho_plus_p_shear;
+  const double pi_phi = a4 * se_phi.rho_plus_p_shear;
   row.Set("a4Pi_" + name(), pi_H + pi_l + pi_phi);
   row.Set("a4Pi_" + name() + "_H", pi_H);
   row.Set("a4Pi_" + name() + "_l", pi_l);

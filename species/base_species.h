@@ -198,8 +198,11 @@ class BaseSpecies {
                                         double* diag,
                                         const double* pvecback) {}
 
-  /** Energy density at current background state. */
-  virtual double Rho(const double* pvecback) const = 0;
+  /** Energy density at current background state: the slot index_bg_rho_, which the species
+   *  registers and fills. Composites sum over their children. */
+  virtual double Rho(const double* pvecback) const {
+    return pvecback[index_bg_rho_];
+  }
 
   /** Pressure at current background state. */
   virtual double P(const double* pvecback) const = 0;
@@ -510,10 +513,8 @@ class BaseSpecies {
 
   /**
    * Write per-k, per-tau source values for this species into the source table.
-   * Called in perturb_sources() after metric/temperature sources are set.
-   * Use ctx.p_mod->SetSourceValue(ctx.index_md, ctx.index_ic, ctx.p_mod->index_tp_XXX_,
-   *                               ctx.index_tau, ctx.index_k, value).
-   * All addressing (index_md, index_ic, index_k, index_tau) is in ctx.
+   * Called in perturb_sources() for the scalar modes, after the metric and temperature sources
+   * are set; ctx.SetSource(index_tp, value) stores one.
    * Default: no-op.
    */
   virtual void FillSources(const PerturbLayout& /*layout*/,
@@ -995,6 +996,24 @@ class BaseSpecies {
       y[idx_theta] += ctx.k * ctx.k * ctx.alpha;
     }
   }
+
+  /** The same shift for the delta and theta of a k_output_values table, which are printed in the
+   *  Newtonian gauge: with the alpha of the metric at this time, and nothing if the run is in the
+   *  Newtonian gauge already. */
+  void ToNewtonianGauge(double& delta,
+                        double& theta,
+                        const PerturbationsModule& mod,
+                        const perturb_workspace* ppw) const;
+
+  /** The columns d_<label> and t_<label> of a class_format transfer table, each if its section is
+   *  asked for and its source was computed (index_tp >= 0). */
+  static void AddDeltaThetaColumns(OutputTable& row,
+                                   const double* tk,
+                                   file_format fmt,
+                                   TransferColumnSection section,
+                                   int index_tp_delta,
+                                   int index_tp_theta,
+                                   const std::string& label);
 
   std::string name_;
   EnergyType energy_type_;

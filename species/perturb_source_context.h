@@ -67,6 +67,10 @@ struct PerturbSourceContext {
   // Pre-computed N-body gauge corrections (0 when not has_Nbody_gauge_transfers)
   double theta_over_k2 = 0.;
   double theta_shift   = 0.;
+
+  /** Stores the source index_tp of this mode, initial condition, time and wavenumber. A source
+   *  that was not requested has index_tp = -1 and is skipped. */
+  void SetSource(int index_tp, double value) const;
 };
 
 // ── PerturbIcContext ─────────────────────────────────────────────────────────

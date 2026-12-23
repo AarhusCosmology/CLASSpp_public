@@ -137,34 +137,7 @@ WdmDecayProductSpecies::WdmDecayProductSpecies(FileContent* pfc,
   m_in_eV_ = 0.;         // the daughter mass in eV is not physical (kQKick is a convention)
   SetDegAndFactor(1.0);  // recomputes factor_ with T_ = 1
 
-  // Decay rate: exactly one of Gamma [km/s/Mpc], log10Gamma, lifetime [yr], log10lifetime.
-  auto Gamma_value         = input.get<double>("Gamma");
-  auto log10Gamma_value    = input.get<double>("log10Gamma");
-  auto lifetime_value      = input.get<double>("lifetime");
-  auto log10lifetime_value = input.get<double>("log10lifetime");
-  int n_provided           = static_cast<int>(Gamma_value.has_value()) +
-                             static_cast<int>(log10Gamma_value.has_value()) +
-                             static_cast<int>(lifetime_value.has_value()) +
-                             static_cast<int>(log10lifetime_value.has_value());
-  class_test_severe(n_provided != 1,
-                    "species '%s': specify exactly one of Gamma, log10Gamma, lifetime, "
-                    "log10lifetime",
-                    instance_name.c_str());
-  double Gamma_raw = 0.;
-  if (Gamma_value) {
-    Gamma_raw = *Gamma_value;
-  }
-  else if (log10Gamma_value) {
-    Gamma_raw = std::pow(10., *log10Gamma_value);
-  }
-  else if (lifetime_value) {
-    Gamma_raw = 1. / *lifetime_value / (365 * 24 * 60 * 60) * _Mpc_over_m_ * 1e-3;
-  }
-  else {  // log10lifetime
-    Gamma_raw = 1. / std::pow(10., *log10lifetime_value) / (365 * 24 * 60 * 60) * _Mpc_over_m_ *
-                1e-3;
-  }
-  Gamma_ = Gamma_raw * (1.e3 / _c_);
+  Gamma_ = input.get_decay_rate();
 
   // Kinematics from the owning composite (DcdmWdmKinematics for dcdm_wdm).
   vkick_           = kinematics.vkick;
@@ -466,16 +439,13 @@ void WdmDecayProductSpecies::PrintMassInfo() const {
 // ─────────────────────────────────────────────────────────────────────────────
 
 void WdmDecayProductSpecies::RegisterBackgroundIndices(int& index_bg) {
-  index_bg_number_    = index_bg++;
-  index_bg_rho_       = index_bg++;
-  index_bg_p_         = index_bg++;
-  index_bg_pseudo_p_  = index_bg++;
-  index_bg_f_         = index_bg;
-  index_bg           += n_bins_;
-  index_bg_dfdlnq_    = index_bg;
-  index_bg           += n_bins_;
-  index_bg_inj_       = index_bg;  // filled by DCDM_WDM_Species (needs rho_dcdm)
-  index_bg           += n_bins_;
+  NCDMBaseSpecies::RegisterBackgroundIndices(index_bg);
+  index_bg_f_       = index_bg;
+  index_bg         += n_bins_;
+  index_bg_dfdlnq_  = index_bg;
+  index_bg         += n_bins_;
+  index_bg_inj_     = index_bg;  // filled by DCDM_WDM_Species (needs rho_dcdm)
+  index_bg         += n_bins_;
 }
 
 void WdmDecayProductSpecies::RegisterIntegrationIndices(int& index_bi) {
@@ -498,7 +468,6 @@ void WdmDecayProductSpecies::SetBackgroundInitialConditions(const BackgroundICCo
 void WdmDecayProductSpecies::ComputeBackground(double a,
                                                const double* pvecback_B,
                                                double* pvecback) {
-  const double z = 1. / a - 1.;
   for (int i = 0; i < n_bins_; ++i) {
     // Subtract the kFSeed IC offset, then clamp tiny negative excursions from
     // the ODE (f is a density).
@@ -507,22 +476,14 @@ void WdmDecayProductSpecies::ComputeBackground(double a,
     pvecback[index_bg_f_ + i]      = f;
     pvecback[index_bg_dfdlnq_ + i] = pvecback_B[index_bi_dfdlnq_ + i];
   }
-  double n_wdm;
-  double rho_wdm;
-  double p_wdm;
-  double pseudo_p_wdm;
-  ComputeMomenta(z, &n_wdm, &rho_wdm, &p_wdm, nullptr, &pseudo_p_wdm);
-  pvecback[index_bg_number_]   = n_wdm;
-  pvecback[index_bg_rho_]      = rho_wdm;
-  pvecback[index_bg_p_]        = p_wdm;
-  pvecback[index_bg_pseudo_p_] = pseudo_p_wdm;
+  NCDMBaseSpecies::ComputeBackground(a, pvecback_B, pvecback);
   // index_bg_inj_ columns are written by DCDM_WDM_Species::ComputeBackground
   // after the child loop (they need rho_dcdm).
 }
 
 double WdmDecayProductSpecies::PPrime(double a,
                                       double H,
-                                      const double* /*pvecback_B*/,
+                                      const double* pvecback_B,
                                       const double* pvecback) const {
   // Standard NCDM redshift part + injection contribution to dP/dtau:
   //   dP_inj = factor/(3 a^4) * sum dq q^4/eps * J
@@ -534,8 +495,7 @@ double WdmDecayProductSpecies::PPrime(double a,
     dp_inj               += dq_[i] * q2 * q2 / epsilon * pvecback[index_bg_inj_ + i];
   }
   const double a2 = a * a;
-  return a * H * (pvecback[index_bg_pseudo_p_] - 5. * pvecback[index_bg_p_]) +
-         factor_ / (3. * a2 * a2) * dp_inj;
+  return NCDMBaseSpecies::PPrime(a, H, pvecback_B, pvecback) + factor_ / (3. * a2 * a2) * dp_inj;
 }
 
 double WdmDecayProductSpecies::RhoPrimeOverRho(const double* pvecback,
@@ -574,18 +534,8 @@ void WdmDecayProductSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLay
                                                          int /*gauge*/) {
   auto& layout = static_cast<PerturbLayout&>(base);
 
-  // No fluid approximation: always the full Boltzmann hierarchy (DNCDM precedent).
-  layout.l_max     = LMax(ppr);
-  layout.q_size    = q_size();
+  layout.Assign(LMax(ppr), q_size(), index_pt);
   layout.closure_L = limber_closure::Order(layout.l_max);
-
-  layout.index_per_q.clear();
-  layout.index_per_q.reserve(layout.q_size);
-  for (int iq = 0; iq < layout.q_size; ++iq) {
-    layout.index_per_q.push_back(index_pt + iq * (layout.l_max + 1));
-  }
-
-  index_pt += layout.total_size();
 }
 
 void WdmDecayProductSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
@@ -712,63 +662,6 @@ BaseSpecies::StressEnergyContribution WdmDecayProductSpecies::StressEnergy(
   se.delta_p          = fac * s_dp / 3.;
   se.rho_plus_p_shear = fac * (2. / 3.) * s_shear;
   return se;
-}
-
-void WdmDecayProductSpecies::FillSources(const BaseSpecies::PerturbLayout& base,
-                                         const double* y,
-                                         const double* /*dy*/,
-                                         PerturbSourceContext& ctx) const {
-  if (ctx.index_md != ctx.p_mod->index_md_scalars_) {
-    return;
-  }
-  if (index_tp_delta_ < 0 && index_tp_theta_ < 0) {
-    return;
-  }
-
-  const auto& layout     = static_cast<const NCDMBaseSpecies::PerturbLayout&>(base);
-  const double* pvecback = ctx.ppw->pvecback.data();
-  const double rho       = Rho(pvecback);
-  const double p         = P(pvecback);
-  const double a2        = ctx.a2;
-  const double k         = ctx.k;
-
-  double s_drho  = 0.;
-  double s_theta = 0.;
-  if (layout.q_size > 0 && !layout.index_per_q.empty()) {
-    for (int iq = 0; iq < layout.q_size; ++iq) {
-      const double q        = q_[iq];
-      const double q2       = q * q;
-      const double epsilon  = std::sqrt(q2 + a2 * M_ * M_);
-      const int idx         = layout.index_per_q[iq];
-      s_drho               += dq_[iq] * q2 * epsilon * y[idx];
-      s_theta              += dq_[iq] * q2 * q * y[idx + 1];
-    }
-  }
-  const double fac = factor_ / (a2 * a2);
-
-  if (index_tp_delta_ >= 0) {
-    // delta with N-body gauge correction: delta_Nb = delta - (rhodot/rho) theta_tot/k^2
-    const double delta = (rho > 0.) ? fac * s_drho / rho : 0.;
-    const double src =
-        (rho > 0.) ? delta - RhoPrimeOverRho(pvecback, ctx.a_prime_over_a) * ctx.theta_over_k2 : 0.;
-    ctx.p_mod->SetSourceValue(ctx.index_md,
-                              ctx.index_ic,
-                              index_tp_delta_,
-                              ctx.index_tau,
-                              ctx.index_k,
-                              src);
-  }
-  if (index_tp_theta_ >= 0) {
-    const double rho_plus_p = rho + p;
-    const double theta      = (rho_plus_p > 0.) ? fac * k * s_theta / rho_plus_p : 0.;
-    const double src        = (rho_plus_p > 0.) ? theta + ctx.theta_shift : 0.;
-    ctx.p_mod->SetSourceValue(ctx.index_md,
-                              ctx.index_ic,
-                              index_tp_theta_,
-                              ctx.index_tau,
-                              ctx.index_k,
-                              src);
-  }
 }
 
 void WdmDecayProductSpecies::AddTransferOutput(OutputTable& row,

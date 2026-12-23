@@ -1,15 +1,15 @@
 #pragma once
 #include "background.h"
-#include "base_species.h"
+#include "delta_theta_species.h"
 #include "perturbations.h"
 
 /**
  * IDR_DRMD: Dark Radiation in the DRMD model.
  */
-class IDR_DRMDSpecies : public BaseSpecies {
+class IDR_DRMDSpecies : public DeltaThetaSpecies {
  public:
   IDR_DRMDSpecies(const background& pba, double omega0_idr_drmd)
-      : BaseSpecies("IDR_DRMD", EnergyType::Radiation), pba_(pba),
+      : DeltaThetaSpecies("IDR_DRMD", EnergyType::Radiation, "idr_drmd"), pba_(pba),
         Omega0_idr_drmd_(omega0_idr_drmd) {}
 
   double GetOmega0() const override {
@@ -33,9 +33,6 @@ class IDR_DRMDSpecies : public BaseSpecies {
     pvecback[index_bg_rho_] = Omega0_idr_drmd_ * pba_.H0 * pba_.H0 / (a * a * a * a);
   }
 
-  double Rho(const double* pvecback) const override {
-    return pvecback[index_bg_rho_];
-  }
   double P(const double* pvecback) const override {
     return pvecback[index_bg_rho_] / 3.;
   }
@@ -46,53 +43,17 @@ class IDR_DRMDSpecies : public BaseSpecies {
     return a * H * (-4. / 3. * pvecback[index_bg_rho_]);
   }
 
-  // ── PerturbLayout ──────────────────────────────────────────────────────────
-
-  struct PerturbLayout : BaseSpecies::PerturbLayout {
-    int idx_delta = -1;  ///< index_pt_delta_idr_drmd
-    int idx_theta = -1;  ///< index_pt_theta_idr_drmd
-  };
-
-  std::unique_ptr<BaseSpecies::PerturbLayout> CreatePerturbLayout() const override {
-    return std::make_unique<PerturbLayout>();
-  }
-
-  // ── Perturbation index registration ────────────────────────────────────────
-
-  void RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
-                                   perturb_vector* pv,
-                                   const precision* ppr,
-                                   int& index_pt,
-                                   const perturb_workspace* ppw,
-                                   int gauge) override;
-
-  // ── PerturbDerivs ──────────────────────────────────────────────────────────
-
   void PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                      double tau,
                      const double* y,
                      double* dy,
                      const perturb_parameters_and_workspace& ppaw) const override;
 
-  // ── Stress-energy observables ───────────────────────────────────────────────
-
   StressEnergyContribution StressEnergy(const BaseSpecies::PerturbLayout& base,
                                         const perturb_vector* pv,
                                         const double* y,
                                         const double* pvecback,
                                         const perturb_workspace* ppw) const override;
-
-  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
-                                     double* y,
-                                     const PerturbIcContext& ctx) override;
-
-  // ── Switch-copy hook ────────────────────────────────────────────────────────
-
-  void CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
-                                     const BaseSpecies::PerturbLayout& new_base,
-                                     const double* old_y,
-                                     double* new_y,
-                                     const PerturbSwitchContext& ctx) const override;
 
  private:
   const background& pba_;

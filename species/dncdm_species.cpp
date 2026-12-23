@@ -91,42 +91,11 @@ DNCDMSpecies::DNCDMSpecies(FileContent* pfc,
     }
   }
 
-  // Read decay rate (exactly one of these must be specified)
-  auto Gamma_value         = input.get<double>("Gamma");
-  auto log10Gamma_value    = input.get<double>("log10Gamma");
-  auto lifetime_value      = input.get<double>("lifetime");
-  auto log10lifetime_value = input.get<double>("log10lifetime");
+  Gamma_ = input.get_decay_rate();
 
-  int n_provided = static_cast<int>(Gamma_value.has_value()) +
-                   static_cast<int>(log10Gamma_value.has_value()) +
-                   static_cast<int>(lifetime_value.has_value()) +
-                   static_cast<int>(log10lifetime_value.has_value());
-  class_test_severe(n_provided != 1,
-                    "species '%s': specify exactly one of Gamma, log10Gamma, lifetime, "
-                    "log10lifetime",
-                    instance_name.c_str());
-
-  double Gamma_raw = 0.;
-  if (Gamma_value) {
-    Gamma_raw = *Gamma_value;
-  }
-  else if (log10Gamma_value) {
-    Gamma_raw = std::pow(10., *log10Gamma_value);
-  }
-  else if (lifetime_value) {
-    Gamma_raw = 1. / *lifetime_value / (365 * 24 * 60 * 60) * _Mpc_over_m_ * 1e-3;
-  }
-  else {  // log10lifetime
-    double lifetime = std::pow(10., *log10lifetime_value);
-    Gamma_raw       = 1. / lifetime / (365 * 24 * 60 * 60) * _Mpc_over_m_ * 1e-3;
-  }
-  Gamma_ = Gamma_raw * (1.e3 / _c_);
-
-  // Read DNCDM-specific deg / Omega_ini values from the same instance.
-  // These were previously bulk-loaded in CreateAll from CSV lists.
-  // Semantics: at most one of {deg, Omega_ini, omega_ini, Neff_ini, Omega_dncdmdr}
-  // (resolved later by ConstructSpecies / DoShooting). Bare today-matter Omega/omega is
-  // rejected: it leaves the decay radiation out of the flatness budget.
+  // The normalisation: at most one of deg, Omega_ini, omega_ini, Neff_ini and Omega_dncdmdr.
+  // Bare today-matter Omega/omega is rejected: it leaves the decay radiation out of the
+  // flatness budget.
   class_test_severe(
       input.get<double>("Omega").has_value() || input.get<double>("omega").has_value(),
       "species '%s': a decaying species (ncdm_decay_dr) cannot be normalized by today-matter "
@@ -135,99 +104,74 @@ DNCDMSpecies::DNCDMSpecies(FileContent* pfc,
       "'Omega_dncdmdr'/'omega_dncdmdr' to pin the combined matter+radiation density today.",
       instance_name.c_str());
 
-  auto deg_opt           = input.get<double>("deg");
-  auto Omega_ini_opt     = input.get<double>("Omega_ini");
-  auto omega_ini_opt     = input.get<double>("omega_ini");
-  auto Neff_ini_opt      = input.get<double>("Neff_ini");
-  auto Omega_dncdmdr_opt = input.get<double>("Omega_dncdmdr");
-  auto omega_dncdmdr_opt = input.get<double>("omega_dncdmdr");
-
-  double deg_local           = deg_opt.value_or(0.);
-  double Omega_ini_local     = Omega_ini_opt.value_or(0.);
-  double omega_ini_local     = omega_ini_opt.value_or(0.);
-  double Neff_ini_local      = Neff_ini_opt.value_or(0.);
-  double Omega_dncdmdr_local = Omega_dncdmdr_opt.value_or(0.);
-  double omega_dncdmdr_local = omega_dncdmdr_opt.value_or(0.);
-  bool has_deg               = deg_opt.has_value();
-  bool has_Omega_ini         = Omega_ini_opt.has_value();
-  bool has_omega_ini         = omega_ini_opt.has_value();
-  bool has_Neff_ini          = Neff_ini_opt.has_value();
-  bool has_Omega_dncdmdr     = Omega_dncdmdr_opt.has_value();
-  bool has_omega_dncdmdr     = omega_dncdmdr_opt.has_value();
-  class_test_severe(has_Omega_dncdmdr && has_omega_dncdmdr,
+  const auto deg           = input.get<double>("deg");
+  const auto Omega_ini     = input.get<double>("Omega_ini");
+  const auto omega_ini     = input.get<double>("omega_ini");
+  const auto Neff_ini      = input.get<double>("Neff_ini");
+  const auto Omega_dncdmdr = input.get<double>("Omega_dncdmdr");
+  const auto omega_dncdmdr = input.get<double>("omega_dncdmdr");
+  const bool has_initial   = Omega_ini || omega_ini || Neff_ini;
+  const bool has_combined  = Omega_dncdmdr || omega_dncdmdr;
+  class_test_severe(Omega_dncdmdr && omega_dncdmdr,
                     "species '%s': specify exactly one of Omega_dncdmdr, omega_dncdmdr",
                     instance_name.c_str());
-  if (has_omega_dncdmdr) {
-    Omega_dncdmdr_local = omega_dncdmdr_local / settings.h / settings.h;
-    has_Omega_dncdmdr   = true;
-  }
-
-  class_test_severe(has_Omega_dncdmdr && (has_Omega_ini || has_omega_ini || has_Neff_ini),
+  class_test_severe(has_combined && has_initial,
                     "species '%s': Omega_dncdmdr conflicts with Omega_ini/omega_ini/Neff_ini",
                     instance_name.c_str());
 
   // The budget reserve of the initial and deg modes: a fixed point only the shooter writes
   // (DNCDMSector). It is not an input.
   const bool in_shooting = (pfc != nullptr) && pfc->is_shooting;
-  if (auto reserve = input.get<double>("Omega_dncdmdr_reserve")) {
-    class_test_severe(!in_shooting,
-                      "species '%s': Omega_dncdmdr_reserve is written by the shooter, not an "
-                      "input; normalise the sector with deg, Omega_ini/omega_ini/Neff_ini or "
-                      "Omega_dncdmdr",
-                      instance_name.c_str());
-    Omega_dncdmdr_reserve_ = reserve;
-  }
+  Omega_dncdmdr_reserve_ = input.get<double>("Omega_dncdmdr_reserve");
+  class_test_severe(Omega_dncdmdr_reserve_ && !in_shooting,
+                    "species '%s': Omega_dncdmdr_reserve is written by the shooter, not an "
+                    "input; normalise the sector with deg, Omega_ini/omega_ini/Neff_ini or "
+                    "Omega_dncdmdr",
+                    instance_name.c_str());
 
-  // Count mutually-exclusive target specs (skip inside a shooting build: in combined mode the
-  // shooter adds deg alongside the user's Omega_dncdmdr).
-  if (!in_shooting) {
-    int n_deg_options = static_cast<int>(has_deg) + static_cast<int>(has_Omega_ini) +
-                        static_cast<int>(has_omega_ini) + static_cast<int>(has_Neff_ini) +
-                        static_cast<int>(has_Omega_dncdmdr);
-    class_test_severe(n_deg_options > 1,
-                      "species '%s': specify at most one of deg, Omega_ini, omega_ini, Neff_ini, "
-                      "Omega_dncdmdr",
-                      instance_name.c_str());
-  }
+  // Not inside a shooting build: in combined mode the shooter adds deg alongside the user's
+  // Omega_dncdmdr.
+  const int n_options = static_cast<int>(deg.has_value()) +
+                        static_cast<int>(Omega_ini.has_value()) +
+                        static_cast<int>(omega_ini.has_value()) +
+                        static_cast<int>(Neff_ini.has_value()) + static_cast<int>(has_combined);
+  class_test_severe(n_options > 1 && !in_shooting,
+                    "species '%s': specify at most one of deg, Omega_ini, omega_ini, Neff_ini, "
+                    "Omega_dncdmdr",
+                    instance_name.c_str());
 
   // Combined mode: the requested sector density, which DNCDMSector reserves and shoots deg to.
-  if (has_Omega_dncdmdr) {
-    Omega_dncdmdr_pending_ = Omega_dncdmdr_local;
+  if (Omega_dncdmdr) {
+    Omega_dncdmdr_pending_ = Omega_dncdmdr;
+  }
+  else if (omega_dncdmdr) {
+    Omega_dncdmdr_pending_ = *omega_dncdmdr / settings.h / settings.h;
   }
 
-  // Stash the initial-abundance target; deg is set later by DNCDMSpecies::CreateAll's
-  // ApplyDncdmInitialClosure (a_ini-driven). In a shooting iteration the reserve above
-  // co-occurs with it: the initial key drives deg, the reserve only the closure.
-  const bool has_initial = has_Omega_ini || has_omega_ini || has_Neff_ini;
-  if (has_Omega_ini) {
-    Omega_ini_pending_ = Omega_ini_local;  // already in Omega units
+  // Initial mode: deg is set by CreateAll's ApplyDncdmInitialClosure (a_ini-driven). In a
+  // shooting iteration the reserve above co-occurs with it: the initial key drives deg, the
+  // reserve only the closure.
+  if (Omega_ini) {
+    Omega_ini_pending_ = Omega_ini;
   }
-  else if (has_omega_ini) {
-    Omega_ini_pending_ = omega_ini_local / settings.h / settings.h;
+  else if (omega_ini) {
+    Omega_ini_pending_ = *omega_ini / settings.h / settings.h;
   }
-  else if (has_Neff_ini) {
-    Neff_ini_pending_ = Neff_ini_local;
+  else {
+    Neff_ini_pending_ = Neff_ini;
   }
 
-  if (has_deg) {
+  if (deg) {
     // deg wins: used directly (also covers the combined-mode shooting iteration where
     // DoShooting wrote .deg).
-    SetDegAndFactor(deg_local);
+    SetDegAndFactor(*deg);
   }
-  else if (has_Omega_dncdmdr && !has_initial) {
-    // Combined mode: set a guessed deg via DegGuessFromOmegaToday.
-    // DegGuessFromOmegaToday calls GetDeg() — deg_ is initialized to 1. by NCDMBaseSpecies,
-    // so the per-unit-degeneracy calculation is well-defined without a prior SetDegAndFactor.
-    if (pba) {
-      // Build context needed for GetIni; assemble a minimal one from available data.
-      SpeciesBuildContext guess_ctx{nullptr, pba, nullptr, &settings, nullptr};
-      auto [g, d] = DegGuessFromOmegaToday(guess_ctx, Omega_dncdmdr_local);
-      SetDegAndFactor(g);
-    }
-    // If pba is null (early-construction pass), leave deg_ at 1. and let the shooting
-    // dispatch provide the correct value when DoShooting writes <instance>.deg.
+  else if (has_combined && pba != nullptr) {
+    // Combined mode: a guess, from the density per unit degeneracy (deg_ is still 1). Without
+    // pba (early-construction pass) deg_ stays 1; the shooting then writes <instance>.deg.
+    const SpeciesBuildContext guess_ctx{nullptr, pba, nullptr, &settings, nullptr};
+    SetDegAndFactor(DegGuessFromOmegaToday(guess_ctx, *Omega_dncdmdr_pending_).first);
   }
-  // else: initial mode — deg comes from ApplyDncdmInitialClosure (stashed above).
 
   // Compute dq_[i] = w_bg_[i] / f0(q_bg_[i]) (matches existing semantics)
   dq_ = ComputeDq();
@@ -308,10 +252,7 @@ std::pair<double, double> DNCDMSpecies::DegGuessFromOmegaToday(const SpeciesBuil
 // ── Background ─────────────────────────────────────────────────────────────
 
 void DNCDMSpecies::RegisterBackgroundIndices(int& index_bg) {
-  index_bg_number_   = index_bg++;
-  index_bg_rho_      = index_bg++;
-  index_bg_p_        = index_bg++;
-  index_bg_pseudo_p_ = index_bg++;
+  NCDMBaseSpecies::RegisterBackgroundIndices(index_bg);
 
   index_bg_lnf_decay_dr1_   = index_bg;
   index_bg                 += q_size();
@@ -355,7 +296,6 @@ void DNCDMSpecies::SetBackgroundInitialConditions(const BackgroundICContext& ctx
 }
 
 void DNCDMSpecies::ComputeBackground(double a, const double* pvecback_B, double* pvecback) {
-  double z       = 1. / a - 1.;
   const int q_sz = q_size();
 
   if (collision_owned_) {
@@ -437,15 +377,7 @@ void DNCDMSpecies::ComputeBackground(double a, const double* pvecback_B, double*
       pvecback[index_bg_dlnfdlnq_decay_ + i] = lnf_dlnf[q_sz + i];
       pvecback[index_bg_dlnfdlnq_sep_ + i]   = 0.;
     }
-    double number_ncdm;
-    double rho_ncdm;
-    double p_ncdm;
-    double pseudo_p_ncdm;
-    ComputeMomenta(z, &number_ncdm, &rho_ncdm, &p_ncdm, nullptr, &pseudo_p_ncdm);
-    pvecback[index_bg_number_]   = number_ncdm;
-    pvecback[index_bg_rho_]      = rho_ncdm;
-    pvecback[index_bg_p_]        = p_ncdm;
-    pvecback[index_bg_pseudo_p_] = pseudo_p_ncdm;
+    NCDMBaseSpecies::ComputeBackground(a, pvecback_B, pvecback);
     return;
   }
 
@@ -499,16 +431,7 @@ void DNCDMSpecies::ComputeBackground(double a, const double* pvecback_B, double*
     pvecback[index_bg_dlnfdlnq_sep_ + i]   = pvecback_B[index_bi_dlnfdlnq_separate_decay_ + i];
     w_bg_[i]                               = std::exp(lnf_dlnf_array[i]) * dq_[i];
   }
-
-  double number_ncdm;
-  double rho_ncdm;
-  double p_ncdm;
-  double pseudo_p_ncdm;
-  ComputeMomenta(z, &number_ncdm, &rho_ncdm, &p_ncdm, nullptr, &pseudo_p_ncdm);
-  pvecback[index_bg_number_]   = number_ncdm;
-  pvecback[index_bg_rho_]      = rho_ncdm;
-  pvecback[index_bg_p_]        = p_ncdm;
-  pvecback[index_bg_pseudo_p_] = pseudo_p_ncdm;
+  NCDMBaseSpecies::ComputeBackground(a, pvecback_B, pvecback);
 }
 
 void DNCDMSpecies::BackgroundDerivs(double /*tau*/,
@@ -549,27 +472,6 @@ void DNCDMSpecies::AddBackgroundOutput(OutputTable& row, const double* pvecback)
 }
 
 // ── Perturbations ──────────────────────────────────────────────────────────
-
-void DNCDMSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
-                                               perturb_vector* pv,
-                                               const precision* ppr,
-                                               int& index_pt,
-                                               const perturb_workspace* /*ppw*/,
-                                               int /*gauge*/) {
-  auto& layout = static_cast<NCDMBaseSpecies::PerturbLayout&>(base);
-
-  // DNCDM has no fluid approximation — always full Boltzmann hierarchy.
-  layout.l_max  = LMax(ppr);
-  layout.q_size = q_size();
-
-  layout.index_per_q.clear();
-  layout.index_per_q.reserve(layout.q_size);
-  for (int iq = 0; iq < layout.q_size; ++iq) {
-    layout.index_per_q.push_back(index_pt + iq * (layout.l_max + 1));
-  }
-
-  index_pt += layout.total_size();
-}
 
 void DNCDMSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                                  double /*tau*/,
@@ -718,7 +620,6 @@ void DNCDMSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base
 
   const double* pvecback = ctx.ppw->pvecback.data();
   for (int index_q = 0; index_q < layout.q_size; ++index_q) {
-    const int idx        = layout.index_per_q[index_q];
     const double q       = q_[index_q];
     const double epsilon = std::sqrt(q * q + ctx.a * ctx.a * M_ * M_);
     // F-space seeds F = f̄·Ψ_adiabatic, i.e. the same expressions with ∂ln f̄/∂ln q
@@ -728,18 +629,13 @@ void DNCDMSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base
                                   ? GetDlnf0Dlnq(index_q, pvecback) *
                                         std::exp(pvecback[index_bg_lnf_decay_dr1_ + index_q])
                                   : GetDlnf0Dlnq(index_q, pvecback);
-    const int lmax          = layout.l_max;
-
-    y[idx + 0] = -0.25 * ctx.delta_ur * dlnf0_dlnq;
-    if (lmax >= 1) {
-      y[idx + 1] = -epsilon / 3. / q / ctx.k * ctx.theta_ur * dlnf0_dlnq;
-    }
-    if (lmax >= 2) {
-      y[idx + 2] = -0.5 * ctx.ppw->s_l[2] * ctx.shear_ur * dlnf0_dlnq;
-    }
-    if (lmax >= 3) {
-      y[idx + 3] = -0.25 * ctx.l3_ur * dlnf0_dlnq;
-    }
+    SeedMassless(q,
+                 epsilon,
+                 dlnf0_dlnq,
+                 ctx.delta_ur,
+                 ctx.theta_ur,
+                 ctx,
+                 y + layout.index_per_q[index_q]);
   }
 }
 
@@ -799,62 +695,6 @@ BaseSpecies::StressEnergyContribution DNCDMSpecies::StressEnergy(
   se.delta_p       = delta_p_ncdm * fac / 3.;
 
   return se;
-}
-
-// Transfer sources (#309 slots, allocated by NCDMBaseSpecies but until now unfilled).
-//
-// Deliberately spelled like DrPsdSpecies::FillSources rather than NCDMSpecies::
-// FillSources: the two are algebraically identical under the base RhoPrimeOverRho
-// (-3ℋ(ρ+p)/ρ vs 3ℋ(1+w), the same number), but the parent and its two daughters are
-// summed against each other downstream to form the sector's total δ, and a sector sum
-// is only meaningful if its three terms carry the SAME gauge convention. Should the
-// decay sink ever be folded into RhoPrimeOverRho, this spelling picks it up and the
-// NCDM one silently would not.
-//
-// StressEnergy already resolves the representation split: it returns δρ from
-// RescaledPerturbations, which handles F-space (collision-owned) and Ψ-space alike and
-// carries the exp(lnN) rescaling that keeps δ = δρ/ρ meaningful after f̄ has decayed
-// below underflow. Nothing here needs to know which mode is active.
-void DNCDMSpecies::FillSources(const BaseSpecies::PerturbLayout& layout,
-                               const double* y,
-                               const double* /*dy*/,
-                               PerturbSourceContext& ctx) const {
-  if (ctx.index_md != ctx.p_mod->index_md_scalars_) {
-    return;
-  }
-  if (index_tp_delta_ < 0 && index_tp_theta_ < 0) {
-    return;
-  }
-
-  perturb_workspace* ppw   = ctx.ppw;
-  const double* pvecback   = ppw->pvecback.data();
-  const perturb_vector* pv = ppw->pv.get();
-  const auto se            = StressEnergy(layout, pv, y, pvecback, ppw);  // y at this sample
-
-  if (index_tp_delta_ >= 0) {
-    // ρ_H falls to ~1e-97 of ρ_tot at high Γ, so guard the ratio rather than assume
-    // it: both sums vanish together and the quotient is only well posed while ρ > 0.
-    const double src = (se.rho > 0.)
-                           ? se.delta_rho / se.rho -
-                                 RhoPrimeOverRho(pvecback, ctx.a_prime_over_a) * ctx.theta_over_k2
-                           : 0.;
-    ctx.p_mod->SetSourceValue(ctx.index_md,
-                              ctx.index_ic,
-                              index_tp_delta_,
-                              ctx.index_tau,
-                              ctx.index_k,
-                              src);
-  }
-  if (index_tp_theta_ >= 0) {
-    const double rho_plus_p = se.rho + se.p;
-    const double src = (rho_plus_p > 0.) ? se.rho_plus_p_theta / rho_plus_p + ctx.theta_shift : 0.;
-    ctx.p_mod->SetSourceValue(ctx.index_md,
-                              ctx.index_ic,
-                              index_tp_theta_,
-                              ctx.index_tau,
-                              ctx.index_k,
-                              src);
-  }
 }
 
 void DNCDMSpecies::AddTransferOutput(OutputTable& row,

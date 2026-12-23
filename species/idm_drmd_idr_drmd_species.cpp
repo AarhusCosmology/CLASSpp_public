@@ -72,12 +72,29 @@ void IDM_DRMD_IDR_DRMD_Species::ProcessBackgroundTable(const double* background_
   }
 }
 
+/* A part without density has neither sources nor columns. */
 void IDM_DRMD_IDR_DRMD_Species::RegisterTransferSourceIndices(int& index_tp,
                                                               const SourceRequestContext& ctx) {
-  class_define_index(index_tp_delta_idm_drmd_, ctx.wants_density && has_idm_drmd(), index_tp, 1);
-  class_define_index(index_tp_delta_idr_drmd_, ctx.wants_density && has_idr_drmd(), index_tp, 1);
-  class_define_index(index_tp_theta_idm_drmd_, ctx.wants_velocity && has_idm_drmd(), index_tp, 1);
-  class_define_index(index_tp_theta_idr_drmd_, ctx.wants_velocity && has_idr_drmd(), index_tp, 1);
+  if (has_idm_drmd()) {
+    idm_drmd_->RegisterTransferSourceIndices(index_tp, ctx);
+  }
+  if (has_idr_drmd()) {
+    idr_drmd_->RegisterTransferSourceIndices(index_tp, ctx);
+  }
+}
+
+void IDM_DRMD_IDR_DRMD_Species::AddPerturbationOutput(OutputTable& row,
+                                                      const BaseSpecies::PerturbLayout& base,
+                                                      double tau,
+                                                      const double* y,
+                                                      const PerturbationsModule& mod,
+                                                      const perturb_workspace* ppw) const {
+  if (has_idr_drmd()) {
+    idr_drmd_->AddPerturbationOutput(row, idr_drmd_layout(base), tau, y, mod, ppw);
+  }
+  if (has_idm_drmd()) {
+    idm_drmd_->AddPerturbationOutput(row, idm_drmd_layout(base), tau, y, mod, ppw);
+  }
 }
 
 void IDM_DRMD_IDR_DRMD_Species::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
@@ -136,133 +153,6 @@ void IDM_DRMD_IDR_DRMD_Species::ApplyInitialConditions(const BaseSpecies::Pertur
         y[idm_drm_lay.idx_theta] = 0.;
       }
     }
-  }
-}
-
-void IDM_DRMD_IDR_DRMD_Species::FillSources(const BaseSpecies::PerturbLayout& base,
-                                            const double* y,
-                                            const double* /*dy*/,
-                                            PerturbSourceContext& ctx) const {
-  PerturbationsModule* p_mod = ctx.p_mod;
-
-  // These sources are scalar-only
-  if (ctx.index_md != p_mod->index_md_scalars_) {
-    return;
-  }
-
-  auto set_source = [&](int index_tp, double value) {
-    p_mod->SetSourceValue(ctx.index_md, ctx.index_ic, index_tp, ctx.index_tau, ctx.index_k, value);
-  };
-
-  // ── IDM_DRMD ──────────────────────────────────────────────────────────────
-  const auto& idm_drm_src_lay = idm_drmd_layout(base);
-  const auto& idr_drm_src_lay = idr_drmd_layout(base);
-  if (index_tp_delta_idm_drmd_ >= 0) {
-    set_source(index_tp_delta_idm_drmd_,
-               y[idm_drm_src_lay.idx_delta] +
-                   3. * ctx.a_prime_over_a * ctx.theta_over_k2);  // N-body gauge correction
-  }
-
-  if (index_tp_theta_idm_drmd_ >= 0) {
-    set_source(index_tp_theta_idm_drmd_,
-               y[idm_drm_src_lay.idx_theta] + ctx.theta_shift);  // N-body gauge correction
-  }
-
-  // ── IDR_DRMD ──────────────────────────────────────────────────────────────
-  if (index_tp_delta_idr_drmd_ >= 0) {
-    set_source(index_tp_delta_idr_drmd_,
-               y[idr_drm_src_lay.idx_delta] +
-                   4. * ctx.a_prime_over_a * ctx.theta_over_k2);  // N-body gauge correction
-  }
-
-  if (index_tp_theta_idr_drmd_ >= 0) {
-    set_source(index_tp_theta_idr_drmd_,
-               y[idr_drm_src_lay.idx_theta] + ctx.theta_shift);  // N-body gauge correction
-  }
-}
-
-void IDM_DRMD_IDR_DRMD_Species::AddTransferOutput(
-    OutputTable& row,
-    const double* tk,
-    const PerturbationsModule& mod,
-    file_format fmt,
-    BaseSpecies::TransferColumnSection section) const {
-  // This composite owns its transfer slots directly, but chain anyway so a
-  // child that later registers its own is named without editing this.
-  CompositeSpecies::AddTransferOutput(row, tk, mod, fmt, section);
-  if (fmt == file_format::class_format) {
-    const perturbs* ppt = mod.GetPerturbs();
-    if (section != TransferColumnSection::velocity && ppt->has_density_transfers) {
-      if (index_tp_delta_idm_drmd_ >= 0) {
-        row.Set("d_idm_drmd", tk[index_tp_delta_idm_drmd_]);
-      }
-      if (index_tp_delta_idr_drmd_ >= 0) {
-        row.Set("d_idr_drmd", tk[index_tp_delta_idr_drmd_]);
-      }
-    }
-    if (section != TransferColumnSection::density && ppt->has_velocity_transfers) {
-      if (index_tp_theta_idm_drmd_ >= 0) {
-        row.Set("t_idm_drmd", tk[index_tp_theta_idm_drmd_]);
-      }
-      if (index_tp_theta_idr_drmd_ >= 0) {
-        row.Set("t_idr_drmd", tk[index_tp_theta_idr_drmd_]);
-      }
-    }
-  }
-}
-
-void IDM_DRMD_IDR_DRMD_Species::AddPerturbationOutput(OutputTable& row,
-                                                      const BaseSpecies::PerturbLayout& base,
-                                                      double tau,
-                                                      const double* y,
-                                                      const PerturbationsModule& mod,
-                                                      const perturb_workspace* ppw) const {
-  // Chain first (children currently publish nothing) so a child that later gains
-  // AddPerturbationOutput is picked up without editing this.
-  CompositeSpecies::AddPerturbationOutput(row, base, tau, y, mod, ppw);
-  double delta_idm_drmd = 0.;
-  double theta_idm_drmd = 0.;
-  double delta_idr_drmd = 0.;
-  double theta_idr_drmd = 0.;
-
-  const double* pvecback   = ppw->pvecback.data();
-  const double* pvecmetric = ppw->pvecmetric.data();
-  const double k           = ppw->scalar_ctx.k;
-  const double H           = pvecback[mod.GetBackgroundModule()->index_bg_H_];
-  const double a           = pvecback[mod.GetBackgroundModule()->index_bg_a_];
-  const perturbs* ppt      = mod.GetPerturbs();
-
-  const auto& idm_drm_pr_lay = idm_drmd_layout(base);
-  const auto& idr_drm_pr_lay = idr_drmd_layout(base);
-
-  if (has_idm_drmd()) {
-    delta_idm_drmd = y[idm_drm_pr_lay.idx_delta];
-    theta_idm_drmd = y[idm_drm_pr_lay.idx_theta];
-  }
-  if (has_idr_drmd()) {
-    delta_idr_drmd = y[idr_drm_pr_lay.idx_delta];
-    theta_idr_drmd = y[idr_drm_pr_lay.idx_theta];
-  }
-
-  if (ppt->gauge == possible_gauges::synchronous) {
-    const double alpha = pvecmetric[ppw->index_mt_alpha];
-    if (has_idm_drmd()) {
-      delta_idm_drmd -= 3. * H * a * alpha;
-      theta_idm_drmd += k * k * alpha;
-    }
-    if (has_idr_drmd()) {
-      delta_idr_drmd -= 4. * H * a * alpha;
-      theta_idr_drmd += k * k * alpha;
-    }
-  }
-
-  if (has_idr_drmd()) {
-    row.Set("delta_idr_drmd", delta_idr_drmd);
-    row.Set("theta_idr_drmd", theta_idr_drmd);
-  }
-  if (has_idm_drmd()) {
-    row.Set("delta_idm_drmd", delta_idm_drmd);
-    row.Set("theta_idm_drmd", theta_idm_drmd);
   }
 }
 

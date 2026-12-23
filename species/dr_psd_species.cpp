@@ -298,14 +298,11 @@ double DrPsdSpecies::ThermalF0(double q) const {
 // ─────────────────────────────────────────────────────────────────────────────
 
 void DrPsdSpecies::RegisterBackgroundIndices(int& index_bg) {
-  index_bg_number_    = index_bg++;
-  index_bg_rho_       = index_bg++;
-  index_bg_p_         = index_bg++;
-  index_bg_pseudo_p_  = index_bg++;
-  index_bg_f_         = index_bg;
-  index_bg           += N_q_bg_;
-  index_bg_dfdlnq_    = index_bg;
-  index_bg           += N_q_bg_;
+  NCDMBaseSpecies::RegisterBackgroundIndices(index_bg);
+  index_bg_f_       = index_bg;
+  index_bg         += N_q_bg_;
+  index_bg_dfdlnq_  = index_bg;
+  index_bg         += N_q_bg_;
 }
 
 void DrPsdSpecies::RegisterIntegrationIndices(int& index_bi) {
@@ -413,21 +410,14 @@ void DrPsdSpecies::ComputeBackground(double a, const double* pvecback_B, double*
   for (int i = 0; i < N; ++i) {
     pvecback[index_bg_dfdlnq_ + i] = f_df[N + i];
   }
-
-  double number;
-  double rho;
-  double p;
-  double pseudo_p;
-  ComputeMomenta(1. / a - 1., &number, &rho, &p, nullptr, &pseudo_p);  // M_ = 0 ⇒ ε = q
-  pvecback[index_bg_number_]   = number;
-  pvecback[index_bg_rho_]      = rho;
-  pvecback[index_bg_p_]        = p;
-  pvecback[index_bg_pseudo_p_] = pseudo_p;
+  NCDMBaseSpecies::ComputeBackground(a, pvecback_B, pvecback);
 }
 
 void DrPsdSpecies::AddBackgroundOutput(OutputTable& row, const double* pvecback) const {
   const std::string nm = ColumnLabel();
-  row.Set("(.)number_dr_" + nm, Number(pvecback));
+  // The number is published so that n_H + ½(n_φ + n_l) = const (arXiv:2011.01502 fig. 11) can
+  // be read off the background table.
+  row.Set("(.)number_dr_" + nm, pvecback[index_bg_number_]);
   row.Set("(.)rho_dr_" + nm, Rho(pvecback));
   row.Set("(.)p_dr_" + nm, P(pvecback));
   for (int i = 0; i < N_q_bg_; ++i) {
@@ -487,22 +477,12 @@ void DrPsdSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
                                                int& index_pt,
                                                const perturb_workspace* /*ppw*/,
                                                int /*gauge*/) {
-  auto& layout = static_cast<NCDMBaseSpecies::PerturbLayout&>(base);
-
-  // No fluid approximation (design §5 excludes dr_psd): always full hierarchy.
-  layout.l_max = LMax(ppr);
   // In the reduced representation the "q" index counts MOMENTS, not grid points. That
   // is the whole cost saving, and it is safe because eps = q makes the free-streaming
   // coefficient q-independent, so every moment obeys the same hierarchy exactly.
-  layout.q_size = reduced() ? reduced_moments_ : q_size();
-
-  layout.index_per_q.clear();
-  layout.index_per_q.reserve(layout.q_size);
-  for (int iq = 0; iq < layout.q_size; ++iq) {
-    layout.index_per_q.push_back(index_pt + iq * (layout.l_max + 1));
-  }
-
-  index_pt += layout.total_size();
+  static_cast<PerturbLayout&>(base).Assign(LMax(ppr),
+                                           reduced() ? reduced_moments_ : q_size(),
+                                           index_pt);
 }
 
 void DrPsdSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
@@ -594,41 +574,20 @@ void DrPsdSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base
     double D[kMaxReducedMoments] = {0.};
     ReducedDriver(pvecback, D);
     for (int j = 0; j < layout.q_size; ++j) {
-      const int idx  = layout.index_per_q[j];
-      const int lmax = layout.l_max;
-      y[idx + 0]     = -0.25 * ctx.delta_ur * D[j];
-      if (lmax >= 1) {
-        y[idx + 1] = -1. / 3. / ctx.k * ctx.theta_ur * D[j];
-      }
-      if (lmax >= 2) {
-        y[idx + 2] = -0.5 * ctx.ppw->s_l[2] * ctx.shear_ur * D[j];
-      }
-      if (lmax >= 3) {
-        y[idx + 3] = -0.25 * ctx.l3_ur * D[j];
-      }
+      SeedMassless(1., 1., D[j], ctx.delta_ur, ctx.theta_ur, ctx, y + layout.index_per_q[j]);
     }
     return;
   }
 
   for (int index_q = 0; index_q < layout.q_size; ++index_q) {
-    const int idx  = layout.index_per_q[index_q];
-    const int lmax = layout.l_max;
-
-    const double q       = q_[index_q];
-    const double epsilon = std::sqrt(q * q + ctx.a * ctx.a * M_ * M_);  // = q
-    // PT index -> BG column (see PerturbDerivs).
-    const double df0_dlnq = pvecback[index_bg_dfdlnq_ + bg_index(index_q)];  // ∂f̄/∂lnq
-
-    y[idx + 0] = -0.25 * ctx.delta_ur * df0_dlnq;
-    if (lmax >= 1) {
-      y[idx + 1] = -epsilon / 3. / q / ctx.k * ctx.theta_ur * df0_dlnq;
-    }
-    if (lmax >= 2) {
-      y[idx + 2] = -0.5 * ctx.ppw->s_l[2] * ctx.shear_ur * df0_dlnq;
-    }
-    if (lmax >= 3) {
-      y[idx + 3] = -0.25 * ctx.l3_ur * df0_dlnq;
-    }
+    // PT index -> BG column (see PerturbDerivs); epsilon = q.
+    SeedMassless(q_[index_q],
+                 q_[index_q],
+                 pvecback[index_bg_dfdlnq_ + bg_index(index_q)],
+                 ctx.delta_ur,
+                 ctx.theta_ur,
+                 ctx,
+                 y + layout.index_per_q[index_q]);
   }
 }
 
@@ -690,67 +649,6 @@ BaseSpecies::StressEnergyContribution DrPsdSpecies::StressEnergy(
   se.delta_p          = fac * s_dp / 3.;
   se.rho_plus_p_shear = fac * (2. / 3.) * s_shear;
   return se;
-}
-
-void DrPsdSpecies::FillSources(const BaseSpecies::PerturbLayout& base,
-                               const double* y,
-                               const double* /*dy*/,
-                               PerturbSourceContext& ctx) const {
-  if (ctx.index_md != ctx.p_mod->index_md_scalars_) {
-    return;
-  }
-  if (index_tp_delta_ < 0 && index_tp_theta_ < 0) {
-    return;
-  }
-
-  const auto& layout     = static_cast<const NCDMBaseSpecies::PerturbLayout&>(base);
-  const double* pvecback = ctx.ppw->pvecback.data();
-  const double rho       = Rho(pvecback);
-  const double p         = P(pvecback);
-  const double a2        = ctx.a2;
-  const double k         = ctx.k;
-
-  double s_drho  = 0.;
-  double s_theta = 0.;
-  if (reduced() && layout.q_size > 0 && !layout.index_per_q.empty()) {
-    s_drho  = ReducedEnergyAtL(layout, y, 0);
-    s_theta = ReducedEnergyAtL(layout, y, 1);
-  }
-  else if (layout.q_size > 0 && !layout.index_per_q.empty()) {
-    for (int iq = 0; iq < layout.q_size; ++iq) {
-      const double q        = q_[iq];
-      const double q2       = q * q;
-      const double epsilon  = std::sqrt(q2 + a2 * M_ * M_);  // = q
-      const int idx         = layout.index_per_q[iq];
-      const double w0       = dq_[iq];  // unnormalized state: y IS δf (see StressEnergy)
-      s_drho               += w0 * q2 * epsilon * y[idx];
-      s_theta              += w0 * q2 * q * y[idx + 1];
-    }
-  }
-  const double fac = factor_ / (a2 * a2);
-
-  if (index_tp_delta_ >= 0) {
-    const double delta = (rho > 0.) ? fac * s_drho / rho : 0.;
-    const double src =
-        (rho > 0.) ? delta - RhoPrimeOverRho(pvecback, ctx.a_prime_over_a) * ctx.theta_over_k2 : 0.;
-    ctx.p_mod->SetSourceValue(ctx.index_md,
-                              ctx.index_ic,
-                              index_tp_delta_,
-                              ctx.index_tau,
-                              ctx.index_k,
-                              src);
-  }
-  if (index_tp_theta_ >= 0) {
-    const double rho_plus_p = rho + p;
-    const double theta      = (rho_plus_p > 0.) ? fac * k * s_theta / rho_plus_p : 0.;
-    const double src        = (rho_plus_p > 0.) ? theta + ctx.theta_shift : 0.;
-    ctx.p_mod->SetSourceValue(ctx.index_md,
-                              ctx.index_ic,
-                              index_tp_theta_,
-                              ctx.index_tau,
-                              ctx.index_k,
-                              src);
-  }
 }
 
 void DrPsdSpecies::AddTransferOutput(OutputTable& row,
