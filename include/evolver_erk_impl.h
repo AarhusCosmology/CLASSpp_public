@@ -70,12 +70,13 @@ inline void Stages(std::integer_sequence<int, i...> /*unused*/,
                    int neq,
                    double* ytemp,
                    double* ynew) {
-  constexpr int s = Tab::kStages;
   (
       [&] {
+        // Tab::kStages, not a constant of Stages: MSVC cannot use one of those as an argument here.
         constexpr int stage = i + 1;
-        double* state       = (Tab::kFsal && stage == s - 1) ? ynew : ytemp;
-        Combine<Tab::A, stage * s>(std::make_integer_sequence<int, stage>{}, y, h, k, neq, state);
+        constexpr int row   = stage * Tab::kStages;
+        double* state       = (Tab::kFsal && stage == Tab::kStages - 1) ? ynew : ytemp;
+        Combine<Tab::A, row>(std::make_integer_sequence<int, stage>{}, y, h, k, neq, state);
         derivs(t + Tab::c[stage] * h, state, k[stage]);
       }(),
       ...);
