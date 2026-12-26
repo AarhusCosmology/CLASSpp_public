@@ -100,19 +100,13 @@ DNCDM_DR_Species::DNCDM_DR_Species(std::unique_ptr<DNCDMSpecies> dncdm_arg,
   children_.push_back(std::move(dr_sp));
 }
 
-void DNCDM_DR_Species::BackgroundDerivs(double tau,
-                                        const double* y,
-                                        double* dy,
-                                        const double* pvecback) {
-  // Children handle their own dilution terms (and DNCDM's distribution function decay)
-  CompositeSpecies::BackgroundDerivs(tau, y, dy, pvecback);
-
-  // DNCDM->DR decay source
-  const double a      = pvecback[bgm_->index_bg_a_];
-  const double M_ncdm = dncdm_->GetMass();
-  const double Gamma  = dncdm_->Gamma();
-
-  dy[dr_sp_->bi_rho_index()] += a * Gamma * M_ncdm * pvecback[dncdm_->bg_number_index()];
+void DNCDM_DR_Species::ComputeBackground(double a, const double* pvecback_B, double* pvecback) {
+  CompositeSpecies::ComputeBackground(a, pvecback_B, pvecback);
+  // The parent's rest-mass density M n is injected, NOT its energy density rho: the two differ by
+  // <eps>/(aM), which is huge while the parent is relativistic, i.e. at the initial conditions.
+  dr_sp_->SetInjection(pvecback,
+                       a * dncdm_->Gamma() * dncdm_->GetMass() *
+                           pvecback[dncdm_->bg_number_index()]);
 }
 
 // ── Perturbation layout-based overrides ───────────────────────────────────────
@@ -138,9 +132,9 @@ void DNCDM_DR_Species::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbL
   dncdm_->PerturbSynchronousToNewtonian(dncdm_layout(base),
                                         y,
                                         ctx);  // NCDMBaseSpecies per-q transform
-  const double* pvecback = ctx.ppw->pvecback.data();
-  const double M_ncdm    = dncdm_->GetMass();
-  const double Gamma     = dncdm_->Gamma();
+  const auto& my      = static_cast<const CompositeSpecies::PerturbLayout&>(base);
+  const double M_ncdm = dncdm_->GetMass();
+  const double Gamma  = dncdm_->Gamma();
 
   // Parent: the per-q transform above is the stable-NCDM one, in which f-bar(q) is
   // constant in conformal time. The decaying parent's is not. The convention here
@@ -150,7 +144,7 @@ void DNCDM_DR_Species::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbL
   //   Psi_0 += -alpha a^2 M Gamma / eps
   // (the per-q analogue of DCDM's -alpha a Gamma inside RhoPrimeOverRho). This
   // species runs only in Psi-space: the F-space representation belongs to the
-  // inverse-decay composite, which is synchronous-gauge only.
+  // inverse-decay composite, whose species shift themselves.
   const auto& dncdm_lay = dncdm_layout(base);
   for (int iq = 0; iq < dncdm_lay.q_size; ++iq) {
     const double q                = dncdm_->GetQ()[iq];
@@ -158,18 +152,7 @@ void DNCDM_DR_Species::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbL
     y[dncdm_lay.index_per_q[iq]] -= ctx.alpha * ctx.a * ctx.a * M_ncdm * Gamma / epsilon;
   }
 
-  // Daughters: delta_N = delta_S + alpha rho_dr'/rho_dr (same convention), with
-  //   rho_dr' = -4 aH rho_dr + a Gamma M n_parent      (BackgroundDerivs above),
-  // so PerturbNewtonianReseed's (-4 aH + decay_corr) alpha needs
-  // decay_corr = +a Gamma M n / rho_dr. It is the parent's rest-mass
-  // density M n that is injected, NOT its energy density rho: the two differ by
-  // <eps>/(aM), which is huge while the parent is relativistic -- i.e. exactly when
-  // the initial conditions are set (rho_dr itself grows from zero there, so the
-  // correction is O(aH) with M n and orders of magnitude larger with rho).
-  const double rho_dr = dr_sp_->Rho(pvecback);
-  const double decay_corr =
-      (rho_dr > 0.) ? ctx.a * Gamma * M_ncdm * pvecback[dncdm_->bg_number_index()] / rho_dr : 0.;
-  dr_sp_->PerturbNewtonianReseed(dr_layout(base), y, ctx, decay_corr);
+  dr_sp_->PerturbSynchronousToNewtonian(*my.child_layouts[kDr], y, ctx);
 }
 
 // ── Coupling derivs ───────────────────────────────────────────────────────────

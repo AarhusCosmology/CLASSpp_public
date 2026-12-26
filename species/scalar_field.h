@@ -121,6 +121,9 @@ class ScalarFieldSpecies : public BaseSpecies {
     int idx_phi = -1;  // delta_phi
     // Synchronous: delta_phi'. Newtonian: q = delta_phi' - phi'_bg (psi + 3 phi).
     int idx_phi_prime = -1;
+    // The velocity of the dark matter the field exchanges momentum with (beta != 0), set by the
+    // composite that couples them.
+    int idx_theta_coupled = -1;
   };
 
   std::unique_ptr<BaseSpecies::PerturbLayout> CreatePerturbLayout() const override {
@@ -186,6 +189,16 @@ class ScalarFieldSpecies : public BaseSpecies {
   double ComputeShootingResidual(const ShootingResidualContext& ctx,
                                  const ShootingTarget& target) const override;
 
+  /** delta_phi' - phi'_bg psi, the perturbation of the field's derivative along proper time, in
+   *  either gauge. In the Newtonian gauge the state is q = delta_phi' - phi'_bg (psi + 3 phi), so
+   *  this is q + 3 phi'_bg phi: psi, and with it the total shear, drops out of the stress-energy.
+   *  The scalar field can then be summed in any order, also as the child of a composite. See
+   *  docs/superpowers/specs/2026-12-26-newtonian-gauge-remaining-species-design.md */
+  double DeltaPhiDot(const PerturbLayout& layout,
+                     const perturb_vector* pv,
+                     const double* y,
+                     const double* pvecback,
+                     const perturb_workspace* ppw) const;
   StressEnergyContribution StressEnergy(const BaseSpecies::PerturbLayout& base,
                                         const perturb_vector* pv,
                                         const double* y,

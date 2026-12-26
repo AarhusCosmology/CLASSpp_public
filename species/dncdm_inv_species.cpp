@@ -307,6 +307,11 @@ Named DNCDMInvSpecies::Create(std::unique_ptr<DNCDMSpecies> parent,
     WarnTableSpacingUnset(name, gamma_kms_mpc);
   }
   composite->background_verbose_ = ctx.pfc->get_or("background_verbose", 0);
+  if (NeedsExchangeRates(*ctx.pfc)) {
+    composite->parent_->SetPublishesRate(true);
+    composite->fermion_->SetPublishesRate(true);
+    composite->boson_->SetPublishesRate(true);
+  }
 
   // Diagnostic only: the per-multipole sector moments alpha_l is measured from.
   // A plain flag, not severe -- an unrecognised value simply means "off", and being
@@ -435,11 +440,41 @@ void DNCDMInvSpecies::BackgroundDerivs(double tau,
                                        double* dy,
                                        const double* pvecback) {
   CompositeSpecies::BackgroundDerivs(tau, y, dy, pvecback);  // parent/daughters: no-op sources
+  if (parent_->bg_dfdtau_index() >= 0) {
+    // Published by FinalizeBackground at this state.
+    for (int i = 0; i < parent_->q_size(); ++i) {
+      dy[parent_->bi_f_parent_index() + i] = pvecback[parent_->bg_dfdtau_index() + i] *
+                                             DNCDMSpecies::kFScale;
+    }
+    for (const DrPsdSpecies* daughter : {fermion_, boson_}) {
+      for (int i = 0; i < daughter->q_size_bg(); ++i) {
+        dy[daughter->bi_f_index() + i] = pvecback[daughter->bg_dfdtau_index() + i];
+      }
+    }
+    return;
+  }
   // a'/a drives the kernel's stiffness cap; the background and perturbation legs
   // MUST pass the same quantity or f-bar and delta-f would evolve under different
   // effective rates, i.e. two different physical models.
   const double a_bg = pvecback[bgm_->index_bg_a_];
   ApplyKernelBackgroundDerivs(a_bg, y, dy, a_bg * pvecback[bgm_->index_bg_H_]);
+}
+
+void DNCDMInvSpecies::FinalizeBackground(double a,
+                                         double H,
+                                         const double* pvecback_B,
+                                         double* pvecback) {
+  CompositeSpecies::FinalizeBackground(a, H, pvecback_B, pvecback);
+  if (parent_->bg_dfdtau_index() < 0) {
+    return;
+  }
+  EvaluateBackgroundKernel(a, pvecback_B, a * H);
+  const double kappa = KappaStoredToBare();
+  for (size_t i = 0; i < df_H_.size(); ++i) {
+    pvecback[parent_->bg_dfdtau_index() + i] = df_H_[i] / kappa;
+  }
+  std::copy(df_l_.begin(), df_l_.end(), pvecback + fermion_->bg_dfdtau_index());
+  std::copy(df_phi_.begin(), df_phi_.end(), pvecback + boson_->bg_dfdtau_index());
 }
 
 void DNCDMInvSpecies::BackgroundDerivsDiagonal(double tau,
@@ -1462,14 +1497,16 @@ void DNCDMInvSpecies::AddPerturbationOutput(OutputTable& row,
     const double H     = pvecback[mod.GetBackgroundModule()->index_bg_H_];
     const double k     = ppw->scalar_ctx.k;
     const double alpha = ppw->pvecmetric[ppw->index_mt_alpha];
-    auto to_newt       = [&](double& d, double& t, double rho, double p) {
-      d -= 3. * a * H * (1. + ((rho > 0.) ? p / rho : 0.)) * alpha;
+    auto to_newt       = [&](double& d, double& t, const StressEnergyContribution& se) {
+      d += ((se.rho > 0.) ? (se.rho_prime_excess - 3. * a * H * (se.rho + se.p)) / se.rho
+                          : -3. * a * H) *
+           alpha;
       t += k * k * alpha;
     };
-    to_newt(d_sec, t_sec, tot.rho, tot.p);
-    to_newt(d_H, t_H, se_H.rho, se_H.p);
-    to_newt(d_l, t_l, se_l.rho, se_l.p);
-    to_newt(d_phi, t_phi, se_phi.rho, se_phi.p);
+    to_newt(d_sec, t_sec, tot);
+    to_newt(d_H, t_H, se_H);
+    to_newt(d_l, t_l, se_l);
+    to_newt(d_phi, t_phi, se_phi);
   }
   // Total first (the measured quantity), then the decomposition: the thesis' own
   // footnote flags that the a⁴Π_νφ notation hides a parent contribution which is

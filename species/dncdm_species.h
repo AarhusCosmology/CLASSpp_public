@@ -81,6 +81,20 @@ class DNCDMSpecies : public NCDMBaseSpecies {
   int bi_f_parent_index() const {
     return index_bi_f_parent_;
   }
+  /** Publish df/dtau per bin at fixed q, which the composite fills (collision-owned mode). The
+   *  Newtonian gauge needs it: the collisions run on proper time, (1 + psi) dtau. */
+  void SetPublishesRate(bool v) {
+    publishes_rate_ = v;
+  }
+  /** With the decays; without the collisions when their rate is not published. */
+  double PPrime(double a,
+                double H,
+                const double* pvecback_B,
+                const double* pvecback) const override;
+  /** -1 unless published. */
+  int bg_dfdtau_index() const {
+    return index_bg_dfdtau_;
+  }
 
   // ── Background ──────────────────────────────────────────────────────────
   void RegisterBackgroundIndices(int& index_bg) override;
@@ -98,6 +112,11 @@ class DNCDMSpecies : public NCDMBaseSpecies {
                      double* dy,
                      const perturb_parameters_and_workspace& ppaw) const override;
 
+  /** Collision-owned: the shift of F = delta f at a fixed physical momentum, which the published
+   *  rate enters. Otherwise the base class's, to which DNCDM_DR_Species adds the decay's. */
+  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
+                                     double* y,
+                                     const PerturbIcContext& ctx) override;
   void ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
                               double* y,
                               const PerturbIcContext& ctx) override;
@@ -279,4 +298,6 @@ class DNCDMSpecies : public NCDMBaseSpecies {
   int index_bg_lnf_decay_dr1_  = -1;
   int index_bg_dlnfdlnq_decay_ = -1;
   int index_bg_dlnfdlnq_sep_   = -1;
+  int index_bg_dfdtau_         = -1;
+  bool publishes_rate_         = false;
 };

@@ -27,8 +27,7 @@ void DNCDMSector::RequireKernelSetup(const DNCDMSpecies& parent,
                                      const char* representation) {
   const std::string& name = parent.name();
 
-  // The collision terms are written in the synchronous gauge and for scalars only.
-  RequireSynchronousGauge(*ctx.pfc, "species '" + name + "': " + representation);
+  // The collision terms are written for scalars only.
   if (auto modes = ctx.pfc->get<std::string>("modes")) {
     class_test_severe(modes->find_first_of("tT") != std::string::npos,
                       "species '%s': %s does not support tensor modes",

@@ -38,7 +38,11 @@ DCDM_WDM_Species::DCDM_WDM_Species(std::unique_ptr<WdmDecayProductSpecies> wdm_a
 void DCDM_WDM_Species::ComputeBackground(double a, const double* pvecback_B, double* pvecback) {
   CompositeSpecies::ComputeBackground(a, pvecback_B, pvecback);
   // Injection columns need rho_dcdm, so they are written after the child loop.
-  wdm_->FillInjection(a, dcdm_->Rho(pvecback), pvecback + wdm_->bg_inj_index(), nullptr);
+  const int slope = wdm_->bg_dinjdlnq_index();
+  wdm_->FillInjection(a,
+                      dcdm_->Rho(pvecback),
+                      pvecback + wdm_->bg_inj_index(),
+                      (slope >= 0) ? pvecback + slope : nullptr);
 }
 
 void DCDM_WDM_Species::BackgroundDerivs(double tau,
@@ -183,11 +187,6 @@ std::vector<Named> DCDM_WDM_Species::CreateAll(const SpeciesBuildContext& ctx) {
     return result;
   }
 
-  // Synchronous gauge only (the l=1 injection source and the gauge transform of
-  // the injected distribution are not implemented; the reference paper works in
-  // synchronous gauge).
-  RequireSynchronousGauge(*ctx.pfc, std::string(kTypeName));
-
   result.reserve(instances.size());
   for (const auto& nm : instances) {
     (void) ctx.pfc->get<std::string>(nm + ".type");  // mark consumed
@@ -231,10 +230,29 @@ void DCDM_WDM_Species::AddCouplingDerivs(double /*tau*/,
     return;
   }
 
-  const double* pvecback  = ppw->pvecback.data();
-  const double delta_dcdm = y[dcdm_lay.idx_delta];
-  const int inj0          = wdm_->bg_inj_index();
+  const PerturbScalarContext& ctx = ppw->scalar_ctx;
+  const double* pvecback          = ppw->pvecback.data();
+  const int inj0                  = wdm_->bg_inj_index();
+  /* The decays run on the parent's proper time: psi = metric_euler/k^2, 0 in the synchronous
+     gauge. */
+  const double source = y[dcdm_lay.idx_delta] + ctx.metric_euler / ctx.k2;
   for (int iq = 0; iq < wdm_lay.q_size; ++iq) {
-    dy[wdm_lay.index_per_q[iq]] += pvecback[inj0 + iq] * delta_dcdm;
+    dy[wdm_lay.index_per_q[iq]] += pvecback[inj0 + iq] * source;
+  }
+  if (ctx.gauge == static_cast<int>(possible_gauges::synchronous)) {
+    return;  // the parent is at rest
+  }
+  /* A parent with velocity v emits isotropically in its own frame. The rate per unit time J is
+     S(E')/E there with E' = E - p v mu, so J -> J - v mu [(q/eps) J + (eps/q) dJ/dln q], and v mu
+     stands for theta/(3k) in psi_1 (as in the boost of the initial conditions). FillInjection's
+     dJ/dln q makes the momentum this injects, sum dq q^3 psi_1', equal to theta/3k times the
+     energy, bin sums included. */
+  const double theta_over_3k = y[dcdm_lay.idx_theta] / (3. * ctx.k);
+  const int slope0           = wdm_->bg_dinjdlnq_index();
+  for (int iq = 0; iq < wdm_lay.q_size; ++iq) {
+    const double q                   = wdm_->q()[iq];
+    const double q_over_e            = q / std::sqrt(q * q + ctx.a2 * wdm_->M() * wdm_->M());
+    dy[wdm_lay.index_per_q[iq] + 1] -= theta_over_3k * (q_over_e * pvecback[inj0 + iq] +
+                                                        pvecback[slope0 + iq] / q_over_e);
   }
 }

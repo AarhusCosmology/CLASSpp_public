@@ -53,7 +53,7 @@ class DNCDMSector : public CompositeSpecies {
   explicit DNCDMSector(DNCDMSpecies* parent);
 
   /** What the two representations driven by DecayTransitionKernel (psd and proxy) ask of the
-   *  input: synchronous gauge, no tensors, and a parent with one momentum grid and a single
+   *  input: no tensors, and a parent with one momentum grid and a single
    *  Fermi-Dirac distribution. `representation` names the asker in the messages. */
   static void RequireKernelSetup(const DNCDMSpecies& parent,
                                  const SpeciesBuildContext& ctx,

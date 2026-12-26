@@ -2699,22 +2699,6 @@ class TestReviewRegressions(TestClass):
         }
         self._assert_compute_succeeds(scenario)
 
-    def test_type3_newtonian_rejected(self):
-        # Type3Species::SupportsNewtonianGauge() is false, so the perturbation module
-        # refuses Newtonian gauge before integrating anything, for any nonzero beta.
-        scenario = {
-            'output': 'tCl',
-            'gauge': 'newtonian',
-            'Omega_fld': 0,
-            'Omega_scf': 0.7,
-            'attractor_ic_scf': 'no',
-            'scf_parameters': '1, 1.22',
-            'scf_veta': -0.5,
-        }
-        self.cosmo.set(dict(self.verbose, **scenario))
-        with self.assertRaises(Exception):
-            self.cosmo.compute()
-
     def test_type3_beta_zero_unset_is_plain_scf(self):
         # scf_veta absent => no composite => plain CDM + scalar field via the
         # default exponential-quintessence potential + attractor ICs (unchanged).

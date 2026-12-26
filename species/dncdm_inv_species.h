@@ -39,7 +39,7 @@ class BackgroundModule;
  * instead, so the decay-only path is untouched.
  *
  * Children order (the child_layouts contract, #358): kParent=0, kFermion=1,
- * kBoson=2. Synchronous gauge only; no tensors, no fluid approximation for the
+ * kBoson=2. No tensors, no fluid approximation for the
  * coupled trio (all guarded at Create). The parent must be a single momentum grid
  * (q_size == q_size_bg), also guarded at Create.
  */
@@ -99,6 +99,10 @@ class DNCDMInvSpecies : public DNCDMSector {
   // ── Background ─────────────────────────────────────────────────────────────
   void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
 
+  /** When rho' is needed (NeedsExchangeRates): publishes the kernel's rates in the children's columns, where
+   *  BackgroundDerivs reads them back instead of running the kernel a second time. */
+  void FinalizeBackground(double a, double H, const double* pvecback_B, double* pvecback) override;
+
   /** The collision's per-bin self-coupling, for the exponential evolver. This is the
    *  stiff part of the whole background system: diag_H -> -a*Gamma, which is what
    *  sets rkdp45's step (h*lambda = 3.0 against a stability radius of 3.3) for the
@@ -123,7 +127,8 @@ class DNCDMInvSpecies : public DNCDMSector {
    *  phase contract). Adds the kernel per-ℓ collision operator (ℓ ≤ l_max_dncdm_col).
    *  All THREE species evolve the unnormalized F = δf (#386), so the operator output
    *  is used verbatim and no −(f̄̇/f̄)Ψ dilution term appears anywhere: in F-space it
-   *  cancels structurally. Synchronous, scalar only. */
+   *  cancels structurally. Scalar only; the lapse term of the Newtonian gauge is the
+   *  children's (SetPublishesRate). */
   void AddCouplingDerivs(double tau,
                          const double* y,
                          double* dy,

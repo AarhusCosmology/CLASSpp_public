@@ -110,10 +110,9 @@ class IDM_DRMD_IDR_DRMD_Species : public CompositeSpecies {
   // sync->Newtonian use the generic CompositeSpecies child loops. Only
   // composite-specific logic is overridden.
 
-  /** The DRMD coupling is coded in synchronous gauge, and for adiabatic modes only. */
-  bool SupportsNewtonianGauge() const override {
-    return false;
-  }
+  /** The initial conditions are for adiabatic modes only. The coupling holds in both gauges: the
+   *  slip theta_idr - theta_idm, and k^2 delta_idr/4 + aH theta in the tight coupling, are gauge
+   *  invariant. */
   bool SupportsIsocurvatureInitialConditions() const override {
     return false;
   }

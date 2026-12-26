@@ -126,8 +126,8 @@ void MatchUlaBackground(double m, double H, double dH_dlna, double phi, double u
  * steps at the switch from the field's to rho_ef, which differs from it by up to (3/2)(H/m) of
  * it: the cycle average that rho_ef is.
  *
- * Perturbations (synchronous gauge only): delta_phi, delta_phi' before the switch, sourced by
- * -(h'/2) phi'; after it a generalised-dark-matter fluid with c_s^2 = c_{s phi}^2 + (5/4)(H/m)^2,
+ * Perturbations: delta_phi and delta_phi' before the switch, sourced by -(h'/2) phi' (in the
+ * Newtonian gauge the second is ScalarFieldSpecies' q); after it a generalised-dark-matter fluid with c_s^2 = c_{s phi}^2 + (5/4)(H/m)^2,
  * c_{s phi} = (am/k)(sqrt(1 + (k/am)^2) - 1), and c_a^2 from w, seeded by the same matching of
  * delta_phi_{c,s} (their eqs. 3.6-3.8 and 3.15-3.16). Adiabatic initial conditions only: the
  * field is shifted in time with the photons, delta_phi = -phi' delta_g/(4 aH), which is 0 while it
@@ -161,9 +161,11 @@ class UltraLightAxionSpecies : public BaseSpecies {
   const UlaSolution& solution() const {
     return solution_;
   }
-  double PhiPrime(const double* pvecback) const {
-    return pvecback[index_bg_phi_prime_];
-  }
+  /** The field and its conformal derivative before the switch, from the private solution. The
+   *  perturbations read them here and not in the background table: the columns change from the
+   *  field to the fluid at the switch, and the table's splines mix the two in the interval that
+   *  holds it (0.01 in ln a). */
+  void FieldAt(double a, double& phi, double& phi_prime) const;
 
   double GetOmega0() const override;
   /** phi_ini, and z_switch once it switches. */
@@ -171,9 +173,6 @@ class UltraLightAxionSpecies : public BaseSpecies {
   /** Refuses: its own solve did not see a species built after it. */
   double BackgroundDensityOverH0Sq(double a, double H0) const override;
 
-  bool SupportsNewtonianGauge() const override {
-    return false;
-  }
   bool SupportsIsocurvatureInitialConditions() const override {
     return false;
   }
@@ -240,6 +239,9 @@ class UltraLightAxionSpecies : public BaseSpecies {
   void ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
                               double* y,
                               const PerturbIcContext& ctx) override;
+  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
+                                     double* y,
+                                     const PerturbIcContext& ctx) override;
   void CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
                                      const BaseSpecies::PerturbLayout& new_base,
                                      const double* old_y,
@@ -277,10 +279,19 @@ class UltraLightAxionSpecies : public BaseSpecies {
                           double& theta) const;
 
  private:
+  /** delta_phi' - phi'_bg psi in either gauge, before the switch (ScalarFieldSpecies::DeltaPhiDot). */
+  double DeltaPhiDot(const PerturbLayout& layout,
+                     const perturb_vector* pv,
+                     const double* y,
+                     double phi_prime,
+                     const perturb_workspace* ppw) const;
+  /** The effective fluid's w and adiabatic c_a^2, from the private solution as FieldAt. */
+  void FluidAt(double a, double& w, double& ca2) const;
+
   /** The density contrast and velocity divergence in either regime (theta 0 where phi' = 0). */
   void DeltaTheta(const PerturbLayout& layout,
                   const double* y,
-                  const double* pvecback,
+                  const perturb_workspace* ppw,
                   double k,
                   double& delta,
                   double& theta) const;
@@ -293,7 +304,6 @@ class UltraLightAxionSpecies : public BaseSpecies {
   int index_bg_phi_       = -1;
   int index_bg_phi_prime_ = -1;
   int index_bg_w_         = -1;  ///< p/rho (the fluid's w after the switch)
-  int index_bg_ca2_       = -1;  ///< the fluid's adiabatic sound speed (0 before the switch)
   int index_tp_delta_     = -1;
   int index_tp_theta_     = -1;
 };

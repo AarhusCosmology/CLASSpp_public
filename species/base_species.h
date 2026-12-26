@@ -409,7 +409,7 @@ class BaseSpecies {
                                         perturb_workspace* /*ppw*/) const {}
 
   /** The scalar stress-energy contribution of one species at one ODE step
-   *  (Ma & Bertschinger). Returned by value: six doubles, RVO'd into registers
+   *  (Ma & Bertschinger). Returned by value: seven doubles, RVO'd into registers
    *  at -O3 (the by-reference accumulator variant was measured to give nothing). */
   struct StressEnergyContribution {
     double rho              = 0.;  // background ρ
@@ -418,6 +418,12 @@ class BaseSpecies {
     double rho_plus_p_theta = 0.;  // (ρ+P)θ
     double delta_p          = 0.;  // δp
     double rho_plus_p_shear = 0.;  // (ρ+P)σ
+    /** ρ' + 3ℋ(ρ+P), the energy the species receives from others: 0 for a stable one. The comoving
+     *  matter density δρ − ρ'θ/k² needs it (perturb_matter_sources), so in the Newtonian gauge a
+     *  species that clusters as matter and decays or exchanges energy must set it. In the synchronous
+     *  gauge θ is that of the baryons and it hardly matters; inverse decays leave it 0 there unless
+     *  the output needs it (NeedsExchangeRates). */
+    double rho_prime_excess = 0.;
 
     StressEnergyContribution& operator+=(const StressEnergyContribution& o) {
       rho              += o.rho;
@@ -426,6 +432,7 @@ class BaseSpecies {
       rho_plus_p_theta += o.rho_plus_p_theta;
       delta_p          += o.delta_p;
       rho_plus_p_shear += o.rho_plus_p_shear;
+      rho_prime_excess += o.rho_prime_excess;
       return *this;
     }
   };
@@ -585,12 +592,6 @@ class BaseSpecies {
   // ── What the perturbations of this species are coded for ──────────────────
   // The module asks every species before it integrates, and refuses the run with
   // the species' name.
-
-  /** False if this species' perturbations are coded in synchronous gauge only.
-   *  Default true. */
-  virtual bool SupportsNewtonianGauge() const {
-    return true;
-  }
 
   /** False if this species has adiabatic initial conditions only (no cdi, bi, nid
    *  or niv). Default true. */

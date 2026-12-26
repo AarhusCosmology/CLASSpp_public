@@ -72,7 +72,16 @@ class DarkRadiationSpecies : public BaseSpecies {
                 double H,
                 const double* /*pvecback_B*/,
                 const double* pvecback) const override {
-    return a * H * (-4. / 3. * pvecback[index_bg_rho_]);
+    return RhoPrimeOverRho(pvecback, a * H) * pvecback[index_bg_rho_] / 3.;
+  }
+  double RhoPrimeOverRho(const double* pvecback, double a_prime_over_a) const override {
+    const double rho = pvecback[index_bg_rho_];
+    return -4. * a_prime_over_a + ((rho > 0.) ? pvecback[index_bg_injection_] / rho : 0.);
+  }
+  /** The energy the decays give this species per conformal time, rho' + 4 aH rho. The owning
+   *  composite sets it at the end of its ComputeBackground; it is 0 otherwise. */
+  void SetInjection(double* pvecback, double injection) const {
+    pvecback[index_bg_injection_] = injection;
   }
 
   // ── Perturbations ────────────────────────────────────────────────────────────
@@ -99,12 +108,10 @@ class DarkRadiationSpecies : public BaseSpecies {
                               double* y,
                               const PerturbIcContext& ctx) override;
 
-  /** Re-seed the DR multipole hierarchy from the gauge-shifted IC. decay_corr is
-      supplied by the owning composite (= aΓ·ρ_parent/ρ_dr; 0 when ρ_dr == 0). */
-  void PerturbNewtonianReseed(const PerturbLayout& layout,
-                              double* y,
-                              const PerturbIcContext& ctx,
-                              double decay_corr) const;
+  /** Re-seed the DR multipole hierarchy from the gauge-shifted IC. */
+  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
+                                     double* y,
+                                     const PerturbIcContext& ctx) override;
 
   void CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
                                      const BaseSpecies::PerturbLayout& new_base,
@@ -148,8 +155,9 @@ class DarkRadiationSpecies : public BaseSpecies {
   const background* pba_;
   const BackgroundModule* bgm_;
 
-  int l_max_input_    = -1;  ///< see LMax
-  int index_bi_rho_   = -1;
-  int index_tp_delta_ = -1;  // #309 transfer-source slot
-  int index_tp_theta_ = -1;
+  int l_max_input_        = -1;  ///< see LMax
+  int index_bg_injection_ = -1;
+  int index_bi_rho_       = -1;
+  int index_tp_delta_     = -1;  // #309 transfer-source slot
+  int index_tp_theta_     = -1;
 };

@@ -69,7 +69,7 @@ BaseSpecies::StressEnergyContribution DCDMSpecies::StressEnergy(
     const perturb_vector* /*pv*/,
     const double* y,
     const double* pvecback,
-    const perturb_workspace* /*ppw*/) const {
+    const perturb_workspace* ppw) const {
   const auto& layout = static_cast<const PerturbLayout&>(base);
   StressEnergyContribution se;
   se.rho              = pvecback[index_bg_rho_];
@@ -78,6 +78,7 @@ BaseSpecies::StressEnergyContribution DCDMSpecies::StressEnergy(
   se.rho_plus_p_theta = pvecback[index_bg_rho_] * y[layout.idx_theta];
   se.delta_p          = 0.;
   se.rho_plus_p_shear = 0.;
+  se.rho_prime_excess = -ppw->scalar_ctx.a * Gamma_dcdm_ * se.rho;
   return se;
 }
 

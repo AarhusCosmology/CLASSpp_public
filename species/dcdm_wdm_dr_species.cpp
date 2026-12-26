@@ -36,14 +36,9 @@ void DCDM_WDM_DR_Species::SetBackgroundInitialConditions(const BackgroundICConte
                                                   std::pow(ctx.a_ini, 4);
 }
 
-void DCDM_WDM_DR_Species::BackgroundDerivs(double tau,
-                                           const double* y,
-                                           double* dy,
-                                           const double* pvecback) {
-  // Children (DCDM decay, DR dilution) and the daughter's injection.
-  DCDM_WDM_Species::BackgroundDerivs(tau, y, dy, pvecback);
-  const double a           = pvecback[bgm_->index_bg_a_];
-  dy[dr_->bi_rho_index()] += dr_share_ * a * dcdm_->Gamma_dcdm() * dcdm_->Rho(pvecback);
+void DCDM_WDM_DR_Species::ComputeBackground(double a, const double* pvecback_B, double* pvecback) {
+  DCDM_WDM_Species::ComputeBackground(a, pvecback_B, pvecback);
+  dr_->SetInjection(pvecback, dr_share_ * a * dcdm_->Gamma_dcdm() * dcdm_->Rho(pvecback));
 }
 
 void DCDM_WDM_DR_Species::AddBackgroundOutput(OutputTable& row, const double* pvecback) const {
@@ -91,7 +86,6 @@ std::vector<Named> DCDM_WDM_DR_Species::CreateAll(const SpeciesBuildContext& ctx
   if (instances.empty()) {
     return result;
   }
-  RequireSynchronousGauge(*ctx.pfc, std::string(kTypeName));
 
   result.reserve(instances.size());
   for (const auto& nm : instances) {

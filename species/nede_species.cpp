@@ -12,6 +12,7 @@
 #include "perturbations.h"
 #include "perturbations_module.h"
 #include "species_collection.h"
+#include "species_input.h"
 
 // ── The vacuum energy and its fluid ───────────────────────────────────────────
 
@@ -92,6 +93,17 @@ void NEDEFluidSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                                     w * ctx.k2 / (1. + w) * y[layout.idx_delta] + ctx.metric_euler;
 }
 
+void NEDEFluidSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
+                                                     double* y,
+                                                     const PerturbIcContext& ctx) {
+  const auto& layout = static_cast<const PerturbLayout&>(base);
+  ApplyFluidLikeNewtonianShift(y,
+                               layout.idx_delta,
+                               layout.idx_theta,
+                               ctx.ppw->pvecback.data(),
+                               ctx);
+}
+
 void NEDEFluidSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
                                                      const BaseSpecies::PerturbLayout& new_base,
                                                      const double* old_y,
@@ -155,17 +167,26 @@ void NEDESpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout
                                                 double* new_y,
                                                 const PerturbSwitchContext& ctx) const {
   CompositeSpecies::CopyPerturbationsAcrossSwitch(old_base, new_base, old_y, new_y, ctx);
+  /* No trigger evolved (tensor modes, or past the transition): nothing to match, and outside scalar
+     modes the workspace holds no species approximations to ask about. */
+  const auto& old_trigger = static_cast<const UltraLightAxionSpecies::PerturbLayout&>(
+      *static_cast<const CompositeSpecies::PerturbLayout&>(old_base).child_layouts[kTrigger]);
+  if (old_trigger.idx_delta_phi < 0) {
+    return;
+  }
   if (ApproximationRegimeBefore(ctx, 0) != NEDEFluidSpecies::kBeforeTransition ||
       ApproximationRegime(ctx.ppw, 0) != NEDEFluidSpecies::kAfterTransition) {
     return;
   }
   /* Junction conditions of 2006.06686: the transition surface is delayed by delta_phi/phi' in
-     conformal time. */
-  const auto& old_trigger = static_cast<const UltraLightAxionSpecies::PerturbLayout&>(
-      *static_cast<const CompositeSpecies::PerturbLayout&>(old_base).child_layouts[kTrigger]);
+     conformal time. They hold in either gauge: a shift alpha of the time slices adds alpha to the
+     delay, which is the gauge transformation of delta and theta. */
   const auto& new_fluid = static_cast<const NEDEFluidSpecies::PerturbLayout&>(
       *static_cast<const CompositeSpecies::PerturbLayout&>(new_base).child_layouts[kFluid]);
-  const double delay         = old_y[old_trigger.idx_delta_phi] / trigger_->PhiPrime(ctx.pvecback);
+  double phi;
+  double phi_prime;
+  trigger_->FieldAt(ctx.a, phi, phi_prime);
+  const double delay         = old_y[old_trigger.idx_delta_phi] / phi_prime;
   const double w             = fluid_->w_NEDE();
   new_y[new_fluid.idx_delta] = -3. * (1. + w) * ctx.a * ctx.pvecback[bgm_->index_bg_H_] * delay;
   new_y[new_fluid.idx_theta] = ctx.k * ctx.k * delay;
@@ -179,6 +200,8 @@ std::vector<Named> NEDESpecies::CreateAll(const SpeciesBuildContext& ctx) {
   if (!f_NEDE) {
     return result;
   }
+
+  RequireNoInteractingDarkEnergy(*ctx.pfc, "NEDE");
 
   /* m_NEDE is in 1/Mpc, as TriggerCLASS's trigger mass: the H0 Olympics prior of
      log10 m_NEDE in [1.3, 3.3] is labelled eV, but 20-2000/Mpc is what puts the
@@ -292,6 +315,8 @@ std::vector<Named> NEDESpecies::CreateAll(const SpeciesBuildContext& ctx) {
                                                         "NEDE_trigger",
                                                         *ctx.pba,
                                                         std::move(trigger));
-  result.push_back({"NEDE", std::make_unique<NEDESpecies>(std::move(fluid), std::move(ula))});
+  auto nede  = std::make_unique<NEDESpecies>(std::move(fluid), std::move(ula));
+  nede->newtonian_ = AsksForNewtonianGauge(*ctx.pfc);
+  result.push_back({"NEDE", std::move(nede)});
   return result;
 }

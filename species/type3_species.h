@@ -8,44 +8,47 @@
 #include "scalar_field.h"
 #include "species_build_context.h"
 
-// ── Type-3 momentum-transfer coupling, as pure free functions (arXiv:1604.04222,
-// synchronous gauge). Factored out of AddCouplingDerivs / StressEnergy so the
-// physics is unit-testable without a perturb_parameters_and_workspace, and so the
-// same closed form feeds both the derivs and the stress-energy paths. Conventions:
-// Zbar = -phi_prime_bg/a;  D = 3*rho_cdm*a2 - 2*beta*Zbar^2. Every term carries an
-// explicit `beta` factor, so both return exactly 0 at beta = 0.
+// ── Type 3 momentum transfer (arXiv:1604.04222), as pure functions ───────────
+//
+// Both hold in the synchronous and in the Newtonian gauge. phi_dot is the field's perturbed
+// derivative along proper time, delta_phi' - phi'_bg psi (ScalarFieldSpecies::DeltaPhiDot); the
+// lapse enters nowhere else, and the metric terms are the children's own. Every term is
+// proportional to beta, so both are exactly 0 at beta = 0.
+//
+// With the field's (rho+p)theta = [k^2 phi'_bg delta_phi - 2 beta phi'_bg^2 theta_cdm]/(3 a^2), the
+// CDM source is what conserves the total momentum of CDM and field:
+//
+//   2 beta {W (k^2 delta_phi - 2 phi'_bg theta_cdm) - k^2 phi'_bg phi_dot - 3 aH phi'_bg^2 theta_cdm}
+//     / (3 a^2 rho_cdm - 2 beta phi'_bg^2),     W = a^2 V'/(1 - 2 beta).
+//
+// It is eq. (dP_type3_pert) of the paper plus the terms in theta_cdm, which the printed equation
+// leaves out. Derivation:
+// docs/superpowers/specs/2026-12-26-newtonian-gauge-remaining-species-design.md
 
-// phi-KG momentum source (added to dy[scf.idx_phi_prime]).
+/** Klein-Gordon source, added to the derivative of the field's velocity state. */
 double Type3CouplingDeltaPhiPrime(double beta, double phi_prime_bg, double theta_cdm);
 
-// CDM-Euler momentum-transfer source (added to dy[cdm.idx_theta]).
+/** CDM Euler source, added to theta_cdm'. */
 double Type3CouplingDeltaThetaCdm(double beta,
                                   double k2,
                                   double a_prime_over_a,
                                   double rho_cdm,
                                   double a2,
-                                  double Zbar,
                                   double dV,
                                   double phi,
-                                  double phi_prime,
+                                  double phi_dot,
                                   double phi_prime_bg,
                                   double theta_cdm);
 
 /**
- * Type3Species: composite for the Pourtsidou-Tram Type-3 pure-momentum-transfer
- * coupling between cold dark matter and a quintessence scalar field
- * (arXiv:1604.04222). Children handle free-streaming; AddCouplingDerivs (Task 5)
- * adds the synchronous-gauge momentum exchange, and StressEnergy adds the
- * -(2 beta/3) Zbar^2 theta_cdm cross-term. Synchronous gauge only.
+ * Type3Species: composite for the Pourtsidou-Tram Type 3 pure momentum transfer between cold dark
+ * matter and a quintessence scalar field (arXiv:1604.04222). The children handle free streaming;
+ * AddCouplingDerivs adds the momentum exchange, and the field's StressEnergy the -(2 beta/3) Zbar^2 theta_cdm
+ * cross-term, Zbar = -phi'_bg/a.
  */
 class Type3Species : public CompositeSpecies {
  public:
   static constexpr std::string_view kTypeName = "cdm_scf_momentum";
-
-  /** The momentum coupling is implemented in synchronous gauge only. */
-  bool SupportsNewtonianGauge() const override {
-    return false;
-  }
 
   enum ChildIndex { kCdm = 0, kScf = 1 };  // children_ order, set in the ctor
   static const CDMSpecies::PerturbLayout& cdm_layout(const CompositeSpecies::PerturbLayout& my) {
@@ -79,27 +82,14 @@ class Type3Species : public CompositeSpecies {
 
   static std::vector<Named> CreateAll(const SpeciesBuildContext& ctx);
 
-  // Generic child sum (CompositeSpecies::StressEnergy) PLUS the coupling's
-  // -(2 beta/3) Zbar^2 theta_cdm contribution to the total (rho+p)theta. Used
-  // un-tallied at the IC delta_tot loop; the hot-path total goes through
-  // DelegateTally below, which adds the same cross-term.
-  StressEnergyContribution StressEnergy(const BaseSpecies::PerturbLayout& base,
-                                        const perturb_vector* pv,
-                                        const double* y,
-                                        const double* pvecback,
-                                        const perturb_workspace* ppw) const override;
-
-  // Hot-path total stress-energy for composites bypasses StressEnergy (it sums
-  // each child's StressEnergy via TallyStressEnergy). Override so the coupling
-  // cross-term reaches ppw->rho_plus_p_theta during the ODE, not only at ICs.
-  void DelegateTally(const BaseSpecies::PerturbLayout& base,
-                     const perturb_vector* pv,
-                     const double* y,
-                     const double* pvecback,
-                     const perturb_workspace* ppw,
-                     StressEnergyContribution& total,
-                     StressEnergyContribution& total_cold,
-                     StressEnergyContribution& total_warm) const override;
+  /** The children's; the field's momentum -2 beta phi'_bg^2 theta_cdm/(3 a^2) needs the dark matter's
+   *  velocity (ScalarFieldSpecies::PerturbLayout::idx_theta_coupled). */
+  void RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
+                                   perturb_vector* pv,
+                                   const precision* ppr,
+                                   int& index_pt,
+                                   const perturb_workspace* ppw,
+                                   int gauge) override;
 
  protected:
   void AddCouplingDerivs(double tau,
@@ -108,13 +98,6 @@ class Type3Species : public CompositeSpecies {
                          const perturb_parameters_and_workspace& ppaw) const override;
 
  private:
-  // The -(2 beta/3) Zbar^2 theta_cdm coupling contribution to (rho+p)theta, shared
-  // by StressEnergy (ICs) and DelegateTally (hot path). Returns 0 at beta = 0.
-  double CrossTermRhoPlusPTheta(const BaseSpecies::PerturbLayout& base,
-                                const double* y,
-                                const double* pvecback,
-                                const perturb_workspace* ppw) const;
-
   CDMSpecies* cdm_         = nullptr;
   ScalarFieldSpecies* scf_ = nullptr;
 };

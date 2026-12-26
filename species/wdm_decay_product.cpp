@@ -137,7 +137,8 @@ WdmDecayProductSpecies::WdmDecayProductSpecies(FileContent* pfc,
   m_in_eV_ = 0.;         // the daughter mass in eV is not physical (kQKick is a convention)
   SetDegAndFactor(1.0);  // recomputes factor_ with T_ = 1
 
-  Gamma_ = input.get_decay_rate();
+  Gamma_     = input.get_decay_rate();
+  newtonian_ = AsksForNewtonianGauge(*pfc);
 
   // Kinematics from the owning composite (DcdmWdmKinematics for dcdm_wdm).
   vkick_           = kinematics.vkick;
@@ -379,8 +380,8 @@ void WdmDecayProductSpecies::FillInjection(double a,
   // edge-pdf difference:
   //   ∂J/∂ln q = [A·φ′_σ/(q³ε)]  −  (3 + q²/ε²)·J
   // First term: cell-averaged d/dlnq of the raw kernel, via the normal pdf
-  // differenced at the cell edges (no edge special cases; telescopes to ~0
-  // under the Σ dq q² ε (·) moment for interior cutoffs). Second term: the
+  // differenced at the cell edges (telescopes to 0 under the Σ dq q² ε (·)
+  // moment). Second term: the
   // measure's own log-derivative (d ln(q³ε)/d ln q = 3 + q²/ε²) pulled back
   // through the quotient rule; this is what supplies the correct ρ-weighted
   // moment Σ dq q² ε dJdlnq ≈ −Σ dq q² ε (3 + q²/ε²) J ≈ −3A (non-relativistic,
@@ -394,9 +395,13 @@ void WdmDecayProductSpecies::FillInjection(double a,
     const double x2 = 0.5 * x * x;
     return (x2 >= 60.) ? 0.0 : norm * std::exp(-x2);  // master-style exp clamp
   };
-  double p_lo = pdf(u_edge_[0]);
+  // The outer cells reach to -inf and +inf, as in GaussWeights, which puts the tails into them: the
+  // pdf is 0 at their outer edges, and the raw term sums to 0 for every u_cut. With the pdf of the
+  // grid's edges instead, dJ/dln q was off as long as u_cut was within a few sigma of an edge (at
+  // the start, and today when Gamma t_0 < 7): sum dq q^2 eps g, which is -3(rho+p), by 25% and 15%.
+  double p_lo = 0.;
   for (int i = 0; i < N; ++i) {
-    const double p_hi         = pdf(u_edge_[i + 1]);
+    const double p_hi         = (i + 1 < N) ? pdf(u_edge_[i + 1]) : 0.;
     const double diff         = p_hi - p_lo;
     p_lo                      = p_hi;
     const double epsilon      = std::sqrt(q_[i] * q_[i] + a2 * M_ * M_);
@@ -446,6 +451,10 @@ void WdmDecayProductSpecies::RegisterBackgroundIndices(int& index_bg) {
   index_bg         += n_bins_;
   index_bg_inj_     = index_bg;  // filled by DCDM_WDM_Species (needs rho_dcdm)
   index_bg         += n_bins_;
+  if (newtonian_) {
+    index_bg_dinjdlnq_  = index_bg;  // as the injection
+    index_bg           += n_bins_;
+  }
 }
 
 void WdmDecayProductSpecies::RegisterIntegrationIndices(int& index_bi) {
@@ -624,6 +633,21 @@ void WdmDecayProductSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLa
   // psi_{l>=1} start at zero.
 }
 
+void WdmDecayProductSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
+                                                           double* y,
+                                                           const PerturbIcContext& ctx) {
+  const auto& layout     = static_cast<const NCDMBaseSpecies::PerturbLayout&>(base);
+  const double* pvecback = ctx.ppw->pvecback.data();
+  for (int iq = 0; iq < layout.q_size; ++iq) {
+    const double q        = q_[iq];
+    const double epsilon  = std::sqrt(q * q + ctx.a * ctx.a * M_ * M_);
+    const double g        = pvecback[index_bg_dfdlnq_ + iq];
+    const int idx         = layout.index_per_q[iq];
+    y[idx]               += ctx.alpha * (pvecback[index_bg_inj_ + iq] + ctx.a_prime_over_a * g);
+    y[idx + 1]           -= epsilon * ctx.k * ctx.alpha / (3. * q) * g;
+  }
+}
+
 BaseSpecies::StressEnergyContribution WdmDecayProductSpecies::StressEnergy(
     const BaseSpecies::PerturbLayout& base,
     const perturb_vector* /*pv*/,
@@ -645,10 +669,12 @@ BaseSpecies::StressEnergyContribution WdmDecayProductSpecies::StressEnergy(
   double s_theta = 0.;
   double s_dp    = 0.;
   double s_shear = 0.;
+  double s_inj   = 0.;
   for (int iq = 0; iq < layout.q_size; ++iq) {
     const double q        = q_[iq];
     const double q2       = q * q;
     const double epsilon  = std::sqrt(q2 + a2 * M_ * M_);
+    s_inj                += dq_[iq] * q2 * epsilon * pvecback[index_bg_inj_ + iq];
     const int idx         = layout.index_per_q[iq];
     const double dqv      = dq_[iq];
     s_drho               += dqv * q2 * epsilon * y[idx];
@@ -661,6 +687,7 @@ BaseSpecies::StressEnergyContribution WdmDecayProductSpecies::StressEnergy(
   se.rho_plus_p_theta = fac * k * s_theta;
   se.delta_p          = fac * s_dp / 3.;
   se.rho_plus_p_shear = fac * (2. / 3.) * s_shear;
+  se.rho_prime_excess = fac * s_inj;  // the decays' energy, energy_share_ a Gamma rho_dcdm
   return se;
 }
 

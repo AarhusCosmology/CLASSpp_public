@@ -121,4 +121,8 @@ struct PerturbSwitchContext {
   const double* pvecback       = nullptr;
   const perturb_workspace* ppw = nullptr;
   const int* old_approx        = nullptr;
+  /** Newtonian gauge only: a species whose density steps at the switch adds the step of phi,
+   *  -(step of aH) alpha, with alpha the time shift to the slice the step is on. The module applies
+   *  it to phi and to every species (PerturbationsModule::StepNewtonianPhi). */
+  double* phi_step = nullptr;
 };

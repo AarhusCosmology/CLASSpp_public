@@ -968,10 +968,11 @@ void NCDMBaseSpecies::FillSources(const BaseSpecies::PerturbLayout& layout,
 
   // A decayed parent and a daughter that has not been fed yet have rho = 0.
   if (index_tp_delta_ >= 0) {
-    const double src = (se.rho > 0.)
-                           ? se.delta_rho / se.rho -
-                                 RhoPrimeOverRho(pvecback, ctx.a_prime_over_a) * ctx.theta_over_k2
-                           : 0.;
+    const double src = (se.rho > 0.) ? se.delta_rho / se.rho -
+                                           (RhoPrimeOverRho(pvecback, ctx.a_prime_over_a) +
+                                            se.rho_prime_excess / se.rho) *
+                                               ctx.theta_over_k2
+                                     : 0.;
     ctx.SetSource(index_tp_delta_, src);
   }
   if (index_tp_theta_ >= 0) {

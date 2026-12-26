@@ -973,15 +973,8 @@ void InputModule::ReadContext() {
       that case, knowing the gauge is important e.g. for fixing the
       sampling in momentum space for non-cold dark matter) */
 
-  if (auto gauge = pfc->get<std::string>("gauge")) {
-    if (contains_any(*gauge, {"newtonian", "Newtonian", "new"})) {
-      ppt->gauge = possible_gauges::newtonian;
-    }
-
-    if (contains_any(*gauge, {"synchronous", "sync", "Synchronous"})) {
-      ppt->gauge = possible_gauges::synchronous;
-    }
-  }
+  ppt->gauge = AsksForNewtonianGauge(*pfc) ? possible_gauges::newtonian
+                                           : possible_gauges::synchronous;
 
   /** (a) background parameters */
 

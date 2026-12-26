@@ -10,7 +10,8 @@
 // ── Background ─────────────────────────────────────────────────────────────
 
 void DarkRadiationSpecies::RegisterBackgroundIndices(int& index_bg) {
-  index_bg_rho_ = index_bg++;
+  index_bg_rho_       = index_bg++;
+  index_bg_injection_ = index_bg++;
 }
 
 void DarkRadiationSpecies::RegisterIntegrationIndices(int& index_bi) {
@@ -20,7 +21,8 @@ void DarkRadiationSpecies::RegisterIntegrationIndices(int& index_bi) {
 void DarkRadiationSpecies::ComputeBackground(double /*a*/,
                                              const double* pvecback_B,
                                              double* pvecback) {
-  pvecback[index_bg_rho_] = pvecback_B[index_bi_rho_];
+  pvecback[index_bg_rho_]       = pvecback_B[index_bi_rho_];
+  pvecback[index_bg_injection_] = 0.;
 }
 
 void DarkRadiationSpecies::BackgroundDerivs(double /*tau*/,
@@ -30,8 +32,7 @@ void DarkRadiationSpecies::BackgroundDerivs(double /*tau*/,
   const double a = pvecback[bgm_->index_bg_a_];
   const double H = pvecback[bgm_->index_bg_H_];
 
-  // Dilution only; decay source added by the parent composite's BackgroundDerivs.
-  dy[index_bi_rho_] = -4. * a * H * y[index_bi_rho_];
+  dy[index_bi_rho_] = -4. * a * H * y[index_bi_rho_] + pvecback[index_bg_injection_];
 }
 
 // ── Perturbations ──────────────────────────────────────────────────────────
@@ -162,10 +163,10 @@ void DarkRadiationSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayo
   SeedMassless(layout, y, ctx, ctx.delta_ur, ctx.theta_ur);
 }
 
-void DarkRadiationSpecies::PerturbNewtonianReseed(const PerturbLayout& layout,
-                                                  double* y,
-                                                  const PerturbIcContext& ctx,
-                                                  double decay_corr) const {
+void DarkRadiationSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
+                                                         double* y,
+                                                         const PerturbIcContext& ctx) {
+  const auto& layout = static_cast<const PerturbLayout&>(base);
   if (layout.idx_F0 < 0) {
     return;
   }
@@ -173,7 +174,8 @@ void DarkRadiationSpecies::PerturbNewtonianReseed(const PerturbLayout& layout,
   SeedMassless(layout,
                y,
                ctx,
-               ctx.delta_ur + (-4. * ctx.a_prime_over_a + decay_corr) * ctx.alpha,
+               ctx.delta_ur +
+                   RhoPrimeOverRho(ctx.ppw->pvecback.data(), ctx.a_prime_over_a) * ctx.alpha,
                ctx.theta_ur + ctx.k * ctx.k * ctx.alpha);
 }
 

@@ -305,6 +305,9 @@ class PerturbationsModule : public BaseModule {
                                            const int* interval_number_of,
                                            double* interval_limit,
                                            int** interval_approx);
+  /** Moves phi by @p phi_step at an approximation switch, and every species with it: an impulse of
+   *  phi' (PerturbSwitchContext::phi_step). */
+  void StepNewtonianPhi(double tau, double phi_step, perturb_workspace* ppw);
   void perturb_vector_init(
       int index_md, int index_ic, double k, double tau, perturb_workspace* ppw, const int* pa_old);
   /** 8piG/3 times the matter, radiation and free-streaming radiation densities at an early time, every species

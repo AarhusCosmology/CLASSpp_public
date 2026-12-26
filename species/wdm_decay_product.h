@@ -35,8 +35,7 @@ class BackgroundModule;
  * Dimensionless daughter mass M = kQKick·ε/v.
  *
  * Perturbations evolve UNNORMALIZED multipoles ψ_ℓ = (Δf)_ℓ, which
- * stay regular through f = 0. Synchronous gauge only; no tensor slots; no
- * fluid approximation.
+ * stay regular through f = 0. No tensor slots; no fluid approximation.
  */
 class WdmDecayProductSpecies : public NCDMBaseSpecies {
  public:
@@ -131,7 +130,7 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
    * clamped into the edge bins, so Σ Wᵢ = 1 identically and the exact sum rule
    * Σ dqᵢ qᵢ² εᵢ Jᵢ = A holds for every u_cut. dJ/dln q is the full derivative of
    * J(u) = A·φ_σ(u−u_cut)/(q³ε): the cell-averaged raw-kernel derivative (normal-pdf
-   * differences at the cell edges, smooth, no edge special cases) MINUS the
+   * differences at the cell edges, smooth, the outer cells open as in J) MINUS the
    * measure's own log-derivative (3 + q²/ε²)·J, which supplies the g-channel's
    * ρ-weighted moment (Σ dq q² ε dJdlnq ≈ −3A non-relativistically, by integration
    * by parts) that drives the daughter's fluid-limit metric-driven growth.
@@ -229,11 +228,11 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
                                          int& /*index_pt*/,
                                          const perturb_workspace* /*ppw*/,
                                          int /*gauge*/) override {}
-  /** Synchronous gauge only (guarded at CreateAll); the base transform would replace the
-   *  injected initial conditions. */
-  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& /*layout*/,
-                                     double* /*y*/,
-                                     const PerturbIcContext& /*ctx*/) override {}
+  /** At a fixed physical momentum a time shift alpha moves f by alpha (J + aH df/dlnq), and the
+   *  boost of the frame psi_1. (The base transform seeds a massless species instead.) */
+  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
+                                     double* y,
+                                     const PerturbIcContext& ctx) override;
 
   // ── Index accessors for the composite ──────────────────────────────────────
   int bg_f_index() const {
@@ -244,6 +243,10 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
   }
   int bg_inj_index() const {
     return index_bg_inj_;
+  }
+  /** dJ/dln q per bin, or -1 in the synchronous gauge, where nothing needs it. */
+  int bg_dinjdlnq_index() const {
+    return index_bg_dinjdlnq_;
   }
   int bi_f_index() const {
     return index_bi_f_;
@@ -297,11 +300,13 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
   std::optional<double> Omega_combined_pending_;
 
   // Background indices (per-bin arrays are n_bins_ long)
-  int index_bg_f_      = -1;
-  int index_bg_dfdlnq_ = -1;
-  int index_bg_inj_    = -1;
-  int index_bi_f_      = -1;
-  int index_bi_dfdlnq_ = -1;
+  int index_bg_f_        = -1;
+  int index_bg_dfdlnq_   = -1;
+  int index_bg_inj_      = -1;
+  int index_bg_dinjdlnq_ = -1;
+  bool newtonian_        = false;  ///< the run is in the Newtonian gauge: the parent moves
+  int index_bi_f_        = -1;
+  int index_bi_dfdlnq_   = -1;
 
   mutable std::vector<double> scratch_w_;  // erf energy-deposit weights (background thread only)
 };

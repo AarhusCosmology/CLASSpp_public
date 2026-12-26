@@ -31,7 +31,7 @@ class BackgroundModule;
  * (derivation in dr_psd_species.cpp's perturbation section). The free-streaming
  * ℓ,ℓ±1 coefficients are unchanged (same form as DNCDMSpecies with M_ = 0, ε = q);
  * the metric driver uses ∂f̄/∂lnq instead of ∂lnf̄/∂lnq and the moment weights drop
- * their f̄. Synchronous gauge only; no fluid approximation.
+ * their f̄. No fluid approximation.
  *
  * Standalone it is a free-streaming massless PSD species ("all species are equal"):
  * with no source (BackgroundDerivs is a no-op) comoving f is constant and ρ redshifts
@@ -227,7 +227,11 @@ class DrPsdSpecies : public NCDMBaseSpecies {
     return red_q_ref_ * (m1 + red_alpha0_ * m0);
   }
   /** The metric driver in reduced coordinates: D_j = Sum dq q^2 psi_j (df-bar/dlnq). */
-  void ReducedDriver(const double* pvecback, double* D) const;
+  void ReducedDriver(const double* pvecback, double* D) const {
+    ReducedColumn(pvecback + index_bg_dfdlnq_, D);
+  }
+  /** Any column of the background grid in reduced coordinates. */
+  void ReducedColumn(const double* column, double* D) const;
   /** Cap on n_moments, so the hot paths can use a stack array. The measured accuracy
    *  ceiling of the reduction is 9 (reduced_operator_test), so 12 is headroom, not a
    *  limit anyone will meet. */
@@ -267,13 +271,19 @@ class DrPsdSpecies : public NCDMBaseSpecies {
                                          int& /*index_pt*/,
                                          const perturb_workspace* /*ppw*/,
                                          int /*gauge*/) override {}
-  /** Synchronous gauge only. The composites guard their own daughters. */
-  bool SupportsNewtonianGauge() const override {
-    return false;
+  /** The shift of F = delta f at a fixed physical momentum. Needs the published rate. */
+  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
+                                     double* y,
+                                     const PerturbIcContext& ctx) override;
+  /** Publish df/dtau per bin of the background grid, which the composite fills: the Newtonian
+   *  gauge needs it, since the collisions run on proper time, (1 + psi) dtau. */
+  void SetPublishesRate(bool v) {
+    publishes_rate_ = v;
   }
-  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& /*layout*/,
-                                     double* /*y*/,
-                                     const PerturbIcContext& /*ctx*/) override {}
+  /** -1 unless published. */
+  int bg_dfdtau_index() const {
+    return index_bg_dfdtau_;
+  }
 
   /** name() suffixed by statistics ("_l"/"_phi", the paper's ν_l/φ notation).
    *  The composite constructs both daughters under the SAME instance name (they
@@ -367,8 +377,18 @@ class DrPsdSpecies : public NCDMBaseSpecies {
   std::vector<double> dq_;     // pt-grid cell widths (half-weight endpoints, step h_pt)
   std::vector<double> dq_bg_;  // bg-grid cell widths
 
-  int index_bg_f_      = -1;
+  int index_bg_f_ = -1;
+  /** Without the collisions when their rate is not published. */
+  double PPrime(double a,
+                double H,
+                const double* pvecback_B,
+                const double* pvecback) const override;
+  /** The energy the collisions give this species, rho' + 4 aH rho; 0 if the rate is not published. */
+  double RhoPrimeExcess(const double* pvecback, double a) const;
+
   int index_bg_dfdlnq_ = -1;
+  int index_bg_dfdtau_ = -1;
+  bool publishes_rate_ = false;
   int index_bi_f_      = -1;
   // Running severity of the negative occupations ComputeBackground sees on STORED
   // rows, i.e. before kFFloor hides them; they drive the one-per-decade warning

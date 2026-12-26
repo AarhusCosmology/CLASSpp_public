@@ -357,11 +357,6 @@ void CheckRefusals() {
   beside.set("f_NEDE", "0.1");
   beside.set("z_c_NEDE", "3000");
   ExpectThrow<std::invalid_argument>(beside, "cannot be combined with it");
-  FileContent newtonian = Quiet();
-  newtonian.set("m_ula", "1e-22");
-  newtonian.set("Omega_ula", "0.01");
-  newtonian.set("gauge", "newtonian");
-  ExpectThrow<std::invalid_argument>(newtonian, "ULA", true);
   FileContent iso = Quiet();
   iso.set("m_ula", "1e-22");
   iso.set("Omega_ula", "0.01");

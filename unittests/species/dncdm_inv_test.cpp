@@ -192,22 +192,6 @@ int main() {
     }
     assert(threw);
   }
-  {
-    // newtonian gauge with inverse decays -> class_test_severe (invalid_argument).
-    FileContent fc;
-    SetInvBase(fc);
-    fc.set("dncdm1.inverse_decays", "yes");
-    fc.set("gauge", "newtonian");
-    bool threw = false;
-    try {
-      BuildComposite(fc, pba, settings);
-    }
-    catch (const std::invalid_argument&) {
-      threw = true;
-    }
-    assert(threw);
-  }
-
   // ── Construction + child order + collision-owned parent ─────────────────────
   {
     FileContent fc;

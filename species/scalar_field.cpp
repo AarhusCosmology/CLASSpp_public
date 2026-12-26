@@ -240,19 +240,19 @@ void ScalarFieldSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
 
   /* Use BackgroundModule's canonical pvecback slots for background quantities */
   const double phi_prime_bg = ppw->pvecback[index_bg_phi_prime_scf_];
-  const double dV_bg        = ppw->pvecback[index_bg_dV_scf_];
-  const double ddV_bg       = ppw->pvecback[index_bg_ddV_scf_];
+  /* The Type 3 coupling multiplies the kinetic term by 1 - 2 beta, which divides the gradient and
+     the potential here as it divides dV/dphi in BackgroundDerivs. */
+  const double one_m_2b = 1. - 2. * beta_;
+  const double a2_dV    = ctx.a2 * ppw->pvecback[index_bg_dV_scf_] / one_m_2b;
+  const double omega2   = (ctx.k2 + ctx.a2 * ppw->pvecback[index_bg_ddV_scf_]) / one_m_2b;
 
-  const double k2                = ctx.k2;
-  const double a2                = ctx.a2;
   const double a_prime_over_a    = ctx.a_prime_over_a;
   const double metric_continuity = ctx.metric_continuity;
 
   if (ctx.gauge == static_cast<int>(possible_gauges::synchronous)) {
     dy[layout.idx_phi]       = y[layout.idx_phi_prime];
     dy[layout.idx_phi_prime] = -2. * a_prime_over_a * y[layout.idx_phi_prime] -
-                               metric_continuity * phi_prime_bg -
-                               (k2 / (1. - 2. * beta_) + a2 * ddV_bg) * y[layout.idx_phi];
+                               metric_continuity * phi_prime_bg - omega2 * y[layout.idx_phi];
   }
   else {
     /* In Newtonian gauge, evolve q = delta_phi' - phi'_bg (psi + 3 phi)
@@ -260,8 +260,8 @@ void ScalarFieldSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
        required psi' term exactly:
 
          delta_phi' = q + phi'_bg (psi + 3 phi)
-         q' = -2 H q - (k^2 + a^2 V_,phiphi) delta_phi
-              + a^2 V_,phi (3 phi - psi).
+         q' = -2 H q - [(k^2 + a^2 V_,phiphi) delta_phi
+                        - a^2 V_,phi (3 phi - psi)]/(1 - 2 beta).
 
        Thus free-streaming anisotropic stress enters only through the algebraic
        psi constraint; no shear time derivative is needed. */
@@ -270,8 +270,8 @@ void ScalarFieldSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
     const double q   = y[layout.idx_phi_prime];
 
     dy[layout.idx_phi]       = q + phi_prime_bg * (psi + 3. * phi);
-    dy[layout.idx_phi_prime] = -2. * a_prime_over_a * q - (k2 + a2 * ddV_bg) * y[layout.idx_phi] +
-                               a2 * dV_bg * (3. * phi - psi);
+    dy[layout.idx_phi_prime] = -2. * a_prime_over_a * q - omega2 * y[layout.idx_phi] +
+                               a2_dV * (3. * phi - psi);
   }
 }
 
@@ -308,7 +308,7 @@ void ScalarFieldSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::Pertur
   const auto& l          = static_cast<const PerturbLayout&>(base);
   const double* pvecback = ctx.ppw->pvecback.data();
   const double phi_prime = pvecback[index_bg_phi_prime_scf_];
-  const double dV        = pvecback[index_bg_dV_scf_];
+  const double dV        = pvecback[index_bg_dV_scf_] / (1. - 2. * beta_);
   if (l.idx_phi >= 0) {
     y[l.idx_phi] += ctx.alpha * phi_prime;
   }
@@ -352,6 +352,17 @@ void ScalarFieldSpecies::AddPerturbationOutput(OutputTable& row,
   row.Set("theta_" + column_tag_, theta);
 }
 
+double ScalarFieldSpecies::DeltaPhiDot(const PerturbLayout& layout,
+                                       const perturb_vector* pv,
+                                       const double* y,
+                                       const double* pvecback,
+                                       const perturb_workspace* ppw) const {
+  if (ppw->scalar_ctx.gauge == static_cast<int>(possible_gauges::synchronous)) {
+    return y[layout.idx_phi_prime];
+  }
+  return y[layout.idx_phi_prime] + 3. * pvecback[index_bg_phi_prime_scf_] * y[pv->index_pt_phi];
+}
+
 BaseSpecies::StressEnergyContribution ScalarFieldSpecies::StressEnergy(
     const BaseSpecies::PerturbLayout& base,
     const perturb_vector* pv,
@@ -369,34 +380,17 @@ BaseSpecies::StressEnergyContribution ScalarFieldSpecies::StressEnergy(
   const double dV        = pvecback[index_bg_dV_scf_];
   const double a2        = ppw->scalar_ctx.a2;
   const double k2        = ppw->scalar_ctx.k2;
-  const bool newtonian   = ppw->scalar_ctx.gauge == static_cast<int>(possible_gauges::newtonian);
 
-  double psi             = 0.;
-  double delta_phi_prime = y[layout.idx_phi_prime];
-  if (newtonian) {
-    const double phi  = y[pv->index_pt_phi];
-    psi               = phi - 4.5 * (a2 / k2) * ppw->rho_plus_p_shear;
-    delta_phi_prime  += phi_prime * (psi + 3. * phi);
+  const double phi_dot   = DeltaPhiDot(layout, pv, y, pvecback, ppw);
+  const double kinetic   = (1. - 2. * beta_) / a2 * phi_prime * phi_dot;
+  const double potential = dV * y[layout.idx_phi];
+  se.delta_rho           = (kinetic + potential) / 3.;
+  se.delta_p             = (kinetic - potential) / 3.;
+  se.rho_plus_p_theta    = (1. / 3.) * k2 / a2 * phi_prime * y[layout.idx_phi];
+  if (layout.idx_theta_coupled >= 0) {
+    se.rho_plus_p_theta -= 2. * beta_ / (3. * a2) * phi_prime * phi_prime *
+                           y[layout.idx_theta_coupled];
   }
-
-  // delta_rho: body of DeltaRho
-  double delta_rho = (1. / 3.) * ((1. - 2. * beta_) / a2 * phi_prime * delta_phi_prime +
-                                  dV * y[layout.idx_phi]);
-  if (newtonian) {
-    delta_rho -= (1. / 3.) * (1. / a2) * phi_prime * phi_prime * psi;
-  }
-  se.delta_rho = delta_rho;
-
-  // rho_plus_p_theta: body of RhoPlusPTheta
-  se.rho_plus_p_theta = (1. / 3.) * k2 / a2 * phi_prime * y[layout.idx_phi];
-
-  // delta_p: body of DeltaP
-  double delta_p = (1. / 3.) *
-                   ((1. - 2. * beta_) / a2 * phi_prime * delta_phi_prime - dV * y[layout.idx_phi]);
-  if (newtonian) {
-    delta_p -= (1. / 3.) * (1. / a2) * phi_prime * phi_prime * psi;
-  }
-  se.delta_p = delta_p;
 
   // rho_plus_p_shear: always 0 for scalar field
   se.rho_plus_p_shear = 0.;

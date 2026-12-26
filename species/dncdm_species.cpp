@@ -260,6 +260,10 @@ void DNCDMSpecies::RegisterBackgroundIndices(int& index_bg) {
   index_bg                 += q_size();
   index_bg_dlnfdlnq_sep_    = index_bg;
   index_bg                 += q_size();
+  if (publishes_rate_) {
+    index_bg_dfdtau_  = index_bg;
+    index_bg         += q_size();
+  }
 }
 
 void DNCDMSpecies::RegisterIntegrationIndices(int& index_bi) {
@@ -569,6 +573,13 @@ void DNCDMSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
     if (dlnf0_dlnq_cut_ != 0.) {
       add_cut_driver(std::exp(pvecback[index_bg_lnf_decay_dr1_ + layout.q_size - 1]));
     }
+    if (index_bg_dfdtau_ >= 0) {
+      // Newtonian gauge: the collisions run on proper time, dt = a (1 + psi) dtau.
+      const double psi = metric_euler / (k * k);
+      for (int iq = 0; iq < layout.q_size; ++iq) {
+        dy[layout.index_per_q[iq]] += psi * pvecback[index_bg_dfdtau_ + iq];
+      }
+    }
     return;
   }
 
@@ -610,6 +621,25 @@ void DNCDMSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
   }
 }
 
+void DNCDMSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
+                                                 double* y,
+                                                 const PerturbIcContext& ctx) {
+  if (!collision_owned_) {
+    NCDMBaseSpecies::PerturbSynchronousToNewtonian(base, y, ctx);
+    return;
+  }
+  const auto& layout     = static_cast<const NCDMBaseSpecies::PerturbLayout&>(base);
+  const double* pvecback = ctx.ppw->pvecback.data();
+  for (int iq = 0; iq < layout.q_size; ++iq) {
+    const double q       = q_[iq];
+    const double epsilon = std::sqrt(q * q + ctx.a * ctx.a * M_ * M_);
+    const double g  = GetDlnf0Dlnq(iq, pvecback) * std::exp(pvecback[index_bg_lnf_decay_dr1_ + iq]);
+    const int idx   = layout.index_per_q[iq];
+    y[idx]         += ctx.alpha * (pvecback[index_bg_dfdtau_ + iq] + ctx.a_prime_over_a * g);
+    y[idx + 1]     -= epsilon * ctx.k * ctx.alpha / (3. * q) * g;
+  }
+}
+
 void DNCDMSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
                                           double* y,
                                           const PerturbIcContext& ctx) {
@@ -637,6 +667,27 @@ void DNCDMSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base
                  ctx,
                  y + layout.index_per_q[index_q]);
   }
+}
+
+double DNCDMSpecies::PPrime(double a,
+                            double H,
+                            const double* pvecback_B,
+                            const double* pvecback) const {
+  double sum = 0.;
+  if (index_bg_dfdtau_ >= 0 || !collision_owned_) {
+    for (int iq = 0; iq < static_cast<int>(q_.size()); ++iq) {
+      const double q2      = q_[iq] * q_[iq];
+      const double epsilon = std::sqrt(q2 + a * a * M_ * M_);
+      // decays alone: d ln f/dtau = -a^2 M Gamma/eps (BackgroundDerivs)
+      const double df  = (index_bg_dfdtau_ >= 0)
+                             ? pvecback[index_bg_dfdtau_ + iq]
+                             : -a * a * M_ * Gamma_ / epsilon *
+                                   std::exp(pvecback[index_bg_lnf_decay_dr1_ + iq]);
+      sum             += dq_[iq] * q2 * q2 / epsilon * df;
+    }
+  }
+  return NCDMBaseSpecies::PPrime(a, H, pvecback_B, pvecback) +
+         factor_ / (3. * std::pow(a, 4)) * sum;
 }
 
 // Fused stress-energy: avoids calling RescaledPerturbations three times.
@@ -669,6 +720,20 @@ BaseSpecies::StressEnergyContribution DNCDMSpecies::StressEnergy(
   se.delta_rho        = Rho(pvecback) * d;
   se.rho_plus_p_theta = (Rho(pvecback) + P(pvecback)) * t;
   se.rho_plus_p_shear = (Rho(pvecback) + P(pvecback)) * s;
+
+  // The parent loses its rest-mass density: rho' = -3aH(rho+p) - a Gamma M n (the composite's
+  // BackgroundDerivs hands a Gamma M n to the daughters).
+  if (index_bg_dfdtau_ >= 0) {
+    double sum = 0.;
+    for (int iq = 0; iq < layout.q_size; ++iq) {
+      const double q2 = q_[iq] * q_[iq];
+      sum += dq_[iq] * q2 * std::sqrt(q2 + a * a * M_ * M_) * pvecback[index_bg_dfdtau_ + iq];
+    }
+    se.rho_prime_excess = factor_ / std::pow(a, 4) * sum;
+  }
+  else if (!collision_owned_) {
+    se.rho_prime_excess = -a * Gamma_ * GetMass() * pvecback[bg_number_index()];
+  }
 
   // DeltaP: independent loop with exp(lnf)*dq weights (matches DeltaP method).
   // Both representations integrate the same δf; only where it comes from differs

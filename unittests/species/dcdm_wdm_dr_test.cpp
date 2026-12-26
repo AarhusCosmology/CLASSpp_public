@@ -125,20 +125,6 @@ static void CheckEnergy(const char* epsilon_str, double eps) {
 int main() {
   // ── Input guards ────────────────────────────────────────────────────────────
   {
-    FileContent fc = BaseFc("0.1");
-    fc.set("gauge", "newtonian");
-    SpeciesBuildContext sctx{};
-    sctx.pfc   = &fc;
-    bool threw = false;
-    try {
-      DCDM_WDM_DR_Species::CreateAll(sctx);
-    }
-    catch (const std::exception& e) {
-      threw = std::string(e.what()).find("synchronous gauge only") != std::string::npos;
-    }
-    assert(threw);
-  }
-  {
     FileContent fc;  // no epsilon
     fc.set("ddm.type", "dcdm_wdm_dr");
     fc.set("ddm.Gamma", "100");

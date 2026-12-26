@@ -23,9 +23,7 @@ void Type3Species::AddBackgroundOutput(OutputTable& row, const double* pvecback)
   scf_->AddBackgroundOutput(row, pvecback);
 }
 
-// ── Coupling free functions (arXiv:1604.04222, synchronous gauge) ────────────
-// Zbar = -phi_prime_bg/a;  D = 3*rho_cdm*a2 - 2*beta*Zbar^2. Every term carries an
-// explicit beta factor => both vanish identically at beta = 0.
+// ── Coupling free functions (arXiv:1604.04222) ───────────────────────────────
 double Type3CouplingDeltaPhiPrime(double beta, double phi_prime_bg, double theta_cdm) {
   return 2. * (beta / (1. - 2. * beta)) * phi_prime_bg * theta_cdm;
 }
@@ -35,26 +33,18 @@ double Type3CouplingDeltaThetaCdm(double beta,
                                   double a_prime_over_a,
                                   double rho_cdm,
                                   double a2,
-                                  double Zbar,
                                   double dV,
                                   double phi,
-                                  double phi_prime,
+                                  double phi_dot,
                                   double phi_prime_bg,
                                   double theta_cdm) {
-  const double one_m_2b = 1. - 2. * beta;
-  const double D        = 3. * rho_cdm * a2 - 2. * beta * Zbar * Zbar;
-  const double term1    = -k2 * 2. * beta * (one_m_2b * Zbar * Zbar * phi_prime + dV * phi) /
-                          (one_m_2b * D);
-  /* phi_prime_bg is factored into the parenthesis analytically (k2*phi/phi_prime_bg *
-     phi_prime_bg = k2*phi) so the coupling stays finite when the background field starts
-     at rest (phi_prime_bg = 0, e.g. thawing/non-attractor ICs). Dividing by phi_prime_bg
-     here gave 0/0 = NaN, which poisoned the whole theta_cdm Jacobian row and tripped the
-     "singular matrix" abort in the evolver. */
-  const double term2 = 4. * beta * dV * (k2 * phi - 2. * beta * theta_cdm * phi_prime_bg) /
-                       (one_m_2b * D);
-  const double term3 = -(6. * beta * a_prime_over_a * Zbar * Zbar + 4. * beta * dV * phi_prime_bg) *
-                       theta_cdm / D;
-  return term1 + term2 + term3;
+  const double phi_prime2 = phi_prime_bg * phi_prime_bg;
+  const double W          = a2 * dV / (1. - 2. * beta);
+  const double D          = 3. * rho_cdm * a2 - 2. * beta * phi_prime2;
+  return 2. * beta *
+         (W * (k2 * phi - 2. * phi_prime_bg * theta_cdm) - k2 * phi_prime_bg * phi_dot -
+          3. * a_prime_over_a * phi_prime2 * theta_cdm) /
+         D;
 }
 
 void Type3Species::AddCouplingDerivs(double /*tau*/,
@@ -74,77 +64,34 @@ void Type3Species::AddCouplingDerivs(double /*tau*/,
   const auto& cdm_lay = cdm_layout(my);
   const auto& scf_lay = scf_layout(my);
 
-  const double* pvecback      = ppw->pvecback.data();
-  const double a              = ctx.a;
-  const double a2             = ctx.a2;
-  const double a_prime_over_a = ctx.a_prime_over_a;
-  const double k2             = ctx.k2;
-  const double phi_prime_bg   = pvecback[scf_->index_bg_phi_prime_scf()];
-  const double dV             = pvecback[scf_->index_bg_dV_scf()];
-  const double rho_cdm        = cdm_->Rho(pvecback);
-  const double Zbar           = -phi_prime_bg / a;
-
-  const double phi       = y[scf_lay.idx_phi];
-  const double phi_prime = y[scf_lay.idx_phi_prime];
-  const double theta_cdm = y[cdm_lay.idx_theta];
+  const double* pvecback    = ppw->pvecback.data();
+  const double phi_prime_bg = pvecback[scf_->index_bg_phi_prime_scf()];
+  const double theta_cdm    = y[cdm_lay.idx_theta];
 
   dy[scf_lay.idx_phi_prime] += Type3CouplingDeltaPhiPrime(beta, phi_prime_bg, theta_cdm);
-  dy[cdm_lay.idx_theta]     += Type3CouplingDeltaThetaCdm(beta,
-                                                          k2,
-                                                          a_prime_over_a,
-                                                          rho_cdm,
-                                                          a2,
-                                                          Zbar,
-                                                          dV,
-                                                          phi,
-                                                          phi_prime,
-                                                          phi_prime_bg,
-                                                          theta_cdm);
+  dy[cdm_lay.idx_theta] +=
+      Type3CouplingDeltaThetaCdm(beta,
+                                 ctx.k2,
+                                 ctx.a_prime_over_a,
+                                 cdm_->Rho(pvecback),
+                                 ctx.a2,
+                                 pvecback[scf_->index_bg_dV_scf()],
+                                 y[scf_lay.idx_phi],
+                                 scf_->DeltaPhiDot(scf_lay, pv, y, pvecback, ppw),
+                                 phi_prime_bg,
+                                 theta_cdm);
 }
 
-// The coupling's -(2 beta/3) Zbar^2 theta_cdm contribution to (rho+p)theta.
-// Shared by StressEnergy (ICs) and DelegateTally (hot path). 0 at beta = 0.
-double Type3Species::CrossTermRhoPlusPTheta(const BaseSpecies::PerturbLayout& base,
-                                            const double* y,
-                                            const double* pvecback,
-                                            const perturb_workspace* ppw) const {
-  const double beta = scf_->beta();
-  if (beta == 0.) {
-    return 0.;
-  }
-  const auto& my            = static_cast<const CompositeSpecies::PerturbLayout&>(base);
-  const double a            = ppw->scalar_ctx.a;
-  const double phi_prime_bg = pvecback[scf_->index_bg_phi_prime_scf()];
-  const double Zbar         = -phi_prime_bg / a;
-  const double theta_cdm    = y[cdm_layout(my).idx_theta];
-  return -(2. * beta / 3.) * Zbar * Zbar * theta_cdm;
-}
-
-BaseSpecies::StressEnergyContribution Type3Species::StressEnergy(
-    const BaseSpecies::PerturbLayout& base,
-    const perturb_vector* pv,
-    const double* y,
-    const double* pvecback,
-    const perturb_workspace* ppw) const {
-  StressEnergyContribution se  = CompositeSpecies::StressEnergy(base, pv, y, pvecback, ppw);
-  se.rho_plus_p_theta         += CrossTermRhoPlusPTheta(base, y, pvecback, ppw);
-  return se;
-}
-
-void Type3Species::DelegateTally(const BaseSpecies::PerturbLayout& base,
-                                 const perturb_vector* pv,
-                                 const double* y,
-                                 const double* pvecback,
-                                 const perturb_workspace* ppw,
-                                 StressEnergyContribution& total,
-                                 StressEnergyContribution& total_cold,
-                                 StressEnergyContribution& total_warm) const {
-  // Per-child sum into total/cold/warm (the matter-tally classification).
-  CompositeSpecies::DelegateTally(base, pv, y, pvecback, ppw, total, total_cold, total_warm);
-  // The coupling cross-term is part of the total Einstein (rho+p)theta source but
-  // belongs to neither matter bucket (it is the scalar field's theta_cdm-induced
-  // momentum, and the scalar field is not cold/warm matter), so add to `total` only.
-  total.rho_plus_p_theta += CrossTermRhoPlusPTheta(base, y, pvecback, ppw);
+void Type3Species::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
+                                               perturb_vector* pv,
+                                               const precision* ppr,
+                                               int& index_pt,
+                                               const perturb_workspace* ppw,
+                                               int gauge) {
+  CompositeSpecies::RegisterPerturbationIndices(base, pv, ppr, index_pt, ppw, gauge);
+  auto& my = static_cast<CompositeSpecies::PerturbLayout&>(base);
+  static_cast<ScalarFieldSpecies::PerturbLayout&>(*my.child_layouts[kScf]).idx_theta_coupled =
+      cdm_layout(my).idx_theta;
 }
 
 std::vector<Named> Type3Species::CreateAll(const SpeciesBuildContext& ctx) {

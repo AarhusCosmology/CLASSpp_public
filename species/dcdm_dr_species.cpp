@@ -43,35 +43,14 @@ void DCDM_DR_Species::SetBackgroundInitialConditions(const BackgroundICContext& 
                                                      std::pow(ctx.a_ini, 4);
 }
 
-void DCDM_DR_Species::BackgroundDerivs(double tau,
-                                       const double* y,
-                                       double* dy,
-                                       const double* pvecback) {
-  // Children handle their own dilution terms
-  CompositeSpecies::BackgroundDerivs(tau, y, dy, pvecback);
-
-  // DCDM->DR decay source
-  const double a              = pvecback[bgm_->index_bg_a_];
-  dy[dr_sp_->bi_rho_index()] += a * dcdm_->Gamma_dcdm() * dcdm_->Rho(pvecback);
+void DCDM_DR_Species::ComputeBackground(double a, const double* pvecback_B, double* pvecback) {
+  CompositeSpecies::ComputeBackground(a, pvecback_B, pvecback);
+  dr_sp_->SetInjection(pvecback, a * dcdm_->Gamma_dcdm() * dcdm_->Rho(pvecback));
 }
 
 // ── Perturbation layout-based overrides ───────────────────────────────────────
 // Registration, PerturbDerivs, ICs, StressEnergy and the approximation-switch
 // copy all use the generic CompositeSpecies child loops.
-
-void DCDM_DR_Species::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
-                                                    double* y,
-                                                    const PerturbIcContext& ctx) {
-  dcdm_->PerturbSynchronousToNewtonian(dcdm_layout(base),
-                                       y,
-                                       ctx);  // matter+decay via RhoPrimeOverRho
-  const double* pvecback  = ctx.ppw->pvecback.data();
-  const double rho_dr     = dr_sp_->Rho(pvecback);
-  const double decay_corr = (rho_dr > 0.)
-                                ? ctx.a * dcdm_->Gamma_dcdm() * dcdm_->Rho(pvecback) / rho_dr
-                                : 0.;
-  dr_sp_->PerturbNewtonianReseed(dr_layout(base), y, ctx, decay_corr);
-}
 
 void DCDM_DR_Species::AddCouplingDerivs(double /*tau*/,
                                         const double* y,

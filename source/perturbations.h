@@ -243,9 +243,7 @@ struct perturb_vector {
 
   // Non-owning view into species_layouts: the species that registered ≥1
   // perturbation variable in THIS pv's mode (no-ops like Lambda excluded).
-  // Scalar-mode construction keeps scalar fields last so their Newtonian
-  // stress-energy evaluation sees the complete shear accumulated from other
-  // species. Consumed by the scalar/vector/tensor RHS dispatch loops.
+  // Consumed by the scalar/vector/tensor RHS dispatch loops.
   struct ActiveSpecies {
     const BaseSpecies* species;
     const BaseSpecies::PerturbLayout* layout;

@@ -25,7 +25,7 @@
  *
  * Children: DCDM parent (kDcdm), WDM daughter (kWdm), DR (kDr). The sector's
  * density today, which `Omega_dcdmwdm` names and the shooting closes, includes
- * the DR. Synchronous gauge and adiabatic initial conditions only.
+ * the DR. Adiabatic initial conditions only.
  */
 class DCDM_WDM_DR_Species : public DCDM_WDM_Species {
  public:
@@ -47,15 +47,12 @@ class DCDM_WDM_DR_Species : public DCDM_WDM_Species {
 
   static std::vector<Named> CreateAll(const SpeciesBuildContext& ctx);
 
-  bool SupportsNewtonianGauge() const override {
-    return false;
-  }
   bool SupportsIsocurvatureInitialConditions() const override {
     return false;
   }
 
   void SetBackgroundInitialConditions(const BackgroundICContext& ctx) override;
-  void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
+  void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override;
 
   DarkRadiationSpecies& dr() {

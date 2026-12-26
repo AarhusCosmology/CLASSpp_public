@@ -82,6 +82,7 @@ class_unit_test(test-species-budget species/species_budget_test.cpp)
 class_unit_test(test-species-instances species/species_instance_check_test.cpp)
 class_unit_test(test-scalar-tensor species/scalar_tensor_test.cpp)
 class_unit_test(test-thawing-gravity species/thawing_gravity_test.cpp)
+class_unit_test(test-gauge-invariance species/gauge_invariance_test.cpp)
 
 class_unit_test(test-parser tools/parser_test.cpp)
 class_unit_test(test-precision-evolver tools/precision_evolver_test.cpp)

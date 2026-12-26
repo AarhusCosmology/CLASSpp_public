@@ -16,7 +16,7 @@ class BackgroundModule;
  *   rho_m += rho - 3p  (= rho_dcdm)
  *   rho_r += 3p        (= rho_dr)
  *
- * BackgroundDerivs override adds the DCDM->DR decay source on top of children.
+ * ComputeBackground hands the DR child the energy of the decays.
  * AddCouplingDerivs adds the DR Boltzmann l=0,1 coupling source terms from DCDM.
  */
 class DCDM_DR_Species : public CompositeSpecies {
@@ -52,17 +52,13 @@ class DCDM_DR_Species : public CompositeSpecies {
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override;
   void SetBackgroundInitialConditions(const BackgroundICContext& ctx) override;
 
-  // Override to add DCDM->DR decay source after children
-  void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
+  /** The children's, then the energy the radiation receives. */
+  void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
 
   // ── Perturbations ──────────────────────────────────────────────────────────
   // Registration, derivs (children + AddCouplingDerivs), ICs, stress-energy and
   // approximation-switch copies all use the generic CompositeSpecies child
   // loops. Only composite-specific logic is overridden.
-  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
-                                     double* y,
-                                     const PerturbIcContext& ctx) override;
-
   // Typed accessors so callers can capture child indices
   DCDMSpecies& dcdm() {
     return *dcdm_;

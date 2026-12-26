@@ -112,12 +112,14 @@ BaseSpecies::StressEnergyContribution InteractingDarkMatterSpecies::StressEnergy
     const perturb_vector* /*pv*/,
     const double* y,
     const double* pvecback,
-    const perturb_workspace* /*ppw*/) const {
+    const perturb_workspace* ppw) const {
   const auto& layout = static_cast<const PerturbLayout&>(base);
   StressEnergyContribution se;
   se.rho              = pvecback[index_bg_rho_];
   se.delta_rho        = se.rho * y[layout.idx_delta];
   se.rho_plus_p_theta = (layout.idx_theta >= 0) ? se.rho * y[layout.idx_theta] : 0.;
+  const double aH     = ppw->scalar_ctx.a_prime_over_a;
+  se.rho_prime_excess = (RhoPrimeOverRho(pvecback, aH) + 3. * aH) * se.rho;
   return se;
 }
 

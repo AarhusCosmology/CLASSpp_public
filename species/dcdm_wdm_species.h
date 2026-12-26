@@ -25,10 +25,8 @@ class BackgroundModule;
  * Background wiring: ComputeBackground writes the daughter's injection columns
  * after the child loop (needs rho_dcdm); BackgroundDerivs adds df_i/dtau = J_i
  * and dg_i/dtau = dJ_i/dlnq. AddCouplingDerivs adds the perturbation injection
- * source J_i * delta_dcdm to the daughter's psi_0 bins.
- *
- * Synchronous gauge only (guard in CreateAll). The l=1 parent-velocity source
- * is omitted: theta_dcdm == 0 identically in synchronous gauge.
+ * source J_i * (delta_dcdm + psi) to the daughter's psi_0 bins and, in the Newtonian
+ * gauge, that of the parent's velocity to psi_1 (theta_dcdm == 0 in the synchronous one).
  */
 class DCDM_WDM_Species : public CompositeSpecies {
  public:

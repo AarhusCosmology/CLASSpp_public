@@ -45,8 +45,8 @@ class DNCDM_DR_Species : public DNCDMSector {
 
   static std::vector<Named> CreateAll(const SpeciesBuildContext& ctx);
 
-  // Override to add DNCDM->DR decay source after children
-  void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
+  /** The children's, then the energy the radiation receives. */
+  void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
 
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override {
     dncdm_->AddBackgroundOutput(row, pvecback);

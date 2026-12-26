@@ -24,7 +24,6 @@
 #include "../species/photons.h"
 #include "../species/photons_optimal.h"
 #include "../species/ppf_component.h"
-#include "../species/scalar_field.h"
 #include "../species/ultra_relativistic.h"
 #include "asymptotic_extrapolation.h"
 #include "background_module.h"
@@ -638,9 +637,6 @@ void PerturbationsModule::perturb_init() {
   /* What a species' perturbations are not coded for, it says. */
   const bool isocurvature = ppt->has_cdi || ppt->has_bi || ppt->has_nid || ppt->has_niv;
   for (const auto& sp : all_species_) {
-    class_test_severe((ppt->gauge == possible_gauges::newtonian) && !sp->SupportsNewtonianGauge(),
-                      "%s is implemented in synchronous gauge only; use gauge = synchronous",
-                      sp->name().c_str());
     class_test_severe(isocurvature && !sp->SupportsIsocurvatureInitialConditions(),
                       "only adiabatic initial conditions are coded in presence of %s",
                       sp->name().c_str());
@@ -2662,12 +2658,6 @@ void PerturbationsModule::perturb_vector_init(
        Composites (IDM_DR_IDR, IDM_DRMD_IDR_DRMD, DCDM_DR, DNCDM_DR) register
        all children at their lex position in all_species_. */
     {
-      /* Keep scalar fields last in active_species. In Newtonian gauge their
-         StressEnergy() reconstructs psi from the accumulated total shear, and
-         a canonical scalar field contributes no shear of its own. Keeping the
-         y/layout registration below in all_species_ order preserves the
-         parallel species_layouts indexing; only the dispatch view is ordered. */
-      std::vector<perturb_vector::ActiveSpecies> scalar_active_species;
       for (size_t i = 0; i < all_species_.size(); ++i) {
         const int before = index_pt;
         all_species_.get(i)->RegisterPerturbationIndices(*ppv->species_layouts[i],
@@ -2677,18 +2667,9 @@ void PerturbationsModule::perturb_vector_init(
                                                          ppw,
                                                          static_cast<int>(ppt->gauge));
         if (index_pt > before) {
-          perturb_vector::ActiveSpecies active{all_species_[i], ppv->species_layouts[i].get()};
-          if (dynamic_cast<const ScalarFieldSpecies*>(all_species_[i])) {
-            scalar_active_species.push_back(active);
-          }
-          else {
-            ppv->active_species.push_back(active);
-          }
+          ppv->active_species.push_back({all_species_[i], ppv->species_layouts[i].get()});
         }
       }
-      ppv->active_species.insert(ppv->active_species.end(),
-                                 scalar_active_species.begin(),
-                                 scalar_active_species.end());
     }
 
     /* Source-dispatch view: the species that emit a per-species transfer source
@@ -2902,6 +2883,7 @@ void PerturbationsModule::perturb_vector_init(
   /** - case of switching approximation while a wavenumber is being integrated */
 
   else {
+    double phi_step = 0.;
     // Dispatch per-species CopyPerturbationsAcrossSwitch. Each migrated species
     // performs its own slot-by-slot copy or non-trivial migration (NCDM fa-collapse).
     {
@@ -2911,6 +2893,7 @@ void PerturbationsModule::perturb_vector_init(
       switch_ctx.pvecback   = ppw->pvecback.data();
       switch_ctx.ppw        = ppw;
       switch_ctx.old_approx = pa_old;
+      switch_ctx.phi_step   = &phi_step;
       for (size_t i = 0; i < all_species_.size(); ++i) {
         all_species_[i]->CopyPerturbationsAcrossSwitch(*ppw->pv->species_layouts[i],
                                                        *ppv->species_layouts[i],
@@ -3140,6 +3123,41 @@ void PerturbationsModule::perturb_vector_init(
         that we just created; the move-assignment frees the previous one */
 
     ppw->pv = std::move(ppv);
+
+    if (phi_step != 0.) {
+      StepNewtonianPhi(tau, phi_step, ppw);
+    }
+  }
+}
+
+void PerturbationsModule::StepNewtonianPhi(double tau, double phi_step, perturb_workspace* ppw) {
+  /* A step of phi is an impulse of phi', which the species feel through metric_continuity = -3 phi'
+     alone, linearly: their response is the difference of two evaluations of their equations. */
+  perturb_vector* pv        = ppw->pv.get();
+  PerturbScalarContext& ctx = ppw->scalar_ctx;
+  ctx.b_idx_theta = static_cast<const BaryonsSpecies::PerturbLayout&>(*pv->baryon_layout).idx_theta;
+  const double at_the_switch = ctx.metric_continuity;
+  perturb_parameters_and_workspace ppaw(this);
+  ppaw.k   = ctx.k;
+  ppaw.ppw = ppw;
+  std::vector<double> without(pv->y.size(), 0.);
+  std::vector<double> with(pv->y.size(), 0.);
+  for (const auto& [species, layout] : pv->active_species) {
+    species->PerturbDerivs(*layout, tau, pv->y.data(), without.data(), ppaw);
+  }
+  ctx.metric_continuity = at_the_switch - 3.;
+  for (const auto& [species, layout] : pv->active_species) {
+    species->PerturbDerivs(*layout, tau, pv->y.data(), with.data(), ppaw);
+  }
+  ctx.metric_continuity = at_the_switch;
+  for (size_t i = 0; i < pv->y.size(); ++i) {
+    pv->y[i] += phi_step * (with[i] - without[i]);
+  }
+  pv->y[pv->index_pt_phi] += phi_step;
+  if (pv->index_pt_perturbed_recombination_delta_temp >= 0) {
+    const int b = static_cast<const BaryonsSpecies::PerturbLayout&>(*pv->baryon_layout).idx_delta;
+    pv->y[pv->index_pt_perturbed_recombination_delta_temp] += 2. / 3. * phi_step *
+                                                              (with[b] - without[b]);
   }
 }
 
@@ -3500,28 +3518,12 @@ void PerturbationsModule::perturb_initial_conditions(
     if (ppt->gauge == possible_gauges::newtonian) {
       /* alpha is like in Ma & Bertschinger: (h'+6 eta')/(2k^2). We obtain it from the first two Einstein equations:
 
-         alpha = [eta + 3/2 (a'/a)^2 (delta_rho/rho_c) / k^2 /s_2^2 + 3/2 (a'/a)^3 3 ((rho+p)theta/rho_c) / k^4 / s_2^2] / (a'/a)
-         = [eta + 3/2 (a'/a)^2 / k^2 /s_2^2 {delta_tot + 3 (a'/a) /k^2 velocity_tot}] / (a'/a)
+         alpha = [eta + 3/2 a^2/(k^2 s_2^2) {delta_rho + 3 (a'/a)/k^2 (rho+p)theta}] / (a'/a)
 
-         with
-
-         delta_tot = (delta_rho/rho_c)
-         = [rho_r delta_r + rho_m delta_m] / (rho_r + rho_m)
-         = [delta_r + (rho_m/rho_r) delta_m] / (1 + rho_m/rho_r)
-         = [(f_g delta_g + f_nu delta_nu) + (rho_m/rho_r) (f_b delta_b + f_cdm delta_cdm)] / (1 + rho_m/rho_r)
-
-         velocity_tot = ((rho+p)theta/rho_c)
-         = [(4/3) rho_r theta_r + rho_m theta_m] / (rho_r + rho_m)
-         = [(4/3) theta_r + (rho_m/rho_r) theta_m] / (1 + rho_m/rho_r)
-         = [(4/3) (f_g theta_g + f_nu theta_nu) + (rho_m/rho_r) (f_b delta_b + f_cdm 0)] / (1 + rho_m/rho_r)
-      */
-
-      /* delta_tot = δρ/ρ_c and velocity_tot = (ρ+p)θ/ρ_c with ρ_c = rho_r + rho_m,
-         summed over every non-dark-energy species. This is the synchronous-gauge total
-         density/momentum perturbation that sources alpha, read from the just-set
-         synchronous y[]. Downcast-free analogue of perturb_total_stress_energy; it now
-         includes every matter species (the old fraccdm channel counted only literal
-         "CDM", silently dropping DCDM/IDM_DR), all radiation, and the full NCDM moment.
+         with the total delta_rho and (rho+p)theta of the synchronous state just set, summed over
+         every species but dark energy. Not (a'/a)^2/(rho_r + rho_m) for the a^2: the two differ
+         by the share of dark energy at the start, 10% for NEDE's vacuum energy in the modes that
+         start last (delta_cdm was off by 17% at the start, and C_l^TT by 1e-3 at l < 20).
 
          The scalar context is forced to synchronous here so each species returns its
          synchronous Delta/Theta: the gauge-agnostic species read y[] directly, and the
@@ -3549,11 +3551,8 @@ void PerturbationsModule::perturb_initial_conditions(
           rho_plus_p_theta_ic += se.rho_plus_p_theta;
         }
       }
-      double delta_tot    = delta_rho_ic / (rho_r + rho_m);
-      double velocity_tot = rho_plus_p_theta_ic / (rho_r + rho_m);
-
-      alpha = (eta + 3. / 2. * a_prime_over_a * a_prime_over_a / k / k / s2_squared *
-                         (delta_tot + 3. * a_prime_over_a / k / k * velocity_tot)) /
+      alpha = (eta + 1.5 * a * a / k / k / s2_squared *
+                         (delta_rho_ic + 3. * a_prime_over_a / k / k * rho_plus_p_theta_ic)) /
               a_prime_over_a;
 
       ppw->pv->y[ppw->pv->index_pt_phi] = eta - a_prime_over_a * alpha;
@@ -4263,27 +4262,18 @@ void PerturbationsModule::perturb_total_stress_energy(int index_md,
     /* Single pass: each species (or composite, via DelegateTally over its children)
        accumulates its stress-energy into `total` and folds its matter contribution
        into the cold/warm buckets (per-child, using the species' cached classification).
-       A canonical scalar field's Newtonian StressEnergy reconstructs psi from the
-       running shear in ppw->rho_plus_p_shear (active_species orders scalar fields last,
-       see perturb_vector_init), so we keep that field synced from `total` after each
-       species. See docs/superpowers/specs/2026-06-27-composite-child-iteration-and-matter-tally-design.md */
-    ppw->rho_plus_p_shear = 0.;
+       No species reads the running totals, so the order of the species does not matter. See
+       docs/superpowers/specs/2026-06-27-composite-child-iteration-and-matter-tally-design.md */
     for (const auto& e : pv->active_species) {
       e.species
           ->TallyStressEnergy(*e.layout, pv, y, pb, ppw, total, ppw->matter_cold, ppw->matter_warm);
-      // Sync per active species (not per child): a composite's whole shear contribution
-      // lands here at once. A scalar-field child inside a composite that needed the
-      // running shear for Newtonian psi reconstruction would see a total missing its
-      // siblings. Harmless today: Type-3 is synchronous-only and canonical scalar fields
-      // carry zero shear; revisit before adding a Newtonian composite-with-scalar-field.
-      ppw->rho_plus_p_shear = total.rho_plus_p_shear;
     }
 
     ppw->delta_rho        = total.delta_rho;
     ppw->rho_plus_p_theta = total.rho_plus_p_theta;
     ppw->delta_p          = total.delta_p;
+    ppw->rho_plus_p_shear = total.rho_plus_p_shear;
     ppw->rho_plus_p_tot   = total.rho + total.p;
-    // ppw->rho_plus_p_shear already holds total.rho_plus_p_shear (last sync above).
 
     /* The PPF component's background rho + p is already in rho_plus_p_tot: its tally holds it. */
     if (const auto* c = ppf()) {
@@ -4421,26 +4411,24 @@ void PerturbationsModule::perturb_matter_sources(double k, perturb_workspace* pp
      gauge-independent variables (you could comment this out if you
      really want gauge-dependent results) */
 
-  // The comoving density is delta + 3aH sum[(rho+p) theta]/(k^2 sum rho). theta_m is
-  // weighted by sum(rho+p), hence the factor (1+w_m): exact for any stable species.
-  // Before #497 it was taken as 1, which a relativistic ncdm in delta_m violates by
-  // its p/rho_m, about 1e-5 for m = 1e-3 eV today; Newtonian gauge cancels its
-  // delta and velocity terms to (k/aH)^2 on super-horizon scales and turned that
-  // into a 2.5% gap at k = 1e-5 h/Mpc. (Until 2.4.3 the factor was (-2 H'/H)
-  // instead of 3aH, from a confusion between (1+w_total) and (1+w_matter), the
+  // The comoving density is delta_rho - rho' theta/k^2 with rho' = -3aH(rho+p) + rho_prime_excess
+  // summed over the species: the excess is what a decaying or interacting one loses or gains, and
+  // is 0 for the stable ones. theta_m is weighted by sum(rho+p). Newtonian gauge cancels the
+  // delta and velocity terms to (k/aH)^2 on super-horizon scales, so an error of rho' shows: 1+w_m
+  // taken as 1 gave 2.5% at k = 1e-5 h/Mpc for m = 1e-3 eV (#497), and no excess a factor 3 in P(k)
+  // at k = 1e-4/Mpc for dark matter that has all but decayed (#136). (Until 2.4.3 the factor was
+  // (-2 H'/H) instead of 3aH, from a confusion between (1+w_total) and (1+w_matter), the
   // relevant one; the same typo is in the CLASSgal paper 1307.1459v1-v3.)
-  //
-  // Still exact only for stable species: a decaying one has rho' != -3aH(rho+p).
+  const double aH = ppw->pvecback[background_module_->index_bg_a_] *
+                    ppw->pvecback[background_module_->index_bg_H_];
   if (has_source_delta_m_) {
-    ppw->delta_m += 3. * ppw->pvecback[background_module_->index_bg_a_] *
-                    ppw->pvecback[background_module_->index_bg_H_] * ppw->one_plus_w_m *
-                    ppw->theta_m / k2;
+    const double excess  = (cold.rho_prime_excess + warm.rho_prime_excess) / (cold.rho + warm.rho);
+    ppw->delta_m        += (3. * aH * ppw->one_plus_w_m - excess) * ppw->theta_m / k2;
   }
 
   if (has_source_delta_cb_) {
-    ppw->delta_cb += 3. * ppw->pvecback[background_module_->index_bg_a_] *
-                     ppw->pvecback[background_module_->index_bg_H_] * ppw->one_plus_w_cb *
-                     ppw->theta_cb / k2;
+    const double excess  = cold.rho_prime_excess / cold.rho;
+    ppw->delta_cb       += (3. * aH * ppw->one_plus_w_cb - excess) * ppw->theta_cb / k2;
   }
 
   if (has_source_theta_m_) {
@@ -4792,11 +4780,12 @@ void PerturbationsModule::perturb_sources(
         rho_tot -= resolved_.lambda->Rho(pvecback);
       }
 
-      _set_source_(index_tp_delta_tot_) =
-          ppw->delta_rho / rho_tot + 3 * a_prime_over_a *
-                                         (1 + pvecback[background_module_->index_bg_p_tot_] /
-                                                  pvecback[background_module_->index_bg_rho_tot_]) *
-                                         theta_over_k2;
+      _set_source_(index_tp_delta_tot_) = (ppw->delta_rho +
+                                           3. * a_prime_over_a *
+                                               (pvecback[background_module_->index_bg_rho_tot_] +
+                                                pvecback[background_module_->index_bg_p_tot_]) *
+                                               theta_over_k2) /
+                                          rho_tot;
     }
 
     // Species-specific sources (delta_g, theta_g, delta_b, theta_b, delta_cdm, ...).
@@ -5318,9 +5307,7 @@ void PerturbationsModule::perturb_derivs(double tau,
     }
 
     /* Species contributions to the scalar perturbation ODE — single pass over
-       the active (non-no-op) species. Non-scalars retain lexicographic order;
-       scalar fields run last so their Newtonian stress-energy evaluation sees
-       the complete accumulated shear. Photons/baryons are ordinary entries; the
+       the active (non-no-op) species. Photons/baryons are ordinary entries; the
        PPF component too (its dy[idx_Gamma] = Gamma_prime_ppf is valid here because
        ComputePpf already ran in perturb_einstein() above). Order is otherwise
        free: each species reads scalar_ctx/y and writes only its own dy. */

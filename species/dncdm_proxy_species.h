@@ -59,8 +59,8 @@ class BackgroundModule;
  * — the same order as DNCDMInvSpecies, so tooling that walks the sector does not have
  * to branch on which representation built it.
  *
- * Synchronous gauge only, no tensors, no fluid approximation — the same guards as the
- * exact composite, for the same reasons. Calibration and the accuracy-vs-cost ladder:
+ * Synchronous gauge only: the common contrast of the relaxation is that of the synchronous
+ * frame. No tensors, no fluid approximation, as the exact composite. Calibration and the accuracy-vs-cost ladder:
  * docs/superpowers/specs/2026-08-14-dncdm-proxy-representation.md.
  */
 class DNCDMProxySpecies : public DNCDMSector {

@@ -403,6 +403,12 @@ Named DNCDMProxySpecies::Create(std::unique_ptr<DNCDMSpecies> parent,
   SpeciesInput in(ctx.pfc, name);
 
   RequireKernelSetup(*parent, ctx, "inverse decays (dr_representation = proxy)");
+  /* The relaxation is towards one density contrast for the whole sector, in the synchronous gauge.
+     A time shift alpha adds alpha rho'/rho to a contrast, which differs between species that
+     exchange energy, so the closure defines another model in another gauge. The exact operator
+     (psd) has no such frame. */
+  RequireSynchronousGauge(*ctx.pfc,
+                          "species '" + parent->name() + "': dr_representation = proxy (use psd)");
 
   // kLMaxScratch sizes the fixed per-multipole stack arrays in the RTA closure. Reject
   // at construction rather than let AddCouplingDerivs bail out: bailing there drops the

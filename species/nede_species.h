@@ -55,9 +55,6 @@ class NEDEFluidSpecies : public BaseSpecies {
     return 1;
   }
   int ApproximationRegimeAt(int which, double k, const double* pvecback) const override;
-  bool SupportsNewtonianGauge() const override {
-    return false;
-  }
 
   struct PerturbLayout : BaseSpecies::PerturbLayout {
     int idx_delta = -1;  ///< after the transition
@@ -77,6 +74,9 @@ class NEDEFluidSpecies : public BaseSpecies {
                      const double* y,
                      double* dy,
                      const perturb_parameters_and_workspace& ppaw) const override;
+  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
+                                     double* y,
+                                     const PerturbIcContext& ctx) override;
   /** Carries delta and theta across the later switches; the transition is the composite's. */
   void CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
                                      const BaseSpecies::PerturbLayout& new_base,
@@ -122,7 +122,7 @@ class NEDEFluidSpecies : public BaseSpecies {
  * it becomes Passaglia & Hu's effective fluid at m/H = ula_switch_m_over_H.
  *
  * The composite owns the approximations of both children: the transition, which the tracer
- * shares, and the trigger's switch. Synchronous gauge only.
+ * shares, and the trigger's switch.
  *
  * Input: f_NEDE, w_NEDE (default 2/3), H_over_m_NEDE (default 0.2), exactly one of m_NEDE [1/Mpc],
  * z_c_NEDE and log10_z_c_NEDE (the transition redshift, which then sets m_NEDE), and
@@ -149,13 +149,11 @@ class NEDESpecies : public CompositeSpecies {
     trigger_->AddBackgroundOutput(row, pvecback);
   }
 
-  bool SupportsNewtonianGauge() const override {
-    return false;
-  }
   /** The tracer is as #443's trigger, which started at 0 in every mode; a trigger with a
-   *  density has adiabatic initial conditions only. */
+   *  density has adiabatic initial conditions only. In the Newtonian gauge both have: at the
+   *  default tolerance C_l^TT of cdi and bi was off by 40% at l < 20, that of niv by far more. */
   bool SupportsIsocurvatureInitialConditions() const override {
-    return trigger_->solution().tracer;
+    return trigger_->solution().tracer && !newtonian_;
   }
   double SourceSamplingRate(const double* pvecback) const override {
     return trigger_->SourceSamplingRate(pvecback);
@@ -181,4 +179,5 @@ class NEDESpecies : public CompositeSpecies {
  private:
   NEDEFluidSpecies* fluid_;
   UltraLightAxionSpecies* trigger_;
+  bool newtonian_ = false;
 };

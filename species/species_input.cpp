@@ -97,12 +97,31 @@ const std::vector<SingleInstanceSpec>& SingleInstanceTable() {
 
 }  // namespace
 
+bool AsksForNewtonianGauge(const FileContent& fc) {
+  const std::string gauge = fc.get<std::string>("gauge").value_or("");
+  auto names              = [&gauge](std::initializer_list<const char*> spellings) {
+    return std::any_of(spellings.begin(), spellings.end(), [&gauge](const char* spelling) {
+      return gauge.find(spelling) != std::string::npos;
+    });
+  };
+  return names({"newtonian", "Newtonian", "new"}) && !names({"synchronous", "Synchronous", "sync"});
+}
+
+bool NeedsExchangeRates(const FileContent& fc) {
+  return AsksForNewtonianGauge(fc) ||
+         !fc.get<std::string>("k_output_values").value_or("").empty() ||
+         fc.get_yes("Nbody gauge transfer functions");
+}
+
+void RequireNoInteractingDarkEnergy(const FileContent& fc, const char* species) {
+  class_test_severe(fc.get<double>("Omega_idm_eff") || fc.get<double>("omega_idm_eff"),
+                    "%s cannot be combined with interacting dark energy (Omega_idm_eff): its "
+                    "background would be solved without the interacting dark matter",
+                    species);
+}
+
 void RequireSynchronousGauge(const FileContent& fc, const std::string& who) {
-  std::string gauge = fc.get<std::string>("gauge").value_or("");
-  std::transform(gauge.begin(), gauge.end(), gauge.begin(), [](unsigned char c) {
-    return std::tolower(c);
-  });
-  class_test_severe(gauge.rfind("new", 0) == 0,
+  class_test_severe(AsksForNewtonianGauge(fc),
                     "%s supports the synchronous gauge only",
                     who.c_str());
 }

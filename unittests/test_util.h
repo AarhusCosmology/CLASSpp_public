@@ -104,8 +104,9 @@ void run(const char* name, const F& test) {
 
 /** Largest difference of a column between the perturbation tables of one wavenumber in the two
  *  gauges, over the column's maximum, from a_min on. The synchronous rows, converted to
- *  Newtonian gauge by AddPerturbationOutput, are interpolated linearly in ln a to the
- *  Newtonian ones. */
+ *  Newtonian gauge by AddPerturbationOutput, are interpolated in ln a to the Newtonian ones with
+ *  the cubic through four rows: they are the evolver's steps, 0.2 long at late times in LambdaCDM,
+ *  where a straight line is off by 1e-3 of phi. */
 inline double MaxGaugeDifference(const OutputTable& synchronous,
                                  const OutputTable& newtonian,
                                  const char* column,
@@ -124,12 +125,21 @@ inline double MaxGaugeDifference(const OutputTable& synchronous,
     while (j + 1 < aS.size() && aS[j] < aN[r]) {
       ++j;
     }
-    const double f = std::log(aN[r] / aS[j - 1]) / std::log(aS[j] / aS[j - 1]);
-    const double x = xs[j - 1] + f * (xs[j] - xs[j - 1]);
-    d              = std::max(d, std::fabs(x - xn[r]));
-    max            = std::max(max, std::fabs(xn[r]));
+    const size_t first = std::min(j < 2 ? size_t{0} : j - 2, aS.size() - 4);
+    double x           = 0.;
+    for (size_t m = first; m < first + 4; ++m) {
+      double weight = 1.;
+      for (size_t n = first; n < first + 4; ++n) {
+        if (n != m) {
+          weight *= std::log(aN[r] / aS[n]) / std::log(aS[m] / aS[n]);
+        }
+      }
+      x += weight * xs[m];
+    }
+    d   = std::max(d, std::fabs(x - xn[r]));
+    max = std::max(max, std::fabs(xn[r]));
   }
-  return d / max;
+  return (max > 0.) ? d / max : 1e30;
 }
 
 #endif

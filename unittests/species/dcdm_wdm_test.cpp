@@ -397,24 +397,6 @@ int main() {
     assert(std::fabs(sp.Rho(bg.data()) - rho_exp) < 1e-12 * rho_exp);
   }
 
-  // ── Gauge guard ─────────────────────────────────────────────────────────────
-  {
-    for (const char* g : {"newtonian", "Newtonian", "new", "newt"}) {
-      FileContent fc = BaseFc();
-      fc.set("gauge", g);
-      SpeciesBuildContext sctx{};
-      sctx.pfc   = &fc;
-      bool threw = false;
-      try {
-        DCDM_WDM_Species::CreateAll(sctx);
-      }
-      catch (const std::exception& e) {
-        threw = std::string(e.what()).find("synchronous gauge only") != std::string::npos;
-      }
-      assert(threw);
-    }
-  }
-
   // ── Full background run + exact energy-conservation golden ────────────────
   {
     FileContent fc = BaseFc();  // Gamma=100 km/s/Mpc, vkick=0.1, Omega_ini=0.05

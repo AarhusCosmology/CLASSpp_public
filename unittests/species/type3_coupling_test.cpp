@@ -1,102 +1,92 @@
-// Unit test for the Type-3 (arXiv:1604.04222) synchronous-gauge momentum-transfer
-// coupling, exercised through the two pure-arithmetic free functions that
+// Unit test for the Type 3 (arXiv:1604.04222) momentum transfer, through the two functions that
 // AddCouplingDerivs calls:
 //
-//   Type3CouplingDeltaPhiPrime(beta, phi_prime_bg, theta_cdm)
-//   Type3CouplingDeltaThetaCdm(beta, k2, a_prime_over_a, rho_cdm, a2, Zbar,
-//                              dV, phi, phi_prime, phi_prime_bg, theta_cdm)
-//
-// Two guarantees:
-//   1. STRUCTURAL: every term carries an explicit `beta` factor, so both
-//      functions return exactly 0 at beta = 0 (the coupling is a no-op, and the
-//      composite reduces to its free-streaming children).
-//   2. NUMERIC: at beta = -0.5 each function equals a value computed BY HAND for
-//      a fixed set of inputs (see the derivation in the asserts below).
-//
-// No perturb_parameters_and_workspace is built here: AddCouplingDerivs is a thin
-// wrapper that only reads ctx/pvecback/y slots and forwards them to these
-// functions, so testing the functions directly locks the physics.
-
+//   1. Both vanish at beta = 0.
+//   2. The CDM source conserves the total momentum of CDM and field,
+//        Q' + 4 aH Q = k^2 delta p,   Q = (rho + p) theta,
+//      checked against a finite difference of Q along the background. That fixes every term: the
+//      source had a^2 missing in its denominator, and a factor phi' too many in one term.
+//   3. Both are gauge covariant: a time shift alpha moves theta by k^2 alpha, delta_phi by
+//      alpha phi' and phi_dot by alpha (phi'' - aH phi'), and must leave the CDM source alone.
 #include <cassert>
 #include <cmath>
 #include <cstdio>
 
 #include "type3_species.h"
 
+namespace {
+
+constexpr double kBeta = -0.5;
+constexpr double kK2   = 3.;
+
+/* A state of the background and the perturbations, in the units of the species. */
+struct State {
+  double a, rho_cdm, phi_prime, dV, ddV;
+  double phi, phi_dot, theta;
+};
+
+double PhiPrimePrime(const State& s, double aH) {
+  return -2. * aH * s.phi_prime - s.a * s.a * s.dV / (1. - 2. * kBeta);
+}
+
+double Source(const State& s, double aH) {
+  return Type3CouplingDeltaThetaCdm(kBeta,
+                                    kK2,
+                                    aH,
+                                    s.rho_cdm,
+                                    s.a * s.a,
+                                    s.dV,
+                                    s.phi,
+                                    s.phi_dot,
+                                    s.phi_prime,
+                                    s.theta);
+}
+
+double Momentum(const State& s) {
+  const double a2 = s.a * s.a;
+  return s.rho_cdm * s.theta +
+         (kK2 * s.phi_prime * s.phi - 2. * kBeta * s.phi_prime * s.phi_prime * s.theta) / (3. * a2);
+}
+
+/* The state dtau later, synchronous gauge with h' = 0; the second derivative of delta_phi does not
+   enter the momentum. */
+State Step(const State& s, double aH, double dtau) {
+  State n      = s;
+  n.a         += dtau * aH * s.a;
+  n.rho_cdm   -= dtau * 3. * aH * s.rho_cdm;
+  n.phi_prime += dtau * PhiPrimePrime(s, aH);
+  n.dV        += dtau * s.ddV * s.phi_prime;
+  n.phi       += dtau * s.phi_dot;
+  n.theta     += dtau * (-aH * s.theta + Source(s, aH));
+  return n;
+}
+
+}  // namespace
+
 int main() {
-  // ── Guarantee 1: beta = 0 => exactly zero (no coupling) ────────────────────
-  {
-    const double beta = 0.;
-    // DeltaPhiPrime is identically 0 at beta=0 for any inputs.
-    assert(Type3CouplingDeltaPhiPrime(beta, /*phi_prime_bg=*/0.4, /*theta_cdm=*/2.0) == 0.);
-    // DeltaThetaCdm is identically 0 at beta=0 for any inputs (every term * beta).
-    const double dtheta0 = Type3CouplingDeltaThetaCdm(beta,
-                                                      /*k2=*/3.0,
-                                                      /*a_prime_over_a=*/0.5,
-                                                      /*rho_cdm=*/1.0,
-                                                      /*a2=*/0.25,
-                                                      /*Zbar=*/-0.8,
-                                                      /*dV=*/0.2,
-                                                      /*phi=*/0.3,
-                                                      /*phi_prime=*/0.1,
-                                                      /*phi_prime_bg=*/0.4,
-                                                      /*theta_cdm=*/2.0);
-    assert(dtheta0 == 0.);
-  }
+  const double aH = 0.5;
+  const State s{0.5, 1., 0.4, 0.2, 0.7, 0.3, 0.1, 2.};
 
-  // ── Guarantee 2: beta = -0.5, hand-computed value ──────────────────────────
-  // Inputs (chosen so a=0.5 => a2=0.25 and Zbar = -phi_prime_bg/a = -0.8):
-  //   beta = -0.5,  phi_prime_bg = 0.4,  theta_cdm = 2.0,  k2 = 3.0,
-  //   a_prime_over_a = 0.5,  rho_cdm = 1.0,  a2 = 0.25,  Zbar = -0.8,
-  //   dV = 0.2,  phi = 0.3,  phi_prime = 0.1.
-  const double beta           = -0.5;
-  const double phi_prime_bg   = 0.4;
-  const double theta_cdm      = 2.0;
-  const double k2             = 3.0;
-  const double a_prime_over_a = 0.5;
-  const double rho_cdm        = 1.0;
-  const double a2             = 0.25;
-  const double Zbar           = -0.8;  // -phi_prime_bg / a, with a = 0.5
-  const double dV             = 0.2;
-  const double phi            = 0.3;
-  const double phi_prime      = 0.1;
+  assert(Type3CouplingDeltaPhiPrime(0., 0.4, 2.) == 0.);
+  assert(Type3CouplingDeltaThetaCdm(0., 3., 0.5, 1., 0.25, 0.2, 0.3, 0.1, 0.4, 2.) == 0.);
+  // 2 (beta/(1 - 2 beta)) phi' theta = 2 (-0.25) 0.4 2
+  assert(std::fabs(Type3CouplingDeltaPhiPrime(kBeta, 0.4, 2.) + 0.4) < 1e-13);
 
-  // DeltaPhiPrime = 2 * (beta/(1-2 beta)) * phi_prime_bg * theta_cdm
-  //   1-2 beta = 2;  beta/(1-2 beta) = -0.25
-  //   = 2 * (-0.25) * 0.4 * 2.0 = -0.4   (exact)
-  const double dphi_prime = Type3CouplingDeltaPhiPrime(beta, phi_prime_bg, theta_cdm);
-  assert(std::fabs(dphi_prime - (-0.4)) < 1e-13);
+  const double h       = 1e-5;
+  const double Q_prime = (Momentum(Step(s, aH, h)) - Momentum(Step(s, aH, -h))) / (2. * h);
+  const double delta_p =
+      ((1. - 2. * kBeta) * s.phi_prime * s.phi_dot / (s.a * s.a) - s.dV * s.phi) / 3.;
+  const double residual = Q_prime + 4. * aH * Momentum(s) - kK2 * delta_p;
+  std::printf("total momentum: residual %.1e of %.1e\n", residual, kK2 * delta_p);
+  assert(std::fabs(residual) < 1e-8);
 
-  // DeltaThetaCdm hand calculation:
-  //   one_m_2b = 2,  Zbar^2 = 0.64
-  //   D = 3*rho_cdm*a2 - 2*beta*Zbar^2 = 0.75 - (-0.64) = 1.39
-  //   term1 = -k2*2beta*(one_m_2b*Zbar^2*phi_prime + dV*phi)/(one_m_2b*D)
-  //         = -3*(-1)*(2*0.64*0.1 + 0.2*0.3)/(2*1.39)
-  //         = 3*(0.128+0.06)/2.78 = 0.564/2.78 = 141/695
-  //   term2 = 4*beta*dV*phi_prime_bg*(k2*phi/phi_prime_bg - 2*beta*theta_cdm)/(one_m_2b*D)
-  //         = (-2*0.08)*(2.25 - (-2.0))/2.78 = (-0.16*4.25)/2.78 = -0.68/2.78 = -34/139
-  //   term3 = -(6*beta*aH*Zbar^2 + 4*beta*dV*phi_prime_bg)*theta_cdm/D
-  //         = -(-0.96 + -0.16)*2.0/1.39 = (1.12*2.0)/1.39 = 2.24/1.39 = 224/139
-  //   total = 141/695 - 34/139 + 224/139 = (141 - 170 + 1120)/695 = 1091/695
-  //         = 1.5697841726618705...
-  const double dtheta          = Type3CouplingDeltaThetaCdm(beta,
-                                                            k2,
-                                                            a_prime_over_a,
-                                                            rho_cdm,
-                                                            a2,
-                                                            Zbar,
-                                                            dV,
-                                                            phi,
-                                                            phi_prime,
-                                                            phi_prime_bg,
-                                                            theta_cdm);
-  const double dtheta_expected = 1091.0 / 695.0;
-  assert(std::fabs(dtheta - dtheta_expected) < 1e-12);
-
-  std::printf(
-      "type3 coupling free-function test passed "
-      "(beta=0 no-op; beta=-0.5 dphi'=%.15g, dtheta=%.15g)\n",
-      dphi_prime,
-      dtheta);
+  const double alpha   = 0.37;
+  State shifted        = s;
+  shifted.theta       += kK2 * alpha;
+  shifted.phi         += alpha * s.phi_prime;
+  shifted.phi_dot     += alpha * (PhiPrimePrime(s, aH) - aH * s.phi_prime);
+  const double change  = Source(shifted, aH) - Source(s, aH);
+  std::printf("time shift: the CDM source %.6f changes by %.1e\n", Source(s, aH), change);
+  assert(std::fabs(change) < 1e-12);
   return 0;
 }

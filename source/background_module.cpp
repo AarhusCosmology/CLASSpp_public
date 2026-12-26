@@ -417,8 +417,8 @@ void BackgroundModule::background_functions(
      (e.g. scf p_prime_scf). */
   double p_tot_prime = 0.;
   for (const auto& [name, sp] : all_species_) {
-    p_tot_prime += sp->PPrime(a, H, pvecback_B, pvecback);
     sp->FinalizeBackground(a, H, pvecback_B, pvecback);
+    p_tot_prime += sp->PPrime(a, H, pvecback_B, pvecback);
   }
   pvecback[index_bg_p_tot_prime_] = p_tot_prime;
 

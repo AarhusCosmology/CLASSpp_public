@@ -97,7 +97,20 @@ class SpeciesInput {
   std::string instance_name_;
 };
 
-/** Stops when the input asks for the Newtonian gauge (any value starting with "new"), whatever
+/** True when the input asks for the Newtonian gauge. The only reading of the key: the parser sets
+ *  perturbs::gauge from it, and species that are built differently in the two gauges ask it too. */
+bool AsksForNewtonianGauge(const FileContent& fc);
+
+/** True when the output needs rho' of species that exchange energy: in the Newtonian gauge, and in
+ *  the synchronous one for k_output_values and the N-body gauge, which shift delta by it. */
+bool NeedsExchangeRates(const FileContent& fc);
+
+/** Stops when the input has interacting dark energy (Omega_idm_eff, omega_idm_eff). That sector closes
+ *  the budget and is built last, so a species that solves its own background from the ones already
+ *  built would miss its dark matter: 1% to 8% in the spectra. */
+void RequireNoInteractingDarkEnergy(const FileContent& fc, const char* species);
+
+/** Stops when the input asks for the Newtonian gauge (AsksForNewtonianGauge), whatever
  *  is computed: `who` supports the synchronous gauge only. */
 void RequireSynchronousGauge(const FileContent& fc, const std::string& who);
 

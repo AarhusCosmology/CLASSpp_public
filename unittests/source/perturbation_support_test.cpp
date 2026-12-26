@@ -1,10 +1,6 @@
-// What a species cannot evolve, it says: SupportsNewtonianGauge() and
-// SupportsIsocurvatureInitialConditions(). The perturbation module asks every species
-// once, before it integrates anything, and refuses the run with the species' name.
-//
-// Before, the module named the composites it knew to be adiabatic-only or synchronous-only,
-// and Type-3 and NEDE parsed the `gauge` string again at construction, each with its own
-// spelling rules. The parser's ppt->gauge is now the only reading of that key.
+// What a species cannot evolve, it says: SupportsIsocurvatureInitialConditions(). The perturbation
+// module asks every species once, before it integrates anything, and refuses the run with the
+// species' name. (The gauges are in species/gauge_invariance_test.cpp.)
 #include <cassert>
 #include <cstdio>
 #include <stdexcept>
@@ -52,23 +48,6 @@ FileContent Dcdm() {
   return fc;
 }
 
-FileContent Type3() {
-  FileContent fc = MatterPower();
-  fc.set("Omega_fld", "0");
-  fc.set("Omega_scf", "0.1");
-  fc.set("attractor_ic_scf", "yes");
-  fc.set("scf_parameters", "10.0, 0.0, 0.0, 0.0, 100.0, 0.0");
-  fc.set("scf_veta", "0.2");
-  return fc;
-}
-
-FileContent Nede() {
-  FileContent fc = MatterPower();
-  fc.set("f_NEDE", "0.1");
-  fc.set("m_NEDE", "316.2278");
-  return fc;
-}
-
 void ExpectIsocurvatureRefused(FileContent fc, const std::string& species) {
   fc.set("ic", "ad,cdi");
   const std::string message = PerturbationsMessage(fc);
@@ -77,16 +56,6 @@ void ExpectIsocurvatureRefused(FileContent fc, const std::string& species) {
     assert(false);
   }
   std::printf("%s refuses isocurvature initial conditions: ok\n", species.c_str());
-}
-
-void ExpectNewtonianRefused(FileContent fc, const std::string& species, const char* gauge) {
-  fc.set("gauge", gauge);
-  const std::string message = PerturbationsMessage(fc);
-  if (!(Contains(message, species) && Contains(message, "synchronous gauge only"))) {
-    std::printf("%s with gauge = %s: got \"%s\"\n", species.c_str(), gauge, message.c_str());
-    assert(false);
-  }
-  std::printf("%s refuses gauge = %s: ok\n", species.c_str(), gauge);
 }
 
 /* A switch in tensor modes reaches every species' CopyPerturbationsAcrossSwitch, but only
@@ -113,17 +82,7 @@ int main() {
   ExpectIsocurvatureRefused(IdmDr(), "IDM_DR_IDR");
   ExpectIsocurvatureRefused(Drmd(), "IDM_DRMD_IDR_DRMD");
 
-  ExpectNewtonianRefused(Drmd(), "IDM_DRMD_IDR_DRMD", "newtonian");
-  ExpectNewtonianRefused(Nede(), "NEDE", "newtonian");
-  // Every spelling the parser reads as Newtonian; Type-3's own matcher once let "new" through.
-  for (const char* gauge : {"newtonian", "Newtonian", "new", "newt"}) {
-    ExpectNewtonianRefused(Type3(), "CDM_SCF_Momentum", gauge);
-  }
-
   TestDrmdRunsWithTensors();
 
-  // The synchronous-gauge, adiabatic run of a refusing species is not refused.
-  assert(PerturbationsMessage(Type3()).empty());
-  std::printf("CDM_SCF_Momentum in synchronous gauge: ok\n");
   return 0;
 }

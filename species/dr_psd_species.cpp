@@ -303,6 +303,10 @@ void DrPsdSpecies::RegisterBackgroundIndices(int& index_bg) {
   index_bg         += N_q_bg_;
   index_bg_dfdlnq_  = index_bg;
   index_bg         += N_q_bg_;
+  if (publishes_rate_) {
+    index_bg_dfdtau_  = index_bg;
+    index_bg         += N_q_bg_;
+  }
 }
 
 void DrPsdSpecies::RegisterIntegrationIndices(int& index_bi) {
@@ -455,8 +459,8 @@ void DrPsdSpecies::SetReducedBasis(int n_moments,
   red_alpha0_      = alpha0;
 }
 
-void DrPsdSpecies::ReducedDriver(const double* pvecback, double* D) const {
-  // The metric driver, projected: D_j = Sum dq q^2 psi_j (d f-bar / d ln q). Read on the
+void DrPsdSpecies::ReducedColumn(const double* column, double* D) const {
+  // D_j = Sum dq q^2 psi_j column(q), e.g. the metric driver d f-bar / d ln q. Read on the
   // BACKGROUND grid through bg_index, exactly as the q-resolved path does -- the exact
   // integer subsample guarantees the mapped column is the value AT q_[iq].
   const int nq = q_size();
@@ -464,7 +468,7 @@ void DrPsdSpecies::ReducedDriver(const double* pvecback, double* D) const {
     D[j] = 0.;
   }
   for (int iq = 0; iq < nq; ++iq) {
-    const double base = dq_[iq] * q_[iq] * q_[iq] * pvecback[index_bg_dfdlnq_ + bg_index(iq)];
+    const double base = dq_[iq] * q_[iq] * q_[iq] * column[bg_index(iq)];
     for (int j = 0; j < reduced_moments_; ++j) {
       D[j] += base * red_psi_[static_cast<size_t>(j) * nq + iq];
     }
@@ -526,6 +530,13 @@ void DrPsdSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
       dy[idx + lmax] = k * s_l[lmax] * y[idx + lmax - 1] -
                        (1. + lmax) * k * cotKgen * y[idx + lmax];
     }
+    if (index_bg_dfdtau_ >= 0) {
+      double rate[kMaxReducedMoments] = {0.};
+      ReducedColumn(pvecback + index_bg_dfdtau_, rate);
+      for (int j = 0; j < layout.q_size; ++j) {
+        dy[layout.index_per_q[j]] += metric_euler / (k * k) * rate[j];
+      }
+    }
     return;
   }
 
@@ -550,6 +561,13 @@ void DrPsdSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
     ppw->streaming.Derivs(qk_div_epsilon, 3, lmax, y + idx, dy + idx);
     dy[idx + lmax] = qk_div_epsilon * s_l[lmax] * y[idx + lmax - 1] -
                      (1. + lmax) * k * cotKgen * y[idx + lmax];
+  }
+  // Newtonian gauge: the collisions run on proper time, dt = a (1 + psi) dtau.
+  if (index_bg_dfdtau_ >= 0) {
+    for (int iq = 0; iq < layout.q_size; ++iq) {
+      dy[layout.index_per_q[iq]] += metric_euler / (k * k) *
+                                    pvecback[index_bg_dfdtau_ + bg_index(iq)];
+    }
   }
 }
 
@@ -591,6 +609,49 @@ void DrPsdSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base
   }
 }
 
+void DrPsdSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
+                                                 double* y,
+                                                 const PerturbIcContext& ctx) {
+  const auto& layout     = static_cast<const NCDMBaseSpecies::PerturbLayout&>(base);
+  const double* pvecback = ctx.ppw->pvecback.data();
+  // epsilon = q
+  auto shift = [&](int j, double rate, double g) {
+    y[layout.index_per_q[j]]     += ctx.alpha * (rate + ctx.a_prime_over_a * g);
+    y[layout.index_per_q[j] + 1] -= ctx.k * ctx.alpha / 3. * g;
+  };
+  if (reduced()) {
+    double rate[kMaxReducedMoments] = {0.};
+    double g[kMaxReducedMoments]    = {0.};
+    ReducedColumn(pvecback + index_bg_dfdtau_, rate);
+    ReducedDriver(pvecback, g);
+    for (int j = 0; j < layout.q_size; ++j) {
+      shift(j, rate[j], g[j]);
+    }
+    return;
+  }
+  for (int iq = 0; iq < layout.q_size; ++iq) {
+    shift(iq, pvecback[index_bg_dfdtau_ + bg_index(iq)], pvecback[index_bg_dfdlnq_ + bg_index(iq)]);
+  }
+}
+
+double DrPsdSpecies::RhoPrimeExcess(const double* pvecback, double a) const {
+  if (index_bg_dfdtau_ < 0) {
+    return 0.;
+  }
+  double sum = 0.;
+  for (int iq = 0; iq < q_size(); ++iq) {
+    sum += dq_[iq] * std::pow(q_[iq], 3) * pvecback[index_bg_dfdtau_ + bg_index(iq)];
+  }
+  return factor_ / std::pow(a, 4) * sum;
+}
+
+double DrPsdSpecies::PPrime(double a,
+                            double H,
+                            const double* pvecback_B,
+                            const double* pvecback) const {
+  return NCDMBaseSpecies::PPrime(a, H, pvecback_B, pvecback) + RhoPrimeExcess(pvecback, a) / 3.;
+}
+
 BaseSpecies::StressEnergyContribution DrPsdSpecies::StressEnergy(
     const BaseSpecies::PerturbLayout& base,
     const perturb_vector* /*pv*/,
@@ -605,8 +666,9 @@ BaseSpecies::StressEnergyContribution DrPsdSpecies::StressEnergy(
     return se;
   }
 
-  const double k  = ppw->scalar_ctx.k;
-  const double a2 = ppw->scalar_ctx.a2;
+  const double k      = ppw->scalar_ctx.k;
+  const double a2     = ppw->scalar_ctx.a2;
+  se.rho_prime_excess = RhoPrimeExcess(pvecback, ppw->scalar_ctx.a);
 
   // UNNORMALIZED weights: w0 = dq only. The state IS δf, so the f̄ that the
   // normalized-Ψ convention carries in the weight is already baked into y.
