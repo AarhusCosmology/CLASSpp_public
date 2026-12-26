@@ -49,11 +49,12 @@ const double kOverall          = kPlanckMass / std::sqrt(8.0 * kPi / 3.0);
 const double kLepton           = -2.0 * std::sqrt(2.0) * kGF * std::pow(kMe, 6) / (kMW * kMW);
 
 /* The state: per momentum node nine reals, rho_aa / f_eq for a = e, mu, tau, and the real and
-   imaginary parts of rho_emu, rho_etau, rho_mutau over f_eq, with f_eq = 1/(e^y + 1); then
-   z, w and, after a reheating, ln of the scalar's comoving density. */
+   imaginary parts of rho_emu, rho_etau, rho_mutau over f_eq, with f_eq = 1/(e^{y/T_s} + 1) and
+   T_s from StateTemperature (1 without a reheating); then z, w and, after a reheating, ln of
+   the scalar's comoving density. */
 constexpr int kPerNode = 9;
-/* The occupation, relative to Fermi-Dirac, below which the nu-nu Jacobian takes the slope of r4
-   as at this occupation (Solver::R4Scalar). */
+/* The occupation, relative to Fermi-Dirac at temperature 1, below which the nu-nu Jacobian takes
+   the slope of r4 as at this occupation (Solver::R4Scalar). */
 constexpr double kR4OccupationFloor = 1.0e-10;
 
 /** A 3x3 complex matrix, row-major. */
@@ -293,12 +294,15 @@ struct NunuKinematics {
 
 class Solver {
  public:
-  explicit Solver(const NeutrinoMatricesInput& in) : in_(in) {
+  explicit Solver(const NeutrinoMatricesInput& in)
+      : in_(in), state_temperature_(StateTemperature(in.reheating_mev)) {
     NeutrinoMomentumGrid(in.momenta, in.y_max, &y_, &w3_, &w0_);
     n_ = static_cast<int>(y_.size());
     feq_.resize(n_);
+    r4_floor_.resize(n_);
     for (int m = 0; m < n_; ++m) {
-      feq_[m] = FermiDirac(y_[m]);
+      feq_[m]      = FermiDirac(y_[m] / state_temperature_);
+      r4_floor_[m] = kR4OccupationFloor * FermiDirac(y_[m]);
     }
     reheating_ = in.reheating_mev > 0.0;
     neq_       = kPerNode * n_ + 2 + (reheating_ ? 1 : 0);
@@ -1212,8 +1216,8 @@ class Solver {
 
   /** rho at y4 between nodes k and k + 1 (fraction t), as fortepiano-opt interpolates it: the
    *  diagonal linear in ln(1/f - 1), exact for a Fermi-Dirac spectrum of any temperature, and
-   *  otherwise linear in f over the Fermi-Dirac spectrum at T = 1/a; the off-diagonal entries
-   *  linear. */
+   *  otherwise linear in f over the state's Fermi-Dirac spectrum (at T = T_s/a, with T_s = 1
+   *  fortepiano-opt's T = 1/a); the off-diagonal entries linear. */
   Mat3 RhoAt(int k, double t, double y4) const {
     const Mat3& r0 = rho_[k];
     const Mat3& r1 = rho_[k + 1];
@@ -1226,7 +1230,7 @@ class Solver {
       else {
         const double q0 = r0(a, a).real() / feq_[k];
         const double q1 = r1(a, a).real() / feq_[k + 1];
-        r(a, a)         = (q0 + t * (q1 - q0)) * FermiDirac(y4);
+        r(a, a)         = (q0 + t * (q1 - q0)) * FermiDirac(y4 / state_temperature_);
       }
     }
     for (int a = 0; a < 3; ++a) {
@@ -1366,7 +1370,7 @@ class Solver {
   }
 
   /** d r4 = c U when node k moves by f_eq,k times the unit U = (a, b): linear in the entries off
-   *  the diagonal, through ln(1/f - 1) (or f / f_FD) on it, with weight 1 - t at the node below
+   *  the diagonal, through ln(1/f - 1) (or f / f_eq) on it, with weight 1 - t at the node below
    *  y4 and t at the node above. */
   double R4Scalar(int k0, double t, double y4, int k, int a, int b, const Mat3& r4) const {
     const double weight = k == k0 ? 1.0 - t : t;
@@ -1381,15 +1385,18 @@ class Solver {
          slope was 1e12: Jacobian entries of 1e14 where differences give 1e5, and 33 unstable
          eigenvalues up to 6e7 against one of 1.2. radau5's iteration matrix was then nearly
          singular, or singular where an entry overflowed, as the last bits of the arithmetic
-         decided [measured 2026-12-20]. Newton resolves f / f_FD to about rtol min(0.03,
-         sqrt(rtol)), 3e-8 at rtol 1e-5, so below 1e-10 f_FD an occupation takes the slope of one
-         at 1e-10 f_FD. Above it the slope is exact; the right-hand side is not changed. */
+         decided [measured 2026-12-20]. So below 1e-10 of f_FD, the Fermi-Dirac spectrum at
+         temperature 1, an occupation takes the slope of one at 1e-10 f_FD. Above it the slope
+         is exact; the right-hand side is not changed. With the state in units of f_FD, Newton
+         resolved 3e-8 of it (rtol min(0.03, sqrt(rtol)) at rtol 1e-5). In units of a hotter
+         f_eq it resolves less, but the floor does not rise with f_eq: at 1e-10 f_eq it lay
+         above occupations that the state has (T_RH = 3 MeV, x = 0.05), and entries were off by
+         0.6 of their row's largest [measured 2026-12-26]. */
       const double f  = rho_[k](a, a).real();
       const double f4 = r4(a, a).real();
-      return feq_[k] * weight * f4 * (1.0 - f4) /
-             (std::max(f, kR4OccupationFloor * feq_[k]) * (1.0 - f));
+      return feq_[k] * weight * f4 * (1.0 - f4) / (std::max(f, r4_floor_[k]) * (1.0 - f));
     }
-    return feq_[k] * weight * FermiDirac(y4) / feq_[k];
+    return feq_[k] * weight * FermiDirac(y4 / state_temperature_) / feq_[k];
   }
 
   /** d X of NunuCollisions(i) when rho_k moves by f_eq,k times each of the nine matrix units
@@ -1491,6 +1498,7 @@ class Solver {
   }
 
   NeutrinoMatricesInput in_;
+  double state_temperature_; /**< T_s of f_eq (StateTemperature) */
   NunuKinematics nunu_;
   int threads_ = 1;
   std::unique_ptr<Tools::TaskSystem> pool_;
@@ -1526,6 +1534,7 @@ class Solver {
   std::vector<double> g_;
   std::vector<int> g_ok_;
   std::vector<double> y_, w3_, w0_, feq_;
+  std::vector<double> r4_floor_; /**< the least occupation R4Scalar takes the slope at */
   /* the annihilation terms' electron rule on [0, 1] (empty: on the nodes), and the electron
      points per neutrino pair */
   std::vector<double> an_t_, an_w_;
@@ -1643,9 +1652,11 @@ NeutrinoMatricesResult SolveOnce(const NeutrinoMatricesInput& input, double z_ot
       grid[k] = x_from * std::pow(x_to / x_from, k / (n - 1.0));
     }
     grid.back() = x_to;
+    /* abstol = 1, errors are absolute below 1: every variable is O(1) at most, because the
+       state is divided by a spectrum no colder than the neutrinos' (StateTemperature). */
     EvolverOptions options;
     options.rtol               = input.rtol;
-    options.abstol             = 1.0; /* every variable is O(1): errors are absolute below 1 */
+    options.abstol             = 1.0;
     options.x_sampling         = grid.data() + 1;
     options.x_sampling_size    = n - 1;
     options.used_in_output     = used.data();
@@ -1759,6 +1770,10 @@ NeutrinoMatricesResult SolveNeutrinoMatrices(const NeutrinoMatricesInput& input)
   return result;
 }
 
+double StateTemperature(double reheating_mev) {
+  return reheating_mev > 0.0 ? std::max(1.0, 2.75 / std::cbrt(reheating_mev)) : 1.0;
+}
+
 void SetNeutrinoMixing(NeutrinoOrdering ordering, NeutrinoMatricesInput* in) {
   const NeutrinoMatricesInput nufit70;
   if (ordering == NeutrinoOrdering::normal) {
@@ -1824,7 +1839,10 @@ double NeutrinoMatricesJacobianError(const NeutrinoMatricesInput& input, double 
   solver.Initial(state.data());
   std::vector<int> used(n, 1);
   std::vector<double> grid = {input.x_start, x};
-  auto derivs = [&solver](double xx, double* y, double* dy) { solver.Derivs(xx, y, dy); };
+  auto derivs   = [&solver](double xx, double* y, double* dy) { solver.Derivs(xx, y, dy); };
+  auto jacobian = [&solver](double xx, double* y, double* dy, double* jac) {
+    solver.Jacobian(xx, y, dy, jac);
+  };
   auto output = [](double, double*, double*, int) {};
   EvolverOptions options;
   options.rtol            = 1.0e-6;
@@ -1833,6 +1851,10 @@ double NeutrinoMatricesJacobianError(const NeutrinoMatricesInput& input, double 
   options.x_sampling_size = 2;
   options.used_in_output  = used.data();
   options.output          = output;
+  /* As the stage integrates (SolveOnce). A differenced Jacobian is no substitute early in a
+     reheating: its increments, relative to abstol, are far above the variables. */
+  options.jacobian   = jacobian;
+  options.error_norm = EvolverErrorNorm::rms_norm;
   evolver_radau5(derivs, input.x_start, x, state.data(), neq, options);
 
   std::vector<double> f(n);
@@ -1840,10 +1862,17 @@ double NeutrinoMatricesJacobianError(const NeutrinoMatricesInput& input, double 
   std::vector<double> analytic(n * n);
   solver.Jacobian(x, state.data(), f.data(), analytic.data());
   std::vector<double> differenced(n * n);
+  const std::vector<double>& y = solver.Nodes();
   std::vector<double> plus(n);
   std::vector<double> minus(n);
   for (std::size_t j = 0; j < n; ++j) {
-    const double step         = 1.0e-6 * std::max(std::fabs(state[j]), 1.0e-3);
+    /* At least 1e-9, of f_FD at temperature 1 for the density matrices, whatever their f_eq. */
+    double smallest = 1.0e-3;
+    if (j / kPerNode < y.size()) {
+      const double y_j  = y[j / kPerNode];
+      smallest         *= FermiDirac(y_j) / FermiDirac(y_j / StateTemperature(input.reheating_mev));
+    }
+    const double step         = 1.0e-6 * std::max(std::fabs(state[j]), smallest);
     std::vector<double> moved = state;
     moved[j]                  = state[j] + step;
     solver.Derivs(x, moved.data(), plus.data());

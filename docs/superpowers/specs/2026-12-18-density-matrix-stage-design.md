@@ -49,8 +49,9 @@ fortepiano-opt is the reference to measure against.
    measured that DLSODA stalls on this system and is 2e-4 off in N_eff at 1e-6, and that Radau is not [P].
 4. **Milestones, each checked against fortepiano-opt run with the same terms switched off**, so that every
    difference has one place to look.
-5. **Variables scaled to O(1), and abstol = 1.** The diagonal entries are FortEPiaNO's rho_aa / f_eq. The
-   off-diagonal entries are divided by f_eq too, where FortEPiaNO keeps them raw. With radau5's weights
+5. **Variables scaled to O(1), and abstol = 1.** The diagonal entries are FortEPiaNO's rho_aa / f_eq (after a
+   reheating with a hotter f_eq: last section). The off-diagonal entries are divided by f_eq too, where
+   FortEPiaNO keeps them raw. With radau5's weights
    max(|y|, abstol), abstol = 1 makes rtol an absolute error on all of them. That is how FortEPiaNO's
    atol 1e-5 / 1e-6 on its diagonal and off-diagonal variables acts, without a vector of tolerances. The
    scalar is evolved as ln rho_phi, which is linear in time while it decays and has no floor.
@@ -264,3 +265,32 @@ of the state itself; the analytic Jacobian is its true derivative there (central
 step falls below the state), and radau5's Newton iteration then loses its footing on too sparse a grid. The unit
 test's Jacobian check starts at x = 0.05 for the same reason: before, its differences cannot resolve the state.
 The defaults run at every T_RH tried (0.7 to 10 MeV); the 12-momentum tests keep y_max at 20 [M].
+
+## 2026-12-26: the spectrum that divides the state (PR #556)
+
+Decision 5 takes the variables rho / f_eq to be O(1). After a reheating below 1 MeV they are not on a grid wider
+than y = 30: the neutrinos' spectrum falls as e^(-y/z) with z up to 4.6 (T_RH = 0.2 MeV), and rho / f_eq reached
+4e11 at y = 50 beside coherences of 4 at the same node. Rounding then defeats radau5's Newton iteration, and the
+step collapses. Steen Hannestad found this and the cure, dividing by a hotter spectrum f_eq = 1/(e^(y/T_s) + 1) [P].
+
+* **T_s follows T_RH** (`StateTemperature`): max(1, 2.75 (T_RH/MeV)^(-1/3)) after a reheating and 1 without one. The
+  scalar starts at the same comoving density for any T_RH, so z after its decay goes as T_RH^(-1/3).
+  z_end (T_RH/MeV)^(1/3) is 2.61, 2.67, 2.71, 2.67 and 2.39 at 0.1, 0.2, 0.5, 1 and 3 MeV, so 2.75 is an upper
+  bound [M].
+* **Not an input, and not one large constant.** A run that samples T_RH cannot set it by hand, and errors are absolute
+  below f_eq, so too hot a spectrum loosens the tolerance: with 50 momenta up to 30, T_s = 5 moved N_eff by +2.3e-4 at
+  30 MeV and by -4.3e-5 at 3 MeV with the inverted ordering. T_s from T_RH moves it by -2e-7, -2.1e-6 and 2e-7 at 1, 3
+  and 5 MeV, by -3.4e-6 and -2.0e-6 at 1.5 and 3 MeV with the inverted ordering, and not at all from 21 MeV up, where
+  T_s = 1 [M].
+* **The floor of the nu-nu Jacobian's slope stays at 1e-10 of the spectrum at temperature 1** (`R4Scalar`, PR #549).
+  At 1e-10 f_eq it rose with T_s above occupations that the state has, and the analytic Jacobian was off by 0.6 of a
+  row's largest entry at T_RH = 3 MeV and x = 0.05; now by 1e-3, the error of the differences [M].
+* **The cold start is as robust as before with 30 momenta or more** [M]: no failure among 72 values of T_RH from
+  1 to 20 MeV each with 30 momenta (to x = 0.05) and with 50 (to x = 0.005, either ordering), in the same number of
+  steps as with T_s = 1. Grids of fewer than about 30 momenta fail at some T_RH either way: with 20 up to 30, 5 of
+  90 (3 before), and with 16, 28 of 90 (14 before).
+* **Tried and dropped: other error weights in radau5 with T_s = 1.** The largest entry of a node's 3x3 matrix, or the
+  thermal spectrum at the current z, as the weight of the node's nine variables: 3 to 5 times more steps on wide
+  grids, and still no end at T_RH = 0.1 MeV [M].
+* **Wide grids** (N_eff): 0.0355224 at 0.5 MeV (65 momenta up to 50) and 0.0026285 at 0.2 MeV (72 up to 60), as with
+  T_s = 5 [M]. The default y_max stays at 30, which is 0.5%, 2.9% and 9% low at 0.5, 0.3 and 0.2 MeV [P].

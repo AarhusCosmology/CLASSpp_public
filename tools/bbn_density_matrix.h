@@ -135,6 +135,25 @@ struct NeutrinoMatricesResult {
 
 NeutrinoMatricesResult SolveNeutrinoMatrices(const NeutrinoMatricesInput& input);
 
+/** The comoving temperature T_s of the Fermi-Dirac spectrum f_eq = 1/(e^{y/T_s} + 1) that divides
+ *  the density matrices to give the solver's variables, for a reheating at reheating_mev (T_RH in
+ *  MeV; 0: none). The tolerances take the variables rho/f_eq to be of order one at most.
+ *
+ *  Without a reheating T_s = 1, as in FortEPiaNO. After a low one the neutrinos are made by a plasma
+ *  whose comoving temperature z ends well above 1, their spectrum falls as e^{-y/z}, and with
+ *  T_s = 1 the variables grow as e^{y - y/z}: at T_RH = 0.5 MeV and x = 35 to 4e11 at y = 50,
+ *  beside imaginary parts of the flavour coherences of 4 at the same node. The rounding error of
+ *  the large entries is then above what radau5's Newton iteration asks of the small ones, and with
+ *  y_max of 50 to 80 the step collapsed at T_RH < 1 MeV (found and cured by Steen Hannestad).
+ *
+ *  So T_s = max(1, 2.75 (T_RH/MeV)^(-1/3)), an upper bound of the final z. The scalar starts with
+ *  the same comoving density at any T_RH and decays when H ~ Gamma ~ T_RH^2, so at a ~ T_RH^(-4/3)
+ *  (matter domination), and z = a T there goes as T_RH^(-1/3): z_end (T_RH/MeV)^(1/3) is 2.61,
+ *  2.67, 2.71, 2.67 and 2.39 at 0.1, 0.2, 0.5, 1 and 3 MeV [measured 2026-12-26]. It is not simply
+ *  a large constant, because errors are absolute below f_eq: T_s = 5 moved N_eff by 2.3e-4 at
+ *  30 MeV, where z ends at 0.75. */
+double StateTemperature(double reheating_mev);
+
 /** The mass ordering: which mass eigenstate is the lightest, and the mixing that goes with it. */
 enum class NeutrinoOrdering { normal, inverted };
 

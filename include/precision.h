@@ -255,14 +255,18 @@ struct precision {
    *  reheating the photons' comoving temperature a T is larger (2.7 at the end for T_RH = 1 MeV,
    *  against 1.4 without), and with 20, FortEPiaNO's default, N_eff was 1.2% low at 1 MeV
    *  (0.238869 against 0.241829), 0.11% at 2 MeV and 0.01% at 3 MeV [measured 2026-12-18, as
-   *  fortepiano-opt's report]. 30 holds for all T_RH, so that the grid does not change with it. */
+   *  fortepiano-opt's report]. 30 is the default for all T_RH, so that the grid does not change
+   *  with it. Below 1 MeV it leaves N_eff low, by 0.5%, 2.9% and 9% at 0.5, 0.3 and 0.2 MeV
+   *  (2.5e-4 at most in absolute terms, and Y_p and D/H off by less than 3e-4 relative). For
+   *  0.1% take 50 with 65 momenta at 0.5 and 0.3 MeV, and 60 with 72 at 0.2 MeV [measured
+   *  2026-12-23]. */
   double bbn_density_matrix_y_max = 30.;
 
   /** Relative tolerance of the density matrices' radau5 integration, whose error is measured
-   *  in the RMS norm. At 1e-5, N_eff, Y_p and D/H are within 8e-7, 1e-7 and 1.5e-6
-   *  (relative) of a run at 1e-7, without a reheating and at T_RH = 3, 1.5 and 1 MeV, with
-   *  either ordering [measured 2026-12-19; for 1 MeV and the inverted ordering against the
-   *  max norm at 1e-5]. */
+   *  in the RMS norm. At 1e-5, N_eff, Y_p and D/H are within 8e-7 (relative) of a run at 1e-7,
+   *  without a reheating and at T_RH = 3 MeV with either ordering, and at 1.5 and 1 MeV with the
+   *  normal one. At 1.5 MeV with the inverted ordering they are within 5e-6, 3e-6 and 3e-6; at
+   *  1 MeV a run at 1e-7 with that ordering did not end in 50 minutes [measured 2026-12-26]. */
   double tol_bbn_density_matrix = 1.e-5;
 
   /** m_e a where the density matrices start; 0 chooses 0.01 (51 MeV) in a standard history
