@@ -3802,6 +3802,46 @@ class TestHMcode(unittest.TestCase):
         self.assertIn('extrapolated beyond k_max', str(ctx.exception))
 
 @pytest.mark.test_scenario
+class TestFastLensing(unittest.TestCase):
+    """The default lensing mode, a sum over 0 < theta < pi/16, against a Gauss-Legendre sum over
+    the whole sphere with enough nodes (num_mu_minus_lmax) not to alias, on the same unlensed
+    spectra. With a sharp cut at pi/16 and a plain sum at theta = 0 the fast mode was 1.5e-2 off
+    in TT, 5e-3 in EE and 1.6e-2 in BB at 3500 < l < 5000. It is 7e-4, 5e-4 and 1.5e-3 off now."""
+
+    def lensed(self, **params):
+        cosmo = Class()
+        cosmo.set(dict({'output': 'tCl,pCl,lCl', 'lensing': 'yes', 'non linear': 'halofit',
+                        'l_max_scalars': 5000}, **params))
+        cosmo.compute()
+        cl = cosmo.lensed_cl(5000)
+        cosmo.empty()
+        return cl
+
+    def test_fast_mode_matches_full_sky(self):
+        fast = self.lensed()
+        full = self.lensed(accurate_lensing=1, num_mu_minus_lmax=3000)
+        for name, l_min, rtol in (('tt', 2, 1.5e-3), ('ee', 2, 1.5e-3), ('bb', 100, 3e-3)):
+            np.testing.assert_allclose(fast[name][l_min:], full[name][l_min:], rtol=rtol,
+                                       err_msg=name)
+        te_scale = np.sqrt(full['tt'][2:] * full['ee'][2:])
+        np.testing.assert_allclose(fast['te'][2:] / te_scale, full['te'][2:] / te_scale,
+                                   rtol=0., atol=2e-4, err_msg='te')
+
+    def test_very_small_l_max(self):
+        """The number of nodes followed l_max down to zero, and the run crashed below l_max = 8.
+        Lensing itself changes TT and EE by less than 1e-5 here."""
+        cosmo = Class()
+        cosmo.set({'output': 'tCl,pCl,lCl', 'lensing': 'yes', 'l_max_scalars': 7,
+                   'delta_l_max': 0})
+        cosmo.compute()
+        lensed, unlensed = cosmo.lensed_cl(7), cosmo.raw_cl(7)
+        for name in ('tt', 'ee'):
+            np.testing.assert_allclose(lensed[name][2:], unlensed[name][2:], rtol=1e-4,
+                                       err_msg=name)
+        cosmo.empty()
+
+
+@pytest.mark.test_scenario
 class TestDerivedParametersMatchReference(unittest.TestCase):
     """The derived parameters and the scalar getters give classyref's values.
 

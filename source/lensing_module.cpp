@@ -190,8 +190,9 @@ void LensingModule::lensing_init() {
     num_mu += num_mu % 2;                                 /* Force it to be even */
   }
   else {
-    /* Integrate correlation function difference on [0,pi/16] */
-    num_mu = (l_unlensed_max_ * 2) / 16;
+    /* two nodes per multipole over [0,pi], of which this mode uses 1/16; at least 32, so that the
+       taper and the end correction below act on different nodes at a very small l_max */
+    num_mu = std::max(32, (l_unlensed_max_ * 2) / 16);
   }
   /** - allocate array of \f$ \mu \f$ values, as well as quadrature weights */
 
@@ -204,13 +205,35 @@ void LensingModule::lensing_init() {
   if (ppr->accurate_lensing) {
     quadrature_gauss_legendre(mu.data(), w8.data(), num_mu - 1, ppr->tol_gauss_legendre);
   }
-  else { /* Crude integration on [0,pi/16]: Riemann sum on theta */
+  else {
+    /* Equidistant sum over theta on [0,pi/16], of the difference with the unlensed correlation
+       functions. Its two ends need care:
+       - the difference is small but not zero at pi/16. Cut off there, it rings in l: up to 2% in the
+         lensed TT at 3500 < l < 5000. The last taper_width radians are weighted down to zero with
+         two continuous derivatives instead (as in CAMB's CorrFuncFullSkyApodized).
+       - at theta = 0 the integrand is odd, a theta^3 + b theta^5 + ..., and the sum is off by the
+         Euler-Maclaurin terms h^4 a/120 - h^6 b/252 + ... The factors on the first five weights
+         cancel these up to theta^11: they are 1 + c_i, with sum_i c_i i^p = B_(p+1)/(p+1) for
+         p = 3, 5, 7, 9, 11 (B: Bernoulli numbers). */
+    constexpr double taper_width = 0.03;
+    constexpr std::array<double, 5> end_correction{-1.7472192962644351e-02,
+                                                   1.6917082678491410e-03,
+                                                   -2.0525556022827848e-04,
+                                                   1.9955654204579470e-05,
+                                                   -1.0405460512934058e-06};
 
-    double delta_theta = _PI_ / 16. / static_cast<double>(num_mu - 1);
+    const double theta_max   = _PI_ / 16.;
+    const double delta_theta = theta_max / static_cast<double>(num_mu - 1);
     for (int index_mu = 0; index_mu < num_mu - 1; index_mu++) {
-      double theta = (index_mu + 1) * delta_theta;
+      const double theta = (index_mu + 1) * delta_theta;
+      const double x     = std::min(1., (theta_max - theta) / taper_width);
+      const double taper = x * x * x * (10. + x * (-15. + x * 6.));
+
       mu[index_mu] = cos(theta);
-      w8[index_mu] = sin(theta) * delta_theta; /* We integrate on mu */
+      w8[index_mu] = sin(theta) * delta_theta * taper; /* We integrate on mu */
+      if (index_mu < static_cast<int>(end_correction.size())) {
+        w8[index_mu] *= 1. + end_correction[index_mu];
+      }
     }
   }
 

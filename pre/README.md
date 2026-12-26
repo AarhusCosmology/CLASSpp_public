@@ -20,7 +20,7 @@ exactly that. S ≈ 2 × the induced parameter bias in σ, so S = 0.5 is roughly
 
 | file | S | speed vs defaults | use it for |
 |---|---|---|---|
-| *(compiled defaults)* | 0.387 ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ | 1.00× | everything |
+| *(compiled defaults)* | 0.387 ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ ¹⁰ | 1.00× | everything |
 | `precision_precise.pre` | 0.009 | ~60× slower | reference-grade, for convergence tests |
 | `precision_pre_2026_08_21.pre` | 1.725 | 2.2× slower | reproducing results from before 2026-08-21 |
 | `precision_pre_2026_10_09.pre` | 0.387 | 2% faster on one thread | reproducing results from 2026-08-21 to 2026-10-09 |
@@ -30,7 +30,7 @@ exactly that. S ≈ 2 × the induced parameter bias in σ, so S = 0.5 is roughly
 | `precision_pre_2026_11_16.pre` | 0.387 ³ | 2% slower on one thread | reproducing results from 2026-11-05 to 2026-11-16 |
 | `precision_pre_2026_11_27.pre` | 0.387 ³ | as fast; with tensors 17% faster | reproducing results from 2026-11-16 to 2026-11-27 |
 | `precision_pre_2026_12_23.pre` | 0.387 ³ | as fast | reproducing results from 2026-11-27 to 2026-12-23 |
-| `act_dr6.pre` | — ¹ | 3.3× slower ² | ACT DR6 and SPT-3G D1: temperature, polarisation and lensing |
+| `act_dr6.pre` | — ¹ | 1.8× slower ² | ACT DR6 and SPT-3G D1: temperature, polarisation and lensing |
 
 ¹ Not scored on `plik_lite`. Its own metric is the distance to a converged reference
 through ACT-lite, SPT-3G D1 lite, ACT DR6 + Planck PR4 lensing and the φφ part of SPT-3G
@@ -42,7 +42,8 @@ three self-interacting neutrinos on a short hierarchy. ACT-lite uses no multipol
 ℓ = 6325 although it asks for 9001; the file's header says how to cut the request. See
 `docs/superpowers/specs/2026-10-29-act-dr6-small-scale-preset-design.md` (and, for the
 first version, `docs/superpowers/specs/2026-09-30-act-dr6-precision-design.md`).
-² ΛCDM at `l_max_scalars = 6327`, one thread, both sides: 4.8 s against 1.5 s (7.6 s before 2026-10-29).
+² ΛCDM at `l_max_scalars = 6327`, one thread, both sides, on 2026-12-26: 1.8 s against 1.0 s. It was
+3.3 s until that day, half of it `accurate_lensing`, which the file no longer sets (footnote ¹⁰).
 ³ Measured on the defaults of 2026-08-21. On 2026-10-09 three neutrino knobs went
 back to their earlier values (see the table under **Tensors** below); S has not been
 re-measured since.
@@ -124,6 +125,13 @@ temperature sources T1 and T2, which obeyed the same cut, began to be kept at ev
 by 1e-4, up to 3e-4 in closed space, and the preset does not restore that.
 Not re-measured on `plik_lite`. See
 `docs/superpowers/specs/2026-12-23-transfer-bessel-projection-design.md`.
+
+¹⁰ On 2026-12-26 the default lensing mode got a tapered upper limit and corrected weights at θ = 0,
+at the same cost. Against a full-sky quadrature, at `l_max_scalars = 3000`, lensed TT was 8e-4 off
+at ℓ = 2500–3000 and is 6e-5 off now, and BB 7e-3 and is 9e-4. At ℓ = 3500–5000 of `act_dr6.pre`
+TT was 2e-2 off and is 4e-5. The bias on Planck + ACT + SPT + DESI does not change (0.177σ). No
+preset restores the old quadrature. See
+`docs/superpowers/specs/2026-12-26-fast-lensing-quadrature-design.md`.
 
 ## Two things these files do not cover
 

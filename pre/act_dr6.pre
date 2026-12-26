@@ -13,17 +13,22 @@
 # sigma along the worst direction; "all" is the four likelihoods together.
 #
 #                            ACT-lite   SPT  ACT lens  MUSE    all   one thread, l 6327
-#   LambdaCDM   this file       0.09   0.08    0.02    0.01   0.12   4.8 s
-#               defaults        0.16   0.11    0.02    0.01   0.19   1.5 s
+#   LambdaCDM   this file       0.09   0.08    0.02    0.01   0.12   1.8 s
+#               defaults        0.16   0.11    0.02    0.01   0.19   1.0 s
 #               until 10-29     0.10   0.08    0.04    0.04   0.14   7.6 s
-#   SI nu+DRMD  this file       0.11   0.09    0.04    0.06   0.16   8.9 s
-#               defaults        0.18   0.12    0.02    0.02   0.22   4.7 s
+#   SI nu+DRMD  this file       0.11   0.09    0.04    0.06   0.16   5.9 s
+#               defaults        0.18   0.12    0.02    0.02   0.22   4.2 s
 #               until 10-29     0.43   0.25    0.20    0.05   0.54  13.8 s
 #
-# (Apple M3 Pro.) At l_max_scalars = 9001 the spectra are as accurate and a run takes 7.4 s
-# and 13.3 s. "Until 10-29" is this file as it was from 2026-09-30: its neutrino lines, the
-# compiled values of 2026-08-21, put all three self-interacting neutrinos on a short, early
-# truncated hierarchy, which in LambdaCDM only the one massive state had.
+# (Apple M3 Pro; distances of 2026-10-29, times of 2026-12-26 except "until 10-29".) At
+# l_max_scalars = 9001 the spectra are as accurate and a run takes 2.6 s and 8.6 s. "Until 10-29"
+# is this file as it was from 2026-09-30: its neutrino lines, the compiled values of 2026-08-21,
+# put all three self-interacting neutrinos on a short, early truncated hierarchy, which in
+# LambdaCDM only the one massive state had.
+#
+# Over the posterior of ACT-lite, SPT-3G D1 lite, Planck PR4, ACT DR6 lensing and DESI DR2 (110
+# draws), the largest bias of any combination of cosmological parameters is 0.106 sigma in
+# LambdaCDM and 0.103 in w0waCDM, against 0.177 and 0.178 with the defaults.
 #
 # ACT-lite asks for C_l to l = 9001, and never for less than 8503, but with its default cuts
 # (600 to 6500) every window it uses is zero above l = 6325. Cutting the windows to where they
@@ -37,10 +42,10 @@
 # it doubles the run time.
 #
 # CLASS refuses a key given both here and in your input, so to change a line, copy this file
-# and edit it. Not a posterior-averaged S like the other presets: two points. Not measured:
-# ACT's multi-frequency likelihood (MFLike), and models other than these two.
+# and edit it. Not measured: ACT's multi-frequency likelihood (MFLike), and other models.
 # Design and every number: docs/superpowers/specs/2026-10-29-act-dr6-small-scale-preset-design.md
-# (and, for the first version, docs/superpowers/specs/2026-09-30-act-dr6-precision-design.md).
+# (for the first version docs/superpowers/specs/2026-09-30-act-dr6-precision-design.md, for the
+# lensing and the posterior docs/superpowers/specs/2026-12-26-fast-lensing-quadrature-design.md).
 
 # the damping tail: without each line, ACT-lite goes from 0.09 to the value given (LambdaCDM)
 radiation_streaming_trigger_tau_over_tau_k = 240   # 0.12
@@ -48,11 +53,10 @@ perturb_sampling_stepsize = 0.05                   # 0.13, and SPT 0.08 -> 0.11
 l_linstep = 20                                     # 0.11
 delta_l_max = 1800                                 # 0.12, the lensing headroom
 
-# lensing. The full-sky correlation function changes none of the four likelihoods by more
-# than 0.001 sigma and costs 1.8 s of the 4.8 (1.9 of 8.9). It is kept for likelihoods that
-# use lensed TT above l ~ 3500 without marginalising foregrounds over it, where the fast mode
-# is 2% wrong at 3500 < l < 5000; drop it otherwise.
-accurate_lensing = 1
+# lensing. accurate_lensing = 1 was here until 2026-12-26, for lensed TT above l ~ 3500, where the
+# default mode was 2% wrong. It is within 4e-5 of a full-sky quadrature at 3500 < l < 5000 now and
+# 4e-4 to l = 6327, better than accurate_lensing at its default number of nodes, which took half
+# of the run.
 # The perturbations are solved to 10/Mpc for the lensing source and halofit; beyond that the
 # linear spectrum is continued in the high-k form of cold dark matter, which dark acoustic
 # oscillations break. 70/Mpc changes none of the four likelihoods and costs 50% more.

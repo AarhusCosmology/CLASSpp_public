@@ -1043,7 +1043,7 @@ struct precision {
    * */
 
   int accurate_lensing =
-      0; /**< switch between Gauss-Legendre quadrature integration and simple quadrature on a subdomain of angles */
+      0; /**< 0: sum over theta < pi/16 with a tapered end; 1: Gauss-Legendre over the whole sphere, ten times slower. With num_mu_minus_lmax = 70 the latter has too few nodes and is the less accurate one from l ~ 0.4 l_max in TT and l ~ 300 in BB (at l_max_scalars = 3000 BB is 10% off near the top): raise num_mu_minus_lmax to about l_max with it. Its use is BB at l < 100 (with 0, 1 to 2e-2 off at l < 30, more for a larger tau_reio). See docs/superpowers/specs/2026-12-26-fast-lensing-quadrature-design.md. */
   int num_mu_minus_lmax =
       70; /**< difference between num_mu and l_max, increase for more precision */
   int delta_l_max =
