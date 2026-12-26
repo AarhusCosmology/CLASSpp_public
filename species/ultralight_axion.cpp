@@ -971,7 +971,7 @@ std::vector<Named> UltraLightAxionSpecies::CreateAll(const SpeciesBuildContext& 
   class_test_severe(!m_eV, "an ultra-light axion needs 'm_ula', its mass in eV");
   class_test_severe(Omega.has_value() == omega.has_value(),
                     "an ultra-light axion needs exactly one of 'Omega_ula' and 'omega_ula'");
-  RequireNoInteractingDarkEnergy(*ctx.pfc, "an ultra-light axion");
+  RequireDensitiesInAdvance(*ctx.pfc, "an ultra-light axion");
   const double h            = ctx.pba->h;
   const double Omega_target = Omega ? *Omega : *omega / (h * h);
   class_test(!(*m_eV > 0.), "m_ula = %g must be positive", *m_eV);

@@ -68,7 +68,6 @@ int main() {
   // ── The restrictions fail loudly rather than run the wrong equations.
   {
     const std::vector<std::pair<std::string, std::string>> refused = {
-        {"gauge", "newtonian"},
         {"modes", "s,t"},
         {"modes", "s, v"},
         {"ic", "ad,cdi"},
@@ -89,7 +88,7 @@ int main() {
   // ── The allowed settings pass.
   {
     FileContent fc = Emg();
-    fc.set("gauge", "synchronous");
+    fc.set("gauge", "newtonian");
     fc.set("modes", "s");
     fc.set("ic", "ad");
     auto ctx = MakeCtx(fc, pba);

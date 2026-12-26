@@ -318,11 +318,34 @@ void ScalarTensorSpecies::ProcessBackgroundTable(const double* background_table,
 
 // ── Perturbations ─────────────────────────────────────────────────────────────
 //
-// Synchronous gauge (Ma & Bertschinger), M_pl = 1, perturbations of the CLASS-unit
-// totals delta_rho, (rho+p)theta, delta_p, (rho+p)sigma, which include the canonical
-// scalar. Perturbing G_mu^nu = [T_mu^nu + nabla^nu nabla_mu f - delta_mu^nu box f]/f,
-// the four Einstein equations gain the terms in delta f = f_phi delta phi below, and
-// reduce to CLASS's GR lines at f = 1, delta f = 0. Derivation in the design spec.
+// Ma & Bertschinger's gauges, M_pl = 1, perturbations of the CLASS-unit totals
+// delta_rho, (rho+p)theta, delta_p, (rho+p)sigma, which include the canonical scalar.
+// Perturbing G_mu^nu = [T_mu^nu + nabla^nu nabla_mu f - delta_mu^nu box f]/f, the
+// Einstein equations (four in synchronous gauge, two in Newtonian) gain the terms in
+// delta f = f_phi delta phi below, and reduce to CLASS's GR lines at f = 1, delta f = 0.
+// Derivations in the design specs.
+
+double ScalarTensorSpecies::DeltaPhiDot(const PerturbLayout& layout,
+                                        const perturb_vector* pv,
+                                        const double* y,
+                                        const double* pvecback,
+                                        const perturb_workspace* ppw) const {
+  if (ppw->scalar_ctx.gauge == static_cast<int>(possible_gauges::synchronous)) {
+    return y[layout.idx_phi_prime];
+  }
+  return y[layout.idx_phi_prime] + 3. * pvecback[index_bg_phi_prime_] * y[pv->index_pt_phi];
+}
+
+double ScalarTensorSpecies::DeltaPhiPrime(const PerturbLayout& layout,
+                                          const double* y,
+                                          const perturb_workspace* ppw) const {
+  if (ppw->scalar_ctx.gauge == static_cast<int>(possible_gauges::synchronous)) {
+    return y[layout.idx_phi_prime];
+  }
+  return y[layout.idx_phi_prime] +
+         ppw->pvecback[index_bg_phi_prime_] *
+             (ppw->pvecmetric[ppw->index_mt_psi] + 3. * y[ppw->pv->index_pt_phi]);
+}
 
 ScalarTensorSpecies::Coupling ScalarTensorSpecies::CouplingAt(const double* y,
                                                               const perturb_workspace* ppw) const {
@@ -335,14 +358,14 @@ ScalarTensorSpecies::Coupling ScalarTensorSpecies::CouplingAt(const double* y,
   const double f_phiphi  = 2. * xi_;
 
   Coupling c;
-  c.a          = pvecback[bgm_->index_bg_a_];
-  c.aH         = c.a * pvecback[bgm_->index_bg_H_];
-  c.f          = F(phi);
-  c.f_prime    = f_phi * phi_prime;
-  c.dphi       = y[layout.idx_phi];
-  c.dphi_prime = y[layout.idx_phi_prime];
-  c.df         = f_phi * c.dphi;
-  c.df_prime   = f_phi * c.dphi_prime + f_phiphi * phi_prime * c.dphi;
+  c.a        = pvecback[bgm_->index_bg_a_];
+  c.aH       = c.a * pvecback[bgm_->index_bg_H_];
+  c.f        = F(phi);
+  c.f_prime  = f_phi * phi_prime;
+  c.dphi     = y[layout.idx_phi];
+  c.dphi_dot = DeltaPhiDot(layout, ppw->pv.get(), y, pvecback, ppw);
+  c.df       = f_phi * c.dphi;
+  c.df_dot   = f_phi * c.dphi_dot + f_phiphi * phi_prime * c.dphi;
   return c;
 }
 
@@ -351,8 +374,11 @@ double ScalarTensorSpecies::DeltaPhiPrimePrime(double k,
                                                const perturb_workspace* ppw) const {
   /* Perturbed Klein-Gordon in trace form, C box phi = S (see CloseFriedmann), with
        box phi -> -[delta phi'' + 2 aH delta phi' + k^2 delta phi + h' phi'/2] / a^2,
-       (d phi)^2 = -phi'^2/a^2 -> -2 phi' delta phi'/a^2, delta T = 3 (-delta rho + 3 delta p).
-     It needs only h' and the totals, both ready before the species' derivatives run. */
+       (d phi)^2 = -phi'^2/a^2 -> -2 phi' dphi_dot/a^2, delta T = 3 (-delta rho + 3 delta p),
+     and in Newtonian gauge, with q = delta phi' - phi' (psi + 3 phi_N),
+       box phi -> -[q' + 2 aH q + k^2 delta phi]/a^2 - (psi - 3 phi_N) box phi,
+     which has no derivative of psi or phi_N. It needs only the metric and the totals, both
+     ready before the species' derivatives run. */
   const Coupling c       = CouplingAt(y, ppw);
   const double* pvecback = ppw->pvecback.data();
   const double phi       = pvecback[index_bg_phi_];
@@ -362,21 +388,26 @@ double ScalarTensorSpecies::DeltaPhiPrimePrime(double k,
   const double f_phiphi  = 2. * xi_;
   const double f         = c.f;
 
-  const double C       = 1. + 1.5 * f_phi * f_phi / f;
-  const double C_phi   = 3. * f_phi * f_phiphi / f - 1.5 * pow(f_phi, 3) / (f * f);
-  const double X2      = -phi_prime * phi_prime / a2;
-  const double dX2     = -2. * phi_prime * c.dphi_prime / a2;
-  const double T       = pvecback[index_bg_trace_];
-  const double dT      = 3. * (-ppw->delta_rho + 3. * ppw->delta_p);
-  const double S       = dV(phi) - f_phi / (2. * f) * (3. * f_phiphi * X2 - T);
-  const double dS      = ddV(phi) * c.dphi -
-                         (f_phiphi / (2. * f) - f_phi * f_phi / (2. * f * f)) * c.dphi *
-                             (3. * f_phiphi * X2 - T) -
-                         f_phi / (2. * f) * (3. * f_phiphi * dX2 - dT);
-  const double h_prime = ppw->pvecmetric[ppw->index_mt_h_prime];
+  const double C     = 1. + 1.5 * f_phi * f_phi / f;
+  const double C_phi = 3. * f_phi * f_phiphi / f - 1.5 * pow(f_phi, 3) / (f * f);
+  const double X2    = -phi_prime * phi_prime / a2;
+  const double dX2   = -2. * phi_prime * c.dphi_dot / a2;
+  const double T     = pvecback[index_bg_trace_];
+  const double dT    = 3. * (-ppw->delta_rho + 3. * ppw->delta_p);
+  const double S     = dV(phi) - f_phi / (2. * f) * (3. * f_phiphi * X2 - T);
+  const double dS    = ddV(phi) * c.dphi -
+                       (f_phiphi / (2. * f) - f_phi * f_phi / (2. * f * f)) * c.dphi *
+                           (3. * f_phiphi * X2 - T) -
+                       f_phi / (2. * f) * (3. * f_phiphi * dX2 - dT);
 
-  return -2. * c.aH * c.dphi_prime - k * k * c.dphi - 0.5 * h_prime * phi_prime -
-         a2 / C * (dS - C_phi * c.dphi * S / C);
+  const auto& layout = static_cast<const PerturbLayout&>(
+      *ppw->pv->species_layouts[collection_index_]);
+  const double field = -2. * c.aH * y[layout.idx_phi_prime] - k * k * c.dphi -
+                       a2 / C * (dS - C_phi * c.dphi * S / C);
+  if (ppw->scalar_ctx.gauge == static_cast<int>(possible_gauges::synchronous)) {
+    return field - 0.5 * ppw->pvecmetric[ppw->index_mt_h_prime] * phi_prime;
+  }
+  return field - a2 * S / C * (ppw->pvecmetric[ppw->index_mt_psi] - 3. * y[ppw->pv->index_pt_phi]);
 }
 
 double ScalarTensorSpecies::HPrime(double k, const double* y, const perturb_workspace* ppw) const {
@@ -385,7 +416,7 @@ double ScalarTensorSpecies::HPrime(double k, const double* y, const perturb_work
   const double k2  = k * k;
   const double eta = y[ppw->pv->index_pt_eta];
   return (k2 * eta + (1.5 * c.a * c.a * ppw->delta_rho -
-                      0.5 * (3. * c.aH * c.df_prime + k2 * c.df + 3. * c.aH * c.aH * c.df)) /
+                      0.5 * (3. * c.aH * c.df_dot + k2 * c.df + 3. * c.aH * c.aH * c.df)) /
                          c.f) /
          (0.5 * c.aH + 0.25 * c.f_prime / c.f);
 }
@@ -396,7 +427,7 @@ double ScalarTensorSpecies::EtaPrime(double k,
   /* 0i: k^2 eta' = [1.5 a^2 (rho+p) theta + k^2 (df' - aH df)/2]/f */
   const Coupling c = CouplingAt(y, ppw);
   const double k2  = k * k;
-  return (1.5 * c.a * c.a * ppw->rho_plus_p_theta + 0.5 * k2 * (c.df_prime - c.aH * c.df)) /
+  return (1.5 * c.a * c.a * ppw->rho_plus_p_theta + 0.5 * k2 * (c.df_dot - c.aH * c.df)) /
          (c.f * k2);
 }
 
@@ -417,10 +448,10 @@ double ScalarTensorSpecies::HPrimePrime(double k,
   const double aH_prime  = c.aH * c.aH + c.a * pvecback[bgm_->index_bg_H_prime_];
   const double h_prime   = ppw->pvecmetric[ppw->index_mt_h_prime];
   const double ddf       = f_phi * DeltaPhiPrimePrime(k, y, ppw) +
-                           2. * f_phiphi * phi_prime * c.dphi_prime +
+                           2. * f_phiphi * phi_prime * c.dphi_dot +
                            f_phiphi * pvecback[index_bg_phi_prime_prime_] * c.dphi;
   return -2. * c.aH * h_prime + 2. * k2 * eta -
-         (9. * c.a * c.a * ppw->delta_p + 3. * ddf + 3. * c.aH * c.df_prime + 2. * k2 * c.df +
+         (9. * c.a * c.a * ppw->delta_p + 3. * ddf + 3. * c.aH * c.df_dot + 2. * k2 * c.df +
           c.f_prime * h_prime + 3. * (2. * aH_prime + c.aH * c.aH) * c.df) /
              c.f;
 }
@@ -436,6 +467,39 @@ double ScalarTensorSpecies::AlphaPrime(double k,
   const double a2_k2 = c.a * c.a / (k * k);
   return -2. * c.aH * alpha + eta -
          (4.5 * a2_k2 * ppw->rho_plus_p_shear + c.df + c.f_prime * alpha) / c.f;
+}
+
+double ScalarTensorSpecies::Psi(double k, const double* y, const perturb_workspace* ppw) const {
+  /* Traceless ij: psi = phi_N - [4.5 (a^2/k^2)(rho+p) sigma + df]/f */
+  const Coupling c = CouplingAt(y, ppw);
+  return y[ppw->pv->index_pt_phi] -
+         (4.5 * c.a * c.a / (k * k) * ppw->rho_plus_p_shear + c.df) / c.f;
+}
+
+double ScalarTensorSpecies::PhiPrime(double k,
+                                     const double* y,
+                                     const perturb_workspace* ppw) const {
+  /* 0i: phi_N' = -aH psi + [1.5 (a^2/k^2)(rho+p) theta + (df' - f' psi - aH df)/2]/f */
+  const Coupling c = CouplingAt(y, ppw);
+  return -c.aH * ppw->pvecmetric[ppw->index_mt_psi] +
+         (1.5 * c.a * c.a / (k * k) * ppw->rho_plus_p_theta + 0.5 * (c.df_dot - c.aH * c.df)) / c.f;
+}
+
+double ScalarTensorSpecies::InitialAlpha(double k,
+                                         double eta,
+                                         double delta_rho,
+                                         double rho_plus_p_theta,
+                                         const double* y,
+                                         const perturb_workspace* ppw) const {
+  /* The constraints of HPrime and EtaPrime, solved for alpha. With aH_f = aH + f'/(2f),
+       k^2 eta - aH_f h'/2 = [-1.5 a^2 delta rho + (3 aH df' + k^2 df + 3 aH^2 df)/2]/f. */
+  const Coupling c    = CouplingAt(y, ppw);
+  const double k2     = k * k;
+  const double a2     = c.a * c.a;
+  const double aH_f   = c.aH + 0.5 * c.f_prime / c.f;
+  const double field  = 0.5 * (3. * c.aH * c.df_dot + k2 * c.df + 3. * c.aH * c.aH * c.df);
+  const double f_etap = 1.5 * a2 * rho_plus_p_theta / k2 + 0.5 * (c.df_dot - c.aH * c.df);
+  return (eta + (1.5 * a2 * delta_rho - field + 3. * aH_f * f_etap) / (c.f * k2)) / aH_f;
 }
 
 void ScalarTensorSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
@@ -456,7 +520,7 @@ void ScalarTensorSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                                         const perturb_parameters_and_workspace& ppaw) const {
   const auto& layout           = static_cast<const PerturbLayout&>(base);
   const perturb_workspace* ppw = ppaw.ppw;
-  dy[layout.idx_phi]           = y[layout.idx_phi_prime];
+  dy[layout.idx_phi]           = DeltaPhiPrime(layout, y, ppw);
   dy[layout.idx_phi_prime]     = DeltaPhiPrimePrime(ppw->scalar_ctx.k, y, ppw);
   if (lambda_class_ > 0.) {
     RefuseResonance(ppw->scalar_ctx.k, y, ppw);
@@ -484,20 +548,26 @@ void ScalarTensorSpecies::RefuseResonance(double k,
      calendar's priors (benchmarks/calendar_bugs/rnr/): low-l TT moves 2e-3 from its trend at a
      share of 0.07, 1.5e-2 at 0.16 and 15% at 0.37, where cosmic variance there is 10-30%; the
      share grows tenfold within 0.1 in alpha, and which mode of the k grid sits in the 7%-wide
-     band moves the edge by a few hundredths in alpha. */
+     band moves the edge by a few hundredths in alpha.
+
+     In the band the growth per e-fold is 0.03 k/aH, so only modes well inside the horizon can
+     resonate. The others are left alone: near the horizon the field's share depends on the gauge
+     and reaches a tenth with no resonance at all (Brans-Dicke with omega = 50 today, at
+     k = 2e-4/Mpc). */
   constexpr double kCheckFromA        = 0.25;
   constexpr double kMaxResonanceShare = 0.1;
+  constexpr double kMinKOverAH        = 10.;
   const Coupling c                    = CouplingAt(y, ppw);
-  if (c.a < kCheckFromA) {
+  if (c.a < kCheckFromA || k < kMinKOverAH * c.aH) {
     return;
   }
   const double* pvecback = ppw->pvecback.data();
   const double phi       = pvecback[index_bg_phi_];
   const double phi_prime = pvecback[index_bg_phi_prime_];
   const double a2        = c.a * c.a;
-  const double delta_rho = (phi_prime * c.dphi_prime / a2 + dV(phi) * c.dphi) / 3.;
+  const double delta_rho = (phi_prime * c.dphi_dot / a2 + dV(phi) * c.dphi) / 3.;
   const double field     = 1.5 * a2 * delta_rho +
-                           0.5 * (3. * c.aH * c.df_prime + k * k * c.df + 3. * c.aH * c.aH * c.df);
+                           0.5 * (3. * c.aH * c.df_dot + k * k * c.df + 3. * c.aH * c.aH * c.df);
   const double rest      = 1.5 * a2 * (ppw->delta_rho - delta_rho);
   class_test(fabs(field) > kMaxResonanceShare * fabs(rest),
              "the quartic field's perturbation at k = %g/Mpc sources %.3g times the rest of the "
@@ -512,26 +582,26 @@ void ScalarTensorSpecies::RefuseResonance(double k,
 
 BaseSpecies::StressEnergyContribution ScalarTensorSpecies::StressEnergy(
     const BaseSpecies::PerturbLayout& base,
-    const perturb_vector* /*pv*/,
+    const perturb_vector* pv,
     const double* y,
     const double* pvecback,
     const perturb_workspace* ppw) const {
   /* The canonical scalar, in CLASS units; the coupling acts through the Einstein
      equations, not here. */
-  const auto& layout      = static_cast<const PerturbLayout&>(base);
-  const double phi        = pvecback[index_bg_phi_];
-  const double phi_prime  = pvecback[index_bg_phi_prime_];
-  const double a2         = ppw->scalar_ctx.a2;
-  const double dphi       = y[layout.idx_phi];
-  const double dphi_prime = y[layout.idx_phi_prime];
-  const double kinetic    = 0.5 * phi_prime * phi_prime / a2;
+  const auto& layout     = static_cast<const PerturbLayout&>(base);
+  const double phi       = pvecback[index_bg_phi_];
+  const double phi_prime = pvecback[index_bg_phi_prime_];
+  const double a2        = ppw->scalar_ctx.a2;
+  const double dphi      = y[layout.idx_phi];
+  const double dphi_dot  = DeltaPhiDot(layout, pv, y, pvecback, ppw);
+  const double kinetic   = 0.5 * phi_prime * phi_prime / a2;
 
   StressEnergyContribution se;
   se.rho              = (kinetic + V(phi)) / 3.;
   se.p                = (kinetic - V(phi)) / 3.;
-  se.delta_rho        = (phi_prime * dphi_prime / a2 + dV(phi) * dphi) / 3.;
+  se.delta_rho        = (phi_prime * dphi_dot / a2 + dV(phi) * dphi) / 3.;
   se.rho_plus_p_theta = ppw->scalar_ctx.k2 * phi_prime * dphi / (3. * a2);
-  se.delta_p          = (phi_prime * dphi_prime / a2 - dV(phi) * dphi) / 3.;
+  se.delta_p          = (phi_prime * dphi_dot / a2 - dV(phi) * dphi) / 3.;
   return se;
 }
 
@@ -543,6 +613,20 @@ void ScalarTensorSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayou
   const auto& layout      = static_cast<const PerturbLayout&>(base);
   y[layout.idx_phi]       = 0.;
   y[layout.idx_phi_prime] = 0.;
+}
+
+void ScalarTensorSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
+                                                        double* y,
+                                                        const PerturbIcContext& ctx) {
+  /* delta phi += phi' alpha, and delta phi' into q: with psi = alpha' + aH alpha, both alpha'
+     and psi drop out. */
+  const auto& layout       = static_cast<const PerturbLayout&>(base);
+  const double* pvecback   = ctx.ppw->pvecback.data();
+  const double phi_prime   = pvecback[index_bg_phi_prime_];
+  const double phi_pp      = pvecback[index_bg_phi_prime_prime_];
+  y[layout.idx_phi]       += phi_prime * ctx.alpha;
+  y[layout.idx_phi_prime] += (phi_pp - ctx.a_prime_over_a * phi_prime) * ctx.alpha -
+                             3. * phi_prime * y[ctx.ppw->pv->index_pt_phi];
 }
 
 void ScalarTensorSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
@@ -561,18 +645,29 @@ void ScalarTensorSpecies::AddPerturbationOutput(OutputTable& row,
                                                 double /*tau*/,
                                                 const double* y,
                                                 const PerturbationsModule& /*mod*/,
-                                                const perturb_workspace* /*ppw*/) const {
-  const auto& layout = static_cast<const PerturbLayout&>(base);
-  row.Set("delta_phi_" + output_suffix_, y[layout.idx_phi]);
-  row.Set("delta_phi_prime_" + output_suffix_, y[layout.idx_phi_prime]);
+                                                const perturb_workspace* ppw) const {
+  /* In Newtonian gauge whatever the gauge of the run, like the other species' columns. */
+  const auto& layout     = static_cast<const PerturbLayout&>(base);
+  const double* pvecback = ppw->pvecback.data();
+  const double phi_prime = pvecback[index_bg_phi_prime_];
+  double dphi            = y[layout.idx_phi];
+  double dphi_prime      = DeltaPhiPrime(layout, y, ppw);
+  if (ppw->scalar_ctx.gauge == static_cast<int>(possible_gauges::synchronous)) {
+    const double alpha  = ppw->pvecmetric[ppw->index_mt_alpha];
+    dphi               += phi_prime * alpha;
+    dphi_prime         += pvecback[index_bg_phi_prime_prime_] * alpha +
+                          phi_prime * ppw->pvecmetric[ppw->index_mt_alpha_prime];
+  }
+  row.Set("delta_phi_" + output_suffix_, dphi);
+  row.Set("delta_phi_prime_" + output_suffix_, dphi_prime);
 }
 
 // ── Factory ───────────────────────────────────────────────────────────────────
 
 void ScalarTensorSpecies::RefuseUnsupportedSetups(const SpeciesBuildContext& ctx, const char* who) {
-  /* Implemented for synchronous gauge, scalar modes, adiabatic initial conditions and a
-     flat universe. Anything else would run GR's equations or unchecked ones. (N-body-
-     gauge sources are refused by the perturbations module, which knows every route.) */
+  /* Implemented for scalar modes, adiabatic initial conditions and a flat universe. Anything
+     else would run GR's equations or unchecked ones. (N-body-gauge sources are refused by the
+     perturbations module, which knows every route.) */
   auto key_has = [&](const char* key, std::initializer_list<const char*> needles) {
     const auto value = ctx.pfc->get<std::string>(key);
     if (!value) {
@@ -582,9 +677,6 @@ void ScalarTensorSpecies::RefuseUnsupportedSetups(const SpeciesBuildContext& ctx
       return value->find(needle) != std::string::npos;
     });
   };
-  class_test_severe(key_has("gauge", {"new", "New"}),
-                    "%s is implemented in synchronous gauge only",
-                    who);
   class_test_severe(key_has("modes", {"t", "T", "v", "V"}),
                     "%s is implemented for scalar modes only (its tensor modes would need the "
                     "friction f'/f)",

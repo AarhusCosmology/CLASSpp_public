@@ -110,7 +110,6 @@ int main() {
     assert(Throws([&] { ThawingGravitySpecies::CreateAll(c4); }));
 
     const std::vector<std::pair<std::string, std::string>> refused = {
-        {"gauge", "newtonian"},
         {"modes", "s,t"},
         {"ic", "ad,cdi"},
     };

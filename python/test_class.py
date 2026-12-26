@@ -2151,18 +2151,18 @@ class TestReviewRegressions(TestClass):
                                    msg=str(model))
 
     def test_scalar_tensor_refuses_what_it_does_not_solve(self):
-        """The species replaces GR's synchronous-gauge scalar equations only. A
-        Newtonian gauge, tensor modes, curvature, a PPF fluid (another closure of
-        the Einstein equations), NEDE (which locates its transition from the
+        """The species replaces GR's scalar equations in a flat universe only.
+        Tensor modes, curvature, a PPF fluid (another closure of the Einstein
+        equations), NEDE (which locates its transition from the
         densities before the background exists), or N-body-gauge sources would
         silently run GR's or unchecked equations; each is refused instead."""
         from classy import CosmoSevereError
         emg = {'xi_st': 0.3, 'phi_ini_st': 0.49, 'lambda_st': 3.42e-108}
-        refused = [{'gauge': 'newtonian'},
-                   {'modes': 's,t', 'r': 0.1},
+        refused = [{'modes': 's,t', 'r': 0.1},
                    {'Omega_k': 0.01},
                    {'Omega_Lambda': 0., 'w0_fld': -0.9, 'use_ppf': 'yes'},
                    {'f_NEDE': 0.1, 'm_NEDE': 10**2.5},
+                   {'m_ula': 1e-24, 'Omega_ula': 0.05, 'omega_cdm': 0.1},
                    # N-body-gauge sources use GR's Poisson equation and p_tot'; both
                    # routes that switch them on are refused.
                    {'output': 'mTk', 'Nbody gauge transfer functions': 'yes'},
@@ -2364,14 +2364,17 @@ class TestReviewRegressions(TestClass):
 
     def test_thawing_gravity_refuses_a_second_closure(self):
         """Thawing gravity closes the budget: a scalar field asked to close it too
-        (Omega_scf < 0), the interacting dark energy (which also closes it), and the
-        scalar-tensor species (a second modification of gravity) are refused."""
+        (Omega_scf < 0), the interacting dark energy (which also closes it), the
+        scalar-tensor species (a second modification of gravity), and NEDE and the
+        axion (which solve their background with GR beforehand) are refused."""
         from classy import CosmoSevereError
         tg = {'lambda_tg': 1.4, 'xi_phi_ini2_tg': -0.04, 'phi_ini_tg': -0.2, 'output': 'tCl'}
         refused = [{'Omega_scf': -1, 'Omega_Lambda': 0., 'Omega_fld': 0.,
                     'scf_parameters': '1., 0., 0., 0., 1., 0.'},
                    {'omega_cdm': 0., 'omega_idm_eff': 0.12},
-                   {'xi_st': 0.3, 'phi_ini_st': 0.49}]
+                   {'xi_st': 0.3, 'phi_ini_st': 0.49},
+                   {'f_NEDE': 0.1, 'm_NEDE': 10**2.5},
+                   {'m_ula': 1e-24, 'Omega_ula': 0.05, 'omega_cdm': 0.1}]
         for extra in refused:
             with self.assertRaises(CosmoSevereError, msg=str(extra)):
                 cosmo = Class(dict(tg, **extra))

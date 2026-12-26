@@ -3551,9 +3551,17 @@ void PerturbationsModule::perturb_initial_conditions(
           rho_plus_p_theta_ic += se.rho_plus_p_theta;
         }
       }
-      alpha = (eta + 1.5 * a * a / k / k / s2_squared *
-                         (delta_rho_ic + 3. * a_prime_over_a / k / k * rho_plus_p_theta_ic)) /
-              a_prime_over_a;
+      const ModifiedGravity* gravity = resolved_.gravity;
+      alpha = gravity
+                  ? gravity->InitialAlpha(k,
+                                          eta,
+                                          delta_rho_ic,
+                                          rho_plus_p_theta_ic,
+                                          ppw->pv->y.data(),
+                                          ppw)
+                  : (eta + 1.5 * a * a / k / k / s2_squared *
+                               (delta_rho_ic + 3. * a_prime_over_a / k / k * rho_plus_p_theta_ic)) /
+                        a_prime_over_a;
 
       ppw->pv->y[ppw->pv->index_pt_phi] = eta - a_prime_over_a * alpha;
 
@@ -4097,6 +4105,9 @@ void PerturbationsModule::perturb_einstein(
 
     /** - --> infer metric perturbations from Einstein equations */
 
+    /* A species that modifies gravity replaces each of the equations below, in either gauge. */
+    const ModifiedGravity* gravity = resolved_.gravity;
+
     /* newtonian gauge */
     if (ppt->gauge == possible_gauges::newtonian) {
       /* in principle we could get phi from the constrain equation:
@@ -4111,13 +4122,16 @@ void PerturbationsModule::perturb_einstein(
          second equation below (credits to Guido Walter Pettinari). */
 
       /* equation for psi */
-      ppw->pvecmetric[ppw->index_mt_psi] = y[ppw->pv->index_pt_phi] -
-                                           4.5 * (a2 / k2) * ppw->rho_plus_p_shear;
+      ppw->pvecmetric[ppw->index_mt_psi] = gravity ? gravity->Psi(k, y, ppw)
+                                                   : y[ppw->pv->index_pt_phi] -
+                                                         4.5 * (a2 / k2) * ppw->rho_plus_p_shear;
 
       /* equation for phi' */
-      ppw->pvecmetric[ppw->index_mt_phi_prime] = -a_prime_over_a *
-                                                     ppw->pvecmetric[ppw->index_mt_psi] +
-                                                 1.5 * (a2 / k2) * ppw->rho_plus_p_theta;
+      ppw->pvecmetric[ppw->index_mt_phi_prime] = gravity
+                                                     ? gravity->PhiPrime(k, y, ppw)
+                                                     : -a_prime_over_a *
+                                                               ppw->pvecmetric[ppw->index_mt_psi] +
+                                                           1.5 * (a2 / k2) * ppw->rho_plus_p_theta;
 
       /* eventually, infer radiation streaming approximation for
          gamma and ur (this is exactly the right place to do it
@@ -4135,9 +4149,6 @@ void PerturbationsModule::perturb_einstein(
 
     /* synchronous gauge */
     if (ppt->gauge == possible_gauges::synchronous) {
-      /* A species that modifies gravity replaces each of the four equations below. */
-      const ModifiedGravity* gravity = resolved_.gravity;
-
       /* first equation involving total density fluctuation */
       ppw->pvecmetric[ppw->index_mt_h_prime] =
           gravity ? gravity->HPrime(k, y, ppw)

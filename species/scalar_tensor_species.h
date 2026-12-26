@@ -30,14 +30,15 @@ struct background;
  *     z_eq see G/f. The potential's constant, Omega_Lambda_st, is shot for so that the
  *     effective density vanishes today, i.e. H(z = 0) = H0, with Lambda closing the
  *     GR budget as usual.
- *   - Perturbations: the scalar Einstein equations in synchronous gauge, and δφ with
+ *   - Perturbations: the scalar Einstein equations in either gauge, and δφ with
  *     the Klein–Gordon equation in trace form. The species' stress-energy is the
  *     canonical scalar's; the coupling enters only through the Einstein equations.
  *
- * Synchronous gauge, scalar modes, adiabatic initial conditions and a flat universe
- * only; the factory refuses anything else.
+ * Scalar modes, adiabatic initial conditions and a flat universe only; the factory
+ * refuses anything else.
  *
- * Design: docs/superpowers/specs/2026-09-24-scalar-tensor-gravity-design.md
+ * Design: docs/superpowers/specs/2026-09-24-scalar-tensor-gravity-design.md, and
+ * 2026-12-26-scalar-tensor-newtonian-gauge-design.md for the Newtonian gauge.
  */
 class ScalarTensorSpecies : public BaseSpecies, public ModifiedGravity {
  public:
@@ -133,11 +134,21 @@ class ScalarTensorSpecies : public BaseSpecies, public ModifiedGravity {
   double EtaPrime(double k, const double* y, const perturb_workspace* ppw) const override;
   double HPrimePrime(double k, const double* y, const perturb_workspace* ppw) const override;
   double AlphaPrime(double k, const double* y, const perturb_workspace* ppw) const override;
+  double Psi(double k, const double* y, const perturb_workspace* ppw) const override;
+  double PhiPrime(double k, const double* y, const perturb_workspace* ppw) const override;
+  double InitialAlpha(double k,
+                      double eta,
+                      double delta_rho,
+                      double rho_plus_p_theta,
+                      const double* y,
+                      const perturb_workspace* ppw) const override;
 
   // ── Perturbations ───────────────────────────────────────────────────────────
   struct PerturbLayout : BaseSpecies::PerturbLayout {
-    int idx_phi       = -1;  // δφ
-    int idx_phi_prime = -1;  // δφ'
+    int idx_phi = -1;  // δφ
+    /** δφ' in synchronous gauge, q = δφ' − φ' (ψ + 3 φ_N) in Newtonian gauge: the
+     *  Klein–Gordon equation for q has neither ψ' nor φ_N'. */
+    int idx_phi_prime = -1;
   };
   std::unique_ptr<BaseSpecies::PerturbLayout> CreatePerturbLayout() const override {
     return std::make_unique<PerturbLayout>();
@@ -161,6 +172,9 @@ class ScalarTensorSpecies : public BaseSpecies, public ModifiedGravity {
   void ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
                               double* y,
                               const PerturbIcContext& ctx) override;
+  void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
+                                     double* y,
+                                     const PerturbIcContext& ctx) override;
   void CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout& old_base,
                                      const BaseSpecies::PerturbLayout& new_base,
                                      const double* old_y,
@@ -183,8 +197,8 @@ class ScalarTensorSpecies : public BaseSpecies, public ModifiedGravity {
                       double phi_ini,
                       double phi_prime_ini);
 
-  /** The structural limits the equations are implemented for (synchronous gauge, scalar
-   *  modes, adiabatic initial conditions, flat), refused severely for the species `who`. */
+  /** The structural limits the equations are implemented for (scalar modes, adiabatic
+   *  initial conditions, flat), refused severely for the species `who`. */
   static void RefuseUnsupportedSetups(const SpeciesBuildContext& ctx, const char* who);
 
   /** The field's mass squared on the background, m^2 = d(S/C)/dphi in the trace form of the
@@ -203,14 +217,28 @@ class ScalarTensorSpecies : public BaseSpecies, public ModifiedGravity {
   int index_bg_phi_prime_      = -1;
 
  private:
-  /** The coupling and its perturbation at one (k, tau): delta f = f_phi delta phi and
-   *  delta f' = f_phi delta phi' + f_phiphi phi' delta phi. */
+  /** The coupling and its perturbation at one (k, tau): delta f = f_phi delta phi, and the
+   *  derivatives along proper time that the equations read in either gauge,
+   *  dphi_dot = delta phi' - phi' psi and df_dot = delta f' - f' psi
+   *  = f_phi dphi_dot + f_phiphi phi' delta phi (psi = 0 in synchronous gauge). */
   struct Coupling {
     double a = 0., aH = 0., f = 1., f_prime = 0.;
-    double dphi = 0., dphi_prime = 0., df = 0., df_prime = 0.;
+    double dphi = 0., dphi_dot = 0., df = 0., df_dot = 0.;
   };
   Coupling CouplingAt(const double* y, const perturb_workspace* ppw) const;
-  /** delta phi'' from the perturbed Klein-Gordon equation in trace form. */
+  /** delta phi' - phi' psi from the state: psi cancels in Newtonian gauge, where it is
+   *  q + 3 phi' phi_N, so the stress-energy needs no metric beyond phi_N. */
+  double DeltaPhiDot(const PerturbLayout& layout,
+                     const perturb_vector* pv,
+                     const double* y,
+                     const double* pvecback,
+                     const perturb_workspace* ppw) const;
+  /** delta phi' in the gauge of the run, once perturb_einstein has set psi. */
+  double DeltaPhiPrime(const PerturbLayout& layout,
+                       const double* y,
+                       const perturb_workspace* ppw) const;
+  /** The derivative of the state's second slot, delta phi'' (synchronous) or q' (Newtonian),
+   *  from the perturbed Klein-Gordon equation in trace form. */
   double DeltaPhiPrimePrime(double k, const double* y, const perturb_workspace* ppw) const;
   /** omega/pi of the quartic oscillator, per unit conformal time, at the amplitude the field's
    *  energy implies; 0 for lambda = 0. */

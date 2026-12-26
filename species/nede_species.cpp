@@ -201,7 +201,7 @@ std::vector<Named> NEDESpecies::CreateAll(const SpeciesBuildContext& ctx) {
     return result;
   }
 
-  RequireNoInteractingDarkEnergy(*ctx.pfc, "NEDE");
+  RequireDensitiesInAdvance(*ctx.pfc, "NEDE");
 
   /* m_NEDE is in 1/Mpc, as TriggerCLASS's trigger mass: the H0 Olympics prior of
      log10 m_NEDE in [1.3, 3.3] is labelled eV, but 20-2000/Mpc is what puts the

@@ -105,10 +105,11 @@ bool AsksForNewtonianGauge(const FileContent& fc);
  *  the synchronous one for k_output_values and the N-body gauge, which shift delta by it. */
 bool NeedsExchangeRates(const FileContent& fc);
 
-/** Stops when the input has interacting dark energy (Omega_idm_eff, omega_idm_eff). That sector closes
- *  the budget and is built last, so a species that solves its own background from the ones already
- *  built would miss its dark matter: 1% to 8% in the spectra. */
-void RequireNoInteractingDarkEnergy(const FileContent& fc, const char* species);
+/** Stops when a species that solves its own background from the densities of the others, with GR
+ *  (NEDE, an ultra-light axion), would get them wrong: with interacting dark energy or thawing
+ *  gravity, which close the budget and are built last. It would miss the dark matter of the first
+ *  (1% to 8% in the spectra) and the modified Friedmann equation of the second. */
+void RequireDensitiesInAdvance(const FileContent& fc, const char* species);
 
 /** Stops when the input asks for the Newtonian gauge (AsksForNewtonianGauge), whatever
  *  is computed: `who` supports the synchronous gauge only. */

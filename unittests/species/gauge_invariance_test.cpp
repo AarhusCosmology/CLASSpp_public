@@ -4,7 +4,8 @@
 // super-horizon scales: errors of 1e-3 in rho' or in an initial condition show there.
 //
 // Design and the errors each of these caught:
-// docs/superpowers/specs/2026-12-26-newtonian-gauge-remaining-species-design.md
+// docs/superpowers/specs/2026-12-26-newtonian-gauge-remaining-species-design.md, and
+// 2026-12-26-scalar-tensor-newtonian-gauge-design.md for the species that modify gravity (#564).
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -32,6 +33,8 @@ struct Case {
   /** p_tot' can be compared with a difference of p_tot. Not with a field: it oscillates or switches,
    *  or its integration noise dominates the difference where p_tot is nearly constant. */
   bool smooth_pressure = true;
+  /** The N-body gauge is refused with modified gravity. */
+  bool nbody = true;
 };
 
 struct Result {
@@ -46,7 +49,7 @@ Result Run(const Case& c, const char* gauge) {
   FileContent fc = Quiet();
   fc.set("output", "mPk,mTk");
   fc.set("z_pk", "0, 3");
-  fc.set("Nbody gauge transfer functions", "yes");
+  fc.set("Nbody gauge transfer functions", c.nbody ? "yes" : "no");
   fc.set("P_k_max_1/Mpc", "0.1");
   fc.set("YHe", "0.25");
   fc.set("k_per_decade_for_pk", "4");
@@ -64,8 +67,10 @@ Result Run(const Case& c, const char* gauge) {
   const bool newtonian = pt->GetPerturbs()->gauge == possible_gauges::newtonian;
   expect(newtonian == (std::string(gauge) != "synchronous"), "the gauge of the run");
   Result r;
-  r.modes     = pt->GetPerturbationTables(pt->index_md_scalars_);
-  r.transfers = pt->GetTransferTables(file_format::class_format, 3.);
+  r.modes = pt->GetPerturbationTables(pt->index_md_scalars_);
+  if (c.nbody) {
+    r.transfers = pt->GetTransferTables(file_format::class_format, 3.);
+  }
   for (const double k : kPk) {
     double pk = 0.;
     nl->nonlinear_pk_at_k_and_z(pk_linear, k, 0., nl->index_pk_m_, &pk, nullptr);
@@ -246,6 +251,32 @@ int main() {
        2e-4,
        3e-3,
        {"delta_d", "delta_d_l", "delta_d_phi"}},
+      // Modified gravity: its own Einstein equations in each gauge, and alpha at the start
+      {"early modified gravity",
+       {{"xi_st", "0.3"},
+        {"phi_ini_st", "0.49"},
+        {"lambda_st", "3.42e-108"},
+        // at 20 rows per period delta phi, mostly phi' alpha on large scales, is 2% off
+        {"back_integration_stepsize", "1e-3"}},
+       3e-4,
+       2e-4,
+       {"delta_phi_st", "delta_phi_prime_st"},
+       false,
+       false},
+      {"Brans-Dicke, omega = 10",
+       {{"N_st", "0"}, {"xi_st", "0.025"}, {"phi_ini_st", "6.3"}},
+       3e-4,
+       2e-4,
+       {"delta_phi_st"},
+       false,
+       false},
+      {"thawing gravity",
+       {{"lambda_tg", "1.4"}, {"xi_phi_ini2_tg", "-0.1"}, {"phi_ini_tg", "-0.1"}},
+       3e-4,
+       2e-4,
+       {"delta_phi_tg", "delta_phi_prime_tg"},
+       false,
+       false},
   };
 
   for (const Case& c : cases) {
@@ -261,8 +292,8 @@ int main() {
         pk = std::max(pk, std::fabs(n.pk[i] / s.pk[i] - 1.));
       }
       std::string worst;
-      const double nbody = NbodyDifference(s, n, &worst);
-      const double dp    = PressureDerivativeError(c);
+      const double nbody = c.nbody ? NbodyDifference(s, n, &worst) : 0.;
+      const double dp    = c.smooth_pressure ? PressureDerivativeError(c) : 0.;
       std::printf("  phi %.1e  P(k) %.1e  N-body gauge %.1e (%s)  p_tot' %.1e\n",
                   phi,
                   pk,
@@ -278,11 +309,40 @@ int main() {
         expect(d < 1e-2, column);
       }
       expect(nbody < 5e-3, "N-body gauge");
-      expect(!c.smooth_pressure || dp < 2e-3, "p_tot'");
+      expect(dp < 2e-3, "p_tot'");
       expect(phi < c.tol_phi, "phi");
       expect(pk < c.tol_pk, "P(k)");
     });
   }
+  run("the quartic field's resonance", [&]() {
+    // Refused at the same amplitude in both gauges: EMG passes above, thirty times its lambda does not.
+    for (const char* gauge : {"synchronous", "newtonian"}) {
+      FileContent fc = Quiet();
+      fc.set("xi_st", "0.3");
+      fc.set("phi_ini_st", "0.49");
+      fc.set("lambda_st", "1e-106");
+      fc.set("P_k_max_1/Mpc", "0.15");
+      fc.set("gauge", gauge);
+      ExpectThrow<std::exception>(fc, "parametric resonance", true);
+    }
+    // A share above a tenth at k = 2e-4/Mpc is no resonance: the first of these was refused in
+    // Newtonian gauge only, the second (Brans-Dicke) in synchronous gauge only.
+    const std::vector<Keys> harmless =
+        {{{"xi_st", "0.3"}, {"phi_ini_st", "0.7"}, {"lambda_st", "1e-113"}},
+         {{"N_st", "0"}, {"xi_st", "0.005"}, {"phi_ini_st", "14.1"}, {"lambda_st", "1e-140"}}};
+    for (const Keys& keys : harmless) {
+      for (const char* gauge : {"synchronous", "newtonian"}) {
+        FileContent fc = Quiet();
+        fc.set("output", "mPk");
+        fc.set("P_k_max_1/Mpc", "0.01");
+        fc.set("gauge", gauge);
+        for (const auto& [key, value] : keys) {
+          fc.set(key, value);
+        }
+        Cosmology(fc).GetPerturbationsModule();
+      }
+    }
+  });
   run("combinations", [&]() {
     // Isocurvature modes of NEDE in the Newtonian gauge are off by tens of percent.
     FileContent fc = Quiet();

@@ -113,10 +113,14 @@ bool NeedsExchangeRates(const FileContent& fc) {
          fc.get_yes("Nbody gauge transfer functions");
 }
 
-void RequireNoInteractingDarkEnergy(const FileContent& fc, const char* species) {
+void RequireDensitiesInAdvance(const FileContent& fc, const char* species) {
   class_test_severe(fc.get<double>("Omega_idm_eff") || fc.get<double>("omega_idm_eff"),
                     "%s cannot be combined with interacting dark energy (Omega_idm_eff): its "
                     "background would be solved without the interacting dark matter",
+                    species);
+  class_test_severe(fc.get<double>("lambda_tg").has_value(),
+                    "%s cannot be combined with thawing gravity (lambda_tg): its background "
+                    "would be solved with General Relativity's Friedmann equation",
                     species);
 }
 
