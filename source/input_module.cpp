@@ -3352,6 +3352,7 @@ void precision::parse(const FileContent& fc) {
   read(fc, "nsteps_for_p1h_integral", nsteps_for_p1h_integral);
   read(fc, "mmin_for_p1h_integral", mmin_for_p1h_integral);
   read(fc, "mmax_for_p1h_integral", mmax_for_p1h_integral);
+  read(fc, "hmcode_p1h_k_per_decade", hmcode_p1h_k_per_decade);
 
   /* Lensing */
   read(fc, "accurate_lensing", accurate_lensing);

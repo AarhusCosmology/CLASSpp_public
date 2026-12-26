@@ -104,13 +104,6 @@ class NonlinearModule : public BaseModule {
                             const std::vector<std::vector<double>>& sources,
                             double* source);
   void nonlinear_pk_linear(int index_pk, int index_tau, int k_size, double* lnpk, double* lnpk_ic);
-  void nonlinear_sigmas(double R,
-                        double* lnpk_l,
-                        double* ddlnpk_l,
-                        int k_size,
-                        double k_per_decade,
-                        enum out_sigmas sigma_output,
-                        double* result) const;
   void nonlinear_halofit(int index_pk,
                          double tau,
                          double* pk_nl,
@@ -142,7 +135,6 @@ class NonlinearModule : public BaseModule {
                                 double tau,
                                 double* pk_nl,
                                 std::vector<std::vector<double>>& lnpk_l,
-                                std::vector<std::vector<double>>& ddlnpk_l,
                                 double* k_nl,
                                 bool* nl_corr_not_computable_at_this_k,
                                 const nonlinear_workspace* pnw,
@@ -158,13 +150,10 @@ class NonlinearModule : public BaseModule {
   void nonlinear_hmcode_workspace_init(nonlinear_workspace* pnw);
   void nonlinear_hmcode_dark_energy_correction(nonlinear_workspace* pnw);
   void nonlinear_hmcode_baryonic_feedback();
-  void nonlinear_hmcode_fill_sigtab(double* lnpk_l,
-                                    double* ddlnpk_l,
-                                    nonlinear_time_workspace* pntw);
+  void nonlinear_hmcode_fill_sigtab(const nonlinear_workspace* pnw, nonlinear_time_workspace* pntw);
   void nonlinear_hmcode_fill_growtab(nonlinear_workspace* pnw);
   void nonlinear_hmcode_growint(
       double a, double w, double wa, double Omega_k, double Omega_de, double* growth);
-  void nonlinear_hmcode_window_nfw(double k, double rv, double c, double* window_nfw);
   void nonlinear_hmcode_halomassfunction(double nu, double* hmf);
   void prepare_pk_eq();
 

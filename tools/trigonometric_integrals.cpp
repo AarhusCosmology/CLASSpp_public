@@ -56,38 +56,53 @@ void auxiliary_functions(double x, double* f, double* g) {
                                                      y * 3.99653257887490811e13)))))))));
 }
 
+/** Ci(x) - ln x - Euler's constant for |x| <= 4, x2 = x^2 */
+double small_cosine_integral(double x2) {
+  return x2 *
+         (-0.25e0 + x2 * (7.51851524438898291e-3 +
+                          x2 * (-1.27528342240267686e-4 +
+                                x2 * (1.05297363846239184e-6 +
+                                      x2 * (-4.68889508144848019e-9 +
+                                            x2 * (1.06480802891189243e-11 +
+                                                  x2 * (-9.93728488857585407e-15))))))) /
+         (1. + x2 * (1.1592605689110735e-2 +
+                     x2 * (6.72126800814254432e-5 +
+                           x2 * (2.55533277086129636e-7 +
+                                 x2 * (6.97071295760958946e-10 +
+                                       x2 * (1.38536352772778619e-12 +
+                                             x2 * (1.89106054713059759e-15 +
+                                                   x2 * 1.39759616731376855e-18)))))));
+}
+
+/** Si(x) / x for |x| <= 4, x2 = x^2 */
+double small_sine_integral(double x2) {
+  return (1.e0 + x2 * (-4.54393409816329991e-2 +
+                       x2 * (1.15457225751016682e-3 +
+                             x2 * (-1.41018536821330254e-5 +
+                                   x2 * (9.43280809438713025e-8 +
+                                         x2 * (-3.53201978997168357e-10 +
+                                               x2 * (7.08240282274875911e-13 +
+                                                     x2 * (-6.05338212010422477e-16)))))))) /
+         (1. +
+          x2 * (1.01162145739225565e-2 +
+                x2 * (4.99175116169755106e-5 +
+                      x2 * (1.55654986308745614e-7 +
+                            x2 * (3.28067571055789734e-10 +
+                                  x2 * (4.5049097575386581e-13 + x2 * 3.21107051193712168e-16))))));
+}
+
+constexpr double euler_gamma = 0.577215664901532861e0;
+
 }  // namespace
 
 /** this is the Cosine Integral function Ci(x) */
 void cosine_integral(double x, double* Ci) {
-  double x2;
-  double f;
-  double g;
-  double ci8;
-  double em_const = 0.577215664901532861e0;
-
   if (fabs(x) <= 4.) {
-    x2 = x * x;
-
-    ci8 = em_const + log(x) +
-          x2 *
-              (-0.25e0 + x2 * (7.51851524438898291e-3 +
-                               x2 * (-1.27528342240267686e-4 +
-                                     x2 * (1.05297363846239184e-6 +
-                                           x2 * (-4.68889508144848019e-9 +
-                                                 x2 * (1.06480802891189243e-11 +
-                                                       x2 * (-9.93728488857585407e-15))))))) /
-              (1. + x2 * (1.1592605689110735e-2 +
-                          x2 * (6.72126800814254432e-5 +
-                                x2 * (2.55533277086129636e-7 +
-                                      x2 * (6.97071295760958946e-10 +
-                                            x2 * (1.38536352772778619e-12 +
-                                                  x2 * (1.89106054713059759e-15 +
-                                                        x2 * 1.39759616731376855e-18)))))));
-
-    *Ci = ci8;
+    *Ci = euler_gamma + log(x) + small_cosine_integral(x * x);
   }
   else {
+    double f;
+    double g;
     auxiliary_functions(x, &f, &g);
     *Ci = f * sin(x) - g * cos(x);
   }
@@ -95,35 +110,44 @@ void cosine_integral(double x, double* Ci) {
 
 /** this is the Sine Integral function Si(x) */
 void sine_integral(double x, double* Si) {
-  double x2;
-  double f;
-  double g;
-  double si8;
-  double pi8 = 3.1415926535897932384626433;
-
   if (fabs(x) <= 4.) {
-    x2 = x * x;
-
-    si8 = x *
-          (1.e0 + x2 * (-4.54393409816329991e-2 +
-                        x2 * (1.15457225751016682e-3 +
-                              x2 * (-1.41018536821330254e-5 +
-                                    x2 * (9.43280809438713025e-8 +
-                                          x2 * (-3.53201978997168357e-10 +
-                                                x2 * (7.08240282274875911e-13 +
-                                                      x2 * (-6.05338212010422477e-16)))))))) /
-          (1. +
-           x2 *
-               (1.01162145739225565e-2 +
-                x2 * (4.99175116169755106e-5 +
-                      x2 * (1.55654986308745614e-7 +
-                            x2 * (3.28067571055789734e-10 +
-                                  x2 * (4.5049097575386581e-13 + x2 * 3.21107051193712168e-16))))));
-
-    *Si = si8;
+    *Si = x * small_sine_integral(x * x);
   }
   else {
+    double f;
+    double g;
     auxiliary_functions(x, &f, &g);
-    *Si = pi8 / 2. - f * cos(x) - g * sin(x);
+    *Si = _PI_ / 2. - f * cos(x) - g * sin(x);
   }
+}
+
+double nfw_window_integral(double x, double ln_x, double c, double ln_1_plus_c) {
+  const double y     = x * (1. + c);
+  const double sin_d = sin(x * c);
+  const double cos_d = cos(x * c);
+  double f;
+  double g;
+
+  /* with y = x + d, the parts of Ci and Si beyond 4 that oscillate combine:
+       cos(x) Ci(y) + sin(x) Si(y) = pi/2 sin(x) + f(y) sin(d) - g(y) cos(d),
+     and with d = 0 for the terms at x, where pi/2 sin(x) then cancels */
+  if (x > 4.) {
+    double f_x;
+    double g_x;
+    auxiliary_functions(x, &f_x, &g_x);
+    auxiliary_functions(y, &f, &g);
+    return (f - 1. / y) * sin_d - g * cos_d + g_x;
+  }
+
+  const double sin_x = sin(x);
+  const double cos_x = cos(x);
+  const double Si_x  = x * small_sine_integral(x * x);
+  const double Ci_x  = small_cosine_integral(x * x); /* the constant and ln x are added below */
+  if (y > 4.) {
+    auxiliary_functions(y, &f, &g);
+    return (f - 1. / y) * sin_d - g * cos_d + (_PI_ / 2. - Si_x) * sin_x -
+           (euler_gamma + ln_x + Ci_x) * cos_x;
+  }
+  return cos_x * (ln_1_plus_c + small_cosine_integral(y * y) - Ci_x) +
+         sin_x * (y * small_sine_integral(y * y) - Si_x) - sin_d / y;
 }

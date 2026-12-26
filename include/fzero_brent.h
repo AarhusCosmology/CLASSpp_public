@@ -3,7 +3,8 @@
 #include "function_ref.h"
 
 /**
- * The root of func near x_guess, for one unknown: the shooting's 1D path (DoShooting).
+ * The root of func near x_guess, for one unknown: the shooting's 1D path (DoShooting) and
+ * the non-linear scale of HMcode.
  *
  * First a sign change is hunted from the guess, as class_public's input_find_root does. The
  * first trial lies 1.5 Newton steps of the seed slope away (x_guess - 1.5 dxdF F(x_guess)),

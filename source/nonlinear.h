@@ -1,8 +1,10 @@
 /** @file nonlinear.h Input data and shared types for nonlinear corrections. */
 
+#include <optional>
 #include <vector>
 
 #include "primordial.h"
+#include "sigma_integrals.h"
 #include "trigonometric_integrals.h"
 
 #ifndef __NONLINEAR__
@@ -103,6 +105,16 @@ struct nonlinear_workspace {
 
   //@{
 
+  /** integrals over the linear spectra (sigma(R) and the like); radii of the table of sigma(R),
+      and the squared windows at them, at 8 Mpc/h and at 100 Mpc/h */
+  std::optional<SigmaIntegrals> sigma_integrals;
+  std::vector<double> rtab;
+  std::vector<std::vector<double>> squared_window_tab;
+  std::vector<double> squared_window_8;
+  std::vector<double> squared_window_100;
+
+  std::vector<double> ln_k_1h; /**< ln k at which the 1-halo integral is computed */
+
   std::vector<double> growtable;
   std::vector<double> ztable;
 
@@ -142,9 +154,9 @@ struct nonlinear_workspace {
  */
 
 struct nonlinear_time_workspace {
-  std::vector<double> rtab;   /** List of R values */
-  std::vector<double> stab;   /** List of Sigma Values */
-  std::vector<double> ddstab; /** Splined sigma */
+  std::vector<SigmaIntegrals::Spectrum> spectrum; /**< the linear spectra [index_pk], sampled */
+  std::vector<double> stab;                       /**< sigma at nonlinear_workspace::rtab */
+  std::vector<double> ddstab;                     /**< its spline */
 
   /** HMcode 2020: wiggle part of the linear spectrum, as a dimensionless spectrum
       k^3/(2 pi^2) P_wiggle, on nonlinear_workspace::lnk_wiggle */

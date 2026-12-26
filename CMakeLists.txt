@@ -163,6 +163,7 @@ set(CLASS_TOOLS_FILES
   tools/quadrature.cpp
   tools/reduced_collision_operator.cpp
   tools/sparse.cpp
+  tools/sigma_integrals.cpp
   tools/trigonometric_integrals.cpp
   tools/two_column_file.cpp
   tools/wigner_d.cpp

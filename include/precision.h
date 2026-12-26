@@ -1035,6 +1035,8 @@ struct precision {
   int nsteps_for_p1h_integral  = 256;
   double mmin_for_p1h_integral = 1.e3;
   double mmax_for_p1h_integral = 1.e18;
+  double hmcode_p1h_k_per_decade =
+      12.; /**< wavenumbers per decade at which the 1-halo integral is computed; it is smooth in ln k, and splined to the k of the spectrum */
 
   /*
    * Lensing precision parameters

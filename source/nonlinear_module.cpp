@@ -19,6 +19,7 @@
 #include "background_module.h"
 #include "cosmology.h"
 #include "evolver_ndf15.h"
+#include "fzero_brent.h"
 #include "nonfinite.h"
 #include "perturbations_module.h"
 #include "primordial_module.h"
@@ -90,11 +91,6 @@ void hmcode_growth_derivs(double a,
   cosmology.at(a, &H2, &AH, &Om);
   dy[0] = y[1];
   dy[1] = 1.5 * Om * y[0] / (a * a) - (2. + AH / H2) * y[1] / a;
-}
-
-/* the Fourier transform of a sphere of radius R, at x = kR; its series for small x */
-inline double top_hat_window(double x) {
-  return (x < 0.01) ? 1. - x * x / 10. : 3. / x / x / x * (sin(x) - x * cos(x));
 }
 
 }  // namespace
@@ -798,15 +794,23 @@ void NonlinearModule::nonlinear_sigmas_at_z(
                              ddout_pk.data(),
                              _SPLINE_EST_DERIV_);
 
-  /** - calll the function computing the sigmas */
+  /** - integrate it */
 
-  nonlinear_sigmas(R,
-                   out_pk.data(),
-                   ddout_pk.data(),
-                   k_size_,
-                   ppr->sigma_k_per_decade,
-                   sigma_output,
-                   result);
+  const SigmaIntegrals integrals(ln_k_.data(), k_size_, ppr->sigma_k_per_decade);
+  SigmaIntegrals::Spectrum spectrum;
+  integrals.Sample(out_pk.data(), ddout_pk.data(), &spectrum);
+
+  switch (sigma_output) {
+    case out_sigma:
+      *result = integrals.Sigma(spectrum, R);
+      break;
+    case out_sigma_prime:
+      *result = integrals.SigmaPrime(spectrum, R);
+      break;
+    case out_sigma_disp:
+      *result = integrals.SigmaDisp(spectrum, R);
+      break;
+  }
 }
 
 /**
@@ -1059,6 +1063,7 @@ void NonlinearModule::nonlinear_init() {
       nonlinear_time_workspace ntw;
       ntw.pk_wiggle.resize(pnl->nk_wiggle);
       ntw.ddpk_wiggle.resize(pnl->nk_wiggle);
+      ntw.spectrum.resize(pk_size_);
 
       for (int index_tau = next_index_tau--; index_tau >= 0; index_tau = next_index_tau--) {
         if (index_tau < index_tau_stop) {
@@ -1128,11 +1133,12 @@ void NonlinearModule::nonlinear_init() {
 
             /* get P_NL(k) at this time with HMcode */
             else if (pnl->method == nl_HMcode) {
+              nw.sigma_integrals->Sample(lnpk_l[index_pk].data(),
+                                         ddlnpk_l[index_pk].data(),
+                                         &ntw.spectrum[index_pk]);
               /* (preliminary step: fill table of sigma's, only for _cb if there is both _cb and _m) */
               if (index_pk == 0) {
-                nonlinear_hmcode_fill_sigtab(lnpk_l[index_pk].data(),
-                                             ddlnpk_l[index_pk].data(),
-                                             &ntw);
+                nonlinear_hmcode_fill_sigtab(pnw, &ntw);
               }
 
               nonlinear_hmcode(index_pk,
@@ -1867,146 +1873,6 @@ void NonlinearModule::nonlinear_pk_linear(
 }
 
 /**
- * Calculate intermediate quantities for hmcode (sigma, sigma', ...)
- * for a given scale R and a given input P(k).
- *
- * This function has several differences w.r.t. the standard external
- * function non_linear_sigma (format of input, of output, integration
- * stepsize, management of extrapolation at large k, ...) and is
- * overall more precise for sigma(R).
- *
- * @param ddlnpk_l     Input: its spline along k
- * @param k_size       Input: dimension of array lnpk_l, normally k_size_, but inside hmcode it its increased by extrapolation to pnl->k_extra_size
- * @param k_per_decade Input: logarithmic step for the integral (recommended: pass ppr->sigma_k_per_decade)
- * @param sigma_output Input: quantity to be computed (sigma, sigma', ...)
- * @param result       Output: result
- */
-
-void NonlinearModule::nonlinear_sigmas(double R,
-                                       double* lnpk_l,
-                                       double* ddlnpk_l,
-                                       int k_size,
-                                       double k_per_decade,
-                                       enum out_sigmas sigma_output,
-                                       double* result) const {
-  double pk;
-  double lnpk;
-
-  std::vector<double> array_for_sigma;
-  int index_num;
-  int index_x;
-  int index_y;
-  int index_ddy;
-  int i = 0;
-  int integrand_size;
-  int last_index = 0;
-
-  double k;
-  double W_prime;
-  double x;
-  double t;
-
-  /** - allocate temporary array for an integral over y(x) */
-
-  class_define_index(index_x, true, i, 1);    // index for x
-  class_define_index(index_y, true, i, 1);    // index for integrand
-  class_define_index(index_ddy, true, i, 1);  // index for its second derivative (spline method)
-  index_num = i;                              // number of columns in the array
-
-  integrand_size = static_cast<int>(log(k_[k_size - 1] / k_[0]) / log(10.) * k_per_decade) + 1;
-  array_for_sigma.resize(integrand_size * index_num);
-
-  /** - fill the array with values of k and of the integrand */
-
-  for (i = 0; i < integrand_size; i++) {
-    k = k_[0] * pow(10., i / k_per_decade);
-
-    if (i == 0) {
-      pk = exp(lnpk_l[0]);
-    }
-    else {
-      array_interpolate_spline(ln_k_.data(),
-                               k_size,
-                               lnpk_l,
-                               ddlnpk_l,
-                               1,
-                               log(k),
-                               &last_index,
-                               &lnpk,
-                               1);
-
-      pk = exp(lnpk);
-    }
-
-    t = 1. / (1. + k);
-    if (i == (integrand_size - 1)) {
-      k *= 0.9999999;  // to prevent rounding error leading to k being bigger than maximum value
-    }
-    x = k * R;
-
-    const double W = top_hat_window(x);
-
-    double* row = &array_for_sigma[(integrand_size - 1 - i) * index_num];
-
-    switch (sigma_output) {
-      case out_sigma:
-        row[index_x] = t;
-        row[index_y] = k * k * k * pk * W * W / (t * (1. - t));
-        break;
-
-      case out_sigma_prime:
-        W_prime = (x < 0.01) ? -0.2 * x
-                             : 3. / x / x * sin(x) - 9. / x / x / x / x * (sin(x) - x * cos(x));
-        row[index_x] = t;
-        row[index_y] = k * k * k * pk * 2. * k * W * W_prime / (t * (1. - t));
-        break;
-
-      case out_sigma_disp:
-        row[index_x] = k;
-        row[index_y] = -pk * W * W;
-        break;
-    }
-  }
-
-  /** - spline the integrand */
-
-  array_spline(array_for_sigma.data(),
-               index_num,
-               integrand_size,
-               index_x,
-               index_y,
-               index_ddy,
-               _SPLINE_EST_DERIV_);
-
-  /** - integrate */
-
-  array_integrate_all_trapzd_or_spline(array_for_sigma.data(),
-                                       index_num,
-                                       integrand_size,
-                                       0,  //integrand_size-1,
-                                       index_x,
-                                       index_y,
-                                       index_ddy,
-                                       result);
-
-  /** - preperly normalize the final result */
-
-  switch (sigma_output) {
-    case out_sigma:
-      *result = sqrt(*result / (2. * _PI_ * _PI_));
-      break;
-
-    case out_sigma_prime:
-      *result = *result / (2. * _PI_ * _PI_);
-      break;
-
-    case out_sigma_disp:
-      *result = sqrt(*result / (2. * _PI_ * _PI_ * 3.));
-      break;
-  }
-}
-
-/**
  * Calculation of the nonlinear matter power spectrum with Halofit
  * (includes Takahashi 2012 + Bird 2013 revisions).
  *
@@ -2518,7 +2384,6 @@ void NonlinearModule::nonlinear_hmcode(int index_pk,
                            tau,
                            pk_nl,
                            lnpk_l,
-                           ddlnpk_l,
                            k_nl,
                            nl_corr_not_computable_at_this_k,
                            pnw,
@@ -2538,7 +2403,6 @@ void NonlinearModule::nonlinear_hmcode(int index_pk,
                              tau,
                              pk,
                              lnpk_l,
-                             ddlnpk_l,
                              k_nl,
                              nl_corr_not_computable_at_this_k,
                              pnw,
@@ -2564,7 +2428,6 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
                                                double tau,
                                                double* pk_nl,
                                                std::vector<std::vector<double>>& lnpk_l,
-                                               std::vector<std::vector<double>>& ddlnpk_l,
                                                double* k_nl,
                                                bool* nl_corr_not_computable_at_this_k,
                                                const struct nonlinear_workspace* pnw,
@@ -2580,10 +2443,7 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
   int nsig;
   int last_index = 0;
   int index_pk_cb;
-  int counter;
   int index_nl;
-
-  int index_cut;
 
   /* Background parameters */
   double Omega_m;
@@ -2600,9 +2460,6 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
   double nu;
   double sig;
   double sigf;
-  double diff;
-  double r1;
-  double r2;
 
   /* HMcode parameters */
   double mmin;
@@ -2634,8 +2491,6 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
   double fdamp;
   double kdamp = 0.;
   double gst;
-  double window_nfw;
-  double nu_cut;
   double fac;
   double pk_lin;
   double pk_2h;
@@ -2718,40 +2573,19 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
 
   /** Get sigma(R=8 Mpc/h), sigma_disp(R=0), sigma_disp(R=100 Mpc/h) and write them into pnl structure */
 
-  nonlinear_sigmas(8. / pba->h,
-                   lnpk_l[index_pk].data(),
-                   ddlnpk_l[index_pk].data(),
-                   k_size_extra_,
-                   ppr->sigma_k_per_decade,
-                   out_sigma,
-                   &sigma8);
+  const SigmaIntegrals& integrals             = *pnw->sigma_integrals;
+  const SigmaIntegrals::Spectrum& spectrum    = pntw->spectrum[index_pk];
+  const SigmaIntegrals::Spectrum& spectrum_cb = pntw->spectrum[index_pk_cb];
+
+  sigma8 = integrals.Sigma(spectrum, pnw->squared_window_8.data());
 
   /* HMcode 2020 parameters depend on sigma8 of the cold matter */
   if (hm2020) {
-    nonlinear_sigmas(8. / pba->h,
-                     lnpk_l[index_pk_cb].data(),
-                     ddlnpk_l[index_pk_cb].data(),
-                     k_size_extra_,
-                     ppr->sigma_k_per_decade,
-                     out_sigma,
-                     &sigma8_cb);
+    sigma8_cb = integrals.Sigma(spectrum_cb, pnw->squared_window_8.data());
   }
 
-  nonlinear_sigmas(0.,
-                   lnpk_l[index_pk].data(),
-                   ddlnpk_l[index_pk].data(),
-                   k_size_extra_,
-                   ppr->sigma_k_per_decade,
-                   out_sigma_disp,
-                   &sigma_disp);
-
-  nonlinear_sigmas(100. / pba->h,
-                   lnpk_l[index_pk].data(),
-                   ddlnpk_l[index_pk].data(),
-                   k_size_extra_,
-                   ppr->sigma_k_per_decade,
-                   out_sigma_disp,
-                   &sigma_disp100);
+  sigma_disp    = integrals.SigmaDisp(spectrum, 0.);
+  sigma_disp100 = integrals.SigmaDisp(spectrum, pnw->squared_window_100.data());
 
   /** Initialisation steps for the 1-Halo Power Integral */
   mmin = ppr->mmin_for_p1h_integral /
@@ -2819,7 +2653,7 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
     r_real[index_mass]   = r;
     r_virial[index_mass] = r_real[index_mass] / pow(Delta_v, 1. / 3.);
 
-    array_interpolate_spline(pntw->rtab.data(),
+    array_interpolate_spline(pnw->rtab.data(),
                              nsig,
                              pntw->stab.data(),
                              pntw->ddstab.data(),
@@ -2829,7 +2663,7 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
                              &sig,
                              1);
 
-    array_interpolate_spline(pntw->rtab.data(),
+    array_interpolate_spline(pnw->rtab.data(),
                              nsig,
                              pntw->stab.data(),
                              pntw->ddstab.data(),
@@ -2869,45 +2703,21 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
 
   array_search_bisect(ppr->nsteps_for_p1h_integral, nu_arr.data(), nu_nl, &index_nl);
 
-  /* bracket r_nl one mass cell either side of the cell holding nu = 1. That cell can be the first
-     or the last one (index_nl runs from 0 to n - 2), and the outer radius then lies beyond the
-     table: take the continuation of its log-uniform grid rather than reading r_real[-1] or
-     r_real[n]. */
-  const int n_mass = ppr->nsteps_for_p1h_integral;
-  r1               = (index_nl > 0) ? r_real[index_nl - 1] : r_real[0] * r_real[0] / r_real[1];
-  r2 = (index_nl + 2 < n_mass) ? r_real[index_nl + 2]
-                               : r_real[n_mass - 1] * r_real[n_mass - 1] / r_real[n_mass - 2];
+  /* solve sigma(r_nl) = delta_c, with the slope of sigma across the mass cell that holds nu = 1 */
+  {
+    const double dlnr_dsigma = log(r_real[index_nl + 1] / r_real[index_nl]) /
+                               (delta_c / nu_arr[index_nl + 1] - delta_c / nu_arr[index_nl]);
+    auto excess              = [&](double ln_r) {
+      sigma_nl = integrals.Sigma(spectrum_cb, exp(ln_r));
+      return sigma_nl - delta_c;
+    };
+    int fevals = 0;
+    /* (the last evaluation is at the root, so sigma_nl is sigma there) */
+    r_nl = exp(fzero_Brent(excess, log(r_nl), dlnr_dsigma, ppr->hmcode_tol_sigma, &fevals));
 
-  /* do bisectional iteration between r1 and r2 to find the precise value of r_nl */
-  counter = 0;
-  do {
-    r_nl = (r1 + r2) / 2.;
-    counter++;
-
-    nonlinear_sigmas(r_nl,
-                     lnpk_l[index_pk_cb].data(),
-                     ddlnpk_l[index_pk_cb].data(),
-                     k_size_extra_,
-                     ppr->sigma_k_per_decade,
-                     out_sigma,
-                     &sigma_nl);
-
-    diff = sigma_nl - delta_c;
-
-    if (diff > ppr->hmcode_tol_sigma) {
-      r1 = r_nl;
+    if (pnl->nonlinear_verbose > 5) {
+      fprintf(stdout, "number of evaluations for r_nl at z = %e: %d\n", z_at_tau, fevals);
     }
-    else if (diff < -ppr->hmcode_tol_sigma) {
-      r2 = r_nl;
-    }
-
-    class_test(counter > _MAX_IT_,
-               "could not converge within maximum allowed number of iterations");
-
-  } while (fabs(diff) > ppr->hmcode_tol_sigma);
-
-  if (pnl->nonlinear_verbose > 5) {
-    fprintf(stdout, "number of iterations for r_nl at z = %e: %d\n", z_at_tau, counter);
   }
   *k_nl = 1. / r_nl;
 
@@ -2919,13 +2729,7 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
 
   /* call sigma_prime function at r_nl to find the effective spectral index n_eff */
 
-  nonlinear_sigmas(r_nl,
-                   lnpk_l[index_pk_cb].data(),
-                   ddlnpk_l[index_pk_cb].data(),
-                   k_size_extra_,
-                   ppr->sigma_k_per_decade,
-                   out_sigma_prime,
-                   &sigma_prime);
+  sigma_prime = integrals.SigmaPrime(spectrum_cb, r_nl);
 
   dlnsigdlnR = r_nl * pow(sigma_nl, -2) * sigma_prime;
   n_eff      = -3. - dlnsigdlnR;
@@ -3033,58 +2837,93 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
     }
   }
 
-  /* the 1h integral contains the halo mass function proportional to exp(-nu^2).
-   * To save time, the integration loop cuts, when nu exceeds a large value,
-   * where the integrand is 0 anyhow. This cut index is found here. (Not for 2020, as in
-   * class_public, which found that the cut changes the result slightly.) */
-  nu_cut = 10.;
-  if (!hm2020 && (nu_cut < nu_arr[ppr->nsteps_for_p1h_integral - 1])) {
-    array_search_bisect(ppr->nsteps_for_p1h_integral, nu_arr.data(), nu_cut, &index_cut);
-  }
-  else {
-    index_cut = ppr->nsteps_for_p1h_integral;
+  /** The 1-halo integral over nu, with the trapezoidal rule: of the mass times the halo mass
+      function times the squared window, at k nu^eta. */
+  const int n_mass = ppr->nsteps_for_p1h_integral;
+  std::vector<double> mass_weight(n_mass);
+  double mass_weight_total = 0.;
+  for (index_mass = 0; index_mass < n_mass; index_mass++) {
+    const double nu_before = nu_arr[std::max(index_mass - 1, 0)];
+    const double nu_after  = nu_arr[std::min(index_mass + 1, n_mass - 1)];
+    nonlinear_hmcode_halomassfunction(nu_arr[index_mass], &gst);
+    mass_weight[index_mass]  = mass[index_mass] * gst * (nu_after - nu_before) / 2.;
+    mass_weight_total       += mass_weight[index_mass];
   }
 
-  /* what the integrand has at every k: nu^eta, which rescales k in the window, and the mass times
-     the halo mass function */
-  std::vector<double> nu_to_eta(index_cut);
-  std::vector<double> mass_times_hmf(index_cut);
-  for (index_mass = 0; index_mass < index_cut; index_mass++) {
-    nu_to_eta[index_mass] = pow(nu_arr[index_mass], eta);
-    nonlinear_hmcode_halomassfunction(nu_arr[index_mass], &gst);
-    mass_times_hmf[index_mass] = mass[index_mass] * gst;
+  /* leave out the heaviest haloes, exponentially rare: together at most this part of the integral
+     at k -> 0. The window only makes them less important at larger k, as it falls with the mass. */
+  const double negligible = 1.e-12 * mass_weight_total;
+  int index_cut           = n_mass;
+  for (double left_out = 0.; index_cut > 1; index_cut--) {
+    left_out += mass_weight[index_cut - 1];
+    if (left_out > negligible) {
+      break;
+    }
   }
+
+  /* the window at k: nfw_window_integral at x = k x_over_k, normalised */
+  std::vector<double> x_over_k(index_cut);
+  std::vector<double> ln_x_over_k(index_cut);
+  std::vector<double> ln_1_plus_c(index_cut);
+  std::vector<double> window_norm(index_cut);
+  for (index_mass = 0; index_mass < index_cut; index_mass++) {
+    const double c          = conc[index_mass];
+    x_over_k[index_mass]    = pow(nu_arr[index_mass], eta) * r_virial[index_mass] / c;
+    ln_x_over_k[index_mass] = log(x_over_k[index_mass]);
+    ln_1_plus_c[index_mass] = log(1. + c);
+    window_norm[index_mass] = 1. / (ln_1_plus_c[index_mass] - c / (1. + c));
+    /* HMcode 2020: haloes contain the cold matter only (with feedback, see window_factor) */
+    if (hm2020 && !feedback) {
+      window_norm[index_mass] *= 1. - fnu;
+    }
+  }
+
+  /* the integral is smooth in ln k, unlike the linear spectrum: it is computed on a coarser grid
+     than k_, and its logarithm splined */
+  const int n_k_1h = static_cast<int>(pnw->ln_k_1h.size());
+  std::vector<double> ln_1h(n_k_1h);
+  std::vector<double> dd_ln_1h(n_k_1h);
+  for (int index_k = 0; index_k < n_k_1h; index_k++) {
+    const double ln_k = pnw->ln_k_1h[index_k];
+    const double k    = exp(ln_k);
+    double integral   = 0.;
+    for (index_mass = 0; index_mass < index_cut; index_mass++) {
+      double window_nfw = window_norm[index_mass] *
+                          nfw_window_integral(k * x_over_k[index_mass],
+                                              ln_k + ln_x_over_k[index_mass],
+                                              conc[index_mass],
+                                              ln_1_plus_c[index_mass]);
+      /* with feedback, the gas expelled from and the stars added to haloes */
+      if (feedback) {
+        window_nfw = window_nfw * window_factor[index_mass] + f_star;
+      }
+      integral += mass_weight[index_mass] * window_nfw * window_nfw;
+    }
+    ln_1h[index_k] = log(integral);
+  }
+  array_spline_table_columns(pnw->ln_k_1h.data(),
+                             n_k_1h,
+                             ln_1h.data(),
+                             1,
+                             dd_ln_1h.data(),
+                             _SPLINE_EST_DERIV_);
 
   for (int index_k = 0; index_k < k_size_nl_; index_k++) {
     const double k = k_[index_k];
 
     pk_lin = exp(lnpk_l[index_pk][index_k]) * pow(k, 3) * anorm;  //convert P_k to Delta_k^2
 
-    /* the 1-halo integral over nu, with the trapezoidal rule */
-    pk_1h                     = 0.;
-    double integrand_previous = 0.;
-    for (index_mass = 0; index_mass < index_cut; index_mass++) {
-      nonlinear_hmcode_window_nfw(nu_to_eta[index_mass] * k,
-                                  r_virial[index_mass],
-                                  conc[index_mass],
-                                  &window_nfw);
-
-      /* HMcode 2020: haloes contain the cold matter only; with feedback, the gas expelled from
-         and the stars added to haloes */
-      if (feedback) {
-        window_nfw = window_nfw * window_factor[index_mass] + f_star;
-      }
-      else if (hm2020) {
-        window_nfw *= (1. - fnu);
-      }
-
-      const double integrand = mass_times_hmf[index_mass] * pow(window_nfw, 2.);
-      if (index_mass > 0) {
-        pk_1h += (nu_arr[index_mass] - nu_arr[index_mass - 1]) * (integrand_previous + integrand) /
-                 2.;
-      }
-      integrand_previous = integrand;
-    }
+    double ln_1h_at_k;
+    array_interpolate_spline(pnw->ln_k_1h.data(),
+                             n_k_1h,
+                             ln_1h.data(),
+                             dd_ln_1h.data(),
+                             1,
+                             ln_k_[index_k],
+                             &last_index,
+                             &ln_1h_at_k,
+                             1);
+    pk_1h = exp(ln_1h_at_k);
 
     /* damping of the 1-halo term at large scales */
     if (!hm2020) {
@@ -3495,6 +3334,37 @@ void NonlinearModule::nonlinear_hmcode_nowiggle(const double* lnpk_l,
  */
 
 void NonlinearModule::nonlinear_hmcode_workspace_init(struct nonlinear_workspace* pnw) {
+  /** - grid of the integrals over the linear spectrum, and the windows of the radii at which
+        sigma(R) is needed at every time: the table, 8 Mpc/h and 100 Mpc/h */
+
+  pnw->sigma_integrals.emplace(ln_k_.data(), k_size_extra_, ppr->sigma_k_per_decade);
+  const double rmin = ppr->rmin_for_sigtab / pba->h;
+  const double rmax = ppr->rmax_for_sigtab / pba->h;
+  const int nsig    = ppr->n_hmcode_tables;
+  pnw->rtab.resize(nsig);
+  pnw->squared_window_tab.resize(nsig);
+  for (int i = 0; i < nsig; i++) {
+    pnw->rtab[i]               = exp(log(rmin) + log(rmax / rmin) * i / (nsig - 1));
+    pnw->squared_window_tab[i] = pnw->sigma_integrals->SquaredWindow(pnw->rtab[i]);
+  }
+  pnw->squared_window_8   = pnw->sigma_integrals->SquaredWindow(8. / pba->h);
+  pnw->squared_window_100 = pnw->sigma_integrals->SquaredWindow(100. / pba->h);
+
+  /** - wavenumbers of the 1-halo integral, two steps past the last k needed: the end cells of its
+        spline are the least accurate */
+
+  class_test_severe(ppr->hmcode_p1h_k_per_decade < 1.,
+                    "hmcode_p1h_k_per_decade = %e: the 1-halo integral of HMcode needs at least "
+                    "one "
+                    "wavenumber per decade",
+                    ppr->hmcode_p1h_k_per_decade);
+  const double ln_k_step = log(10.) / ppr->hmcode_p1h_k_per_decade;
+  const int n_steps = static_cast<int>(ceil((ln_k_[k_size_nl_ - 1] - ln_k_[0]) / ln_k_step)) + 2;
+  pnw->ln_k_1h.resize(n_steps + 1);
+  for (int i = 0; i <= n_steps; i++) {
+    pnw->ln_k_1h[i] = ln_k_[0] + i * ln_k_step;
+  }
+
   /** - HMcode 2016: table of the scale independent growth factor */
 
   if (pnl->hmcode_version == HMcodeVersion::v2016) {
@@ -3603,64 +3473,29 @@ void NonlinearModule::nonlinear_hmcode_baryonic_feedback() {
 }
 
 /**
- * Function that fills pntw->rtab, pntw->stab and pntw->ddstab with (r,
- * sigma, ddsigma) logarithmically spaced in r.  Called by
- * nonlinear_init at for all tau to account for scale-dependant growth
+ * Function that fills pntw->stab and pntw->ddstab with sigma at the radii pnw->rtab, and its
+ * spline. Called by nonlinear_init at for all tau to account for scale-dependant growth
  * before nonlinear_hmcode is called
  *
- * @param lnpk_l   Input: logarithm of the linear power spectrum for either index_m or index_cb
- * @param ddlnpk_l Input: spline of the logarithm of the linear power spectrum for either index_m or index_cb
- * @param pntw     Output: pointer to the tables of this time
+ * @param pnw  Input: pointer to nonlinear workspace
+ * @param pntw Input/Output: pointer to the tables of this time, with the first spectrum sampled
  */
 
-void NonlinearModule::nonlinear_hmcode_fill_sigtab(double* lnpk_l,
-                                                   double* ddlnpk_l,
+void NonlinearModule::nonlinear_hmcode_fill_sigtab(const struct nonlinear_workspace* pnw,
                                                    struct nonlinear_time_workspace* pntw) {
-  double r;
-  double rmin;
-  double rmax;
-  double sig;
-  std::vector<double> sigtab;
-  int i;
-  int index_r;
-  int index_sig;
-  int index_ddsig;
-  int index_n;
-  int nsig;
-
-  rmin = ppr->rmin_for_sigtab / pba->h;
-  rmax = ppr->rmax_for_sigtab / pba->h;
-  nsig = ppr->n_hmcode_tables;
-
-  i       = 0;
-  index_r = i;
-  i++;
-  index_sig = i;
-  i++;
-  index_ddsig = i;
-  i++;
-  index_n = i;
-
-  sigtab.resize(nsig * index_n);
-
-  for (i = 0; i < nsig; i++) {
-    r = exp(log(rmin) + log(rmax / rmin) * i / (nsig - 1));
-
-    nonlinear_sigmas(r, lnpk_l, ddlnpk_l, k_size_extra_, ppr->sigma_k_per_decade, out_sigma, &sig);
-
-    sigtab[i * index_n + index_r]   = r;
-    sigtab[i * index_n + index_sig] = sig;
-  }
-
-  array_spline(sigtab.data(), index_n, nsig, index_r, index_sig, index_ddsig, _SPLINE_EST_DERIV_);
-  pntw->rtab.resize(nsig);
+  const int nsig = static_cast<int>(pnw->rtab.size());
   pntw->stab.resize(nsig);
   pntw->ddstab.resize(nsig);
-  for (i = 0; i < nsig; i++) {
-    pntw->rtab[i]   = sigtab[i * index_n + index_r];
-    pntw->stab[i]   = sigtab[i * index_n + index_sig];
-    pntw->ddstab[i] = sigtab[i * index_n + index_ddsig];
+  for (int i = 0; i < nsig; i++) {
+    pntw->stab[i] = pnw->sigma_integrals->Sigma(pntw->spectrum[0],
+                                                pnw->squared_window_tab[i].data());
   }
+  array_spline_table_columns(pnw->rtab.data(),
+                             nsig,
+                             pntw->stab.data(),
+                             1,
+                             pntw->ddstab.data(),
+                             _SPLINE_EST_DERIV_);
 }
 
 /**
@@ -3787,41 +3622,6 @@ void NonlinearModule::nonlinear_hmcode_growint(
 
     *growth = exp(*growth);
   }
-}
-
-/**
- * This is the fourier transform of the NFW density profile.
- *
- * @param k   Input: wave vector
- * @param rv  Input: virial radius
- * @param c   Input: concentration = rv/rs (with scale radius rs)
- * @param window_nfw Output: Window Function of the NFW profile
- */
-
-void NonlinearModule::nonlinear_hmcode_window_nfw(double k,
-                                                  double rv,
-                                                  double c,
-                                                  double* window_nfw) {
-  double ks = k * rv / c;
-
-  double si2;
-  sine_integral(ks * (1. + c), &si2);
-
-  double si1;
-  sine_integral(ks, &si1);
-
-  double ci2;
-  cosine_integral(ks * (1. + c), &ci2);
-
-  double ci1;
-  cosine_integral(ks, &ci1);
-
-  double p1 = cos(ks) * (ci2 - ci1);
-  double p2 = sin(ks) * (si2 - si1);
-  double p3 = sin(ks * c) / (ks * (1. + c));
-
-  *window_nfw = p1 + p2 - p3;
-  *window_nfw = *window_nfw / (log(1. + c) - c / (1. + c));
 }
 
 /**

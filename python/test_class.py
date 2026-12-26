@@ -3665,6 +3665,14 @@ class TestHMcode(unittest.TestCase):
                            1.: (1.03954, 1.50009, 4.90261, 16.63141)},
         'mead2020, Omega_k': {0.: (1.05990, 2.08530, 9.26173, 26.39346),
                               1.: (1.03992, 1.50672, 4.93988, 16.50623)},
+        # one massive neutrino of 0.5 eV (CAMB 2.0.5): haloes hold the cold matter only, a factor
+        # (1 - f_nu)^2 = 0.93 in the 1-halo term of 2020
+        'mead2016, m_nu': {0.: (1.10302, 2.03086, 9.33344, 27.58759),
+                           1.: (1.03180, 1.43796, 4.57221, 15.94227)},
+        'mead2020, m_nu': {0.: (1.05811, 2.01093, 8.85327, 25.84135),
+                           1.: (1.03272, 1.44158, 4.44329, 15.57347)},
+        'mead2020_feedback, m_nu': {0.: (1.04366, 1.85915, 7.19039, 19.05351),
+                                    1.: (1.02973, 1.39739, 3.80970, 12.28158)},
     }
     W0WA = {'Omega_Lambda': 0., 'w0_fld': -0.9, 'wa_fld': 0.1}
     OMEGA_K = {'Omega_k': 0.02}
@@ -3703,6 +3711,14 @@ class TestHMcode(unittest.TestCase):
             for name, params in (('w0wa', self.W0WA), ('Omega_k', self.OMEGA_K)):
                 self.assert_matches_camb(dict(params, hmcode_version=version),
                                          f'mead{version}, {name}')
+
+    def test_massive_neutrinos_match_camb(self):
+        massive = {'N_ur': 2.0308, 'N_ncdm': 1, 'm_ncdm': 0.5}
+        for version, reference in (({'hmcode_version': '2016'}, 'mead2016, m_nu'),
+                                   ({'hmcode_version': '2020'}, 'mead2020, m_nu'),
+                                   ({'hmcode_version': '2020_baryonic_feedback',
+                                     'log10T_heat_hmcode': 8.3}, 'mead2020_feedback, m_nu')):
+            self.assert_matches_camb(dict(massive, **version), reference)
 
     def test_default_version_is_2020_and_2015_is_2016(self):
         for pair in (({}, {'hmcode_version': '2020'}),
@@ -3745,6 +3761,8 @@ class TestHMcode(unittest.TestCase):
                                         'only used with hmcode_version = 2020_baryonic'),
             'T_heat_with_2016': ({'hmcode_version': '2016', 'log10T_heat_hmcode': 8.},
                                  'only used with hmcode_version = 2020_baryonic'),
+            'no_wavenumbers_for_the_1_halo_term': ({'hmcode_p1h_k_per_decade': 0.},
+                                                   'at least one wavenumber per decade'),
             'nk_wiggle_with_2016': ({'hmcode_version': '2016', 'nk_wiggle': 256},
                                     'only used by HMcode 2020'),
         }
