@@ -183,7 +183,8 @@ struct TransferType {
  */
 struct TransferTimeSampling {
   std::vector<double> tau0_minus_tau; /**< sampled values of (tau0-tau), in decreasing order */
-  std::vector<double> w_trapz;        /**< weights of the trapezoidal integration rule */
+  std::vector<double>
+      w_tau; /**< weights of the integral over tau: natural cubic spline on the times of the perturbation module, trapezoidal otherwise */
   std::vector<int>
       index_tau_pt; /**< for each sampled time, index of the perturbation time just before it, for linear interpolation of the perturbation sources */
   std::vector<double> weight_tau_pt; /**< corresponding weight of the next perturbation time */

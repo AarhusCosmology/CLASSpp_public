@@ -795,21 +795,21 @@ void array_trapezoidal_integral(const double* integrand, int n, const double* w_
 }
 
 /**
- * Compute convolution integral of product of two functions using trapezoidal method.
+ * Compute the integral of the product of two functions as a weighted sum over the samples.
  *
  * @param integrand1            Input: Function 1.
  * @param integrand2            Input: Function 2.
  * @param n                     Input: Compute integral on grid [0;n-1].
- * @param w_trapz               Input: Weights of the trapezoidal method.
+ * @param weights               Input: Weights of the integration rule, of any kind.
  * @param I                     Output: The integral.
  */
 
-void array_trapezoidal_convolution(
-    const double* integrand1, const double* integrand2, int n, const double* w_trapz, double* I) {
+void array_weighted_convolution(
+    const double* integrand1, const double* integrand2, int n, const double* weights, double* I) {
   int i;
   double res = 0.0;
   for (i = 0; i < n; i++) {
-    res += integrand1[i] * integrand2[i] * w_trapz[i];
+    res += integrand1[i] * integrand2[i] * weights[i];
   }
   *I = res;
 }

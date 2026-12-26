@@ -175,7 +175,7 @@ void array_trapezoidal_mweights(const double* x, int n, double* w_trapz);
 
 void array_trapezoidal_integral(const double* integrand, int n, const double* w_trapz, double* I);
 
-void array_trapezoidal_convolution(
-    const double* integrand1, const double* integrand2, int n, const double* w_trapz, double* I);
+void array_weighted_convolution(
+    const double* integrand1, const double* integrand2, int n, const double* weights, double* I);
 
 #endif

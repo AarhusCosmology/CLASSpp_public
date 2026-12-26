@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <functional>
 
 #include "background_module.h"
 #include "bisection.h"
@@ -1188,8 +1189,8 @@ void TransferModule::transfer_selection_times() {
 /**
  * Define once for all the time sampling of the line-of-sight integral of
  * each transfer type. Types with an identical sampling share it. For each
- * sampling, store the values of (tau0-tau), the weights of the trapezoidal
- * rule, and the indices and weights for resampling the perturbation
+ * sampling, store the values of (tau0-tau), the weights of the integral
+ * over tau, and the indices and weights for resampling the perturbation
  * sources by linear interpolation.
  *
  * The sampling must catch both the time dependence of the transfer source
@@ -1385,8 +1386,30 @@ void TransferModule::transfer_time_samplings(double tau_rec) {
                                  ppr->selection_sampling_bessel_min;
       }
 
-      sampling.w_trapz.resize(tau_size);
-      array_trapezoidal_mweights(t0mt.data(), tau_size, sampling.w_trapz.data());
+      /* Weights of the integral over tau. On the graded times of the perturbation module the
+         trapezoidal rule is of second order only (1.1e-3 in C_l at the defaults), so there we
+         integrate the natural cubic spline through the samples, on increasing times:
+         docs/superpowers/specs/2026-12-26-line-of-sight-spline-weights-design.md
+
+         The last interval ends today, so its length is arbitrary. When it is short, a spline through
+         the last sample has large weights of opposite sign in the last two, which do not cancel
+         because the Bessel cut drops the sample of today. The last interval stays trapezoidal. */
+      sampling.w_tau.resize(tau_size);
+      if (spec.kind == TransferSampling::from_perturbations) {
+        std::vector<double> minus_t0mt(tau_size);
+        std::transform(t0mt.begin(), t0mt.end(), minus_t0mt.begin(), std::negate<>());
+        array_spline_integration_weights(minus_t0mt.data(),
+                                         tau_size - 1,
+                                         0,
+                                         _SPLINE_NATURAL_,
+                                         sampling.w_tau.data());
+        const double half_last_step   = (t0mt[tau_size - 2] - t0mt[tau_size - 1]) / 2.;
+        sampling.w_tau[tau_size - 2] += half_last_step;
+        sampling.w_tau[tau_size - 1]  = half_last_step;
+      }
+      else {
+        array_trapezoidal_mweights(t0mt.data(), tau_size, sampling.w_tau.data());
+      }
       tau_size_max_ = std::max(tau_size_max_, tau_size);
     }
 
@@ -2296,11 +2319,11 @@ void TransferModule::transfer_integrate(struct transfer_workspace* ptw,
   transfer_radial_function(ptw, k, index_l, index_tau_max + 1, radial_function, radial_type);
 
   /** - Now we do most of the convolution integral: */
-  array_trapezoidal_convolution(sources,
-                                radial_function,
-                                index_tau_max + 1,
-                                sampling.w_trapz.data(),
-                                trsf);
+  array_weighted_convolution(sources,
+                             radial_function,
+                             index_tau_max + 1,
+                             sampling.w_tau.data(),
+                             trsf);
 
   /** - Past index_tau_max the integrand is zero, or so small that the weight of the last interval
       stands for it: half the interval times the last value. A triangle that ends at the Bessel cut
@@ -2414,7 +2437,7 @@ double TransferModule::transfer_project(struct transfer_workspace* ptw,
       const int start = (time == 0) ? 0 : early_size;
       ptw->projections[first + part_bit][time].Project(table,
                                                        ptw->bessel_nodes[time],
-                                                       sampling.w_trapz.data() + start,
+                                                       sampling.w_tau.data() + start,
                                                        needs.Phi ? a.data() + start : nullptr,
                                                        needs.dPhi ? b.data() + start : nullptr,
                                                        needs.d2Phi ? c.data() + start : nullptr);
@@ -3398,7 +3421,7 @@ void TransferModule::transfer_precompute_windows(double tau_rec) {
           std::vector<double> selection(tau_size);
           transfer_selection_compute(selection.data(),
                                      tau0_minus_tau.data(),
-                                     sampling.w_trapz.data(),
+                                     sampling.w_tau.data(),
                                      tau_size,
                                      pvecback.data(),
                                      tau0,
