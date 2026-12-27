@@ -20,8 +20,15 @@ thermodynamics, perturbations and power spectra.
 :::{grid-item-card} 🌌 Cosmology models
 :link: models/index
 :link-type: doc
-Showcases of extended models: axions, dark matter decaying to massive
-daughters, self-interacting neutrinos, and more.
+One page per model: the idea, how to run it, what it does to the CMB and the
+matter power spectrum, and what to watch out for.
+:::
+
+:::{grid-item-card} ✨ Showcases
+:link: showcases/index
+:link-type: doc
+Things you can do with CLASSpp that are not about a single model. Start by
+watching a sound wave cross the early universe.
 :::
 
 :::{grid-item-card} 🛠️ C++ API reference
@@ -64,4 +71,5 @@ command-line code with `make class` (see the
 
 tutorials/index
 models/index
+showcases/index
 ```

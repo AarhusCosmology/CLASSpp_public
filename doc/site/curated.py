@@ -1,0 +1,36 @@
+"""The notebooks on the site: {section: [(slug, file in notebooks/, extra files)]}.
+
+Each becomes the page <section>/<slug>.html. Extra files are copied next to the notebook (scripts it runs).
+To publish another notebook: add a line here, and its slug to the section's index.md.
+Design: docs/superpowers/specs/2026-12-27-model-notebooks-design.md.
+"""
+
+CURATED = {
+    "tutorials": [
+        ("warmup", "warmup.ipynb", []),
+        ("distances", "distances.ipynb", []),
+        ("thermo", "thermo.ipynb", []),
+        ("cltt_terms", "cltt_terms.ipynb", []),
+        ("one_k", "one_k.ipynb", []),
+        ("one_time", "one_time.ipynb", []),
+        ("many_times", "many_times.ipynb", []),
+        ("varying_neff", "varying_neff.ipynb", []),
+        ("neutrinohierarchy", "neutrinohierarchy.ipynb", []),
+        ("varying_pann", "varying_pann.ipynb", []),
+        ("growth_with_w", "Growth_with_w.ipynb", []),
+        ("cl_st", "cl_ST.ipynb", []),
+    ],
+    "models": [
+        ("wzdr", "wzdr.ipynb", []),
+        ("varying_constants", "varying_constants.ipynb", []),
+        ("axion_species", "370-axion-species.ipynb", []),
+        ("dcdm_wdm", "dcdm-wdm-massive-decay-products.ipynb",
+         ["dcdm_wdm_fig3_9models.py"]),
+        ("interacting_ncdm", "173-Interacting_NCDM.ipynb", []),
+        ("hot_nede", "185-Hot_NEDE.ipynb", []),
+        ("ppf_dark_energy", "Thomas_PPF.ipynb", []),
+    ],
+    "showcases": [
+        ("acoustic_wave", "acoustic_wave.ipynb", []),
+    ],
+}

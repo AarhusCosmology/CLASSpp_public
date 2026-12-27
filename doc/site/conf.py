@@ -22,38 +22,15 @@ exclude_patterns = ["_build", "**.ipynb_checkpoints"]
 myst_enable_extensions = ["colon_fence", "dollarmath", "amsmath"]
 
 # -- Notebook curation -------------------------------------------------------
-# Notebooks live in notebooks/ (single source of truth).  Each entry copies
-# notebooks/<src> to <section>/<slug>.ipynb at build time; extra files are
-# copied next to it (helper scripts the notebook executes).  To publish
-# another notebook: add a line here and a slug to the section's index.md.
+# Notebooks live in notebooks/ (single source of truth). curated.py lists the ones
+# on the site; they are copied to <section>/<slug>.ipynb at build time.
 
 import shutil
+import sys
 from pathlib import Path
 
-CURATED = {
-    "tutorials": [
-        ("warmup", "warmup.ipynb", []),
-        ("distances", "distances.ipynb", []),
-        ("thermo", "thermo.ipynb", []),
-        ("cltt_terms", "cltt_terms.ipynb", []),
-        ("one_k", "one_k.ipynb", []),
-        ("one_time", "one_time.ipynb", []),
-        ("many_times", "many_times.ipynb", []),
-        ("varying_neff", "varying_neff.ipynb", []),
-        ("neutrinohierarchy", "neutrinohierarchy.ipynb", []),
-        ("varying_pann", "varying_pann.ipynb", []),
-        ("growth_with_w", "Growth_with_w.ipynb", []),
-        ("cl_st", "cl_ST.ipynb", []),
-    ],
-    "models": [
-        ("axion_species", "370-axion-species.ipynb", []),
-        ("dcdm_wdm", "dcdm-wdm-massive-decay-products.ipynb",
-         ["dcdm_wdm_fig3_9models.py"]),
-        ("interacting_ncdm", "173-Interacting_NCDM.ipynb", []),
-        ("hot_nede", "185-Hot_NEDE.ipynb", []),
-        ("ppf_dark_energy", "Thomas_PPF.ipynb", []),
-    ],
-}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from curated import CURATED  # noqa: E402
 
 _here = Path(__file__).resolve().parent
 _notebooks_dir = _here.parent.parent / "notebooks"
@@ -96,6 +73,9 @@ nb_merge_streams = True
 # Keep copied notebook sources as real .ipynb files (no ".txt" suffix) so the
 # sidebar "Show Source" link doubles as a notebook download.
 html_sourcelink_suffix = ""
+
+html_static_path = ["_static"]
+html_css_files = ["custom.css"]
 
 html_theme = "pydata_sphinx_theme"
 html_title = "CLASSpp"

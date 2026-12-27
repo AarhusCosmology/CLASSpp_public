@@ -53,12 +53,14 @@ Release/
 
 # Documentation site (doc/site): build output, build-time notebook copies,
 # and notebook-execution byproducts (savefig PDFs, caches). Only the section
-# index.md files are tracked in these two directories.
+# index.md files are tracked in these directories.
 doc/site/_build/
 doc/site/tutorials/*
 !doc/site/tutorials/index.md
 doc/site/models/*
 !doc/site/models/index.md
+doc/site/showcases/*
+!doc/site/showcases/index.md
 
 # Spectra cached by notebooks/dcdm_wdm_fig3_9models.py
 notebooks/dcdm_wdm_fig3_cache.npz

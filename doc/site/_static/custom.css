@@ -1,0 +1,4 @@
+/* CLASSpp's error messages are single long lines: wrap the text a notebook prints. */
+div.cell_output pre {
+  white-space: pre-wrap;
+}
