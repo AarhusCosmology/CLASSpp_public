@@ -68,11 +68,18 @@ the "Show Source" link in its right-hand sidebar and change the parameters.
 - [Brans-Dicke gravity](brans_dicke): is Newton's constant constant?
 - [Thawing gravity](thawing_gravity): how an effective w can cross -1.
 
-## Recombination
+## Nucleosynthesis, recombination and reionization
 
+- [Big Bang nucleosynthesis](nucleosynthesis): the light elements from the
+  nuclear network, and what they say about neutrinos.
 - [Varying fundamental constants](varying_constants): a heavier electron, and a
   larger Hubble constant.
+- [Baryon clumping](baryon_clumping): magnetic fields that make recombination
+  happen earlier.
+- [Modified recombination](modified_recombination): which history would the CMB
+  like to have?
 - [Dark matter annihilation](../tutorials/varying_pann)
+- [Reionization](reionization): the optical depth, and the shape of the history.
 
 ```{toctree}
 :hidden:
@@ -102,5 +109,9 @@ idm_ide
 early_modified_gravity
 brans_dicke
 thawing_gravity
+nucleosynthesis
 varying_constants
+baryon_clumping
+modified_recombination
+reionization
 ```
