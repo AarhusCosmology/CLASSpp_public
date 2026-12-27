@@ -2,7 +2,7 @@
 
 **Status (2026-12-27):** the first batch is built and reviewed (site changes, Wess-Zumino dark radiation, varying
 constants, the acoustic wave); the other families follow as a stack of pull requests: dark radiation, neutrinos,
-decaying dark matter and dark energy are built. Tags: `[M]` measured, `[C]` the code says so, `[?]` open.
+decaying dark matter, dark energy and early dark energy are built. Tags: `[M]` measured, `[C]` the code says so, `[?]` open.
 
 Extends the site of `2026-07-17-notebook-docs-site-design.md`; how notebooks are copied, executed and deployed stays as it is.
 
@@ -93,8 +93,8 @@ neutrinos, until the papers that present them are public. The test below names w
 
 ## In the repository
 
-- The validation report of `dcdm_wdm` (`dcdm-wdm-massive-decay-products.ipynb` with its script) leaves the site but stays in
-  `notebooks/`.
+- The reports `dcdm-wdm-massive-decay-products.ipynb` (with its script) and `370-axion-species.ipynb` leave the site but
+  stay in `notebooks/`.
 - Notebooks in `notebooks/`, named after the page. The rewritten ones take such a name too; the URLs stay.
 - The `CURATED` list moves from `conf.py` to `doc/site/curated.py`, so that a test can read it without running Sphinx.
   It gets the section `showcases`; so do the landing page and `.gitignore`.

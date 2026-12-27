@@ -49,8 +49,11 @@ the "Show Source" link in its right-hand sidebar and change the parameters.
 
 ## Early dark energy and axions
 
-- [Axions](axion_species): the exact scalar field and the early dark energy
-  fluid.
+- [Axion-like early dark energy](axion_species): a field that raises H0 just
+  before recombination.
+- [New Early Dark Energy](nede): the same with a phase transition.
+- [Ultralight axions](ultralight_axion): dark energy that becomes dark matter,
+  and fuzzy dark matter.
 
 ## Recombination
 
@@ -79,5 +82,7 @@ pede
 sign_switch
 quintessence
 axion_species
+nede
+ultralight_axion
 varying_constants
 ```
