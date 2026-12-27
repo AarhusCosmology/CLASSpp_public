@@ -57,5 +57,9 @@ CURATED = {
     ],
     "showcases": [
         ("acoustic_wave", "acoustic_wave.ipynb", []),
+        ("first_minutes", "first_minutes.ipynb", []),
+        ("inflaton_potential", "inflaton_potential.ipynb", []),
+        ("hubble_tension", "hubble_tension.ipynb", []),
+        ("combining_species", "combining_species.ipynb", []),
     ],
 }
