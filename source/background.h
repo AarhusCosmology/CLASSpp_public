@@ -9,7 +9,6 @@
 #include "arrays.h"
 #include "common.h"
 #include "parser.h"
-#include "quadrature.h"
 
 /** list of possible parametrisations of the DE equation of state */
 

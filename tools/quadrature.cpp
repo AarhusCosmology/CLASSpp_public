@@ -6,762 +6,56 @@
 #include "quadrature.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <vector>
 
 #include "nonfinite.h"
-#define _N_COMB_LAG_ 16
 
-namespace {
-
-constexpr int kFermiDiracMaxOrder   = 17;
-constexpr int kFermiDiracCohenTerms = 40;
-
-double fermi_dirac_weight(double x) {
-  return 1. / (std::exp(x) + 1.);
+QuadratureRule GaussLegendre(int n, double tol) {
+  QuadratureRule rule;
+  rule.x.resize(n);
+  rule.w.resize(n);
+  for (int i = 0; i < (n + 1) / 2; ++i) {
+    double z    = cos(_PI_ * (i + 0.75) / (n + 0.5));
+    double pp   = 0.; /* P'_n(z) */
+    double step = 0.;
+    int counter = 0;
+    do {
+      double p1 = 1.; /* P_n(z) after the loop */
+      double p2 = 0.; /* P_(n-1)(z) */
+      for (int j = 1; j <= n; ++j) {
+        const double p3 = p2;
+        p2              = p1;
+        p1              = ((2. * j - 1.) * z * p2 - (j - 1.) * p3) / j;
+      }
+      pp    = n * (z * p1 - p2) / (z * z - 1.);
+      step  = p1 / pp;
+      z    -= step;
+      class_test(++counter == _MAX_IT_,
+                 "a node of the Gauss-Legendre rule of %d points did not converge to %g",
+                 n,
+                 tol);
+    } while (fabs(step) > tol);
+    rule.x[i]         = -z;
+    rule.x[n - 1 - i] = z;
+    rule.w[i]         = 2. / ((1. - z * z) * pp * pp);
+    rule.w[n - 1 - i] = rule.w[i];
+  }
+  return rule;
 }
 
-/**
- * Compute \int_0^infinity L_n(x)/(exp(x)+1) dx, where L_n is the ordinary
- * Laguerre polynomial. Expanding the Fermi-Dirac weight gives the alternating
- * series sum_{k>=1} (-1)^(k-1) (1-1/k)^n/k. Cohen--Rodriguez Villegas--Zagier
- * acceleration makes the evaluation accurate enough for the subsequent
- * modified-Chebyshev recurrence.
- */
-double fermi_dirac_modified_moment(int n) {
-  const long double root = 3.L + std::sqrt(8.L);
-  long double d          = std::pow(root, kFermiDiracCohenTerms);
-  d                      = 0.5L * (d + 1.L / d);
-  long double b          = -1.L;
-  long double c          = -d;
-  long double sum        = 0.L;
-
-  for (int k = 0; k < kFermiDiracCohenTerms; ++k) {
-    c                        = b - c;
-    const long double index  = static_cast<long double>(k + 1);
-    const long double term   = std::pow(1.L - 1.L / index, n) / index;
-    sum                     += c * term;
-    b *= static_cast<long double>((k + kFermiDiracCohenTerms) * (k - kFermiDiracCohenTerms)) /
-         ((static_cast<long double>(k) + 0.5L) * (k + 1));
-  }
-  return static_cast<double>(sum / d);
-}
-
-/** Implicit-QL diagonalization of a real symmetric tridiagonal matrix. The
- *  eigenvectors are stored by columns in eigenvectors. */
-bool diagonalize_symmetric_tridiagonal(std::vector<double>& diagonal,
-                                       std::vector<double>& subdiagonal,
-                                       std::vector<double>& eigenvectors) {
-  const int n = static_cast<int>(diagonal.size());
-  if (n == 0) {
-    return false;
-  }
-
-  // The QL iteration expects the subdiagonal shifted one element to the left.
-  for (int i = 1; i < n; ++i) {
-    subdiagonal[i - 1] = subdiagonal[i];
-  }
-  subdiagonal[n - 1] = 0.;
-
-  constexpr int kMaxIterations = 100;
-  for (int l = 0; l < n; ++l) {
-    int iterations = 0;
-    while (true) {
-      int m = l;
-      for (; m < n - 1; ++m) {
-        const double scale = std::abs(diagonal[m]) + std::abs(diagonal[m + 1]);
-        if (std::abs(subdiagonal[m]) <= std::numeric_limits<double>::epsilon() * scale) {
-          break;
-        }
-      }
-      if (m == l) {
-        break;
-      }
-      if (++iterations > kMaxIterations) {
-        return false;
-      }
-
-      double g = (diagonal[l + 1] - diagonal[l]) / (2. * subdiagonal[l]);
-      double r = std::hypot(g, 1.);
-      g        = diagonal[m] - diagonal[l] + subdiagonal[l] / (g + std::copysign(r, g));
-      double s = 1.;
-      double c = 1.;
-      double p = 0.;
-
-      int i = m - 1;
-      for (; i >= l; --i) {
-        const double f     = s * subdiagonal[i];
-        const double b     = c * subdiagonal[i];
-        r                  = std::hypot(f, g);
-        subdiagonal[i + 1] = r;
-        if (r == 0.) {
-          diagonal[i + 1] -= p;
-          subdiagonal[m]   = 0.;
-          break;
-        }
-        s               = f / r;
-        c               = g / r;
-        g               = diagonal[i + 1] - p;
-        r               = (diagonal[i] - g) * s + 2. * c * b;
-        p               = s * r;
-        diagonal[i + 1] = g + p;
-        g               = c * r - b;
-
-        for (int row = 0; row < n; ++row) {
-          const double z                = eigenvectors[row * n + i + 1];
-          eigenvectors[row * n + i + 1] = s * eigenvectors[row * n + i] + c * z;
-          eigenvectors[row * n + i]     = c * eigenvectors[row * n + i] - s * z;
-        }
-      }
-      if (r == 0. && i >= l) {
-        continue;
-      }
-      diagonal[l]    -= p;
-      subdiagonal[l]  = g;
-      subdiagonal[m]  = 0.;
-    }
-  }
-
-  // Golub-Welsch rules conventionally expose nodes in increasing order.
-  for (int i = 0; i < n - 1; ++i) {
-    int min_index = i;
-    for (int j = i + 1; j < n; ++j) {
-      if (diagonal[j] < diagonal[min_index]) {
-        min_index = j;
-      }
-    }
-    if (min_index == i) {
-      continue;
-    }
-    std::swap(diagonal[i], diagonal[min_index]);
-    for (int row = 0; row < n; ++row) {
-      std::swap(eigenvectors[row * n + i], eigenvectors[row * n + min_index]);
-    }
-  }
-  return true;
-}
-
-/** A node of the binary tree of the adaptive integration. */
-struct qss_node {
-  double I   = 0.0;      /* estimate of the integral */
-  double err = 0.0;      /* its estimated error */
-  std::vector<double> x; /* abscissas */
-  std::vector<double> w; /* and their weights */
-  int leaf_childs = 0;   /* number of leaves under the node; 1 means that it is a leaf */
-  std::unique_ptr<qss_node> left, right;
-};
-
-void get_leaf_x_and_w(qss_node* node, int* ind, double* x, double* w, bool isindefinite) {
-  /* x and w should be exactly 15*root_node->leafchilds, and a leaf count should have
-     been performed. Or perhaps I just use the fact that a leaf won't have children.
-     Nah, let me use the leaf-count then. */
-  int k;
-  if (node->leaf_childs == 1) {
-    for (k = 0; k < 15; k++) {
-      x[*ind] = node->x[k];
-      w[*ind] = node->w[k];
-      if (isindefinite) {
-        (*ind)--;
-      }
-      else {
-        (*ind)++;
-      }
-    }
-  }
-  else {
-    /* Do recursive call: */
-    get_leaf_x_and_w(node->left.get(), ind, x, w, isindefinite);
-    get_leaf_x_and_w(node->right.get(), ind, x, w, isindefinite);
-  }
-}
-
-void reduce_tree(qss_node* node, int level) {
-  /* Reduce the tree to a given level. Make all nodes with
-     node->leaf_childs==level into leafs.
-     If we call reduce_tree(root,1), nothing happens.*/
-  if (node->leaf_childs == level) {
-    node->left.reset();
-    node->right.reset();
-  }
-  else if (node->leaf_childs > level) {
-    /* else try to see if children nodes can be simplified: */
-    reduce_tree(node->left.get(), level);
-    reduce_tree(node->right.get(), level);
-  }
-  /* If called on a node which has leaf_childs<level, it does nothing. */
-}
-
-void leaf_count(qss_node* node) {
-  /* Count the amount of leafs under a given node and write the number in the node. */
-  /* We call recursively, until a node is a leaf - then we add the numbers on our
-     way back:*/
-  if (node->left) {
-    /* This is not a leaf, do recursive call: */
-    leaf_count(node->left.get());
-    leaf_count(node->right.get());
-    node->leaf_childs = node->left->leaf_childs + node->right->leaf_childs;
-  }
-  else {
-    /* This is a leaf, by definition leaf_childs = 1: */
-    node->leaf_childs = 1;
-  }
-}
-
-double get_integral(qss_node* node, int level) {
-  /* Traverse the tree and return the estimate of the integral at a given level.
-     level 1 is the best estimate. */
-  double IL;
-  double IR;
-  /* An updated leaf_count is assumed. */
-  if (node->leaf_childs <= level) {
-    return node->I;
-  }
-  IL = get_integral(node->left.get(), level);
-  IR = get_integral(node->right.get(), level);
-  /* Combine the integrals: */
-  return (IL + IR);
-}
-
-void gk_quad(QuadratureFunction test_function,
-             QuadratureFunction distribution_function,
-             qss_node* node,
-             double a,
-             double b,
-             bool isindefinite) {
-  const double z_k[15] = {-0.991455371120813,
-                          -0.949107912342759,
-                          -0.864864423359769,
-                          -0.741531185599394,
-                          -0.586087235467691,
-                          -0.405845151377397,
-                          -0.207784955007898,
-                          0.0,
-                          0.207784955007898,
-                          0.405845151377397,
-                          0.586087235467691,
-                          0.741531185599394,
-                          0.864864423359769,
-                          0.949107912342759,
-                          0.991455371120813};
-  const double w_k[15] = {0.022935322010529,
-                          0.063092092629979,
-                          0.104790010322250,
-                          0.140653259715525,
-                          0.169004726639267,
-                          0.190350578064785,
-                          0.204432940075298,
-                          0.209482141084728,
-                          0.204432940075298,
-                          0.190350578064785,
-                          0.169004726639267,
-                          0.140653259715525,
-                          0.104790010322250,
-                          0.063092092629979,
-                          0.022935322010529};
-  const double w_g[7]  = {0.129484966168870,
-                          0.279705391489277,
-                          0.381830050505119,
-                          0.417959183673469,
-                          0.381830050505119,
-                          0.279705391489277,
-                          0.129484966168870};
-  int i;
-  int j;
-  double x;
-  double wg;
-  double wk;
-  double t;
-  double Ik;
-  double Ig;
-  double y;
-  double y2;
-
-  /* 	Loop through abscissas, transform the interval and form the Kronrod
-     15 point estimate of the integral.
-     Every second time we update the Gauss 7 point quadrature estimate. */
-
-  Ik = 0.0;
-  Ig = 0.0;
-  for (i = 0; i < 15; i++) {
-    /* Transform z into t in interval between a and b: */
-    t = 0.5 * (a * (1 - z_k[i]) + b * (1 + z_k[i]));
-    /* Modify weight such that it reflects the linear transformation above: */
-    wk = 0.5 * (b - a) * w_k[i];
-    if (isindefinite) {
-      /* Transform t into x in interval between 0 and inf: */
-      x = 1.0 / t - 1.0;
-      /* Modify weight accordingly: */
-      wk = wk / (t * t);
-    }
-    else {
-      x = t;
-    }
-    test_function(x, &y);
-    distribution_function(x, &y2);
-    wk *= y2;
-    /* Update Kronrod integral: */
-    Ik         += wk * y;
-    node->x[i]  = x;
-    node->w[i]  = wk;
-    /* If i is uneven, update Gauss integral: */
-    if ((i % 2) == 1) {
-      j = (i - 1) / 2;
-      /* Transform weight according to linear transformation: */
-      wg = 0.5 * (b - a) * w_g[j];
-      if (isindefinite) {
-        /* Transform weight according to non-linear transformation x = 1/t -1: */
-        wg = wg / (t * t);
-      }
-      /* Update integral: */
-      Ig += wg * y * y2;
-    }
-  }
-  node->err = pow(200 * fabs(Ik - Ig), 1.5);
-  node->I   = Ik;
-}
-
-void gk_adapt(std::unique_ptr<qss_node>& node,
-              QuadratureFunction test_function,
-              QuadratureFunction distribution_function,
-              double tol,
-              double a,
-              double b,
-              bool isindefinite) {
-  /* Do adaptive Gauss-Kronrod quadrature, while building the
-     recurrence tree with the x-values and weights.
-     At first call, a and b should be 0 and 1 if isdefinite. */
-  double mid;
-  /* Allocate current node: */
-  node = std::make_unique<qss_node>();
-  node->x.resize(15);
-  node->w.resize(15);
-
-  gk_quad(test_function, distribution_function, node.get(), a, b, isindefinite);
-  if ((fabs(node->err / node->I) < tol) || (tol >= 1.0)) {
-    /* Stop recursion and return. tol>=1.0 in case of I=0 infinite recursion */
-    return;
-  }
-  /* Call gk_adapt recursively on children:*/
-  mid = 0.5 * (a + b);
-  gk_adapt(node->left, test_function, distribution_function, 1.5 * tol, a, mid, isindefinite);
-  gk_adapt(node->right, test_function, distribution_function, 1.5 * tol, mid, b, isindefinite);
-  /* The node keeps its own estimate of the integral, not the sum over its children. */
-}
-
-}  // namespace
-
-bool get_qsampling_manual(double* x,
-                          double* w,
-                          double* dq,
-                          int N,
-                          double qmax,
-                          enum quadrature_method method,
-                          QuadratureFunction distribution_function,
-                          const GBQuadParams& gb) {
-  double y;
-  double h;
-  double t;
-  switch (method) {
-    case qm_auto:
-      return false;
-    case qm_Laguerre:
-      compute_Laguerre(x, dq, N, 0.0, true);
-      for (int i = 0; i < N; i++) {
-        distribution_function(x[i], &y);
-        w[i] = dq[i] * y;
-      }
-      return true;
-    case qm_FermiDirac: {
-      std::vector<double> fd_weight(N);
-      class_test(!compute_FermiDirac(x, fd_weight.data(), N),
-                 "qm_FermiDirac supports 1 through %d momentum bins; the modified-moment "
-                 "recurrence is ill-conditioned above this range",
-                 kFermiDiracMaxOrder);
-      for (int i = 0; i < N; ++i) {
-        const double reference_weight = fermi_dirac_weight(x[i]);
-        class_test(reference_weight == 0.,
-                   "qm_FermiDirac produced an abscissa outside the representable Fermi-Dirac "
-                   "weight range");
-        dq[i] = fd_weight[i] / reference_weight;
-        distribution_function(x[i], &y);
-        w[i] = dq[i] * y;
-      }
-      return true;
-    }
-    case qm_GB_Laguerre: {
-      // Generalized Gauss-Laguerre on the GL weight q^(alpha+1) e^(-alpha x q),
-      // i.e. the integrand q^2 * f0 with the grey-body f0 ~ q^(alpha-1) e^(-alpha x q).
-      // The rule divides nodes by gb.x_times_alpha, so it is only meaningful for a
-      // grey-body species. Fail loudly if it was selected without valid GB params
-      // (e.g. quadrature_strategy=qm_GB_Laguerre on a non-grey-body species) rather
-      // than dividing by zero into NaN abscissas.
-      class_test(!gb.active || gb.x_times_alpha <= 0.,
-                 "qm_GB_Laguerre requires grey-body parameters (active alpha*x > 0); it was "
-                 "selected for a species that did not provide them");
-      compute_Laguerre(x, dq, N, gb.alpha + 1., true);
-      double scaling = 1. / gb.x_times_alpha;
-      for (int i = 0; i < N; i++) {
-        dq[i] *= pow(x[i], -(gb.alpha + 1.)) * scaling;  // bare weight (uses original node)
-        x[i]  *= scaling;                                // rescale node onto the alpha*x grid
-        distribution_function(x[i], &y);                 // y = f0(x[i])
-        w[i] = dq[i] * y;
-      }
-      return true;
-    }
-    case qm_trapz:
-      for (int i = 0; i < N; ++i) {
-        /** Note that we count q=0 as an extra point with weight 0 */
-        h    = qmax / N;
-        x[i] = h + i * h;
-        distribution_function(x[i], &y);
-        dq[i] = h;
-        w[i]  = y * h;
-        if (i == N - 1) {
-          dq[i] *= 0.5;
-          w[i]  *= 0.5;
-        }
-      }
-      return true;
-    case qm_trapz_indefinite:
-      /** We do the variable transformation q = 1/t-1. The trapezoidal rule is closed, but since the distribution function
-	goes to zero in both limits, we can use an effectively N+2 rule simply by not using the exterior points. */
-      for (int i = 0; i < N; ++i) {
-        h    = 1.0 / (N + 1.0);
-        t    = h + i * h;
-        x[i] = 1.0 / t - 1.0;
-        distribution_function(x[i], &y);
-        dq[i] = h / t / t;
-        w[i]  = dq[i] * y;
-      }
-      return true;
-  }
-  return true;
-}
-void get_qsampling(double* x,
-                   double* w,
-                   int* N,
-                   int N_max,
-                   double rtol,
-                   double* qvec,
-                   int qsiz,
-                   QuadratureFunction test_function,
-                   QuadratureFunction distribution_function) {
-  /* This routine returns the fewest possible number of abscissas and weights under
-     the requirement that a test function folded with the neutrino distribution function
-     can be integrated to an accuracy of rtol. If the distribution function is Fermi-Dirac
-     or close, a Laguerre quadrature formula is often the best choice.
-
-     This function combines two completely different strategies: Adaptive Gauss-Kronrod
-     quadrature and Laguerres quadrature formula. */
-
-  int i;
-  int NL = 2;
-  int NR;
-  int level;
-  int Nadapt = 0;
-  int NLag;
-  int NLag_max;
-  int Nold = NL;
-  int NFD;
-  int NFD_max;
-  bool adapt_converging      = false;
-  bool Laguerre_converging   = false;
-  bool FermiDirac_converging = false;
-  bool combined_converging   = false;
-  double y;
-  double y1;
-  double y2;
-  double I;
-  double Igk;
-  double err;
-  double IFD;
-  std::unique_ptr<qss_node> root      = nullptr;
-  std::unique_ptr<qss_node> root_comb = nullptr;
-  double I_comb;
-  double I_atzero;
-  double I_atinf;
-  int N_comb     = 0;
-  int N_comb_leg = 4;
-  double a_comb;
-  double b_comb;
-  double q_leg[4];
-  double w_leg[4];
-  double q_lag[_N_COMB_LAG_];
-  double w_lag[_N_COMB_LAG_];
-  double qmin   = 0.;
-  double qmax   = 0.;
-  double qmaxm1 = 0.;
-  double Itot   = 0.0;
-  int zeroskip  = 0;
-
-  /* Set roots and weights for Gauss-Legendre 4 point rule: */
-  q_leg[3] = sqrt((3.0 + 2.0 * sqrt(6.0 / 5.0)) / 7.0);
-  q_leg[2] = sqrt((3.0 - 2.0 * sqrt(6.0 / 5.0)) / 7.0);
-  q_leg[1] = -q_leg[2];
-  q_leg[0] = -q_leg[3];
-  w_leg[3] = (18.0 - sqrt(30.0)) / 36.0;
-  w_leg[2] = (18.0 + sqrt(30.0)) / 36.0;
-  w_leg[1] = w_leg[2];
-  w_leg[0] = w_leg[3];
-
-  /* If a vector of q values has been passed, use it: */
-  if ((qvec != nullptr) && (qsiz > 1)) {
-    qmin   = qvec[0];
-    qmax   = qvec[qsiz - 1];
-    qmaxm1 = qvec[qsiz - 2];
-  }
-  else {
-    qvec = nullptr;
-  }
-
-  /* First do the adaptive quadrature - this will also give the value of the integral: */
-  gk_adapt(root, test_function, distribution_function, rtol * 1e-4, 0.0, 1.0, true);
-  /* Do a leaf count: */
-  leaf_count(root.get());
-  /* I can get the integral now: */
-  I     = get_integral(root.get(), 1);
-  Itot += I;
-
-  /* Starting from the top, move down in levels until tolerance is met: */
-  for (level = root->leaf_childs; level >= 1; level--) {
-    Igk = get_integral(root.get(), level);
-    err = I - Igk;
-    if (fabs(err / Itot) < rtol) {
-      break;
-    }
-  }
-  if (level > 0) {
-    /* Reduce tree to the found level:*/
-    reduce_tree(root.get(), level);
-    /* Count the new leafs: */
-    leaf_count(root.get());
-    /* I know know how many function evaluations is
-       required by the adaptively sampled grid:*/
-    Nadapt = 15 * root->leaf_childs;
-    /* The adaptive routine could not recieve required precision
-       using less than the required maximal number of points.*/
-    if (Nadapt <= N_max) {
-      adapt_converging = true;
-    }
-  }
-
-  /* Combined adaptive quadrature and Laguerre rescaled quadrature: */
-  if (qvec != nullptr) {
-    /* Evaluate [0;qmin] using 4 point Gauss-Legendre rule: */
-    distribution_function(qmin, &y2);
-    for (i = 0, I_atzero = 0.0; i < N_comb_leg; i++) {
-      q_leg[i] = 0.5 * qmin * (1.0 + q_leg[i]);
-      w_leg[i] = w_leg[i] * 0.5 * qmin * y2;
-      test_function(q_leg[i], &y);
-      I_atzero += w_leg[i] * y;
-    }
-
-    /* Find asymptotic extrapolation:*/
-    distribution_function(qmaxm1, &y1);
-    distribution_function(qmax, &y2);
-
-    b_comb = (y1 / y2 - 1.0) / (qmax - qmaxm1);
-    b_comb = std::max(b_comb, 1e-100);
-    a_comb = y2 * exp(b_comb * qmax);
-
-    /* Evaluate tail using 6 point Laguerre: */
-    compute_Laguerre(q_lag, w_lag, _N_COMB_LAG_, 0.0, true);
-    for (i = 0, I_atinf = 0.0; i < _N_COMB_LAG_; i++) {
-      w_lag[i] *= exp(-q_lag[i]);
-      q_lag[i]  = qmax + q_lag[i] / b_comb;
-      w_lag[i]  = a_comb / b_comb * exp(-b_comb * qmax) * w_lag[i];
-      test_function(q_lag[i], &y);
-      I_atinf += w_lag[i] * y;
-    }
-
-    /* Do the adaptive quadrature - this will also give the main part of the integral: */
-    gk_adapt(root_comb, test_function, distribution_function, rtol * 1e-2, qmin, qmax, false);
-    /* Do a leaf count: */
-    leaf_count(root_comb.get());
-    /* Starting from the top, move down in levels until tolerance is met: */
-    for (level = root_comb->leaf_childs; level >= 1; level--) {
-      I_comb  = get_integral(root_comb.get(), level);
-      I_comb += (I_atinf + I_atzero);
-      err     = I - I_comb;
-      if (fabs(err / Itot) < rtol) {
-        break;
-      }
-    }
-    /* Reduce tree to the found level:*/
-    if (level > 0) {
-      reduce_tree(root_comb.get(), level);
-      /* Count the new leafs: */
-      leaf_count(root_comb.get());
-      N_comb = 15 * root_comb->leaf_childs + _N_COMB_LAG_ + N_comb_leg;
-      if (N_comb <= N_max) {
-        combined_converging = true;
-      }
-    }
-  }
-
-  /* The integral by the n-point Laguerre rule, which it leaves in x and w. */
-  const auto laguerre_integral = [&](int n) {
-    compute_Laguerre(x, w, n, 0.0, true);
-    double sum = 0.0;
-    for (int k = 0; k < n; k++) {
-      test_function(x[k], &y);
-      distribution_function(x[k], &y2);
-      w[k] *= y2;
-      sum  += y * w[k];
-    }
-    return sum;
-  };
-
-  /* Search for the minimal Laguerre quadrature rule: */
-  NLag_max = std::min(N_max, 80);
-  for (NLag = NL; NLag <= NLag_max; NLag = std::min(NLag_max, NLag + 10)) {
-    err = I - laguerre_integral(NLag);
-    if (fabs(err / I) < rtol) {
-      Laguerre_converging = true;
-      break;
-    }
-    Nold = NLag;
-    if (Nold == NLag_max) {
-      break;
-    }
-  }
-
-  if (Laguerre_converging) {
-    /* We must refine NLag: */
-    NL = Nold;
-    NR = NLag;
-    while ((NR - NL) > 1) {
-      NLag = (NL + NR) / 2;
-      err  = I - laguerre_integral(NLag);
-      if (fabs(err / Itot) < rtol) {
-        NR = NLag;
-      }
-      else {
-        NL = NLag;
-      }
-    }
-  }
-
-  /* Search for the minimal Fermi-Dirac Gaussian quadrature rule. The rule is
-     constructed once per trial order from modified Laguerre moments; it is
-     exact for the FD-weighted test polynomial through degree 2*N-1. As for
-     Gauss-Laguerre, fold the actual PSD into the stored weights so this remains
-     a valid importance rule for arbitrary analytic or tabulated PSDs. */
-  NFD_max = std::min(N_max, kFermiDiracMaxOrder);
-  for (NFD = 2; NFD <= NFD_max; ++NFD) {
-    std::vector<double> x_fd(NFD);
-    std::vector<double> w_fd(NFD);
-    if (!compute_FermiDirac(x_fd.data(), w_fd.data(), NFD)) {
-      break;
-    }
-
-    IFD = 0.;
-    for (i = 0; i < NFD; ++i) {
-      test_function(x_fd[i], &y);
-      distribution_function(x_fd[i], &y2);
-      w_fd[i] *= y2 / fermi_dirac_weight(x_fd[i]);
-      IFD     += y * w_fd[i];
-    }
-    err = I - IFD;
-    if (fabs(err / Itot) < rtol) {
-      FermiDirac_converging = true;
-      break;
-    }
-  }
-
-  /* Choose best method if both works: */
-  *N = N_max;
-  if (adapt_converging) {
-    *N = Nadapt;
-  }
-  if (combined_converging) {
-    if (N_comb <= *N) {
-      *N               = N_comb;
-      adapt_converging = false;
-    }
-    else {
-      combined_converging = false;
-    }
-  }
-  if (Laguerre_converging) {
-    if (NLag <= *N) {
-      *N                  = NLag;
-      combined_converging = false;
-      adapt_converging    = false;
-    }
-    else {
-      Laguerre_converging = false;
-    }
-  }
-  if (FermiDirac_converging) {
-    if (NFD <= *N) {
-      *N                  = NFD;
-      Laguerre_converging = false;
-      combined_converging = false;
-      adapt_converging    = false;
-    }
-    else {
-      FermiDirac_converging = false;
-    }
-  }
-  if (adapt_converging) {
-    /* Gather weights and xvalues from tree: */
-    i = Nadapt - 1;
-    get_leaf_x_and_w(root.get(), &i, x, w, true);
-  }
-  else if (Laguerre_converging) {
-    /* x and w is already populated in this case. */
-  }
-  else if (FermiDirac_converging) {
-    class_test(!compute_FermiDirac(x, w, *N),
-               "Could not reconstruct the selected Fermi-Dirac quadrature rule");
-    for (i = 0; i < *N; ++i) {
-      distribution_function(x[i], &y);
-      w[i] *= y / fermi_dirac_weight(x[i]);
-    }
-  }
-  else if (combined_converging) {
-    for (i = 0; i < N_comb_leg; i++) {
-      x[i] = q_leg[i];
-      w[i] = w_leg[i];
-    }
-    i = N_comb_leg;
-    get_leaf_x_and_w(root_comb.get(), &i, x, w, false);
-    for (i = 0; i < _N_COMB_LAG_; i++) {
-      x[N_comb - _N_COMB_LAG_ + i] = q_lag[i];
-      w[N_comb - _N_COMB_LAG_ + i] = w_lag[i];
-    }
-  }
-  else {
-    /* Failed to converge! */
-    class_stop(
-        "get_qsampling fails to obtain a relative tolerance of %g as required using at most "
-        "%d points. If the PSD is interpolated from a file, try increasing the resolution "
-        "and the q-interval (qmin;qmax) if possible, or decrease tol_ncdm/tol_ncdm_bg. As a "
-        "last resort, increase _QUADRATURE_MAX_/_QUADRATURE_MAX_BG_.",
-        rtol,
-        N_max);
-  }
-  /* Trim weights to avoid zero weights: */
-  for (i = 0, zeroskip = 0; i < *N; i++) {
-    for (; (i < *N) && (w[i + zeroskip] == 0.0); zeroskip++, (*N)--) {
-      ;
-    }
-    x[i] = x[i + zeroskip];
-    w[i] = w[i + zeroskip];
-  }
-}
-
-/** Gauss-Laguerre nodes and weights for int_0^inf x^alpha e^-x f(x) dx, smallest node first;
- *  with totalweight the weights include e^x, so that they integrate f itself against x^alpha.
- *
- *  Newton's method on L_N from the asymptotic initial guesses, with
- *  the normalised recurrence j L_j = (2j - 1 + alpha - x) L_{j-1} - (j - 1 + alpha) L_{j-2}. The
- *  monic one grows like N! and overflows a double for N above about 100, while the density
- *  matrices of bbn_density_matrix.h need N ~ 450 for 60 nodes below y = 20
- *  (docs/superpowers/specs/2026-12-18-density-matrix-stage-design.md). */
-void compute_Laguerre(double* x, double* w, int N, double alpha, bool totalweight) {
+/* Newton's method on L_N from the asymptotic initial guesses, with the normalised recurrence
+   j L_j = (2j - 1 + alpha - x) L_{j-1} - (j - 1 + alpha) L_{j-2}. The monic one grows like N! and
+   overflows a double for N above about 100, while the density matrices of bbn_density_matrix.h need
+   N ~ 450 for 60 nodes below y = 20
+   (docs/superpowers/specs/2026-12-18-density-matrix-stage-design.md). */
+QuadratureRule GaussLaguerre(int N, double alpha, bool totalweight) {
+  QuadratureRule rule;
+  rule.x.resize(N);
+  rule.w.resize(N);
   const double log_gamma_ratio = lgamma(alpha + N) - lgamma(static_cast<double>(N));
   double x0                    = 0.;
   for (int i = 0; i < N; i++) {
@@ -775,7 +69,7 @@ void compute_Laguerre(double* x, double* w, int N, double alpha, bool totalweigh
       const double r1     = (1.0 + 2.55 * (i - 1)) / (1.9 * (i - 1));
       const double r2     = 1.26 * (i - 1) * alpha / (1.0 + 3.5 * (i - 1));
       const double ratio  = (r1 + r2) / (1.0 + 0.3 * alpha);
-      x0                 += ratio * (x0 - x[i - 2]);
+      x0                 += ratio * (x0 - rule.x[i - 2]);
     }
     double p1        = 1.0; /* L_N(x0) after the loop, times e^-log_scale */
     double p2        = 0.0; /* L_(N-1)(x0), the same */
@@ -803,139 +97,691 @@ void compute_Laguerre(double* x, double* w, int N, double alpha, bool totalweigh
         break;
       }
     }
-    x[i] = x0;
+    rule.x[i] = x0;
     /* w = -Gamma(alpha + N) / (Gamma(N) N L'_N L_(N-1)), in logarithms: far out the two
        factors under- or overflow separately. */
     const double log_w = log_gamma_ratio - log(static_cast<double>(N)) - log(fabs(pp)) -
                          log(fabs(p2)) - 2.0 * log_scale + (totalweight ? x0 : 0.0);
-    w[i]               = exp(log_w);
+    rule.w[i]          = exp(log_w);
   }
+  return rule;
 }
 
-bool compute_FermiDirac(double* x, double* w, int N) {
-  if (N < 1 || N > kFermiDiracMaxOrder) {
-    return false;
-  }
+namespace {
 
-  /* The reference monic Laguerre recurrence is
-       L_(n+1) = (x - (2n+1)) L_n - n^2 L_(n-1).
-     Modified Chebyshev obtains the recurrence of the FD orthogonal
-     polynomials from nu_n = integral L_n(x)/(exp(x)+1) dx without ever
-     forming ill-conditioned power moments. */
-  std::vector<double> moments(2 * N);
-  double factorial = 1.;
-  for (int n = 0; n < 2 * N; ++n) {
-    if (n > 0) {
-      factorial *= n;
-    }
-    // fermi_dirac_modified_moment() uses the conventional Laguerre L_n
-    // (leading coefficient (-1)^n/n!), while the recurrence below requires
-    // the monic P_n=(-1)^n n! L_n.
-    moments[n] = (n % 2 == 0 ? factorial : -factorial) * fermi_dirac_modified_moment(n);
-  }
-
-  if (!(moments[0] > 0.) || IsNonFinite(moments[0])) {
-    return false;
-  }
-
-  std::vector<std::vector<double>> sigma(N, std::vector<double>(2 * N, 0.));
-  std::vector<double> diagonal(N);
-  std::vector<double> off_diagonal_squared(N, 0.);
-  sigma[0]    = moments;
-  diagonal[0] = 1. + moments[1] / moments[0];
-
-  for (int n = 1; n < N; ++n) {
-    for (int l = n; l <= 2 * N - n - 1; ++l) {
-      const double laguerre_diagonal        = 2. * l + 1.;
-      const double laguerre_subdiag_squared = static_cast<double>(l) * l;
-      sigma[n][l] = sigma[n - 1][l + 1] - (diagonal[n - 1] - laguerre_diagonal) * sigma[n - 1][l] -
-                    off_diagonal_squared[n - 1] * (n > 1 ? sigma[n - 2][l] : 0.) +
-                    laguerre_subdiag_squared * sigma[n - 1][l - 1];
-    }
-
-    const double previous = sigma[n - 1][n - 1];
-    const double current  = sigma[n][n];
-    if (previous == 0. || current == 0. || IsNonFinite(previous) || IsNonFinite(current)) {
-      return false;
-    }
-
-    diagonal[n] = (2. * n + 1.) - sigma[n - 1][n] / previous + sigma[n][n + 1] / current;
-    off_diagonal_squared[n] = current / previous;
-    if (!(off_diagonal_squared[n] > 0.) || IsNonFinite(diagonal[n]) ||
-        IsNonFinite(off_diagonal_squared[n])) {
-      return false;
-    }
-  }
-
-  std::vector<double> subdiagonal(N, 0.);
-  for (int n = 1; n < N; ++n) {
-    subdiagonal[n] = std::sqrt(off_diagonal_squared[n]);
-  }
-
-  std::vector<double> eigenvectors(N * N, 0.);
-  for (int n = 0; n < N; ++n) {
-    eigenvectors[n * N + n] = 1.;
-  }
-  if (!diagonalize_symmetric_tridiagonal(diagonal, subdiagonal, eigenvectors)) {
-    return false;
-  }
-
-  for (int n = 0; n < N; ++n) {
-    x[n] = diagonal[n];
-    w[n] = moments[0] * eigenvectors[n] * eigenvectors[n];
-    if (!(x[n] > 0.) || !(w[n] > 0.) || IsNonFinite(x[n]) || IsNonFinite(w[n])) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/**
- * This routine computes the weights and abscissas of a Gauss-Legendre quadrature between -1 and 1
- *
- * @param mu     Input/output: Vector of cos(beta) values
- * @param w8     Input/output: Vector of quadrature weights
- * @param n      Input       : Number of quadrature points
- * @param tol    Input       : tolerance on each mu
- *
- * Newton's method on the Legendre polynomial P_n, evaluated by its three-term recurrence, from
- * the asymptotic positions of its roots.
- **/
-
-void quadrature_gauss_legendre(double* mu, double* w8, int n, double tol) {
-  int m;
-  int j;
-  int i;
-  int counter;
-  double z1;
-  double z;
-  double pp;
-  double p3;
-  double p2;
-  double p1;
-
-  m = (n + 1) / 2;
-  for (i = 1; i <= m; i++) {
-    z       = cos(_PI_ * (static_cast<double>(i) - 0.25) / (static_cast<double>(n) + 0.5));
-    counter = 0;
-    do {
-      p1 = 1.0;
-      p2 = 0.0;
-      for (j = 1; j <= n; j++) {
-        p3 = p2;
-        p2 = p1;
-        p1 = ((2.0 * j - 1.0) * z * p2 - (j - 1.0) * p3) / j;
+/** Eigenvalues, in increasing order, of the symmetric tridiagonal matrix with the given diagonal
+ *  and the elements off[i] between rows i and i + 1, by the implicit QL iteration. */
+std::vector<double> TridiagonalEigenvalues(std::vector<double> diagonal, std::vector<double> off) {
+  const int n = static_cast<int>(diagonal.size());
+  off.resize(n, 0.);
+  constexpr int kMaxIterations = 100;
+  for (int l = 0; l < n; ++l) {
+    for (int iterations = 0;; ++iterations) {
+      int m = l;
+      for (; m < n - 1; ++m) {
+        const double scale = std::abs(diagonal[m]) + std::abs(diagonal[m + 1]);
+        if (std::abs(off[m]) <= std::numeric_limits<double>::epsilon() * scale) {
+          break;
+        }
       }
-      pp = n * (z * p1 - p2) / (z * z - 1.0);
-      z1 = z;
-      z  = z1 - p1 / pp;
-      counter++;
-      class_test(counter == _MAX_IT_,
-                 "maximum number of iteration reached: increase either _MAX_IT_ or tol\n");
-    } while (fabs(z - z1) > tol);
-    mu[i - 1] = -z;
-    mu[n - i] = z;
-    w8[i - 1] = 2.0 / ((1.0 - z * z) * pp * pp);
-    w8[n - i] = w8[i - 1];
+      if (m == l) {
+        break;
+      }
+      class_test(iterations == kMaxIterations, "the nodes of a Gauss rule did not converge");
+
+      double g = (diagonal[l + 1] - diagonal[l]) / (2. * off[l]);
+      double r = std::hypot(g, 1.);
+      g        = diagonal[m] - diagonal[l] + off[l] / (g + std::copysign(r, g));
+      double s = 1.;
+      double c = 1.;
+      double p = 0.;
+      int i    = m - 1;
+      for (; i >= l; --i) {
+        const double f = s * off[i];
+        const double b = c * off[i];
+        r              = std::hypot(f, g);
+        off[i + 1]     = r;
+        if (r == 0.) {
+          diagonal[i + 1] -= p;
+          off[m]           = 0.;
+          break;
+        }
+        s               = f / r;
+        c               = g / r;
+        g               = diagonal[i + 1] - p;
+        r               = (diagonal[i] - g) * s + 2. * c * b;
+        p               = s * r;
+        diagonal[i + 1] = g + p;
+        g               = c * r - b;
+      }
+      if (r == 0. && i >= l) {
+        continue;
+      }
+      diagonal[l] -= p;
+      off[l]       = g;
+      off[m]       = 0.;
+    }
   }
+  std::sort(diagonal.begin(), diagonal.end());
+  return diagonal;
+}
+
+/** Points per panel of a discretised distribution, and how often a panel may be halved. */
+constexpr int kPanelPoints   = 8;
+constexpr int kPanelMaxDepth = 40;
+/** Relative accuracy of its moments, and of the norm of a polynomial on it. */
+constexpr double kMomentTolerance     = 1.e-13;
+constexpr double kPolynomialTolerance = 1.e-12;
+/** Panels with less than this part of the integrals carry no points. */
+constexpr double kNegligible = 1.e-22;
+/** Rounds of refinement for the polynomials, and points, before a weight is given up. */
+constexpr int kMaxRefinements = 20;
+constexpr size_t kMaxPoints   = 2000000;
+
+/** A distribution f on [0, infinity) as a sum of points: Gauss-Legendre panels between the given
+ *  knots. They are halved until the integrals of q^2 f, q^2.25 f, q^3 f and q^4 f over each panel
+ *  have converged, relative to the best estimate so far of the whole: the first panels may catch
+ *  only the wing of a narrow peak. ResolvePolynomial() halves those that need it for a rule of many
+ *  nodes. */
+class PanelMeasure {
+ public:
+  PanelMeasure(QuadratureFunction f, const std::vector<double>& knots)
+      : f_(f), legendre_(GaussLegendre(kPanelPoints, 1.e-15)) {
+    std::vector<Panel> coarse;
+    for (size_t i = 1; i < knots.size(); ++i) {
+      if (knots[i] > knots[i - 1]) {
+        coarse.push_back(Evaluate(knots[i - 1], knots[i]));
+        for (int m = 0; m < kMoments; ++m) {
+          total_[m] += coarse.back().moment[m];
+        }
+      }
+    }
+    for (const Panel& panel : coarse) {
+      Refine(panel, 0);
+    }
+    for (Panel& panel : panels_) {
+      negative         += panel.negative;
+      panel.has_points  = panel.moment[0] > kNegligible * total_[0] ||
+                          panel.moment[3] > kNegligible * total_[3];
+    }
+  }
+
+  /** Calls visit(q, w) for every point, w being the weight of integral f(q) g(q) dq. */
+  template <typename Visit>
+  void ForEachPoint(const Visit& visit) const {
+    for (const Panel& panel : panels_) {
+      for (int i = 0; panel.has_points && i < kPanelPoints; ++i) {
+        visit(panel.q[i], panel.w[i]);
+      }
+    }
+  }
+
+  /** Halve every panel whose part of the integral of f square is not converged to
+   *  kPolynomialTolerance; square(q) is a normalised polynomial squared, with the power of q in the
+   *  weight. A panel without points gets them once its part counts. Returns
+   *  whether anything changed. */
+  template <typename Square>
+  bool ResolvePolynomial(const Square& square) {
+    const auto integral = [&](const Panel& panel) {
+      double sum = 0.;
+      for (int i = 0; i < kPanelPoints; ++i) {
+        if (panel.w[i] > 0.) {
+          sum += panel.w[i] * square(panel.q[i]);
+        }
+      }
+      return sum;
+    };
+    return Halve([&](const Panel& panel, const Panel& left, const Panel& right) {
+      const double fine = integral(left) + integral(right);
+      return std::abs(fine - integral(panel)) > kPolynomialTolerance ||
+             (!panel.has_points && fine > kPolynomialTolerance * 1.e-3);
+    });
+  }
+  void HalveAll() {
+    Halve([](const Panel& panel, const Panel&, const Panel&) { return panel.has_points; });
+  }
+
+  /** The integral of q^2 max(-f, 0): a distribution should have none, a spline may. */
+  double negative = 0.;
+
+ private:
+  static constexpr int kMoments = 4;
+  struct Panel {
+    double a                = 0.;
+    double b                = 0.;
+    double q[kPanelPoints]  = {};
+    double w[kPanelPoints]  = {};
+    double moment[kMoments] = {0., 0., 0., 0.};
+    double negative         = 0.;
+    bool has_points         = true;
+  };
+
+  Panel Evaluate(double a, double b) const {
+    Panel panel;
+    panel.a = a;
+    panel.b = b;
+    for (int i = 0; i < kPanelPoints; ++i) {
+      const double q  = 0.5 * (a + b) + 0.5 * (b - a) * legendre_.x[i];
+      const double dq = 0.5 * (b - a) * legendre_.w[i];
+      double f        = 0.;
+      f_(q, &f);
+      class_test(IsNonFinite(f), "the distribution function is not finite at q = %g", q);
+      if (f < 0.) {
+        panel.negative -= dq * f * q * q;
+        f               = 0.;
+      }
+      panel.q[i]        = q;
+      panel.w[i]        = dq * f;
+      const double q2w  = q * q * panel.w[i];
+      panel.moment[0]  += q2w;
+      panel.moment[1]  += q2w * std::sqrt(std::sqrt(q));
+      panel.moment[2]  += q2w * q;
+      panel.moment[3]  += q2w * q * q;
+    }
+    return panel;
+  }
+
+  void Refine(const Panel& panel, int depth) {
+    const double mid  = 0.5 * (panel.a + panel.b);
+    const Panel left  = Evaluate(panel.a, mid);
+    const Panel right = Evaluate(mid, panel.b);
+    bool converged    = true;
+    for (int m = 0; m < kMoments; ++m) {
+      const double change  = left.moment[m] + right.moment[m] - panel.moment[m];
+      total_[m]           += change;
+      converged            = converged && std::abs(change) <= kMomentTolerance * total_[m];
+    }
+    if (converged || depth == kPanelMaxDepth) {
+      panels_.push_back(panel);
+      return;
+    }
+    Refine(left, depth + 1);
+    Refine(right, depth + 1);
+  }
+
+  template <typename Needed>
+  bool Halve(const Needed& needed) {
+    std::vector<Panel> panels;
+    panels.reserve(panels_.size());
+    bool changed = false;
+    for (const Panel& panel : panels_) {
+      const double mid  = 0.5 * (panel.a + panel.b);
+      const Panel left  = Evaluate(panel.a, mid);
+      const Panel right = Evaluate(mid, panel.b);
+      if (needed(panel, left, right)) {
+        panels.push_back(left);
+        panels.push_back(right);
+        changed = true;
+      }
+      else {
+        panels.push_back(panel);
+      }
+    }
+    panels_ = std::move(panels);
+    return changed;
+  }
+
+  QuadratureFunction f_;
+  QuadratureRule legendre_;
+  std::vector<Panel> panels_;
+  double total_[kMoments] = {0., 0., 0., 0.};
+};
+
+/** Panels for a distribution known as a function: from 0 to 1e-8, and in equal steps of ln q on
+ *  to 2e9. A peak is found if it is wider than about a hundredth of its q. */
+std::vector<double> LogarithmicKnots() {
+  constexpr double kFirst = 1.e-8;
+  constexpr int kPanels   = 400;
+  std::vector<double> knots(1, 0.);
+  for (int i = 0; i <= kPanels; ++i) {
+    knots.push_back(kFirst * std::exp(0.1 * i));
+  }
+  return knots;
+}
+
+double FermiDirac(double x) {
+  return 1. / (std::exp(x) + 1.);
+}
+
+}  // namespace
+
+OrthogonalPolynomials::OrthogonalPolynomials(std::vector<double> t, const std::vector<double>& mu)
+    : t_(std::move(t)), norm_(std::accumulate(mu.begin(), mu.end(), 0.)) {
+  class_test(!(norm_ > 0.) || IsNonFinite(norm_), "a Gauss rule needs a weight with an integral");
+  std::vector<double> v(mu.size());
+  std::transform(mu.begin(), mu.end(), v.begin(), [&](double m) { return std::sqrt(m / norm_); });
+  basis_.push_back(std::move(v));
+}
+
+int OrthogonalPolynomials::Extend(int n) {
+  const size_t points = t_.size();
+  while (static_cast<int>(a_.size()) < n && !complete_) {
+    const std::vector<double>& last = basis_.back();
+    std::vector<double> next(points);
+    double a     = 0.;
+    double scale = 0.;
+    for (size_t i = 0; i < points; ++i) {
+      next[i]  = t_[i] * last[i];
+      a       += next[i] * last[i];
+      scale   += next[i] * next[i];
+    }
+    a_.push_back(a);
+    /* Twice is enough: against the whole basis, since the three-term recurrence alone loses the
+       orthogonality to rounding. */
+    for (int pass = 0; pass < 2; ++pass) {
+      for (const std::vector<double>& v : basis_) {
+        const double overlap = std::inner_product(next.begin(), next.end(), v.begin(), 0.);
+        for (size_t i = 0; i < points; ++i) {
+          next[i] -= overlap * v[i];
+        }
+      }
+    }
+    const double b = std::sqrt(std::inner_product(next.begin(), next.end(), next.begin(), 0.));
+    if (b <= 1.e-13 * std::sqrt(scale)) {
+      complete_ = true; /* as many nodes as the measure has points: the rule is exact */
+      break;
+    }
+    b_.push_back(b);
+    for (double& x : next) {
+      x /= b;
+    }
+    basis_.push_back(std::move(next));
+  }
+  return std::min(n, static_cast<int>(a_.size()));
+}
+
+void OrthogonalPolynomials::Evaluate(int n,
+                                     double t,
+                                     std::vector<double>& p,
+                                     std::vector<double>& dp) const {
+  p.assign(n, 0.);
+  dp.assign(n, 0.);
+  p[0] = 1. / std::sqrt(norm_);
+  for (int j = 0; j + 1 < n; ++j) {
+    p[j + 1]  = (t - a_[j]) * p[j];
+    dp[j + 1] = p[j] + (t - a_[j]) * dp[j];
+    if (j > 0) {
+      p[j + 1]  -= b_[j - 1] * p[j - 1];
+      dp[j + 1] -= b_[j - 1] * dp[j - 1];
+    }
+    p[j + 1]  /= b_[j];
+    dp[j + 1] /= b_[j];
+  }
+}
+
+void OrthogonalPolynomials::GaussRule(int n, std::vector<double>& t, std::vector<double>& mu) {
+  class_test(n < 1 || Extend(n) < n, "the weight has no Gauss rule of %d nodes", n);
+  t = TridiagonalEigenvalues(std::vector<double>(a_.begin(), a_.begin() + n),
+                             std::vector<double>(b_.begin(), b_.begin() + n - 1));
+  mu.resize(n);
+  std::vector<double> p;
+  std::vector<double> dp;
+  for (int i = 0; i < n; ++i) {
+    /* 1 / sum_j p_j(t_i)^2: small weights keep their relative accuracy. */
+    Evaluate(n, t[i], p, dp);
+    mu[i] = 1. / std::inner_product(p.begin(), p.end(), p.begin(), 0.);
+  }
+}
+
+/** The orthonormal polynomials of the weight q^power f(q), in the variable t(q, mean), with the
+ *  points refined for as many of them as are asked for. */
+class WeightPolynomials {
+ public:
+  WeightPolynomials(QuadratureFunction f,
+                    const std::vector<double>& knots,
+                    int power,
+                    double (*variable)(double q, double mean))
+      : measure_(f, knots), power_(power), variable_(variable) {
+    double sum   = 0.;
+    double first = 0.;
+    measure_.ForEachPoint([&](double q, double w) {
+      const double share  = w * std::pow(q, power_);
+      sum                += share;
+      first              += share * q;
+    });
+    class_test(!(sum > 0.), "the distribution function is zero: there is nothing to sample");
+    mean_ = first / sum;
+    CollectPoints();
+  }
+
+  /** The polynomials of an n-point rule. The discretisation is refined until it resolves the last
+   *  of them, as in Gautschi (1982). */
+  OrthogonalPolynomials& Get(int n) {
+    for (int i = 0; n > resolved_; ++i) {
+      class_test(i == kMaxRefinements || t_.size() > kMaxPoints,
+                 "the distribution function cannot be sampled finely enough for a momentum grid of "
+                 "%d nodes",
+                 n);
+      if (polynomials_->Extend(n) < n) {
+        measure_.HalveAll();
+        CollectPoints();
+        continue;
+      }
+      std::vector<double> p;
+      std::vector<double> dp;
+      const auto square = [&](double q) {
+        polynomials_->Evaluate(n, variable_(q, mean_), p, dp);
+        return std::pow(q, power_) * p.back() * p.back();
+      };
+      /* A sharp edge needs many halvings, but the polynomials of too coarse points are wrong
+         between them: a few at a time, and then new polynomials. */
+      bool changed = false;
+      for (int depth = 0; depth < 3 && measure_.ResolvePolynomial(square); ++depth) {
+        changed = true;
+      }
+      if (changed) {
+        CollectPoints();
+      }
+      else {
+        resolved_ = n;
+      }
+    }
+    return *polynomials_;
+  }
+
+  int resolved() const {
+    return resolved_;
+  }
+  double mean() const {
+    return mean_;
+  }
+  double negative() const {
+    return measure_.negative;
+  }
+  /** The points, their share of the weight, and their variable. */
+  const std::vector<double>& q() const {
+    return q_;
+  }
+  const std::vector<double>& mu() const {
+    return mu_;
+  }
+  const std::vector<double>& t() const {
+    return t_;
+  }
+
+ private:
+  void CollectPoints() {
+    q_.clear();
+    mu_.clear();
+    t_.clear();
+    measure_.ForEachPoint([this](double q, double w) {
+      q_.push_back(q);
+      mu_.push_back(w * std::pow(q, power_));
+      t_.push_back(variable_(q, mean_));
+    });
+    polynomials_ = std::make_unique<OrthogonalPolynomials>(t_, mu_);
+  }
+
+  PanelMeasure measure_;
+  int power_;
+  double (*variable_)(double q, double mean);
+  double mean_ = 0.;
+  std::vector<double> q_, mu_, t_;
+  std::unique_ptr<OrthogonalPolynomials> polynomials_;
+  int resolved_ = 0;
+};
+
+QuadratureRule GaussFermiDirac(int n) {
+  const auto weight = [](double x, double* f) { *f = FermiDirac(x); };
+  WeightPolynomials polynomials(weight, LogarithmicKnots(), 0, [](double x, double /*mean*/) {
+    return x;
+  });
+  QuadratureRule rule;
+  polynomials.Get(n).GaussRule(n, rule.x, rule.w);
+  return rule;
+}
+
+namespace {
+
+/** The variable of PsdQuadrature's polynomials, t = ln(1 + sqrt(q/q_mean)), with its derivative
+ *  dt/dlnq and its inverse. */
+double PolynomialVariable(double q, double q_mean) {
+  return std::log1p(std::sqrt(q / q_mean));
+}
+double PolynomialVariableSlope(double t) {
+  return -0.5 * std::expm1(-t);
+}
+double MomentumOf(double t, double q_mean) {
+  const double root = std::expm1(t);
+  return q_mean * root * root;
+}
+
+/** Nodes AdaptiveRule may use; a Bose-Einstein distribution smeared over several decades needs
+ *  about 50 for an accuracy of 1e-8. */
+constexpr int kMaxNodes = 200;
+
+/** Masses and clustering momenta of the test integrals, in units of the mean momentum. */
+constexpr double kTestMasses[]     = {0., 0.03, 0.1, 0.3, 1., 3., 10., 30., 1000.};
+constexpr double kTestClustering[] = {0.03, 0.1, 0.3, 1., 3.};
+
+}  // namespace
+
+PsdQuadrature::PsdQuadrature(QuadratureFunction f0, const std::vector<double>& knots)
+    : weight_(std::make_unique<WeightPolynomials>(f0,
+                                                  knots.empty() ? LogarithmicKnots() : knots,
+                                                  2,
+                                                  PolynomialVariable)) {
+  number_       = std::accumulate(weight_->mu().begin(), weight_->mu().end(), 0.);
+  double fourth = 0.; /* integral q^4 f0, the highest moment that enters */
+  double beyond = 0.; /* its part from q > 1e9 */
+  for (size_t i = 0; i < weight_->q().size(); ++i) {
+    const double q     = weight_->q()[i];
+    const double part  = weight_->mu()[i] * q * q;
+    fourth            += part;
+    beyond            += (q > 1.e9) ? part : 0.;
+  }
+  class_test(knots.empty() && beyond > 1.e-10 * fourth,
+             "the distribution function falls off too slowly for a finite pressure");
+  class_test(weight_->negative() > 0.01 * number_,
+             "the distribution function is negative for a part %g of its number density; if it "
+             "is a table without negative values, the spline through it overshoots: add rows "
+             "where it changes fast",
+             weight_->negative() / number_);
+}
+
+PsdQuadrature::~PsdQuadrature() = default;
+
+PsdQuadrature::TestIntegrals PsdQuadrature::Integrate(const std::vector<double>& q,
+                                                      const std::vector<double>& mu,
+                                                      const std::vector<double>& dlnf0_dlnq) const {
+  /* integral q^2 f0 g dlnf0/dlnq dq: the sum itself, or by parts for the reference. */
+  const auto driver = [&](size_t i, double g, double dg_dlnq) {
+    return dlnf0_dlnq.empty() ? -mu[i] * (3. * g + dg_dlnq) : mu[i] * g * dlnf0_dlnq[i];
+  };
+  TestIntegrals result;
+  for (const double mass : kTestMasses) {
+    const double M  = mass * weight_->mean();
+    double rho      = 0.;
+    double p        = 0.;
+    double pseudo_p = 0.;
+    double drivers  = 0.;
+    for (size_t i = 0; i < q.size(); ++i) {
+      const double energy    = std::sqrt(q[i] * q[i] + M * M);
+      const double velocity  = q[i] / energy;
+      rho                   += mu[i] * energy;
+      p                     += mu[i] * q[i] * velocity / 3.;
+      pseudo_p              += mu[i] * q[i] * velocity * velocity * velocity / 3.;
+      drivers               += driver(i, energy, q[i] * velocity);
+    }
+    /* The fluid equations read pseudo_p/p, and pseudo_p <= p: p + pseudo_p measures its error in
+       units of p, where alone it would send the nodes after the q^6 tail of a large mass. */
+    result.background.insert(result.background.end(), {rho, p, p + pseudo_p});
+    /* Gravity sees the pressure beside the energy density, and it is small for a large mass. */
+    result.perturbations.insert(result.perturbations.end(), {rho, rho + p, drivers});
+  }
+  for (const double scale : kTestClustering) {
+    double clustering = 0.;
+    for (size_t i = 0; i < q.size(); ++i) {
+      const double x  = q[i] / (scale * weight_->mean());
+      const double g  = 1. / (1. + x * x);
+      clustering     += driver(i, g, -2. * x * x * g * g);
+    }
+    result.response.push_back(clustering);
+  }
+  double streaming = 0.;
+  for (size_t i = 0; i < q.size(); ++i) {
+    const double x2  = std::pow(q[i] / weight_->mean(), 2);
+    const double g   = std::exp(-x2 / 6.);
+    streaming       += driver(i, g, -x2 / 3. * g);
+  }
+  result.response.push_back(streaming);
+  return result;
+}
+
+double PsdQuadrature::Error(const PsdRule& rule, Use use) {
+  if (!reference_) {
+    reference_ = std::make_unique<TestIntegrals>(Integrate(weight_->q(), weight_->mu(), {}));
+  }
+  std::vector<double> mu(rule.q.size());
+  for (size_t i = 0; i < mu.size(); ++i) {
+    mu[i] = rule.q[i] * rule.q[i] * rule.w[i];
+  }
+  const TestIntegrals sums = Integrate(rule.q, mu, rule.dlnf0_dlnq);
+  double error             = 0.;
+  const auto compare       = [&error](const std::vector<double>& a, const std::vector<double>& b) {
+    for (size_t i = 0; i < a.size(); ++i) {
+      error = std::max(error, std::abs(a[i] / b[i] - 1.));
+    }
+  };
+  if (use != Use::Perturbations) {
+    compare(sums.background, reference_->background);
+  }
+  if (use == Use::Background) {
+    return error;
+  }
+  compare(sums.perturbations, reference_->perturbations);
+  /* In units of the matter that clusters fully, - 3 times the number density. */
+  for (size_t i = 0; i < sums.response.size(); ++i) {
+    error = std::max(error, std::abs(sums.response[i] - reference_->response[i]) / (3. * number_));
+  }
+  return error;
+}
+
+void PsdQuadrature::Prepare(int n) {
+  if (static_cast<int>(derivative_.size()) >= n) {
+    return;
+  }
+  const OrthogonalPolynomials& polynomials = weight_->Get(n);
+  const std::vector<double>& t             = weight_->t();
+  const std::vector<double>& mu            = weight_->mu();
+  reference_.reset();
+  derivative_.assign(n, 0.);
+  std::vector<double> norm(n, 0.);
+  std::vector<double> p;
+  std::vector<double> dp;
+  for (size_t i = 0; i < t.size(); ++i) {
+    polynomials.Evaluate(n, t[i], p, dp);
+    const double slope = PolynomialVariableSlope(t[i]);
+    for (int j = 0; j < n; ++j) {
+      derivative_[j] -= mu[i] * (3. * p[j] + slope * dp[j]);
+      norm[j]        += mu[i] * p[j] * p[j];
+    }
+  }
+  /* The points are fine enough, so this is rounding in the recurrence. */
+  for (int j = 0; j < n; ++j) {
+    class_test(!(std::abs(norm[j] - 1.) < 1.e-6),
+               "the distribution function does not support a momentum grid of %d nodes, only "
+               "of %d; use fewer momentum bins or increase tol_ncdm or tol_ncdm_bg",
+               n,
+               j);
+  }
+}
+
+PsdRule PsdQuadrature::FixedRule(int n) {
+  Prepare(n);
+  OrthogonalPolynomials& polynomials = weight_->Get(n);
+  std::vector<double> t;
+  std::vector<double> mu;
+  polynomials.GaussRule(n, t, mu);
+
+  PsdRule rule;
+  std::vector<double> p;
+  std::vector<double> dp;
+  for (int i = 0; i < n; ++i) {
+    const double q = MomentumOf(t[i], weight_->mean());
+    polynomials.Evaluate(n, t[i], p, dp);
+    rule.q.push_back(q);
+    rule.w.push_back(mu[i] / (q * q));
+    rule.dlnf0_dlnq.push_back(std::inner_product(p.begin(), p.end(), derivative_.begin(), 0.));
+  }
+  return rule;
+}
+
+PsdRule PsdQuadrature::AdaptiveRule(double rtol, Use use) {
+  for (int n = 2; n <= kMaxNodes; ++n) {
+    if (n > static_cast<int>(derivative_.size())) {
+      Prepare(std::min(std::max(8, n + n / 2), kMaxNodes)); /* ahead, not for every n anew */
+    }
+    PsdRule rule = FixedRule(n);
+    if (Error(rule, use) < rtol) {
+      return rule;
+    }
+  }
+  class_stop(
+      "no momentum grid of up to %d nodes integrates the distribution function to a relative "
+      "accuracy of %g; increase tol_ncdm or tol_ncdm_bg",
+      kMaxNodes,
+      rtol);
+}
+
+QuadratureRule ManualRule(quadrature_method method, int n, double qmax, const GBQuadParams& gb) {
+  QuadratureRule rule;
+  switch (method) {
+    case qm_auto:
+    case qm_PSD:
+      break;  // PsdQuadrature
+    case qm_Laguerre:
+      return GaussLaguerre(n, 0., true);
+    case qm_FermiDirac:
+      rule = GaussFermiDirac(n);
+      for (int i = 0; i < n; ++i) {
+        const double weight = FermiDirac(rule.x[i]);
+        class_test(!(weight > 0.) || !(rule.w[i] > 0.),
+                   "qm_FermiDirac: with %d momentum bins the last lie where the Fermi-Dirac weight "
+                   "is not representable",
+                   n);
+        rule.w[i] /= weight;
+      }
+      return rule;
+    case qm_GB_Laguerre: {
+      // Generalized Gauss-Laguerre on the GL weight q^(alpha+1) e^(-alpha x q),
+      // i.e. the integrand q^2 * f0 with the grey-body f0 ~ q^(alpha-1) e^(-alpha x q).
+      // The rule divides nodes by gb.x_times_alpha, so it is only meaningful for a
+      // grey-body species. Fail loudly if it was selected without valid GB params
+      // (e.g. quadrature_strategy=qm_GB_Laguerre on a non-grey-body species) rather
+      // than dividing by zero into NaN abscissas.
+      class_test(!gb.active || gb.x_times_alpha <= 0.,
+                 "qm_GB_Laguerre requires grey-body parameters (active alpha*x > 0); it was "
+                 "selected for a species that did not provide them");
+      rule                 = GaussLaguerre(n, gb.alpha + 1., true);
+      const double scaling = 1. / gb.x_times_alpha;
+      for (int i = 0; i < n; ++i) {
+        rule.w[i] *= pow(rule.x[i], -(gb.alpha + 1.)) * scaling;  // bare weight (original node)
+        rule.x[i] *= scaling;                                     // node onto the alpha*x grid
+      }
+      return rule;
+    }
+    case qm_trapz: {
+      // q = 0 counts as an extra point with weight 0.
+      const double h = qmax / n;
+      for (int i = 0; i < n; ++i) {
+        rule.x.push_back(h + i * h);
+        rule.w.push_back(i == n - 1 ? 0.5 * h : h);
+      }
+      return rule;
+    }
+    case qm_trapz_indefinite: {
+      // The trapezoidal rule in t, with q = 1/t - 1. It is closed, but the distribution function goes
+      // to zero in both limits, so this is a rule of n + 2 points without the outer two.
+      const double h = 1. / (n + 1.);
+      for (int i = 0; i < n; ++i) {
+        const double t = h + i * h;
+        rule.x.push_back(1. / t - 1.);
+        rule.w.push_back(h / t / t);
+      }
+      return rule;
+    }
+  }
+  class_stop_severe("quadrature_strategy = %d is not a rule with given nodes (1 to 5)",
+                    static_cast<int>(method));
 }

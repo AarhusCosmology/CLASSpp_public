@@ -206,9 +206,8 @@ BbnNeutrinoEigenstate::BbnNeutrinoEigenstate(FileContent* pfc,
   }
   /* A fixed quadrature: Fermi-Dirac's Gaussian rule with kQuadratureNodes nodes, for the
      background and the perturbations alike, unless the instance's keys choose another. The
-     automatic choice picks a rule and a number of nodes per spectrum, and switches between
-     them as T_RH or the masses change (from 41 to 581 background nodes between neighbouring
-     temperatures at T_RH = 1 MeV), which would put steps into a likelihood. */
+     automatic choice picks a number of nodes per spectrum, which steps as T_RH or the masses
+     change and would put steps of the size of its tolerance into a likelihood. */
   const auto given = [&](const char* field) {
     return pfc->get<std::string>(instance + "." + field).has_value();
   };

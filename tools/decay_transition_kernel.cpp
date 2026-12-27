@@ -5,7 +5,6 @@
 
 #include "bisection.h"
 #include "errors.h"
-#include "quadrature.h"
 
 namespace {
 /* Gauss-Legendre nodes and weights for 1..4 points on [-1,1]; index [k-1] is the k-point

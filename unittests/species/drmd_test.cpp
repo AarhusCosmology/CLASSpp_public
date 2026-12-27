@@ -129,8 +129,13 @@ double SlipAfterSwitch(double k) {
     const double f = std::log(aT[r] / aE[j - 1]) / std::log(aE[j] / aE[j - 1]);
     sE[r]          = (rE[j - 1] - mE[j - 1]) + f * ((rE[j] - mE[j]) - (rE[j - 1] - mE[j - 1]));
   }
+  /* A row on a zero crossing of the exact slip would take that rounding for a slip. */
+  const auto no_slip = [&](size_t r) {
+    const double slip = std::fabs(rT[r] - mT[r]);
+    return slip <= 1e-2 * std::fabs(sE[r]) || slip <= 1e-14 * std::fabs(rT[r]);
+  };
   size_t first = 0;
-  while (first < aT.size() && std::fabs(rT[first] - mT[first]) <= 1e-2 * std::fabs(sE[first])) {
+  while (first < aT.size() && no_slip(first)) {
     ++first;
   }
   assert(first < aT.size());

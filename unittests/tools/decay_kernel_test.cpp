@@ -14,7 +14,6 @@
 
 #include "decay_test_grid.h"
 #include "decay_transition_kernel.h"
-#include "quadrature.h"  // same Gauss-Legendre rule the kernel ctor uses (P_l reference)
 
 namespace {
 

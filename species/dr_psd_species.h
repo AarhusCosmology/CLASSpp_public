@@ -328,7 +328,7 @@ class DrPsdSpecies : public NCDMBaseSpecies {
    *
    *  i.e. a trapezoid over [0, q_max] carrying q=0 as an implicit zero-weight point
    *  (q²f vanishes there), so the FIRST grid point takes full weight and only the
-   *  last is halved. This is byte-identical to `get_qsampling_manual(..., qm_trapz)`
+   *  last is halved. This is byte-identical to `ManualRule(qm_trapz, ...)`
    *  with qmin==0 in both reference implementations, and to the published
    *  `np.linspace(0, q_max, N+1)[1:]` grid used for the arXiv:2011.01502 background
    *  figures — which is the point: it is what makes a like-for-like comparison

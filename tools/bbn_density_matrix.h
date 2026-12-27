@@ -181,7 +181,7 @@ std::array<double, 3> NeutrinoMasses(double sum, double dm21, double dm31);
 double NeutrinoMatricesJacobianError(const NeutrinoMatricesInput& input, double x);
 
 /** The first n_nodes Gauss-Laguerre nodes (weight y^3 e^-y) below y_max, from the smallest
- *  rule that has that many, as FortEPiaNO chooses them (compute_Laguerre of quadrature.h);
+ *  rule that has that many, as FortEPiaNO chooses them (GaussLaguerre of quadrature.h);
  *  and the weights of int dy y^3 g(y) and of int dy g(y) on them. */
 void NeutrinoMomentumGrid(int n_nodes,
                           double y_max,

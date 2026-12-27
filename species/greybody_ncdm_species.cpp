@@ -206,8 +206,10 @@ GreyBodyNCDMSpecies::GreyBodyNCDMSpecies(FileContent* pfc,
                instance_name.c_str());
   }
   gb_ready_ = true;
-  if (quadrature_strategy_ == qm_auto) {
-    quadrature_strategy_ = qm_GB_Laguerre;
+  // A number of nodes without a strategy: the Gauss rule of the distribution with that many.
+  if (quadrature_strategy_ == qm_auto &&
+      (input.get<int>("momenta_bins") || input.get<int>("momenta_bins_bg"))) {
+    quadrature_strategy_ = qm_PSD;
   }
 
   // Object is now fully configured: build quadrature with the grey-body PSD

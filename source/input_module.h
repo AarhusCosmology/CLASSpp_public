@@ -18,7 +18,6 @@
 #include "parser.h"
 #include "perturbations.h"
 #include "primordial.h"
-#include "quadrature.h"
 #include "spectra.h"
 #include "thermodynamics.h"
 #include "transfer.h"

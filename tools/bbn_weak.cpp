@@ -237,12 +237,10 @@ BbnWeakRates::BbnWeakRates(double tau_n_seconds,
 
   x_.resize(nodes);
   w_.resize(nodes);
-  std::vector<double> mu(nodes);
-  std::vector<double> weight(nodes);
-  quadrature_gauss_legendre(mu.data(), weight.data(), nodes, 1.0e-14);
+  const QuadratureRule rule = GaussLegendre(nodes, 1.0e-14);
   for (int i = 0; i < nodes; ++i) {
-    x_[i] = 0.5 * (mu[i] + 1.0);
-    w_[i] = 0.5 * weight[i];
+    x_[i] = 0.5 * (rule.x[i] + 1.0);
+    w_[i] = 0.5 * rule.w[i];
   }
 
   /* Normalization. In vacuum every occupation vanishes and only the decay

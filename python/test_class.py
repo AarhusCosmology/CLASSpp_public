@@ -2422,6 +2422,79 @@ class TestReviewRegressions(TestClass):
         }
         self._assert_compute_succeeds(scenario)
 
+    def test_tabulated_distributions_of_any_shape(self):
+        """The automatic momentum grid follows the distribution, whatever its shape.
+
+        A Bose-Einstein distribution smeared over a lognormal distribution of temperatures, eq. (27)
+        of arXiv:2610.40275 with sigma = 1.5, took 260 (background) and 155 (perturbations) nodes;
+        a decay peak on a Fermi-Dirac distribution gave a NaN; and a table whose last rows are zero
+        is a common one for decay products. They are compared with 40 nodes of the same rule, and
+        the peak with 300 trapezoid bins, which resolve it."""
+        q = np.geomspace(1e-4, 3e3, 1000)
+        smeared = np.zeros_like(q)
+        sigma = 1.5
+        steps = np.linspace(-8 * sigma, 8 * sigma, 801)
+        for y in steps:
+            smeared += np.exp(-0.5 * (y / sigma)**2 - 3 * y) / np.expm1(np.minimum(q * np.exp(-y), 700))
+        smeared *= (steps[1] - steps[0]) / (np.sqrt(2 * np.pi) * sigma)
+        fermi_dirac = 1 / (np.exp(np.minimum(q, 700)) + 1)
+        peak = 2 * fermi_dirac + 0.05 * np.exp(-0.5 * ((q - 8) / 0.2)**2)
+        edge = np.where(q < 10, 0.1 * np.minimum(q, 10.)**-1.5, 0.)
+        k = np.geomspace(1e-3, 1, 30)
+        trapezoid = {'nu1.quadrature_strategy': 3, 'nu1.momenta_bins': 300, 'nu1.max_q': 20}
+        for name, f0, reference in (('smeared', smeared, {}), ('peak', peak, trapezoid), ('edge', edge, {})):
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, 'psd.dat')
+                np.savetxt(path, np.c_[q, f0 / (2 * np.pi)**3])
+                params = {'output': 'mPk', 'P_k_max_1/Mpc': 1.1, 'N_ur': 2.03, 'nu1.type': 'ncdm_standard',
+                          'nu1.omega': 2e-3, 'nu1.use_psd_file': 1, 'nu1.psd_filename': path}
+                nodes = {'nu1.quadrature_strategy': 6, 'nu1.momenta_bins': 40}
+                _, default = self._ncdm_spectra(params, k=k)
+                _, accurate = self._ncdm_spectra(dict(params, **(reference or nodes)), k=k)
+                np.testing.assert_allclose(default, accurate, rtol=1e-3, err_msg=name)
+
+    def test_too_few_momentum_bins_are_refused(self):
+        for bins in ({'nu1.momenta_bins': 1}, {'nu1.momenta_bins': 5, 'nu1.momenta_bins_bg': 0}):
+            scenario = {**self._dot_syntax_base(), 'nu1.type': 'ncdm_standard', 'nu1.m': 0.06,
+                        'nu1.quadrature_strategy': 1, **bins}
+            self._assert_compute_fails(scenario, "needs at least 2 momenta_bins")
+
+    def test_psd_table_must_increase_in_momentum(self):
+        """Overlapping blocks used to be counted twice, and a descending table gave no density."""
+        q = np.linspace(0, 20, 200)
+        f0 = 2 / (2 * np.pi)**3 / (np.exp(q) + 1)
+        overlapping = np.r_[np.arange(120), np.arange(100, 200)]
+        for name, rows in (('overlapping', overlapping), ('descending', np.arange(200)[::-1])):
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, 'psd.dat')
+                np.savetxt(path, np.c_[q[rows], f0[rows]])
+                self._assert_compute_fails({**self._dot_syntax_base(), 'nu1.type': 'ncdm_standard', 'nu1.m': 0.06,
+                                            'nu1.use_psd_file': 1, 'nu1.psd_filename': path},
+                                           "increase from row to row")
+
+    def test_equal_ncdm_tolerances_give_a_decaying_species_one_grid(self):
+        """tol_ncdm = tol_ncdm_bg is the documented way to a single automatic grid, whatever the value."""
+        for tolerance in (7.5e-4, 5e-5):
+            with self.subTest(tolerance):
+                self._assert_compute_succeeds({'output': '', 'N_ur': 2.03, 'd.type': 'ncdm_decay_dr', 'd.m': 0.3,
+                                               'd.Gamma': 1e3, 'd.Neff_ini': 1, 'tol_ncdm': tolerance,
+                                               'tol_ncdm_bg': tolerance})
+
+    def test_warm_dark_matter_on_the_default_grid(self):
+        """1 keV thermal warm dark matter as all the matter, where P(k) is suppressed by up to ten.
+
+        Nothing dilutes the error of the momentum grid here. Three nodes, which integrate the density,
+        pressure and metric drivers to the default tolerance, are 3e-2 off; the default is 1.4e-3 off."""
+        wdm = {'output': 'mPk', 'P_k_max_1/Mpc': 45, 'omega_cdm': 1e-6, 'nu1.type': 'ncdm_standard',
+               'nu1.omega': 0.12, 'nu1.m': 1000.}
+        k = np.geomspace(0.01, 40, 60)
+        _, default = self._ncdm_spectra(wdm, k=k)
+        _, accurate = self._ncdm_spectra(dict(wdm, **{'nu1.quadrature_strategy': 6, 'nu1.momenta_bins': 24}), k=k)
+        _, cold = self._ncdm_spectra(dict(wdm, **{'omega_cdm': 0.12, 'nu1.omega': 1e-5}), k=k)
+        compared = accurate > 0.1 * cold
+        self.assertLess(compared.sum(), k.size)
+        np.testing.assert_allclose(default[compared], accurate[compared], rtol=5e-3)
+
     def test_dot_syntax_interacting_partial_field_uses_legacy_defaults(self):
         scenario = {
             **self._dot_syntax_base(),

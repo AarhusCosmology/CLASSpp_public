@@ -303,8 +303,8 @@ void NCDMSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
     // The metric drivers enter the energy and momentum of the species through
     // sum_q w q^2 eps dlnf0/dlnq, which is -3 a^4 (rho+p)/factor_ only to the accuracy of
     // the quadrature, while the Einstein equations see the rho+p of the background grid.
-    // The mismatch (2e-3 on the default synchronous grid, 2e-5 on the Newtonian one)
-    // breaks energy-momentum conservation of the species: 2.9e-3 in TT at l < 20 for
+    // The mismatch (of the order of tol_ncdm_synchronous or tol_ncdm_newtonian; 2e-3 and 2e-5
+    // on the default grids of the time) breaks energy-momentum conservation of the species: 2.9e-3 in TT at l < 20 for
     // m = 1 eV, and in Newtonian gauge, whose comoving density cancels to (k/aH)^2, a
     // 1.2% gauge gap in P(k) at k = 1e-5 h/Mpc (#497). Normalising the drivers to the
     // background grid's rho+p, summed here at this a rather than read from the

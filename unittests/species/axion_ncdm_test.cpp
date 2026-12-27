@@ -208,18 +208,36 @@ int main() {
     assert(std::fabs(rho / n / sp.M() - 1.) < 1e-6);
   }
 
-  // ── PSD wiring: dlnf0/dlnq = -q/(1 - e^-q) (Bose-Einstein) at every
-  //    perturbation-grid node; -> -1 as q -> 0, -> -q at large q. ──
+  // ── PSD wiring: dlnf0/dlnq = -q/(1 - e^-q) (Bose-Einstein), -> -1 as q -> 0, -> -q at
+  //    large q: at every node of a manual grid, and on the automatic grid, whose derivative is
+  //    defined by its sums, through sum w q^2 eps dlnf0/dlnq = -4 sum w q^3 for M = 0. ──
   {
     FileContent fc = BaseFc();
+    fc.set("ax.quadrature_strategy", "1");
+    fc.set("ax.momenta_bins", "10");
     AxionNCDMSpecies sp(&fc, "ax", TestSettings(), &pba, nullptr);
     const auto& q = sp.q();
     const auto& d = sp.dlnf0_dlnq();
-    assert(q.size() == d.size());
+    assert(q.size() == 10 && d.size() == 10);
     for (size_t i = 0; i < q.size(); ++i) {
       const double expected = -q[i] / (1. - std::exp(-q[i]));
       assert(std::fabs(d[i] - expected) < 1e-4 * std::fabs(expected));
     }
+  }
+  {
+    FileContent fc = BaseFc();
+    AxionNCDMSpecies sp(&fc, "ax", TestSettings(), &pba, nullptr);
+    const auto& q = sp.q();
+    const auto& w = sp.w();
+    const auto& d = sp.dlnf0_dlnq();
+    assert(q.size() == d.size());
+    double sum = 0.;
+    double rho = 0.;
+    for (size_t i = 0; i < q.size(); ++i) {
+      sum += w[i] * std::pow(q[i], 3) * d[i];
+      rho += w[i] * std::pow(q[i], 3);
+    }
+    assert(std::fabs(sum / (-4. * rho) - 1.) < 5e-3);
   }
 
   // ── Perturbation-grid quadrature: sum_i w_i q_i^3 = Int q^3 f0 dq = (pi^4/15)/(2pi)^3.

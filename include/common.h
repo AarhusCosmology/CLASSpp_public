@@ -52,12 +52,6 @@ using LensingModulePtr        = std::shared_ptr<const LensingModule>;
 #define _MAX_IT_ \
   10000 /**< default maximum number of iterations in conditional loops (to avoid infinite loops) */
 
-#define _QUADRATURE_MAX_ \
-  250 /**< maximum allowed number of abssices in quadrature integral estimation */
-
-#define _QUADRATURE_MAX_BG_ \
-  800 /**< maximum allowed number of abssices in quadrature integral estimation */
-
 #define _HUGE_ 1.e99
 
 #define _EPSILON_ 1.e-10

@@ -28,16 +28,14 @@ constexpr double kZeta3 = 1.2020569031595942854;
 
 BbnPlasma::BbnPlasma(const BbnPlasmaOptions& options)
     : m_e_(options.electron_mass_mev), qed_(options.qed), u_(options.nodes), w_(options.nodes) {
-  const int nodes    = options.nodes;
-  const double u_max = options.u_max;
-  std::vector<double> mu(nodes);
-  std::vector<double> weight(nodes);
-  quadrature_gauss_legendre(mu.data(), weight.data(), nodes, 1.0e-14);
+  const int nodes           = options.nodes;
+  const double u_max        = options.u_max;
+  const QuadratureRule rule = GaussLegendre(nodes, 1.0e-14);
 
   /* Map the [-1,1] rule onto [0, u_max]. */
   for (int i = 0; i < nodes; ++i) {
-    u_[i] = 0.5 * u_max * (mu[i] + 1.0);
-    w_[i] = 0.5 * u_max * weight[i];
+    u_[i] = 0.5 * u_max * (rule.x[i] + 1.0);
+    w_[i] = 0.5 * u_max * rule.w[i];
   }
 }
 

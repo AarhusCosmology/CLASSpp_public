@@ -120,6 +120,41 @@ void NCDMBaseSpecies::ReadParametersByInstance(FileContent* pfc,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Tabulated distributions
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Beyond its last row a table continues as an exponential with the slope of its last interval:
+ *  the rate -dlnf0/dq. It is 0, and the distribution ends with the table, if the table is zero at
+ *  its end or falls more slowly than 1/q there: a floor has no tail to continue. */
+double NCDMBaseSpecies::TableDecay(const DistributionParams& p) {
+  const int last = p.tablesize - 1;
+  if (last < 1 || !(p.f0[last] > 0.)) {
+    return 0.;
+  }
+  const double decay = (p.f0[last - 1] / p.f0[last] - 1.) / (p.q[last] - p.q[last - 1]);
+  return (decay * p.q[last] > 1.) ? decay : 0.;
+}
+
+/** Where the panels of PsdQuadrature start for a table: at zero, its rows, and steps along the
+ *  exponential tail. Empty without a table. */
+std::vector<double> NCDMBaseSpecies::TableKnots(const DistributionParams& p) {
+  std::vector<double> knots;
+  if (p.tablesize == 0) {
+    return knots;
+  }
+  knots.reserve(p.tablesize + 40);
+  knots.push_back(0.);
+  knots.insert(knots.end(), p.q.begin(), p.q.end());
+  const double decay = TableDecay(p);
+  if (decay > 0.) {
+    for (int i = 1; i <= 30; ++i) {
+      knots.push_back(p.q.back() + 2. * i / decay);
+    }
+  }
+  return knots;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // InitQuadrature
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -132,6 +167,14 @@ void NCDMBaseSpecies::InitQuadrature(const NcdmSettings& settings) {
   if (got_file_) {
     ReadTwoColumns(psd_file_, pbadist.q, pbadist.f0);
     pbadist.tablesize = static_cast<int>(pbadist.q.size());
+    for (int i = 0; i < pbadist.tablesize; ++i) {
+      class_test_severe(pbadist.q[i] < 0. || (i > 0 && !(pbadist.q[i] > pbadist.q[i - 1])),
+                        "%s: the momenta in the first column must be positive and increase from "
+                        "row to row, unlike q = %g in row %d",
+                        psd_file_.c_str(),
+                        pbadist.q[i],
+                        i + 1);
+    }
     pbadist.d2f0.resize(pbadist.tablesize);
     array_spline_table_lines(pbadist.q.data(),
                              pbadist.tablesize,
@@ -154,68 +197,61 @@ void NCDMBaseSpecies::InitQuadrature(const NcdmSettings& settings) {
 
   normalise_drivers_ = settings.normalise_drivers;
 
-  // Handle perturbation quadrature
   dlnf0_dlnq_cut_ = 0.;
-  if (quadrature_strategy_ == qm_auto) {
-    q_.resize(_QUADRATURE_MAX_);
-    w_.resize(_QUADRATURE_MAX_);
-    int q_size;
-    get_qsampling(q_.data(),
-                  w_.data(),
-                  &q_size,
-                  _QUADRATURE_MAX_,
-                  settings.tol_ncdm,
-                  pbadist.q.data(),
-                  pbadist.tablesize,
-                  TestFunction,
-                  distribution_function);
-    q_.resize(q_size);
-    w_.resize(q_size);
-
-    q_bg_.resize(_QUADRATURE_MAX_BG_);
-    w_bg_.resize(_QUADRATURE_MAX_BG_);
-    int q_size_bg;
-    get_qsampling(q_bg_.data(),
-                  w_bg_.data(),
-                  &q_size_bg,
-                  _QUADRATURE_MAX_BG_,
-                  settings.tol_ncdm_bg,
-                  pbadist.q.data(),
-                  pbadist.tablesize,
-                  TestFunction,
-                  distribution_function);
-    q_bg_.resize(q_size_bg);
-    w_bg_.resize(q_size_bg);
-  }
-  else {
-    // Manual sampling
-    q_.resize(input_q_size_);
-    w_.resize(input_q_size_);
-    std::vector<double> dq(input_q_size_);
-    get_qsampling_manual(q_.data(),
-                         w_.data(),
-                         dq.data(),
-                         input_q_size_,
-                         qmax_,
-                         static_cast<enum quadrature_method>(quadrature_strategy_),
-                         distribution_function,
-                         gb);
-    if (quadrature_strategy_ == qm_trapz) {
-      dlnf0_dlnq_cut_ = -q_.back() / dq.back();
+  if (quadrature_strategy_ == qm_auto || quadrature_strategy_ == qm_PSD) {
+    // Gauss rules of the distribution itself, which bring their own d ln f0/d ln q.
+    PsdQuadrature quadrature(distribution_function, TableKnots(pbadist));
+    PsdRule rule;
+    PsdRule rule_bg;
+    if (quadrature_strategy_ == qm_PSD) {
+      rule    = quadrature.FixedRule(input_q_size_);
+      rule_bg = quadrature.FixedRule(input_q_size_bg_);
     }
+    else if (settings.tol_ncdm == settings.tol_ncdm_bg) {
+      // Equal tolerances ask for one grid, which a decaying species needs.
+      rule    = quadrature.AdaptiveRule(settings.tol_ncdm, PsdQuadrature::Use::Both);
+      rule_bg = rule;
+    }
+    else {
+      rule    = quadrature.AdaptiveRule(settings.tol_ncdm, PsdQuadrature::Use::Perturbations);
+      rule_bg = quadrature.AdaptiveRule(settings.tol_ncdm_bg, PsdQuadrature::Use::Background);
+    }
+    q_          = std::move(rule.q);
+    w_          = std::move(rule.w);
+    dlnf0_dlnq_ = std::move(rule.dlnf0_dlnq);
+    q_bg_       = std::move(rule_bg.q);
+    w_bg_       = std::move(rule_bg.w);
 
-    q_bg_.resize(input_q_size_bg_);
-    w_bg_.resize(input_q_size_bg_);
-    std::vector<double> dq_bg_dummy(input_q_size_bg_);
-    get_qsampling_manual(q_bg_.data(),
-                         w_bg_.data(),
-                         dq_bg_dummy.data(),
-                         input_q_size_bg_,
-                         qmax_,
-                         static_cast<enum quadrature_method>(quadrature_strategy_),
-                         distribution_function,
-                         gb);
+    SetDegAndFactor(deg_);
+    return;
   }
+
+  class_test_severe(input_q_size_ < 2 || input_q_size_bg_ < 1,
+                    "quadrature_strategy = %d needs at least 2 momenta_bins, for the slope of the "
+                    "distribution function, and 1 of momenta_bins_bg; got %d and %d",
+                    quadrature_strategy_,
+                    input_q_size_,
+                    input_q_size_bg_);
+
+  // Rules with given nodes: the distribution function goes into the weights.
+  const auto sample = [&](int n, std::vector<double>& q, std::vector<double>& w) {
+    QuadratureRule rule =
+        ManualRule(static_cast<quadrature_method>(quadrature_strategy_), n, qmax_, gb);
+    q                    = std::move(rule.x);
+    w                    = std::move(rule.w);
+    const double last_dq = w.back();
+    for (int i = 0; i < n; ++i) {
+      double f0;
+      DistributionFunction(&pbadist, q[i], &f0);
+      w[i] *= f0;
+    }
+    return last_dq;
+  };
+  const double last_dq = sample(input_q_size_, q_, w_);
+  if (quadrature_strategy_ == qm_trapz) {
+    dlnf0_dlnq_cut_ = -q_.back() / last_dq;
+  }
+  sample(input_q_size_bg_, q_bg_, w_bg_);
 
   // Compute dlnf0_dlnq_
   dlnf0_dlnq_.resize(q_.size());
@@ -286,11 +322,8 @@ void NCDMBaseSpecies::DistributionFunction(DistributionParams* p, double q, doub
       *f0 = p->f0[0];
     }
     else if (q > p->q[lastidx]) {
-      double qlast   = p->q[lastidx];
-      double f0last  = p->f0[lastidx];
-      double dqlast  = qlast - p->q[lastidx - 1];
-      double df0last = f0last - p->f0[lastidx - 1];
-      *f0            = f0last * exp(-(qlast - q) * df0last / f0last / dqlast);
+      const double decay = TableDecay(*p);
+      *f0                = (decay > 0.) ? p->f0[lastidx] * exp(-decay * (q - p->q[lastidx])) : 0.;
     }
     else {
       array_interpolate_spline(p->q.data(),
@@ -305,27 +338,9 @@ void NCDMBaseSpecies::DistributionFunction(DistributionParams* p, double q, doub
     }
   }
   else {
-    *f0 = sp->EvaluatePsdAnalytic(q);
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// TestFunction
-// ─────────────────────────────────────────────────────────────────────────────
-
-void NCDMBaseSpecies::TestFunction(double q, double* test) {
-  double c = 2.0 / (3.0 * _zeta3_);
-  double d = 120.0 / (7.0 * pow(_PI_, 4));
-  double e = 2.0 / (45.0 * _zeta5_);
-  *test    = pow(2.0 * _PI_, 3) / 6.0 * (c * q * q - d * q * q * q - e * q * q * q * q);
-
-  // The original polynomial exactly tests massless and non-relativistic
-  // moments, but a low-order FD Gaussian rule can integrate it exactly while
-  // still undersampling the relativistic/non-relativistic transition in the
-  // perturbation hierarchy. Weight the selector by an intermediate-energy
-  // factor so the automatic grid also samples that transition.
-  if (q > 0.) {
-    *test *= std::sqrt(q * q + 0.5) / q;
+    // From this class's own constructor this is the Fermi-Dirac distribution, as intended: a
+    // subclass with another one defers InitQuadrature (DeferInit).
+    *f0 = sp->EvaluatePsdAnalytic(q);  // NOLINT(clang-analyzer-optin.cplusplus.VirtualCall)
   }
 }
 

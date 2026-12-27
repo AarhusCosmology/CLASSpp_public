@@ -444,7 +444,8 @@ class NCDMBaseSpecies : public BaseSpecies {
                           double* pseudo_p) const;
 
   static void DistributionFunction(DistributionParams* p, double q, double* f0);
-  static void TestFunction(double q, double* test);
+  static double TableDecay(const DistributionParams& p);
+  static std::vector<double> TableKnots(const DistributionParams& p);
 
  protected:
   /* The quadrature from the instance's keys; a DeferInit subclass may give its own defaults

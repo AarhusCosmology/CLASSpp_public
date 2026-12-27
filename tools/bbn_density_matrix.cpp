@@ -332,12 +332,10 @@ class Solver {
     /* The electron quadrature of the annihilation terms: Gauss-Legendre on [0, 1], for each of
        at most three pieces; without it the electron momentum is on the nodes. */
     if (in.annihilation_points > 0) {
-      std::vector<double> mu(in.annihilation_points);
-      std::vector<double> weight(in.annihilation_points);
-      quadrature_gauss_legendre(mu.data(), weight.data(), in.annihilation_points, 1.0e-15);
+      const QuadratureRule rule = GaussLegendre(in.annihilation_points, 1.0e-15);
       for (int g = 0; g < in.annihilation_points; ++g) {
-        an_t_.push_back(0.5 * (mu[g] + 1.0));
-        an_w_.push_back(0.5 * weight[g]);
+        an_t_.push_back(0.5 * (rule.x[g] + 1.0));
+        an_w_.push_back(0.5 * rule.w[g]);
       }
       an_slots_ = 3 * in.annihilation_points;
     }
@@ -1576,14 +1574,11 @@ void NeutrinoMomentumGrid(int n_nodes,
                     n_nodes);
   /* The rule of n points (weight y^3 e^-y), with the weights of int dy y^3 g(y), and how many
      of its nodes lie below y_max: a count that never falls as n grows. */
-  std::vector<double> x;
-  std::vector<double> w;
-  const auto rule = [&x, &w, y_max](int n) {
-    x.assign(n, 0.0);
-    w.assign(n, 0.0);
-    compute_Laguerre(x.data(), w.data(), n, 3.0, true);
+  QuadratureRule rule;
+  const auto nodes_below = [&rule, y_max](int n) {
+    rule      = GaussLaguerre(n, 3.0, true);
     int below = 0;
-    while (below < n && x[below] <= y_max) {
+    while (below < n && rule.x[below] <= y_max) {
       ++below;
     }
     return below;
@@ -1592,7 +1587,7 @@ void NeutrinoMomentumGrid(int n_nodes,
      bisection. */
   int lo = n_nodes - 1; /* too few */
   int hi = n_nodes;
-  while (rule(hi) < n_nodes) {
+  while (nodes_below(hi) < n_nodes) {
     lo  = hi;
     hi *= 2;
     class_test_severe(hi > 100000,
@@ -1600,13 +1595,13 @@ void NeutrinoMomentumGrid(int n_nodes,
                       n_nodes,
                       y_max);
   }
-  hi = bisect_index(lo, hi, [&](int n) { return rule(n) >= n_nodes; });
-  rule(hi);
-  y->assign(x.begin(), x.begin() + n_nodes);
-  w_y3->assign(w.begin(), w.begin() + n_nodes);
+  hi = bisect_index(lo, hi, [&](int n) { return nodes_below(n) >= n_nodes; });
+  nodes_below(hi);
+  y->assign(rule.x.begin(), rule.x.begin() + n_nodes);
+  w_y3->assign(rule.w.begin(), rule.w.begin() + n_nodes);
   w_plain->resize(n_nodes);
   for (int i = 0; i < n_nodes; ++i) {
-    (*w_plain)[i] = (*w_y3)[i] / (x[i] * x[i] * x[i]);
+    (*w_plain)[i] = (*w_y3)[i] / (rule.x[i] * rule.x[i] * rule.x[i]);
   }
 }
 

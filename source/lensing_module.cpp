@@ -10,6 +10,7 @@
 #include <numeric>
 
 #include "errors.h"
+#include "quadrature.h"
 #include "spectra_module.h"
 #include "thread_pool.h"
 #include "wigner_d.h"
@@ -203,7 +204,9 @@ void LensingModule::lensing_init() {
   std::vector<double> w8(num_mu - 1);
 
   if (ppr->accurate_lensing) {
-    quadrature_gauss_legendre(mu.data(), w8.data(), num_mu - 1, ppr->tol_gauss_legendre);
+    QuadratureRule rule = GaussLegendre(num_mu - 1, ppr->tol_gauss_legendre);
+    std::copy(rule.x.begin(), rule.x.end(), mu.begin());
+    w8 = std::move(rule.w);
   }
   else {
     /* Equidistant sum over theta on [0,pi/16], of the difference with the unlensed correlation
