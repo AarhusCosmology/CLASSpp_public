@@ -81,6 +81,12 @@ the "Show Source" link in its right-hand sidebar and change the parameters.
 - [Dark matter annihilation](../tutorials/varying_pann)
 - [Reionization](reionization): the optical depth, and the shape of the history.
 
+## Geometry and initial conditions
+
+- [A curved universe](curvature): and why the CMB alone cannot measure it.
+- [Isocurvature](isocurvature): other ways for the fluctuations to begin.
+- [Inflation](inflation): from the slope of a potential to gravitational waves.
+
 ```{toctree}
 :hidden:
 
@@ -114,4 +120,7 @@ varying_constants
 baryon_clumping
 modified_recombination
 reionization
+curvature
+isocurvature
+inflation
 ```
