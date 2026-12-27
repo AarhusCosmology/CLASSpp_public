@@ -21,6 +21,11 @@ CURATED = {
         ("cl_st", "cl_ST.ipynb", []),
     ],
     "models": [
+        ("interacting_ncdm", "self_interacting_neutrinos.ipynb", []),
+        ("majoron", "majoron.ipynb", []),
+        ("decaying_neutrinos", "decaying_neutrinos.ipynb", []),
+        ("thermal_axion", "thermal_axion.ipynb", []),
+        ("greybody", "greybody.ipynb", []),
         ("self_interacting_dr", "self_interacting_dr.ipynb", []),
         ("idm_dr", "idm_dr.ipynb", []),
         ("wzdr", "wzdr.ipynb", []),
@@ -30,7 +35,6 @@ CURATED = {
         ("axion_species", "370-axion-species.ipynb", []),
         ("dcdm_wdm", "dcdm-wdm-massive-decay-products.ipynb",
          ["dcdm_wdm_fig3_9models.py"]),
-        ("interacting_ncdm", "173-Interacting_NCDM.ipynb", []),
         ("ppf_dark_energy", "Thomas_PPF.ipynb", []),
     ],
     "showcases": [

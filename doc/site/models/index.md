@@ -7,7 +7,14 @@ the "Show Source" link in its right-hand sidebar and change the parameters.
 ## Neutrinos and thermal relics
 
 - [Massive neutrinos](../tutorials/neutrinohierarchy): the mass hierarchies.
-- [Self-interacting neutrinos](interacting_ncdm)
+- [Self-interacting neutrinos](interacting_ncdm): a new force that keeps
+  neutrinos from streaming freely.
+- [Neutrinos and the majoron](majoron): neutrinos that stop streaming for a
+  while, around recombination.
+- [Decaying neutrinos](decaying_neutrinos): how a decay hides a neutrino mass.
+- [Thermal axions](thermal_axion): hot dark matter that decoupled early.
+- [Warm dark matter with a grey-body distribution](greybody): which property of
+  the particles decides where the power spectrum is cut off.
 
 ## Dark radiation
 
@@ -46,6 +53,10 @@ the "Show Source" link in its right-hand sidebar and change the parameters.
 :hidden:
 
 interacting_ncdm
+majoron
+decaying_neutrinos
+thermal_axion
+greybody
 self_interacting_dr
 idm_dr
 wzdr
