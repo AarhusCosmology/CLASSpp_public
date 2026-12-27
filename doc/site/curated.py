@@ -33,8 +33,9 @@ CURATED = {
         ("dr_psd", "dr_psd.ipynb", []),
         ("varying_constants", "varying_constants.ipynb", []),
         ("axion_species", "370-axion-species.ipynb", []),
-        ("dcdm_wdm", "dcdm-wdm-massive-decay-products.ipynb",
-         ["dcdm_wdm_fig3_9models.py"]),
+        ("dcdm", "dcdm.ipynb", []),
+        ("dcdm_wdm", "dcdm_wdm.ipynb", []),
+        ("dcdm_wdm_dr", "dcdm_wdm_dr.ipynb", []),
         ("ppf_dark_energy", "Thomas_PPF.ipynb", []),
     ],
     "showcases": [

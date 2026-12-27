@@ -32,7 +32,11 @@ the "Show Source" link in its right-hand sidebar and change the parameters.
 
 ## Decaying dark matter
 
-- [Dark matter decaying to massive daughters](dcdm_wdm)
+- [To dark radiation](dcdm): a part of the dark matter disappears.
+- [To massive daughters](dcdm_wdm): decay products that fly out of the
+  structures they were born in.
+- [To a warm and a massless daughter](dcdm_wdm_dr): the model that was made for
+  the S8 tension.
 
 ## Dark energy
 
@@ -62,7 +66,9 @@ idm_dr
 wzdr
 hot_nede
 dr_psd
+dcdm
 dcdm_wdm
+dcdm_wdm_dr
 ppf_dark_energy
 axion_species
 varying_constants
