@@ -33,7 +33,7 @@ jobs:
 
   conclude:
     runs-on: [self-hosted, linux]
-    needs: [nose_tests_lvl3, valgrind-wide-and-shallow, valgrind-narrow-and-deep]
+    needs: [nose_tests_lvl3, sanitizer, valgrind-wide-and-shallow, valgrind-narrow-and-deep]
     steps:
     # The commit the tests ran on, not master as it is now: a merge during a long
     # Valgrind run must not reach the public repository untested.
@@ -173,6 +173,59 @@ jobs:
         path: main_class/python/faulty_figs
         if-no-files-found: ignore
 
+  # AddressSanitizer and UndefinedBehaviorSanitizer, on every scenario of level 3 in both gauges. They
+  # see accesses out of bounds on the stack and in static arrays, and undefined arithmetic, which
+  # Valgrind does not; Valgrind sees reads of uninitialised memory, which they do not.
+  sanitizer:
+    runs-on: [self-hosted, linux, heavy]
+    needs: iftest
+    if: needs.iftest.outputs.should_run
+    timeout-minutes: 360
+    steps:
+    - name: Checkout 🛎️
+      uses: actions/checkout@v7
+      with:
+        path: main_class
+    # Lives in RUNNER_TEMP, which the runner empties after the job; see build.yml.
+    - name: Create virtual Python environment
+      run: |
+        python -m venv "$RUNNER_TEMP/venv"
+        echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+        "$RUNNER_TEMP/venv/bin/python" -m pip install --upgrade pip
+        "$RUNNER_TEMP/venv/bin/python" -m pip install --group main_class/pyproject.toml:test
+    # The .ini files are written with an ordinary classy, which test_class.py imports.
+    - name: Generate input files
+      run: |
+        cd main_class && pip install . && cd python
+        TEST_LEVEL=3 python -m pytest -m dump_ini_files -k test_sanitizer test_class.py
+    - name: make
+      run: |
+        cd main_class
+        flags="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g1"
+        cmake -S . -B build/sanitizer -DCLASS_FAST_MATH=OFF -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags"
+        cmake --build build/sanitizer --target class --parallel
+    - name: AddressSanitizer and UndefinedBehaviorSanitizer 🤖
+      env:
+        UBSAN_OPTIONS: print_stacktrace=1
+        # Looking for pointers to the stack of a function that has returned makes a run ten times slower.
+        ASAN_OPTIONS: detect_stack_use_after_return=0
+      run: |
+        cd main_class/python/faulty_figs
+        mkdir -p output sanitizer_output
+        cp ../../class .
+        find . -name "*.ini" -type f -print0 | xargs -0 -I {} -n 1 -P 6 bash -c ': \
+          && printf "\nk_step_sub = 10.0\nk_step_super = 0.4\nk_per_decade_for_pk = 2\nk_per_decade_for_bao = 5\n" >> {}'
+        find . -name "*.ini" -type f -print0 | xargs -0 -I {} -n 1 -P 6 bash -c ': \
+          && (OMP_NUM_THREADS=2 ./class {} &> {}.out && echo {} "...ok") \
+          || (echo {} "...fail" && cp {}* sanitizer_output && exit 3)'
+    - name: Upload errors 📤
+      if: success() || failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: SanitizerOutput
+        path: main_class/python/faulty_figs/sanitizer_output
+        if-no-files-found: ignore
+
   valgrind-wide-and-shallow:
     runs-on: [self-hosted, linux, heavy, private]
     needs: iftest
@@ -195,7 +248,7 @@ jobs:
     - name: Generate input files
       run: |
         cd main_class/python
-        TEST_LEVEL=3 CLASS_VERBOSE=1 python -m pytest -m dump_ini_files test_class.py
+        TEST_LEVEL=3 CLASS_VERBOSE=1 python -m pytest -m dump_ini_files -k test_Valgrind test_class.py
     - name: Valgrind 🤖
       run: |
         cd main_class/python/faulty_figs
@@ -237,7 +290,7 @@ jobs:
     - name: Generate input files
       run: |
         cd main_class/python
-        TEST_LEVEL=1 CLASS_VERBOSE=1 python -m pytest -m dump_ini_files test_class.py
+        TEST_LEVEL=1 CLASS_VERBOSE=1 python -m pytest -m dump_ini_files -k test_Valgrind test_class.py
     - name: Valgrind 🤖
       run: |
         cd main_class/python/faulty_figs

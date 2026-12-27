@@ -614,15 +614,19 @@ void DrPsdSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayou
                                                  const PerturbIcContext& ctx) {
   const auto& layout     = static_cast<const NCDMBaseSpecies::PerturbLayout&>(base);
   const double* pvecback = ctx.ppw->pvecback.data();
-  // epsilon = q
-  auto shift = [&](int j, double rate, double g) {
+  // epsilon = q. On its own, without a decaying parent, the species has no collisions and
+  // publishes no rate.
+  const bool collisions = index_bg_dfdtau_ >= 0;
+  auto shift            = [&](int j, double rate, double g) {
     y[layout.index_per_q[j]]     += ctx.alpha * (rate + ctx.a_prime_over_a * g);
     y[layout.index_per_q[j] + 1] -= ctx.k * ctx.alpha / 3. * g;
   };
   if (reduced()) {
     double rate[kMaxReducedMoments] = {0.};
     double g[kMaxReducedMoments]    = {0.};
-    ReducedColumn(pvecback + index_bg_dfdtau_, rate);
+    if (collisions) {
+      ReducedColumn(pvecback + index_bg_dfdtau_, rate);
+    }
     ReducedDriver(pvecback, g);
     for (int j = 0; j < layout.q_size; ++j) {
       shift(j, rate[j], g[j]);
@@ -630,7 +634,8 @@ void DrPsdSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayou
     return;
   }
   for (int iq = 0; iq < layout.q_size; ++iq) {
-    shift(iq, pvecback[index_bg_dfdtau_ + bg_index(iq)], pvecback[index_bg_dfdlnq_ + bg_index(iq)]);
+    const double rate = collisions ? pvecback[index_bg_dfdtau_ + bg_index(iq)] : 0.;
+    shift(iq, rate, pvecback[index_bg_dfdlnq_ + bg_index(iq)]);
   }
 }
 

@@ -11,55 +11,10 @@ pytest test_class.py
 The environment variables below choose how many scenarios run and what they
 are compared with. "-m test_scenario" selects the scenarios alone.
 
-When adding a new input parameter to CLASS, you
-should also include tests of this new input. You will be in one of the
-two cases:
-1:  The new input is supposed to be compatible with any existing input.
-    This is the standard case when adding a new species for instance.
-2:  The new input is incompatible with one of the existing inputs. This
-    would be the case if you have added (or just want to test) some other
-    value of an already defined parameter. (Maybe you have allowed for
-    negative mass neutrinos and you want to test CLASS using a negative mass.)
-
-In case 1, you must add an entry in the CLASS_INPUT dictionary:
-CLASS_INPUT['Mnu'] = (
-    [{'N_eff': 0.0, 'N_ncdm': 1, 'm_ncdm': 0.06, 'deg_ncdm': 3.0},
-     {'N_eff': 1.5, 'N_ncdm': 1, 'm_ncdm': 0.03, 'deg_ncdm': 1.5}],
-    'normal')
-The key 'Mnu' is not being used in the code, so its purpose is just to
-describe the entry to the reader.
-the value is a 2-tuple where the first entry [{},{},...,{}] is an array of
-dictionaries containg the actual input to CLASS. The second entry is a keyword
-which can be either 'normal' or 'power'. It tells the script how this input
-will be combined with other inputs.
-
-What does 'normal' and 'power' mean?
-If an entry has the 'power' keyword, it will be combined with any other entry.
-If an entry has the 'normal' keyword, it will not be combined with any other
-entry having the 'normal' keyword, but it will be combined with all entries
-carrying the 'power keyword.
-Beware that the number of tests grow a lot when using the 'power' keyword.
-
-In case 2, you should find the relevant entry and just add a new dictionary
-to the array. E.g. if you want to test some negative mass model you should add
-{'N_ncdm': 1, 'm_ncdm': -0.1, 'deg_ncdm': 1.0}
-
-How are default parameters handled?
-Any input array implicitly contains the empty dictionary. That means that if
-Omega_k:0.0 is the default value, writing
-CLASS_INPUT['Curvature'] = (
-    [{'Omega_k': 0.01},
-     {'Omega_k': -0.01}],
-    'normal')
-will test the default value Omega_k=0.0 along with the two specified models.
-
-How to deal with inconsistent input?
-Sometimes a specific feature requires the presence of another input parameter.
-For instance, if we ask for tensor modes we must have temperature and/or
-polarisation in the output. If not, CLASS is supposed to fail during the
-evaluation of the input module and return an error message. This fail is the
-correct behaviour of CLASS. To implement such a case, modify the function
-has_incompatible_input(self)
+The scenarios are in scenarios.py. When adding a species or an input parameter
+to CLASS, add an entry to MODELS there: the pull request then compares it with
+master, and the nightly runs it in both gauges, under Valgrind and under
+AddressSanitizer. test_scenarios.py fails when a species has no entry.
 
 Comparing output: When the flag 'COMPARE_OUTPUT_GAUGE' is set to true, the code will
 rerun CLASS for each case under Newtonian gauge and then compare Cl's and
@@ -84,13 +39,14 @@ from classy import CosmoSevereError, Table
 from classy import CosmoComputationError
 from math import log10
 from parameterized import parameterized
+import scenarios
 
 # Customise test by reading environment variables
 CLASS_VERBOSE = bool(int(os.getenv('CLASS_VERBOSE', '0'))) # Print output from CLASS?
 COMPARE_OUTPUT_GAUGE = bool(int(os.getenv('COMPARE_OUTPUT_GAUGE', '0'))) # Compare synchronous and Newtonian gauge outputs?
 COMPARE_OUTPUT_REF = bool(int(os.getenv('COMPARE_OUTPUT_REF', '0'))) # Compare classy with classyref?
-POWER_ALL = bool(int(os.getenv('POWER_ALL', '0'))) # Combine every extension with each other? (Very slow!)
 TEST_LEVEL = int(os.getenv('TEST_LEVEL', '0')) # 0 <= TEST_LEVEL <= 3
+CAROUSEL = os.getenv('CAROUSEL', '') # A seed: run random combinations of models in place of a TEST_LEVEL
 
 if COMPARE_OUTPUT_REF:
     try:
@@ -109,110 +65,18 @@ COMPARE_PK_RELATIVE_ERROR = 1e-2
 COMPARE_PK_RELATIVE_ERROR_GAUGE = 5*1e-2
 COMPARE_PK_ABSOLUTE_ERROR = 1e-20
 
-# Dictionary of models to test the wrapper against. Each of these scenario will
-# be run against all the possible output choices (nothing, tCl, mPk, etc...),
-# with or without non-linearities.
-# Never input the default value, as this will be **automatically** tested
-# against. Indeed, when not specifying a field, CLASS takes the default input.
-CLASS_INPUT = {}
+# How CLASS refuses an input that it does not know: a parameter, a species type, a species type that has no
+# dotted form, a value of a choice. A pull request that adds one cannot be compared with master.
+UNKNOWN_INPUT = re.compile("did not read input parameter|is not a species type"
+                           "|cannot be declared with '<instance>.type' yet|is not one of '")
 
-CLASS_INPUT['Output_spectra'] = (
-    [{'output': 'mPk', 'P_k_max_1/Mpc': 2},
-     {'output': 'tCl'},
-     {'output': 'tCl pCl lCl'},
-     {'output': 'mPk tCl lCl', 'P_k_max_1/Mpc': 2},
-     {'output': 'nCl sCl'},
-     {'output': 'tCl pCl lCl nCl sCl'}],
-    'power')
-
-CLASS_INPUT['Nonlinear'] = (
-    [{'non linear': 'halofit'}],
-    'power')
-
-CLASS_INPUT['Lensing'] = (
-    [{'lensing': 'yes'}],
-    'power')
-
-if TEST_LEVEL > 0:
-    CLASS_INPUT['Mnu'] = (
-        [{'N_ur': 0.0, 'N_ncdm': 1, 'm_ncdm': 0.06, 'deg_ncdm': 3.0},
-        {'N_ur': 1.5, 'N_ncdm': 1, 'm_ncdm': 0.03, 'deg_ncdm': 1.5}],
-        'normal')
-
-if TEST_LEVEL > 1:
-    CLASS_INPUT['Curvature'] = (
-        [{'Omega_k': 0.01},
-        {'Omega_k': -0.01}],
-        'normal')
-
-    CLASS_INPUT['modes'] = (
-        [{'modes': 't'},
-        {'modes': 's, t'}],
-        'power')
-
-    CLASS_INPUT['Tensor_method'] = (
-        [{'tensor method': 'exact'},
-        {'tensor method': 'photons'}],
-        'power')
-
-    CLASS_INPUT['Scalar_field'] = (
-        [{'Omega_scf': 0.1, 'attractor_ic_scf': 'yes',
-        'scf_parameters': '10, 0, 0, 0'}],
-        'normal')
-
-if TEST_LEVEL > 2:
-    CLASS_INPUT['Isocurvature_modes'] = (
-        [{'ic': 'ad,nid,cdi', 'c_ad_cdi': -0.5}],
-        'normal')
-
-    CLASS_INPUT['Inflation'] = (
-        [{'P_k_ini type': 'inflation_V'},
-        {'P_k_ini type': 'inflation_H'}],
-        'normal')
-
-if POWER_ALL:
-    for key, (models, state) in CLASS_INPUT.items():
-        CLASS_INPUT[key] = (models, 'power')
-
-INPUTPOWER = []
-INPUTNORMAL = [{}]
-for key, (models, state) in CLASS_INPUT.items():
-    if state == 'power':
-        INPUTPOWER.append([{}]+models)
-    else:
-        INPUTNORMAL.extend(models)
-
-    PRODPOWER = list(itertools.product(*INPUTPOWER))
-
-    DICTARRAY = []
-    for normelem in INPUTNORMAL:
-        for powelem in PRODPOWER:  # itertools.product(*modpower):
-            temp_dict = normelem.copy()
-            for elem in powelem:
-                temp_dict.update(elem)
-            DICTARRAY.append(temp_dict)
+SCENARIOS = scenarios.carousel(CAROUSEL) if CAROUSEL else scenarios.scenarios(TEST_LEVEL)
+MEMORY_CHECK_SCENARIOS = scenarios.memory_check_scenarios(TEST_LEVEL)
 
 
-TUPLE_ARRAY = []
-for e in DICTARRAY:
-    TUPLE_ARRAY.append((e, ))
+def name_of_test(testcase_func, param_num, param):
+    return '{}_{:04d}_{}'.format(testcase_func.__name__, int(param_num), parameterized.to_safe_name(param.args[0]))
 
-
-def custom_name_func(testcase_func, param_num, param):
-    special_keys = ['N_ncdm']
-    somekeys = []
-    for key in param.args[0].keys():
-        if key in special_keys:
-            somekeys.append(key)
-        elif 'mega' in key:
-            somekeys.append(key)
-
-    res = '{}_{:04d}_{}'.format(
-        testcase_func.__name__,
-        param_num,
-        parameterized.to_safe_name('_'.join(somekeys))
-    )
-    return res.strip('_')
 
 class TestClass(unittest.TestCase):
     """
@@ -260,73 +124,18 @@ class TestClass(unittest.TestCase):
             self.verbose = {}
         self.scenario = {}
 
-    def has_incompatible_input(self):
-
-        should_fail = False
-
-        # If we have tensor modes, we must have one tensor observable,
-        # either tCl or pCl.
-        if has_tensor(self.scenario):
-            if 'output' not in list(self.scenario.keys()):
-                should_fail = True
-            else:
-                output = self.scenario['output'].split()
-                if 'tCl' not in output and 'pCl' not in output:
-                    should_fail = True
-
-        # If we have specified lensing, we must have lCl in output,
-        # otherwise lensing will not be read (which is an error).
-        if 'lensing' in list(self.scenario.keys()):
-            if 'output' not in list(self.scenario.keys()):
-                should_fail = True
-            else:
-                output = self.scenario['output'].split()
-                if 'lCl' not in output:
-                    should_fail = True
-                elif 'tCl' not in output and 'pCl' not in output:
-                    should_fail = True
-
-        # If we have specified a tensor method, we must have tensors.
-        if 'tensor method' in list(self.scenario.keys()):
-            if not has_tensor(self.scenario):
-                should_fail = True
-
-        # If we have specified non linear, we must have some form of
-        # perturbations output.
-        if 'non linear' in list(self.scenario.keys()):
-            if 'output' not in list(self.scenario.keys()):
-                should_fail = True
-
-        # If we ask for Cl's of lensing potential, we must have scalar modes.
-        if 'output' in list(self.scenario.keys()) and 'lCl' in self.scenario['output'].split():
-            if 'modes' in list(self.scenario.keys()) and self.scenario['modes'].find('s') == -1:
-                should_fail = True
-
-        # If we specify initial conditions (for scalar modes), we must have
-        # perturbations and scalar modes.
-        if 'ic' in list(self.scenario.keys()):
-            if 'modes' in list(self.scenario.keys()) and self.scenario['modes'].find('s') == -1:
-                should_fail = True
-            if 'output' not in list(self.scenario.keys()):
-                should_fail = True
-
-        # If we use inflation module, we must have scalar modes,
-        # tensor modes, no vector modes and we should only have adiabatic IC:
-        if 'P_k_ini type' in list(self.scenario.keys()) and self.scenario['P_k_ini type'].find('inflation') != -1:
-            if 'modes' not in list(self.scenario.keys()):
-                should_fail = True
-            else:
-                if self.scenario['modes'].find('s') == -1:
-                    should_fail = True
-                if self.scenario['modes'].find('v') != -1:
-                    should_fail = True
-                if self.scenario['modes'].find('t') == -1:
-                    should_fail = True
-            if 'ic' in list(self.scenario.keys()) and self.scenario['ic'].find('i') != -1:
-                should_fail = True
-
-
-        return should_fail
+    def assert_finite(self, cosmo):
+        """compare_output() takes two NaNs for equal."""
+        spectra = {}
+        for elem in ('raw_cl', 'lensed_cl'):
+            try:
+                spectra.update({f'{elem} {key}': value for key, value in getattr(cosmo, elem)().items()})
+            except CosmoSevereError:  # not computed
+                pass
+        if 'mPk' in self.scenario.get('output', ''):
+            spectra['pk'] = [cosmo.pk(k, 0) for k in np.logspace(-2, log10(self.scenario['P_k_max_1/Mpc']), 50)]
+        for name, values in spectra.items():
+            self.assertTrue(np.all(np.isfinite(values)), f'{name} is not finite')
 
     def compare_output(self, reference, reference_name, candidate, candidate_name, rtol_cl, rtol_pk):
         status_pass = True
@@ -462,35 +271,32 @@ class TestClass(unittest.TestCase):
         # Store parameters (contained in self.scenario) to text file
         self.store_ini_file(path)
 
-def has_tensor(input_dict):
-    if 'modes' in list(input_dict.keys()):
-        if input_dict['modes'].find('t') != -1:
-            return True
-    else:
-        return False
-    return False
-
 @pytest.mark.dump_ini_files
 class DumpIniFiles(TestClass):
-    @parameterized.expand(TUPLE_ARRAY, doc_func=custom_name_func, custom_name_func=custom_name_func)
-    def test_Valgrind(self, inputdict):
-        """Dump files"""
-        self.scenario.update(inputdict)
-        self.name = self._testMethodName
-        if self.has_incompatible_input():
-            return
-        path = os.path.join(self.faulty_figs_path, self.name)
-        self.store_ini_file(path)
-        self.scenario.update({'gauge':'Newtonian'})
-        self.store_ini_file(path + 'N')
+    """Writes the .ini files that the nightly runs under Valgrind (test_Valgrind) and under
+    AddressSanitizer (test_sanitizer: every scenario of the TEST_LEVEL, both gauges)."""
+
+    def dump(self, scenario):
+        self.scenario.update(scenario)
+        self.store_ini_file(os.path.join(self.faulty_figs_path, self._testMethodName))
+
+    @parameterized.expand(MEMORY_CHECK_SCENARIOS.items(), name_func=name_of_test)
+    def test_Valgrind(self, _, scenario):
+        self.dump(scenario)
+
+    @parameterized.expand([(name + suffix, dict(scenario, **gauge)) for name, scenario in SCENARIOS.items()
+                           if not scenarios.is_incompatible(scenario)
+                           for suffix, gauge in (('', {}), ('_N', {'gauge': 'newtonian'}))], name_func=name_of_test)
+    def test_sanitizer(self, _, scenario):
+        self.dump(scenario)
 
 
 @pytest.mark.test_scenario
 class TestScenario(TestClass):
-    @parameterized.expand(TUPLE_ARRAY, doc_func=custom_name_func, custom_name_func=custom_name_func)
-    def test_scenario(self, inputdict):
+    @parameterized.expand(SCENARIOS.items(), name_func=name_of_test)
+    def test_scenario(self, _, scenario):
         """Test scenario"""
-        self.scenario.update(inputdict)
+        self.scenario.update(scenario)
         self.name = self._testMethodName
         self.cosmo.set(dict(itertools.chain(self.verbose.items(), self.scenario.items())))
 
@@ -502,17 +308,20 @@ class TestScenario(TestClass):
             'sCl': ['lens[1]-lens[1]'],
         }
 
-        # 'lensing' is always set to yes. Therefore, trying to compute 'tCl' or
-        # 'pCl' will fail except if we also ask for 'lCl'.
-        if self.has_incompatible_input():
+        if scenarios.is_incompatible(self.scenario):
             self.assertRaises(CosmoSevereError, self.cosmo.compute)
             return
-        else:
+        try:
             self.cosmo.compute()
+        except CosmoSevereError as e:
+            if not CAROUSEL:
+                raise
+            self.skipTest('CLASS refuses the combination: ' + ' '.join(str(e).split()))
 
         self.assertTrue(
             self.cosmo.state,
             "Class failed to go through all __init__ methods")
+        self.assert_finite(self.cosmo)
         # Depending
         if 'output' in self.scenario.keys():
             # Positive tests of raw cls
@@ -541,8 +350,9 @@ class TestScenario(TestClass):
             self.cosmo_newt.set(dict(self.verbose, **self.scenario))
             self.cosmo_newt.set({'gauge': 'newtonian'})
             self.cosmo_newt.compute()
+            self.assert_finite(self.cosmo_newt)
 
-        if COMPARE_OUTPUT_GAUGE:
+        if COMPARE_OUTPUT_GAUGE and not scenarios.gauges_differ(self.scenario):
             # Compare synchronous and Newtonian gauge
             self.assertTrue(
                 self.cosmo_newt.state,
@@ -553,21 +363,18 @@ class TestScenario(TestClass):
 
         if COMPARE_OUTPUT_REF:
             # Compute reference models in both gauges and compare
-            cosmo_ref = classyref.Class()
-            cosmo_ref.set(dict(self.verbose, **self.scenario))
-            cosmo_ref.compute()
-            status = self.compare_output(cosmo_ref, "Reference", self.cosmo, 'Synchronous', COMPARE_CL_RELATIVE_ERROR, COMPARE_PK_RELATIVE_ERROR)
-            assert status, 'Reference comparison failed in Synchronous gauge!'
-
-            # Mainline CLASS has the historical incomplete Newtonian scalar
-            # KG equation, so it is not a valid Newtonian reference for scf.
-            if 'Omega_scf' not in self.scenario:
+            for gauge, candidate in (('Synchronous', self.cosmo), ('Newtonian', self.cosmo_newt)):
                 cosmo_ref = classyref.Class()
                 cosmo_ref.set(dict(self.verbose, **self.scenario))
-                cosmo_ref.set({'gauge': 'newtonian'})
-                cosmo_ref.compute()
-                status = self.compare_output(cosmo_ref, "Reference", self.cosmo_newt, 'Newtonian', COMPARE_CL_RELATIVE_ERROR, COMPARE_PK_RELATIVE_ERROR)
-                assert status, 'Reference comparison failed in Newtonian gauge!'
+                cosmo_ref.set({'gauge': gauge.lower()})
+                try:
+                    cosmo_ref.compute()
+                except classyref.CosmoSevereError as e:
+                    if not UNKNOWN_INPUT.search(str(e)):
+                        raise
+                    self.skipTest('ran, but not compared: an input that master does not know. ' + ' '.join(str(e).split()))
+                status = self.compare_output(cosmo_ref, "Reference", candidate, gauge, COMPARE_CL_RELATIVE_ERROR, COMPARE_PK_RELATIVE_ERROR)
+                assert status, f'Reference comparison failed in {gauge} gauge!'
 
 
 class TestReviewRegressions(TestClass):
@@ -595,6 +402,19 @@ class TestReviewRegressions(TestClass):
         with self.assertRaises(CosmoSevereError) as ctx:
             self.cosmo.compute()
         self.assertIn(message, str(ctx.exception))
+
+    @parameterized.expand([
+        ('parameter', {'not_a_parameter': 1}),
+        ('species_type', {'x.type': 'not_a_species', 'x.m': 0.1}),
+        ('species_without_dotted_form', {'x.type': 'scalar_tensor'}),
+        ('parameter_of_a_species', {'x.type': 'ncdm_axion', 'x.m': 0.5, 'x.gstar_dec': 30, 'x.not_a_field': 1}),
+        ('value_of_a_choice', {'P_k_ini type': 'not_a_spectrum'}),
+    ])
+    def test_unknown_input_is_recognised(self, _, scenario):
+        """The comparison with master skips what master does not know by the text of its error."""
+        self.cosmo.set(dict(self.verbose, **{'output': 'tCl', **scenario}))
+        with self.assertRaisesRegex(CosmoSevereError, UNKNOWN_INPUT):
+            self.cosmo.compute()
 
     def test_capitalised_yes_switches_on_extra_transfers(self):
         """'Nbody gauge transfer functions' and 'extra metric transfer functions'

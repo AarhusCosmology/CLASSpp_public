@@ -1,0 +1,63 @@
+name: Carousel
+
+# Random combinations of two or three models of python/scenarios.py, new ones every night, in both
+# gauges. It looks for old bugs in combinations that nobody has tried, so a red run says nothing about
+# the last commits, and does not hold back the nightly's push to CLASSpp_public or the release.
+on:
+  schedule:
+    - cron: '0 1 * * *'  # Daily at UTC 01:00
+  # By hand, with a seed of your own or that of an earlier run:
+  # gh workflow run carousel.yml --ref master -f seed=20261227
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 'Seed (default: the date)'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  carousel:
+    # CLASSpp_public receives this file with master, but has no self-hosted runners.
+    if: github.repository == 'AarhusCosmology/CLASSpp'
+    runs-on: [self-hosted, linux, heavy]
+    timeout-minutes: 180
+    steps:
+    - name: Checkout 🛎️
+      uses: actions/checkout@v7
+      with:
+        path: main_class
+    # Lives in RUNNER_TEMP, which the runner empties after the job; see build.yml.
+    - name: Create virtual Python environment
+      run: |
+        python -m venv "$RUNNER_TEMP/venv"
+        echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+        "$RUNNER_TEMP/venv/bin/python" -m pip install --upgrade pip
+        "$RUNNER_TEMP/venv/bin/python" -m pip install --group main_class/pyproject.toml:test
+    - name: make
+      run: cd main_class && pip install .
+    # In parts of 50: a crash ends its own part only. To repeat a test of the log:
+    # CAROUSEL=20261227-3 COMPARE_OUTPUT_GAUGE=1 python -m pytest -k NAME test_class.py
+    - name: Testing 🤖
+      env:
+        SEED: ${{ inputs.seed }}
+      run: |
+        cd main_class/python
+        seed="${SEED:-$(date -u +%Y%m%d)}"
+        status=0
+        for part in 1 2 3 4 5 6; do
+          echo "::group::CAROUSEL=$seed-$part"
+          CAROUSEL="$seed-$part" COMPARE_OUTPUT_GAUGE=1 \
+            python -m pytest -v -rs -k TestScenario test_class.py || status=1
+          echo "::endgroup::"
+          mv faulty_figs "carousel-$part"
+        done
+        exit $status
+    - name: Upload plots and input files 📤
+      if: success() || failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: Carousel
+        path: main_class/python/carousel-*
+        if-no-files-found: ignore

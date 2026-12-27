@@ -251,6 +251,18 @@ int main() {
        2e-4,
        3e-3,
        {"delta_d", "delta_d_l", "delta_d_phi"}},
+      // On its own, without the collisions of the decays, whose rate the change of gauge reads. The
+      // shift of its density is the integral of df/dln q: 20 bins leave 1e-2 in P(k), 40 bins 2e-3.
+      {"dark radiation with its own distribution function",
+       {{"x.type", "dr_psd"},
+        {"x.statistics", "fermion"},
+        {"x.dr_f_ini_l", "0.5"},
+        {"x.dr_q_sampling", "linear"},
+        {"x.dr_N_q", "40"},
+        {"x.dr_q_max", "22"},
+        {"x.l_max", "8"}},
+       1e-3,
+       4e-3},
       // Modified gravity: its own Einstein equations in each gauge, and alpha at the start
       {"early modified gravity",
        {{"xi_st", "0.3"},
