@@ -40,7 +40,12 @@ the "Show Source" link in its right-hand sidebar and change the parameters.
 
 ## Dark energy
 
-- [Dark energy with the PPF formalism](ppf_dark_energy)
+- [A varying equation of state](ppf_dark_energy): w0 and wa, and how to cross
+  w = -1.
+- [Emergent dark energy](pede): PEDE and GPEDE, dark energy that was not there
+  in the past.
+- [A cosmological constant that changes sign](sign_switch)
+- [Quintessence](quintessence): scalar fields that thaw, and fields that track.
 
 ## Early dark energy and axions
 
@@ -70,6 +75,9 @@ dcdm
 dcdm_wdm
 dcdm_wdm_dr
 ppf_dark_energy
+pede
+sign_switch
+quintessence
 axion_species
 varying_constants
 ```
