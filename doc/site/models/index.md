@@ -12,10 +12,16 @@ the "Show Source" link in its right-hand sidebar and change the parameters.
 ## Dark radiation
 
 - [Extra neutrinos](../tutorials/varying_neff): the effective number N_eff.
+- [Self-interacting dark radiation](self_interacting_dr): a fluid in place of
+  free streaming, and the peaks of the CMB move.
+- [Dark matter scattering on dark radiation](idm_dr): a drag on dark matter,
+  and dark acoustic oscillations.
 - [Wess-Zumino dark radiation](wzdr): a dark fluid whose density takes a step
   before recombination.
 - [Hot New Early Dark Energy](hot_nede): dark radiation that lets go of dark
   matter.
+- [Dark radiation with its own momentum distribution](dr_psd): what the CMB can
+  and cannot see.
 
 ## Decaying dark matter
 
@@ -40,8 +46,11 @@ the "Show Source" link in its right-hand sidebar and change the parameters.
 :hidden:
 
 interacting_ncdm
+self_interacting_dr
+idm_dr
 wzdr
 hot_nede
+dr_psd
 dcdm_wdm
 ppf_dark_energy
 axion_species

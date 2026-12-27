@@ -1,7 +1,7 @@
 # A notebook for every model, and a few showcases
 
 **Status (2026-12-27):** the first batch is built and reviewed (site changes, Wess-Zumino dark radiation, varying
-constants, the acoustic wave); the other families follow as a stack of pull requests. Tags: `[M]` measured, `[C]` the code says so, `[?]` open.
+constants, the acoustic wave); the other families follow as a stack of pull requests: dark radiation is built. Tags: `[M]` measured, `[C]` the code says so, `[?]` open.
 
 Extends the site of `2026-07-17-notebook-docs-site-design.md`; how notebooks are copied, executed and deployed stays as it is.
 

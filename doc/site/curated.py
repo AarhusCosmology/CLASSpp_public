@@ -21,13 +21,16 @@ CURATED = {
         ("cl_st", "cl_ST.ipynb", []),
     ],
     "models": [
+        ("self_interacting_dr", "self_interacting_dr.ipynb", []),
+        ("idm_dr", "idm_dr.ipynb", []),
         ("wzdr", "wzdr.ipynb", []),
+        ("hot_nede", "hot_nede.ipynb", []),
+        ("dr_psd", "dr_psd.ipynb", []),
         ("varying_constants", "varying_constants.ipynb", []),
         ("axion_species", "370-axion-species.ipynb", []),
         ("dcdm_wdm", "dcdm-wdm-massive-decay-products.ipynb",
          ["dcdm_wdm_fig3_9models.py"]),
         ("interacting_ncdm", "173-Interacting_NCDM.ipynb", []),
-        ("hot_nede", "185-Hot_NEDE.ipynb", []),
         ("ppf_dark_energy", "Thomas_PPF.ipynb", []),
     ],
     "showcases": [
