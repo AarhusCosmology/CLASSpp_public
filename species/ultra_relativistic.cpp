@@ -245,7 +245,9 @@ void UltraRelativisticSpecies::FillSources(const BaseSpecies::PerturbLayout& bas
   const double delta   = streaming ? ctx.ppw->rsa_delta_ur : y[layout.idx_delta];
   const double theta   = streaming ? ctx.ppw->rsa_theta_ur : y[layout.idx_theta];
   /* with the shift to the N-body gauge */
-  ctx.SetSource(index_tp_delta_, delta + 4. * ctx.a_prime_over_a * ctx.theta_over_k2);
+  ctx.SetSource(index_tp_delta_,
+                delta - RhoPrimeOverRho(ctx.ppw->pvecback.data(), ctx.a_prime_over_a) *
+                            ctx.theta_over_k2);
   ctx.SetSource(index_tp_theta_, theta + ctx.theta_shift);
 }
 
@@ -309,10 +311,6 @@ void UltraRelativisticSpecies::AddPerturbationOutput(OutputTable& row,
   double theta_ur = 0.;
   double shear_ur = 0.;
 
-  const double k           = ppw->scalar_ctx.k;
-  const double* pvecback   = ppw->pvecback.data();
-  const double* pvecmetric = ppw->pvecmetric.data();
-
   if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_off)) {
     const auto& lay = static_cast<const PerturbLayout&>(base);
     delta_ur        = y[lay.idx_delta];
@@ -325,15 +323,7 @@ void UltraRelativisticSpecies::AddPerturbationOutput(OutputTable& row,
     shear_ur = 0.;
   }
 
-  // Synchronous → Newtonian gauge conversion (relativistic: factor 4)
-  const perturbs* ppt = mod.GetPerturbs();
-  if (ppt->gauge == possible_gauges::synchronous) {
-    const double alpha  = pvecmetric[ppw->index_mt_alpha];
-    const double H      = pvecback[mod.GetBackgroundModule()->index_bg_H_];
-    const double a      = pvecback[mod.GetBackgroundModule()->index_bg_a_];
-    delta_ur           -= 4. * H * a * alpha;
-    theta_ur           += k * k * alpha;
-  }
+  ToNewtonianGauge(delta_ur, theta_ur, mod, ppw);
 
   row.Set("delta_" + label_, delta_ur);
   row.Set("theta_" + label_, theta_ur);

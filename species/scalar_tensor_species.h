@@ -142,6 +142,10 @@ class ScalarTensorSpecies : public BaseSpecies, public ModifiedGravity {
                       double rho_plus_p_theta,
                       const double* y,
                       const perturb_workspace* ppw) const override;
+  /** The centre of the band in which the quartic field resonates, 0 without one. */
+  double ResonantWavenumber() const override {
+    return k_resonance_;
+  }
 
   // ── Perturbations ───────────────────────────────────────────────────────────
   struct PerturbLayout : BaseSpecies::PerturbLayout {
@@ -246,6 +250,11 @@ class ScalarTensorSpecies : public BaseSpecies, public ModifiedGravity {
   /** Refuses the point once the quartic field's parametric resonance has grown its perturbation
    *  in this mode past what linear theory can carry into the late-time metric. */
   void RefuseResonance(double k, const double* y, const perturb_workspace* ppw) const;
+
+  /** Only modes this far inside the horizon can resonate: see RefuseResonance. */
+  static constexpr double kResonanceMinKOverAH = 10.;
+
+  double k_resonance_ = 0.;  ///< centre of the resonance's band today, 1/Mpc; 0 for lambda = 0
 
   std::string output_suffix_ = "st";
   double N_                  = 1.;

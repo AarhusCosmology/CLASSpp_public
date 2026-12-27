@@ -352,7 +352,7 @@ class TestScenario(TestClass):
             self.cosmo_newt.compute()
             self.assert_finite(self.cosmo_newt)
 
-        if COMPARE_OUTPUT_GAUGE and not scenarios.gauges_differ(self.scenario):
+        if COMPARE_OUTPUT_GAUGE:
             # Compare synchronous and Newtonian gauge
             self.assertTrue(
                 self.cosmo_newt.state,
@@ -1977,7 +1977,7 @@ class TestReviewRegressions(TestClass):
         densities before the background exists), or N-body-gauge sources would
         silently run GR's or unchecked equations; each is refused instead."""
         from classy import CosmoSevereError
-        emg = {'xi_st': 0.3, 'phi_ini_st': 0.49, 'lambda_st': 3.42e-108}
+        emg = {'xi_st': 0.3, 'phi_ini_st': 0.49, 'lambda_st': 5e-109}
         refused = [{'modes': 's,t', 'r': 0.1},
                    {'Omega_k': 0.01},
                    {'Omega_Lambda': 0., 'w0_fld': -0.9, 'use_ppf': 'yes'},
@@ -1998,7 +1998,7 @@ class TestReviewRegressions(TestClass):
         so both are GR's; induced gravity keeps a coupling today and must match
         the formulas at the last background row. A massive neutrino rides along:
         it is minimally coupled and nothing about the species should notice it."""
-        emg = {'xi_st': 0.3, 'phi_ini_st': 0.49, 'lambda_st': 3.42e-108,
+        emg = {'xi_st': 0.3, 'phi_ini_st': 0.49, 'lambda_st': 5e-109,
                'N_ur': 2.0328, 'N_ncdm': 1, 'm_ncdm': 0.06}
         xi = 1./200.
         induced = {'N_st': 0., 'xi_st': xi, 'phi_ini_st': (1./xi)**0.5}

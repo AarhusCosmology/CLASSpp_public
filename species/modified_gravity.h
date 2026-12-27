@@ -79,6 +79,12 @@ class ModifiedGravity {
                               const double* y,
                               const perturb_workspace* ppw) const = 0;
 
+  /** The wavenumber in 1/Mpc at the centre of a narrow resonance of the field, which the module adds
+   *  to the modes of the run, or 0 for none. Read once the background is computed. */
+  virtual double ResonantWavenumber() const {
+    return 0.;
+  }
+
  protected:
   ModifiedGravity() = default;
 };

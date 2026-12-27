@@ -263,11 +263,23 @@ int main() {
         {"x.l_max", "8"}},
        1e-3,
        4e-3},
+      // The background leaves w = 1/3 while the majorons come and go (#569). A start after that would
+      // go unseen here, since it is wrong equally in both gauges.
+      {"majoron, 1 eV",
+       {{"N_ur", "0"}, {"m_majoron", "1"}, {"Gamma_eff_majoron", "10"}},
+       3e-4,
+       3e-4,
+       {"delta_nuphi"}},
+      {"majoron, 10 eV",
+       {{"N_ur", "0"}, {"m_majoron", "10"}, {"Gamma_eff_majoron", "10"}},
+       3e-4,
+       3e-4,
+       {"delta_nuphi"}},
       // Modified gravity: its own Einstein equations in each gauge, and alpha at the start
       {"early modified gravity",
        {{"xi_st", "0.3"},
         {"phi_ini_st", "0.49"},
-        {"lambda_st", "3.42e-108"},
+        {"lambda_st", "5e-109"},
         // at 20 rows per period delta phi, mostly phi' alpha on large scales, is 2% off
         {"back_integration_stepsize", "1e-3"}},
        3e-4,
@@ -327,7 +339,7 @@ int main() {
     });
   }
   run("the quartic field's resonance", [&]() {
-    // Refused at the same amplitude in both gauges: EMG passes above, thirty times its lambda does not.
+    // Refused at the same amplitude in both gauges: EMG passes above, 200 times its lambda does not.
     for (const char* gauge : {"synchronous", "newtonian"}) {
       FileContent fc = Quiet();
       fc.set("xi_st", "0.3");

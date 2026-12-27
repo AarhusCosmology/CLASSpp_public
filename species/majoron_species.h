@@ -7,7 +7,7 @@
 /**
  * Neutrinos coupled to a majoron (Escudero & Witte, arXiv:1909.04044 and 2103.03249; the
  * Majoron model of the H0 Olympics, arXiv:2107.10291 sec. 2.3.6). As in Escudero & Witte,
- * the three neutrinos and the eV-scale majoron phi are one massless fluid.
+ * the three neutrinos and the eV-scale majoron phi are one fluid.
  *
  * Background: their fit to the solved thermodynamics (1909.04044, supplementary material),
  *
@@ -15,11 +15,14 @@
  *
  * x = T_gamma/m_phi, with alpha_i(Gamma_eff). Majorons thermalize with the neutrinos near
  * T ~ m_phi and decay back into them, raising N_eff by up to ~0.11. The pressure follows
- * from continuity.
+ * from continuity: w dips to 0.32 meanwhile.
  *
- * Perturbations: UR's hierarchy (w = c_s^2 = 1/3, as they take it), with every multipole
- * l >= 2 relaxed by inverse decays and decays, dF_l/dtau -= a Gamma F_l, at the H0
- * Olympics' energy-transfer rate for zero neutrino chemical potential:
+ * Perturbations: delta and theta of a fluid with the background's w and its adiabatic sound
+ * speed c_s^2 = p'/rho'. Escudero & Witte take w = c_s^2 = 1/3 there, which does not conserve
+ * energy on this background (#569;
+ * docs/superpowers/specs/2026-12-27-majoron-fluid-emg-guard-design.md). The multipoles l >= 2
+ * are UR's, massless, each relaxed by inverse decays and decays, dF_l/dtau -= a Gamma F_l, at the
+ * H0 Olympics' energy-transfer rate for zero neutrino chemical potential:
  *
  *   Gamma = Gamma_phi (m_phi/T_nu)^3 K_2(m_phi/T_nu),   Gamma_phi = lambda^2 m_phi / (16 pi),
  *   Gamma_eff = (lambda / 4e-14)^2 (0.1 eV / m_phi).
@@ -53,12 +56,18 @@ class MajoronSpecies : public UltraRelativisticSpecies {
                 double H,
                 const double* pvecback_B,
                 const double* pvecback) const override;
+  double DeviationFromRadiation(const double* pvecback) const override;
 
   void PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                      double tau,
                      const double* y,
                      double* dy,
                      const perturb_parameters_and_workspace& ppaw) const override;
+  StressEnergyContribution StressEnergy(const BaseSpecies::PerturbLayout& base,
+                                        const perturb_vector* pv,
+                                        const double* y,
+                                        const double* pvecback,
+                                        const perturb_workspace* ppw) const override;
 
  private:
   /** rho/T_gamma^4 of the fit and its first two derivatives in x = T_gamma/m_phi. */
@@ -71,4 +80,6 @@ class MajoronSpecies : public UltraRelativisticSpecies {
   double H0_;              ///< 1/Mpc
   double Omega_nu_per_F_;  ///< density today per unit of F: Omega0_g 15/pi^2
   double alpha1_, ten_alpha2_, alpha3_, alpha4_;
+
+  int index_bg_cs2_ = -1;  ///< c_s^2 = p'/rho'
 };

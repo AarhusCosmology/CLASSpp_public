@@ -107,8 +107,8 @@ MODELS = {
     'idm_ide': Model({'omega_idm_eff': 0.06, 'xi_ide': -0.1, 'omega_cdm': 0.06}, ['idm_ide'], HMCODE_DARK_ENERGY),
 
     # Modified gravity
-    # At the H0 Olympics' lambda_st = 3.42e-108 the guard against the parametric resonance refuses some k grids.
-    'EMG': Model({'xi_st': 0.3, 'phi_ini_st': 0.49, 'lambda_st': 1e-108}, ['scalar_tensor'], NO_TENSORS),
+    # From lambda_st = 1.0e-108 on the field's parametric resonance is refused (3.42e-108 at the H0 Olympics).
+    'EMG': Model({'xi_st': 0.3, 'phi_ini_st': 0.49, 'lambda_st': 5e-109}, ['scalar_tensor'], NO_TENSORS),
     'Brans_Dicke': Model({'N_st': 0, 'xi_st': 0.005, 'phi_ini_st': 14.142}, ['scalar_tensor'],
                          {**NO_TENSORS, **HMCODE_DARK_ENERGY}),
     'thawing_gravity': Model({'lambda_tg': 1.4, 'xi_phi_ini2_tg': -0.04, 'phi_ini_tg': -0.2}, ['thawing_gravity'],
@@ -186,14 +186,6 @@ def merge(*dicts):
             if merged.setdefault(key, value) != value:
                 return None
     return merged
-
-
-def gauges_differ(scenario):
-    """Why the two gauges do not give the same result for this input, or None."""
-    if 'm_majoron' in scenario:
-        return ("the majoron's perturbations are massless (w = c_s^2 = 1/3), as in Escudero & Witte, but its "
-                "background is not: 2 to 3% at l < 10, more for a heavier majoron")
-    return None
 
 
 def product(*factors):
@@ -313,7 +305,8 @@ def memory_check_scenarios(level):
 
 # In Newtonian gauge the CDM isocurvature mode is a small difference of large terms. The default tolerance
 # is enough in LambdaCDM (1% in TT at l = 2), but leaves 20% where ndf15 integrates, and a factor of 100
-# with quintessence. The synchronous gauge is within 0.2% in all of them.
+# with quintessence. The synchronous gauge is within 0.4% of a tight tolerance in all of them. explanatory.ini
+# has the settings that bring the two gauges together.
 NOT_IN_CAROUSEL = ('LCDM', 'isocurvature')
 
 

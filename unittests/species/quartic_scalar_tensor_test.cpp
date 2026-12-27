@@ -9,7 +9,8 @@
 //    crossings, not from the species' own estimate.
 // 2. A point whose parametric resonance (Lame band 3/2 < k^2/(lambda a^2 A^2) < sqrt 3) has
 //    grown the field's perturbation into the late metric is refused, as a computation error;
-//    one below that runs.
+//    one below that runs. Which it is does not depend on the output, whose k grid may step over the
+//    band: EMG at the H0 Olympics' lambda was refused with mPk and accepted with tCl (#569).
 // 3. Late T1 sources, the gravitational slip psi - phi, are kept under modified gravity: EMG
 //    with sigma_i = 0.03 lost 2.8% of TT at l = 440 to the cut above l = 400, and the cut sat on
 //    the l = 400 sample itself, so the background step decided whether it was applied.
@@ -19,6 +20,7 @@
 #include <cstdio>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "background_module.h"
 #include "cosmology.h"
@@ -108,6 +110,33 @@ void CheckResonanceRefused() {
   assert(refused);
 }
 
+void CheckRefusalIndependentOfOutput() {
+  // The share of the field in the 00 equation reaches 6 in the band at the first lambda, and 0.02 at
+  // the second.
+  for (const auto& [lambda, resonant] :
+       {std::pair{"3.42e-108", true}, std::pair{"5e-109", false}}) {
+    for (const char* output : {"mPk", "tCl", "tCl, mPk"}) {
+      FileContent fc = Quartic(0., 0.49, 0.3);
+      fc.set("lambda_st", lambda);
+      fc.set("output", output);
+      bool refused = false;
+      try {
+        Cosmology cosmo(fc);
+        cosmo.GetPerturbationsModule();
+      }
+      catch (const std::runtime_error& e) {
+        refused = std::string(e.what()).find("parametric resonance") != std::string::npos;
+        assert(refused && "another error");
+      }
+      std::printf("lambda_st = %s, output = %s: %s\n",
+                  lambda,
+                  output,
+                  refused ? "refused" : "accepted");
+      assert(refused == resonant);
+    }
+  }
+}
+
 void CheckLateSlipKept() {
   constexpr int kLmax = 1000;
   auto tt             = [&](bool neglect_nothing) {
@@ -140,6 +169,7 @@ void CheckLateSlipKept() {
 int main() {
   CheckTableResolvesOscillation();
   CheckResonanceRefused();
+  CheckRefusalIndependentOfOutput();
   CheckLateSlipKept();
   std::printf("quartic scalar-tensor: all checks passed\n");
   return 0;

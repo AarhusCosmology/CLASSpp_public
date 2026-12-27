@@ -109,18 +109,24 @@ double MajoronSpecies::BackgroundDensityOverH0Sq(double a, double /*H0*/) const 
 void MajoronSpecies::RegisterBackgroundIndices(int& index_bg) {
   UltraRelativisticSpecies::RegisterBackgroundIndices(index_bg);
   class_define_index(index_bg_p_, true, index_bg, 1);
+  class_define_index(index_bg_cs2_, true, index_bg, 1);
 }
 
 void MajoronSpecies::ComputeBackground(double a, const double* /*pvecback_B*/, double* pvecback) {
-  /* rho = rho_gamma F(x) / (pi^2/15); continuity then gives p = (rho/3) (1 + x F'/F). */
+  /* rho = rho_gamma F(x) / (pi^2/15), x = x0/a. With G = x F'/F, continuity gives
+     d ln rho/d ln a = -4 - G and so p = (rho/3)(1 + G); with dG/d ln a = -x G' the adiabatic sound
+     speed is c_s^2 = p'/rho' = [(4 + G)(1 + G) + x G']/[3 (4 + G)]. */
   const double x = x0_ / a;
   double F;
   double dF;
   double d2F;
   Fit(x, &F, &dF, &d2F);
   const double rho        = Omega_nu_per_F_ * H0_ * H0_ / (a * a * a * a) * F;
+  const double G          = x * dF / F;
+  const double x_dG_dx    = G + x * x * d2F / F - G * G;
   pvecback[index_bg_rho_] = rho;
-  pvecback[index_bg_p_]   = rho / 3. * (1. + x * dF / F);
+  pvecback[index_bg_p_]   = rho / 3. * (1. + G);
+  pvecback[index_bg_cs2_] = (1. + G + x_dG_dx / (4. + G)) / 3.;
 }
 
 double MajoronSpecies::P(const double* pvecback) const {
@@ -131,17 +137,11 @@ double MajoronSpecies::PPrime(double a,
                               double H,
                               const double* /*pvecback_B*/,
                               const double* pvecback) const {
-  /* With G = x F'/F and x = x0/a: d ln rho/d ln a = -4 - G and dG/d ln a = -x G', so
-     dp/d ln a = (rho/3) [-(4 + G)(1 + G) - x G']. */
-  const double x = x0_ / a;
-  double F;
-  double dF;
-  double d2F;
-  Fit(x, &F, &dF, &d2F);
-  const double G     = x * dF / F;
-  const double dG_dx = dF / F + x * d2F / F - x * (dF / F) * (dF / F);
-  const double rho   = pvecback[index_bg_rho_];
-  return a * H * rho / 3. * (-(4. + G) * (1. + G) - x * dG_dx);
+  return -3. * a * H * (pvecback[index_bg_rho_] + pvecback[index_bg_p_]) * pvecback[index_bg_cs2_];
+}
+
+double MajoronSpecies::DeviationFromRadiation(const double* pvecback) const {
+  return fabs(pvecback[index_bg_p_] / pvecback[index_bg_rho_] - 1. / 3.);
 }
 
 // ── Perturbations ──────────────────────────────────────────────────────────────
@@ -163,13 +163,46 @@ void MajoronSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
   if (layout.idx_delta < 0) {  // radiation streaming approximation
     return;
   }
+  const perturb_workspace* ppw    = ppaw.ppw;
+  const PerturbScalarContext& ctx = ppw->scalar_ctx;
+  const double* pvecback          = ppw->pvecback.data();
+  const double w                  = pvecback[index_bg_p_] / pvecback[index_bg_rho_];
+  const double cs2                = pvecback[index_bg_cs2_];
+  const double aH                 = ctx.a_prime_over_a;
+
+  /* In place of UR's equations for w = c_s^2 = 1/3: a fluid whose pressure follows its density, with
+     UR's shear (Ma and Bertschinger eqs. 30, as WZDRSpecies::PerturbDerivs). */
+  dy[layout.idx_delta] = -(1. + w) * (y[layout.idx_theta] + ctx.metric_continuity) -
+                         3. * (cs2 - w) * aH * y[layout.idx_delta];
+  dy[layout.idx_theta] = -(1. - 3. * cs2) * aH * y[layout.idx_theta] +
+                         ctx.k2 * (cs2 / (1. + w) * y[layout.idx_delta] -
+                                   ctx.s2_squared * y[layout.idx_shear]) +
+                         ctx.metric_euler;
+
   /* dF_l/dtau -= a Gamma F_l for l >= 2, with F_2 = 2 shear; under the ur fluid
      approximation l_max is 2 and only the shear is left. */
-  const double rate     = CollisionRate(ppaw.ppw->scalar_ctx.a);
+  const double rate     = CollisionRate(ctx.a);
   dy[layout.idx_shear] -= rate * y[layout.idx_shear];
   for (int l = 3; l <= layout.l_max; ++l) {
     dy[layout.idx_delta + l] -= rate * y[layout.idx_delta + l];
   }
+}
+
+BaseSpecies::StressEnergyContribution MajoronSpecies::StressEnergy(
+    const BaseSpecies::PerturbLayout& base,
+    const perturb_vector* pv,
+    const double* y,
+    const double* pvecback,
+    const perturb_workspace* ppw) const {
+  StressEnergyContribution se = UltraRelativisticSpecies::StressEnergy(base, pv, y, pvecback, ppw);
+  const auto& layout          = static_cast<const PerturbLayout&>(base);
+  se.p                        = pvecback[index_bg_p_];
+  if (layout.idx_delta >= 0) {  // no radiation streaming approximation
+    se.delta_p          = pvecback[index_bg_cs2_] * se.delta_rho;
+    se.rho_plus_p_theta = (se.rho + se.p) * y[layout.idx_theta];
+    se.rho_plus_p_shear = (se.rho + se.p) * y[layout.idx_shear];
+  }
+  return se;
 }
 
 // ── Factory ────────────────────────────────────────────────────────────────────

@@ -314,6 +314,15 @@ void ScalarTensorSpecies::ProcessBackgroundTable(const double* background_table,
   const double f2    = f_phi * f_phi;
   G_eff_today_       = (2. * f + 4. * f2) / (f * (2. * f + 3. * f2));
   gamma_PPN_minus_1_ = -f2 / (f + 2. * f2);
+
+  /* The centre of the unstable band of RefuseResonance, k^2/(lambda a^2 A^2) = (3/2 + sqrt(3))/2, at
+     omega = 0.8472 sqrt(lambda) a A = pi QuarticOscillationRate. It stands still once the field
+     oscillates, since a A is constant. */
+  const double* today   = &background_table[(n_rows - 1) * row_stride];
+  const double k_centre = sqrt((1.5 + sqrt(3.)) / 2.) / 0.8472 * _PI_ *
+                          QuarticOscillationRate(today);
+  const double aH       = today[bgm_->index_bg_a_] * today[bgm_->index_bg_H_];
+  k_resonance_          = (k_centre > kResonanceMinKOverAH * aH) ? k_centre : 0.;
 }
 
 // ── Perturbations ─────────────────────────────────────────────────────────────
@@ -547,8 +556,12 @@ void ScalarTensorSpecies::RefuseResonance(double k,
      theory no longer gives the late metric that the ISW effect and lensing read. Measured over the
      calendar's priors (benchmarks/calendar_bugs/rnr/): low-l TT moves 2e-3 from its trend at a
      share of 0.07, 1.5e-2 at 0.16 and 15% at 0.37, where cosmic variance there is 10-30%; the
-     share grows tenfold within 0.1 in alpha, and which mode of the k grid sits in the 7%-wide
-     band moves the edge by a few hundredths in alpha.
+     share grows tenfold within 0.1 in alpha. (This throws at the first step past the limit, so the
+     share it reports is always about 0.1, however far the resonance would go.)
+
+     The band is 7% wide in k, and a run's modes may step over it, so the module puts one mode at its
+     centre (ResonantWavenumber; #569,
+     docs/superpowers/specs/2026-12-27-majoron-fluid-emg-guard-design.md).
 
      In the band the growth per e-fold is 0.03 k/aH, so only modes well inside the horizon can
      resonate. The others are left alone: near the horizon the field's share depends on the gauge
@@ -556,9 +569,8 @@ void ScalarTensorSpecies::RefuseResonance(double k,
      k = 2e-4/Mpc). */
   constexpr double kCheckFromA        = 0.25;
   constexpr double kMaxResonanceShare = 0.1;
-  constexpr double kMinKOverAH        = 10.;
   const Coupling c                    = CouplingAt(y, ppw);
-  if (c.a < kCheckFromA || k < kMinKOverAH * c.aH) {
+  if (c.a < kCheckFromA || k < kResonanceMinKOverAH * c.aH) {
     return;
   }
   const double* pvecback = ppw->pvecback.data();

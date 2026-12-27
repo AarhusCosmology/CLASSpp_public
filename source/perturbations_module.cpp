@@ -1683,6 +1683,50 @@ void PerturbationsModule::perturb_get_k_list() {
     add_cmb_only_mode(index_md_tensors_, 2, ppt->l_tensor_max, ppr->k_max_tau0_above_l_max_tensors);
   }
 
+  /* The first index past k_max_cl and k_max_cmb, once modes have been added to a list. The two min
+     statements are here because in a normal run, the cl and cmb arrays contain a single k value larger
+     than their respective k_max. We are mimicking this behavior. */
+  auto recount = [&](int index_md) {
+    const auto& list = k_[index_md];
+    const int k_size = static_cast<int>(list.size());
+    auto size_up_to  = [&](double k_limit) {
+      const auto end = std::upper_bound(list.begin(), list.end(), k_limit);
+      return std::min(static_cast<int>(std::distance(list.begin(), end)) + 1, k_size);
+    };
+    k_size_[index_md]     = k_size;
+    k_size_cl_[index_md]  = size_up_to(k_max_cl[index_md]);
+    k_size_cmb_[index_md] = size_up_to(k_max_cmb[index_md]);
+  };
+
+  /** - a species that modifies gravity may have a resonance too narrow for this grid: one mode is
+      placed on it, if it lies among the modes of the run. A mode closer to it than a quarter of
+      their spacing moves there, unless it is the first or the last; otherwise one is added. So no two
+      modes are close enough to turn the integrator's noise into a slope of the splines in k. */
+
+  if (ppt->has_scalars && resolved_.gravity) {
+    std::vector<double>& list = k_[index_md_scalars_];
+    const double k_resonance  = resolved_.gravity->ResonantWavenumber();
+    if (k_resonance > list.front() && k_resonance < list.back()) {
+      const auto above     = std::upper_bound(list.begin(), list.end(), k_resonance);
+      const auto below     = above - 1;
+      const double quarter = 0.25 * (*above - *below);
+      if (k_resonance - *below < quarter) {
+        if (below != list.begin()) {
+          *below = k_resonance;
+        }
+      }
+      else if (*above - k_resonance < quarter) {
+        if (above != list.end() - 1) {
+          *above = k_resonance;
+        }
+      }
+      else {
+        list.insert(above, k_resonance);
+      }
+      recount(index_md_scalars_);
+    }
+  }
+
   /** - If user asked for k_output_values, add those to all k lists: */
   if (ppt->k_output_values_num > 0) {
     /* Allocate storage */
@@ -1701,23 +1745,7 @@ void PerturbationsModule::perturb_get_k_list() {
         index_k_output_values_[index_mode * ppt->k_output_values_num + index_k_output] = index_k;
         index_k++;
       }
-      k_size_[index_mode] = static_cast<int>(k_[index_mode].size());
-
-      const auto cl_end =
-          std::upper_bound(k_[index_mode].begin(), k_[index_mode].end(), k_max_cl[index_mode]);
-      k_size_cl_[index_mode] =
-          std::min(static_cast<int>(std::distance(k_[index_mode].begin(), cl_end)) + 1,
-                   k_size_[index_mode]);
-
-      const auto cmb_end =
-          std::upper_bound(k_[index_mode].begin(), k_[index_mode].end(), k_max_cmb[index_mode]);
-      k_size_cmb_[index_mode] =
-          std::min(static_cast<int>(std::distance(k_[index_mode].begin(), cmb_end)) + 1,
-                   k_size_[index_mode]);
-
-      /** - --> The two MIN statements are here because in a normal run, the cl and cmb
-          arrays contain a single k value larger than their respective k_max.
-          We are mimicking this behavior. */
+      recount(index_mode);
     }
   }
 
@@ -2018,7 +2046,7 @@ void PerturbationsModule::perturb_solve(int index_md,
   /* Every species that is not ultra-relativistic at all times says how far it is from it. Asked
      of all species, not only when NCDM is present: Wess-Zumino dark radiation steps away from
      w = 1/3 in a run without NCDM (docs/superpowers/specs/2026-11-29-wess-zumino-dark-radiation-
-     design.md). Only the NCDM family and WZDR return a non-zero deviation. */
+     design.md). Only the NCDM family, WZDR and the majoron return a non-zero deviation. */
   for (const auto& sp : all_species_) {
     const double deviation = sp->DeviationFromRadiation(ppw->pvecback.data());
     class_test(deviation > ppr->tol_ncdm_initial_w,
