@@ -61,6 +61,13 @@ the "Show Source" link in its right-hand sidebar and change the parameters.
   drag that changes the growth of structure and nothing else.
 - [Dark matter that feeds dark energy](idm_ide)
 
+## Modified gravity
+
+- [Early modified gravity](early_modified_gravity): gravity that was weaker
+  before recombination, and Rock 'n' Roll early dark energy.
+- [Brans-Dicke gravity](brans_dicke): is Newton's constant constant?
+- [Thawing gravity](thawing_gravity): how an effective w can cross -1.
+
 ## Recombination
 
 - [Varying fundamental constants](varying_constants): a heavier electron, and a
@@ -92,5 +99,8 @@ nede
 ultralight_axion
 momentum_exchange
 idm_ide
+early_modified_gravity
+brans_dicke
+thawing_gravity
 varying_constants
 ```
