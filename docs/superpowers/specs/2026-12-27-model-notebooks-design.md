@@ -1,9 +1,7 @@
 # A notebook for every model, and a few showcases
 
-**Status (2026-12-27):** the first batch is built and reviewed (site changes, Wess-Zumino dark radiation, varying
-constants, the acoustic wave); the other families follow as a stack of pull requests: dark radiation, neutrinos,
-decaying dark matter, dark energy, early dark energy, the interacting dark sector, modified gravity,
-recombination and BBN, geometry and initial conditions are built: all model pages. So are the five showcases. Tags: `[M]` measured, `[C]` the code says so, `[?]` open.
+**Status (2026-12-27):** built, as a stack of twelve pull requests (26.10.0 to 26.10.11): all model pages, the five
+showcases, and the test for missing pages. Tags: `[M]` measured, `[C]` the code says so, `[?]` open.
 
 Extends the site of `2026-07-17-notebook-docs-site-design.md`; how notebooks are copied, executed and deployed stays as it is.
 
@@ -109,8 +107,8 @@ neutrinos, until the papers that present them are public. The test below names w
 - Each notebook is executed against a build of master, and its figures are looked at.
 - Each model page is checked to give LambdaCDM back in the limit its table names.
 - The site builds with `-W`, once without execution as in pull requests and once with it as in the nightly.
-- The nightly docs job took 10 to 13 minutes in October `[M]`. The first three new pages
-  take 4 to 5 s each on a laptop, and the whole site of 20 notebooks 150 s `[M]`, so 33 more should add well under 10 minutes `[?]`.
+- The nightly docs job took 10 to 13 minutes in October `[M]`. All 50 notebooks take 1:52 minutes on a laptop, three at a
+  time with 3 threads each, and 509 s of CPU time `[M]`. Most of the new ones take 2 to 10 s; the longest is 28 s `[M]`.
 
 ## Order
 

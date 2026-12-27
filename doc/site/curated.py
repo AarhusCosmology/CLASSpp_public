@@ -1,7 +1,8 @@
 """The notebooks on the site: {section: [(slug, file in notebooks/, extra files)]}.
 
 Each becomes the page <section>/<slug>.html. Extra files are copied next to the notebook (scripts it runs).
-To publish another notebook: add a line here, and its slug to the section's index.md.
+To publish another notebook: add a line here, and its slug to the section's index.md. The page of a new model also
+goes into PAGES in python/test_notebooks.py.
 Design: docs/superpowers/specs/2026-12-27-model-notebooks-design.md.
 """
 
