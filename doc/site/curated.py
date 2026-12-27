@@ -35,6 +35,8 @@ CURATED = {
         ("axion_species", "early_dark_energy.ipynb", []),
         ("nede", "nede.ipynb", []),
         ("ultralight_axion", "ultralight_axion.ipynb", []),
+        ("momentum_exchange", "momentum_exchange.ipynb", []),
+        ("idm_ide", "idm_ide.ipynb", []),
         ("ppf_dark_energy", "w0wa.ipynb", []),
         ("pede", "pede.ipynb", []),
         ("sign_switch", "sign_switch.ipynb", []),

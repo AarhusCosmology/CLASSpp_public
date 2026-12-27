@@ -55,6 +55,12 @@ the "Show Source" link in its right-hand sidebar and change the parameters.
 - [Ultralight axions](ultralight_axion): dark energy that becomes dark matter,
   and fuzzy dark matter.
 
+## Interacting dark sector
+
+- [Dark matter and dark energy that exchange momentum](momentum_exchange): a
+  drag that changes the growth of structure and nothing else.
+- [Dark matter that feeds dark energy](idm_ide)
+
 ## Recombination
 
 - [Varying fundamental constants](varying_constants): a heavier electron, and a
@@ -84,5 +90,7 @@ quintessence
 axion_species
 nede
 ultralight_axion
+momentum_exchange
+idm_ide
 varying_constants
 ```
