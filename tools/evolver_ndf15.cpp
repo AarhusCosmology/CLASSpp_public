@@ -84,7 +84,7 @@ void evolver_ndf15(EvolverDerivs derivs,
   double alpha[5] = {-37.0 / 200, -1.0 / 9.0, -8.23e-2, -4.15e-2, 0};
   double invGa[5];
   double erconst[5];
-  const double abstol = options.abstol; /* the floor of the error weights */
+  const double abstol = options.abstol; /* the floor of the error weights, but see relax_weights */
   const double eps    = 1e-16;
   const int maxit     = 4;
   /* 0 means "the evolver's own default", which keeps "the caller asked for 5"
@@ -98,7 +98,7 @@ void evolver_ndf15(EvolverDerivs derivs,
 
   /** Allocate memory . */
 
-  std::vector<double> buffer(14 * neqp, 0.0);
+  std::vector<double> buffer(15 * neqp, 0.0);
   std::vector<double> dif_data(7 * neq + 1, 0.0);
   std::vector<double*> dif_ptrs(neqp);
   std::vector<int> interpidx_vec(neqp);
@@ -116,6 +116,7 @@ void evolver_ndf15(EvolverDerivs derivs,
   double* yinterp  = del + neqp;
   double* ypinterp = yinterp + neqp;
   double* tempvec1 = ypinterp + neqp;
+  double* floor_wt = tempvec1 + neqp; /* the floor of each component's weight */
 
   double** dif = dif_ptrs.data();
   dif[1]       = dif_data.data();
@@ -270,6 +271,27 @@ void evolver_ndf15(EvolverDerivs derivs,
   };
   linearise();
 
+  /* A component that starts from zero or crosses it may need a step that t cannot resolve before its
+     relative error is below rtol. When the step is about to get there, the components that fail the
+     test while they are small are let off with an absolute error of kEvolverDefaultAbsTol, which is what
+     the explicit evolvers ask for by default (their floor is abstol/rtol), until they have
+     grown past that floor. Not from the start: with that floor throughout, P(k) of the
+     perturbations is 1e-2 off instead of 1e-4 at the default tolerance. Returns whether any
+     component was let off. */
+  const double relaxed_floor = std::max(abstol, kEvolverDefaultAbsTol / rtol);
+  std::fill(floor_wt + 1, floor_wt + neqp, abstol);
+  const auto relax_weights = [&](double error_constant) {
+    bool relaxed = false;
+    for (int j = 1; j <= neq; j++) {
+      if (std::max(fabs(y[j]), fabs(ynew[j])) < relaxed_floor && floor_wt[j] < relaxed_floor &&
+          fabs(difkp1[j] * invwt[j]) * error_constant > rtol) {
+        floor_wt[j] = relaxed_floor;
+        relaxed     = true;
+      }
+    }
+    return relaxed;
+  };
+
   /* Doing main loop: */
   bool done    = false;
   bool at_hmin = false;
@@ -361,7 +383,7 @@ void evolver_ndf15(EvolverDerivs derivs,
         double minnrm = 0.0;
         for (int j = 1; j <= neq; j++) {
           difkp1[j] = 0.0;
-          invwt[j]  = 1.0 / std::max({fabs(ynew[j]), fabs(y[j]), abstol});
+          invwt[j]  = 1.0 / std::max({fabs(ynew[j]), fabs(y[j]), floor_wt[j]});
           minnrm    = std::max(minnrm, 100 * eps * fabs(ynew[j] * invwt[j]));
         }
         /* Iterate with simplified Newton method. */
@@ -477,6 +499,10 @@ void evolver_ndf15(EvolverDerivs derivs,
       if (err > rtol) {
         /*Step failed */
         counters.steps_rejected += 1;
+        /* The next step may be ten times smaller. */
+        if (StepMakesNoProgress(t, 0.1 * h) && relax_weights(erconst[k - 1])) {
+          continue;
+        }
         class_test(absh <= hmin,
                    "Step size too small: step:%g, minimum:%g, in interval: [%g:%g]\n",
                    absh,
@@ -579,6 +605,11 @@ void evolver_ndf15(EvolverDerivs derivs,
     /* Advance the integration one step. */
     t = tnew;
     std::copy(ynew + 1, ynew + neqp, y + 1);
+    for (int j = 1; j <= neq; j++) {
+      if (fabs(y[j]) >= relaxed_floor) {
+        floor_wt[j] = abstol;
+      }
+    }
     Jcurrent = false;
 
     if (print_variables.has_value()) {

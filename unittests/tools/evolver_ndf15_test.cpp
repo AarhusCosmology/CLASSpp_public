@@ -74,9 +74,57 @@ void test_residual_zero_at_the_seed() {
   assert(std::fabs(x[1] - 2.) < 1e-8);
 }
 
+/* ndf15 from x_ini to x_end at a relative tolerance of 1e-7; returns the state at x_end. */
+double Integrate(EvolverDerivs derivs, double x_ini, double x_end, double y, EvolverStats* stats) {
+  const double x[2]    = {x_ini, x_end};
+  const int used       = 1;
+  const auto no_output = [](double, double*, double*, int) {};
+  EvolverOptions options;
+  options.rtol            = 1e-7;
+  options.x_sampling      = x;
+  options.x_sampling_size = 2;
+  options.used_in_output  = &used;
+  options.output          = no_output;
+  options.stats           = stats;
+  evolver_ndf15(derivs, x_ini, x_end, &y, 1, options);
+  return y;
+}
+
+/* A variable that starts from zero and crosses it again right away: y = f u - g u^2/2, with
+   u = x - x_ini. While |y| < abstol a relative error of 1e-7 needs a step of 1e-15, which x cannot
+   resolve. A scalar-tensor field's velocity beside quintessence does this at a = 1e-14, with a g of
+   3e6 (carousel of 2026-12-28). */
+void test_zero_crossing_below_the_resolution_of_x() {
+  constexpr double kStart = -32.236191301916641;  // ln(1e-14)
+  constexpr double kF     = 2.6e-3;
+  constexpr double kG     = 3.3e8;
+  const auto derivs       = [](double x, double*, double* dy) { dy[0] = kF - kG * (x - kStart); };
+  EvolverStats stats;
+  const double y     = Integrate(derivs, kStart, kStart + 1., 0., &stats);
+  const double exact = kF - 0.5 * kG;
+  assert(std::fabs(y / exact - 1.) < 1e-6);
+  assert(stats.steps_accepted < 1000);
+}
+
+/* y' = y^2 from y(0) = 1 is infinite at x = 1: no tolerance of small variables may hide that. */
+void test_blow_up_still_stops() {
+  const auto derivs = [](double, double* y, double* dy) { dy[0] = y[0] * y[0]; };
+  EvolverStats stats;
+  bool stopped = false;
+  try {
+    Integrate(derivs, 0., 2., 1., &stats);
+  }
+  catch (const std::runtime_error&) {
+    stopped = true;
+  }
+  assert(stopped);
+}
+
 }  // namespace
 
 int main() {
+  test_zero_crossing_below_the_resolution_of_x();
+  test_blow_up_still_stops();
   test_residual_zero_at_the_seed();
   test_computation_error_is_retried();
   test_propagates(std::logic_error("invariant"));

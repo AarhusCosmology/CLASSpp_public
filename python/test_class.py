@@ -70,6 +70,10 @@ COMPARE_PK_ABSOLUTE_ERROR = 1e-20
 UNKNOWN_INPUT = re.compile("did not read input parameter|is not a species type"
                            "|cannot be declared with '<instance>.type' yet|is not one of '")
 
+# How CLASS refuses models whose densities leave the species that closes the budget less than nothing. It is a
+# computation error, so that a sampler rejects the point and goes on.
+NO_BUDGET = re.compile("closes the budget but the other species leave it|leaves no room for it in the budget")
+
 SCENARIOS = scenarios.carousel(CAROUSEL) if CAROUSEL else scenarios.scenarios(TEST_LEVEL)
 MEMORY_CHECK_SCENARIOS = scenarios.memory_check_scenarios(TEST_LEVEL)
 
@@ -317,6 +321,10 @@ class TestScenario(TestClass):
             if not CAROUSEL:
                 raise
             self.skipTest('CLASS refuses the combination: ' + ' '.join(str(e).split()))
+        except CosmoComputationError as e:
+            if not (CAROUSEL and NO_BUDGET.search(str(e))):
+                raise
+            self.skipTest('no room in the budget: ' + ' '.join(str(e).split()))
 
         self.assertTrue(
             self.cosmo.state,
@@ -415,6 +423,29 @@ class TestReviewRegressions(TestClass):
         self.cosmo.set(dict(self.verbose, **{'output': 'tCl', **scenario}))
         with self.assertRaisesRegex(CosmoSevereError, UNKNOWN_INPUT):
             self.cosmo.compute()
+
+    @parameterized.expand([
+        ('thawing_gravity', scenarios.MODELS['thawing_gravity'].parameters),
+        ('idm_ide', scenarios.MODELS['idm_ide'].parameters),
+    ])
+    def test_full_budget_is_recognised(self, _, scenario):
+        """The carousel skips two models that do not fit into one universe by the text of the error."""
+        self.cosmo.set(dict(self.verbose, **{'output': 'tCl', **scenario, 'omega_cdm': 0.6}))
+        with self.assertRaisesRegex(CosmoComputationError, NO_BUDGET):
+            self.cosmo.compute()
+
+    def test_modified_gravity_with_quintessence(self):
+        """At the first step, a = 1e-14, the scalar-tensor field's velocity starts from zero and crosses it again
+        within 1e-9 e-folds: ndf15 stopped there (carousel of 2026-12-28). rkdp45 never did."""
+        scenario = {**scenarios.MODELS['EMG'].parameters, **scenarios.MODELS['quintessence'].parameters}
+        phi_today = []
+        for evolver in ('1', '2'):
+            cosmo = Class()
+            cosmo.set(dict(self.verbose, **scenario, evolver=evolver))
+            cosmo.compute()
+            background = cosmo.get_background()
+            phi_today.append((background['phi_scf'][-1], background['H [1/Mpc]'][-1]))
+        np.testing.assert_allclose(phi_today[0], phi_today[1], rtol=1e-4)
 
     def test_capitalised_yes_switches_on_extra_transfers(self):
         """'Nbody gauge transfer functions' and 'extra metric transfer functions'

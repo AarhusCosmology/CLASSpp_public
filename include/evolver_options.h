@@ -96,7 +96,8 @@ struct EvolverOptions {
 
   /** Where a variable stops being judged in relative terms: the error weight of ndf15 and
    *  radau5 is max(|y|, abstol), that of etd and the explicit Runge-Kutta evolvers
-   *  max(|y|, abstol / rtol). */
+   *  max(|y|, abstol / rtol). Where the step that this takes is below the resolution of x, ndf15
+   *  accepts an absolute error of kEvolverDefaultAbsTol for the variables concerned. */
   double abstol = kEvolverDefaultAbsTol;
 
   /* ---- dense output, honoured by every evolver --------------------------- */
