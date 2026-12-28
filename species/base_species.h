@@ -898,6 +898,13 @@ class BaseSpecies {
     return 0.;
   }
 
+  /** The wavenumber in 1/Mpc at the centre of a narrow resonance of an oscillating field, which the
+   *  perturbation module adds to the modes of the run, or 0 for none. Read once the background is
+   *  computed. */
+  virtual double ResonantWavenumber() const {
+    return 0.;
+  }
+
   /**
    * Highest multipole index this species' hierarchy will address in this mode,
    * or 0 if it carries none.

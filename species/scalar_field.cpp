@@ -104,8 +104,10 @@ void ScalarFieldSpecies::SetBackgroundInitialConditions(const BackgroundICContex
       }
     }
     else {
+      /* On the attractor Omega_phi = 4/lambda^2, a third of it in V: with rho_rad in CLASS units
+         (H^2 = rho) and V in M_pl^2/Mpc^2 (rho = V/3), V = 12 rho_rad/(3 lambda^2 - 12). */
       pvecback_integration[bi_phi_index()] = -1. / scf_lambda *
-                                             log(rho_rad * 4. / attractor_denom) * phi_ini_scf();
+                                             log(rho_rad * 12. / attractor_denom) * phi_ini_scf();
     }
     pvecback_integration[bi_phi_prime_index()] = 2 * ctx.a_ini *
                                                  sqrt(V_scf(pvecback_integration[bi_phi_index()])) *
@@ -151,8 +153,122 @@ void ScalarFieldSpecies::BackgroundDerivs(double /*tau*/,
   const double phi       = y[index_bi_phi_scf_];
   const double phi_prime = y[index_bi_phi_prime_scf_];
   /** phi'' + 2*a*H*phi' + a^2*dV = 0 */
+
+  /* The table and the sources need twenty points per period (BackgroundTableStep), so a field
+     that oscillates much faster than H is out of reach: at omega/H = 2000 the table has 200,000
+     rows. */
+  constexpr double kMaxOscillationsOverH = 2000.;
+  const double oscillations              = OscillationsOverH(a, H, phi, phi_prime);
+  class_test(oscillations > kMaxOscillationsOverH,
+             "scalar field '%s' oscillates at omega = %.3g H at z = %.3g (more than %g H), too "
+             "fast to follow with the Klein-Gordon equation. 'm_ula' (for n = 1) and "
+             "'fluid_equation_of_state = pheno_axion' describe such a field as a fluid",
+             name().c_str(),
+             oscillations,
+             1. / a - 1.,
+             kMaxOscillationsOverH);
+
   dy[index_bi_phi_scf_]       = phi_prime;
   dy[index_bi_phi_prime_scf_] = -a * (2. * H * phi_prime + a * dV_scf(phi) / (1. - 2. * beta_));
+}
+
+double ScalarFieldSpecies::OscillationsOverH(double a,
+                                             double H,
+                                             double phi,
+                                             double phi_prime) const {
+  if (!potential_.oscillation_frequency) {
+    return 0.;
+  }
+  const double phi_dot = phi_prime / a;
+  return potential_.oscillation_frequency(0.5 * phi_dot * phi_dot + V_scf(phi), scf_parameters_) /
+         H;
+}
+
+double ScalarFieldSpecies::OscillationsOverH(const double* pvecback) const {
+  return OscillationsOverH(pvecback[bgm_->index_bg_a_],
+                           pvecback[bgm_->index_bg_H_],
+                           pvecback[index_bg_phi_scf_],
+                           pvecback[index_bg_phi_prime_scf_]);
+}
+
+double ScalarFieldSpecies::SourceSamplingRate(const double* pvecback) const {
+  /* Twice the frequency omega/(2 pi): twenty source samples per period (BaseSpecies). */
+  return OscillationsOverH(pvecback) * pvecback[bgm_->index_bg_a_] * pvecback[bgm_->index_bg_H_] /
+         _PI_;
+}
+
+double ScalarFieldSpecies::BackgroundTableStep(const double* pvecback) const {
+  /* As for the quartic scalar-tensor field (ScalarTensorSpecies::BackgroundTableStep). An
+     (1 - cos)^2 field peaking at log10 z = 3.5 has 4.5 rows per period today at the default step,
+     and that put TT three orders of magnitude off. The period in ln a is 2 pi H/omega. */
+  constexpr double kRowsPerPeriod = 20.;
+  const double oscillations       = OscillationsOverH(pvecback);
+  return (oscillations > 0.) ? 2. * _PI_ / (kRowsPerPeriod * oscillations) : 0.;
+}
+
+void ScalarFieldSpecies::ProcessBackgroundTable(const double* background_table,
+                                                int n_rows,
+                                                int row_stride,
+                                                const double* /*z_table*/) {
+  /* The resonance grows by at most exp(0.04 omega/H) per e-fold, most where omega/H is largest. A
+     field that never makes that one factor of e needs no mode of its own: an n = 3 field, whose
+     omega/H does not grow, stays far below it. The band moves in k as a^((4 - 2n)/(n + 1)); it
+     stands still for n = 2. */
+  constexpr double kMinOscillationsOverH = 25.;
+  k_resonance_                           = 0.;
+  if (!potential_.oscillation_frequency || !potential_.resonance_k_over_omega) {
+    return;
+  }
+  double fastest = kMinOscillationsOverH;
+  for (int i = 0; i < n_rows; ++i) {
+    const double* row         = background_table + static_cast<size_t>(i) * row_stride;
+    const double oscillations = OscillationsOverH(row);
+    if (oscillations > fastest) {
+      fastest      = oscillations;
+      k_resonance_ = potential_.resonance_k_over_omega(scf_parameters_) * oscillations *
+                     row[bgm_->index_bg_a_] * row[bgm_->index_bg_H_];
+    }
+  }
+}
+
+void ScalarFieldSpecies::RefuseResonance(const PerturbLayout& layout,
+                                         const double* y,
+                                         const perturb_workspace* ppw) const {
+  /* Oscillating in a well steeper than a parabola, the field amplifies its own perturbation in a
+     narrow band of k: for n = 2 by exp(0.04 omega/H) per e-fold, 1e10 to 1e28 until today for a
+     field that peaks at log10 z = 3.5 to 4. Nothing in linear theory stops that, where the real
+     field fragments and goes on as radiation of the same small density. As for the scalar-tensor
+     field (ScalarTensorSpecies::RefuseResonance, which has the measurements behind the limit), a
+     point is refused once the field outweighs a tenth of everything else in the 00 Einstein
+     equation in a mode inside the horizon after z = 3.
+
+     A heavy n = 1 field is dark matter and has a large share by right. Gravity alone cannot make
+     its contrast much larger than that of the matter, so the resonance is told by a density
+     contrast more than ten times that of everything else. */
+  constexpr double kCheckFromA        = 0.25;
+  constexpr double kMinKOverAH        = 10.;
+  constexpr double kMaxResonanceShare = 0.1;
+  constexpr double kMinContrastRatio  = 10.;
+  const PerturbScalarContext& ctx     = ppw->scalar_ctx;
+  if (k_resonance_ == 0. || ctx.a < kCheckFromA || ctx.k < kMinKOverAH * ctx.a_prime_over_a) {
+    return;
+  }
+  const double* pvecback = ppw->pvecback.data();
+  const double delta_rho = StressEnergy(layout, ppw->pv.get(), y, pvecback, ppw).delta_rho;
+  const double rest      = ppw->delta_rho - delta_rho;
+  const double rho       = Rho(pvecback);
+  const double rho_rest  = pvecback[bgm_->index_bg_rho_tot_] - rho;
+  class_test(fabs(delta_rho) > kMaxResonanceShare * fabs(rest) &&
+                 fabs(delta_rho) * rho_rest > kMinContrastRatio * fabs(rest) * rho,
+             "the perturbation of the oscillating scalar field '%s' at k = %g/Mpc is %.3g times "
+             "that of everything else at z = %.3g (more than %g): its parametric resonance has "
+             "grown it beyond linear perturbation theory, as it does in a (1 - cos)^n potential "
+             "with n near 2",
+             name().c_str(),
+             ctx.k,
+             fabs(delta_rho / rest),
+             1. / ctx.a - 1.,
+             kMaxResonanceShare);
 }
 
 double ScalarFieldSpecies::PPrime(double a,
@@ -273,6 +389,7 @@ void ScalarFieldSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
     dy[layout.idx_phi_prime] = -2. * a_prime_over_a * q - omega2 * y[layout.idx_phi] +
                                a2_dV * (3. * phi - psi);
   }
+  RefuseResonance(layout, y, ppw);
 }
 
 void ScalarFieldSpecies::FillSources(const BaseSpecies::PerturbLayout& base,
@@ -462,8 +579,9 @@ double ScalarFieldSpecies::ComputeShootingResidual(const ShootingResidualContext
     throw std::logic_error("scalar field '" + name() + "' has no peak target for '" +
                            target.unknown_param + "'");
   }
-  // Omega_scf is filled to close the budget; the requested value is target.target_value.
-  return Omega_today - target.target_value;
+  // This build's own Omega, not target.target_value: a field that closes the budget has to meet the
+  // closure value, which changes with h when 100*theta_s is shot at the same time.
+  return Omega_today - Omega0_scf_;
 }
 
 // ── Factory ───────────────────────────────────────────────────────────────────
@@ -597,7 +715,7 @@ std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx)
       if (omega0_scf == 0.) {
         continue;  // as for the legacy field, Omega = 0 builds no field
       }
-      for (auto& e : CreateConfigured(ctx, keys, omega0_scf, /*shooting_allowed=*/true)) {
+      for (auto& e : CreateConfigured(ctx, keys, omega0_scf)) {
         result.push_back(std::move(e));
       }
     }
@@ -620,13 +738,12 @@ std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx)
     return result;
   }
 
-  const double omega0_scf     = ReadOmegaScf(ctx);
-  const bool shooting_allowed = !ctx.omega0_closure_override.has_value();
+  const double omega0_scf = ReadOmegaScf(ctx);
   if (omega0_scf == 0.) {
     return result;
   }
 
-  for (auto& e : CreateConfigured(ctx, legacy, omega0_scf, shooting_allowed)) {
+  for (auto& e : CreateConfigured(ctx, legacy, omega0_scf)) {
     result.push_back(std::move(e));
   }
   return result;
@@ -634,8 +751,7 @@ std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx)
 
 std::vector<Named> ScalarFieldSpecies::CreateConfigured(const SpeciesBuildContext& ctx,
                                                         const InputKeys& keys,
-                                                        double omega0_scf,
-                                                        bool shooting_allowed) {
+                                                        double omega0_scf) {
   std::vector<Named> result;
 
   // ── potential dispatch ────────────────────────────────────────────────────
@@ -713,27 +829,22 @@ std::vector<Named> ScalarFieldSpecies::CreateConfigured(const SpeciesBuildContex
                                                       /*beta=*/0.,
                                                       keys.instance_name);
 
-  // Detect guess-driven construction: Omega user-set to >0 but shooting_parameter
-  // absent. The nonzero check matches the historic shooting condition (a zero target
-  // meant "no shooting").
-  if (shooting_allowed) {
-    bool shooting_param_present = ctx.pfc->get<double>(keys.shooting_parameter).has_value();
+  // Without a shooting_parameter the entry at tuning_index is shot for the density, whether Omega
+  // is given or closes the budget.
+  if (!ctx.pfc->get<double>(keys.shooting_parameter).has_value()) {
+    species->shooting_targets_ = {{keys.Omega, keys.shooting_parameter, omega0_scf}};
+    species->needs_shooting_   = true;
 
-    if (!shooting_param_present) {
-      species->shooting_targets_ = {{keys.Omega, keys.shooting_parameter, omega0_scf}};
-      species->needs_shooting_   = true;
+    std::vector<double> g;
+    std::vector<double> d;
+    species->ComputeShootingGuess(ctx, g, d);
 
-      std::vector<double> g;
-      std::vector<double> d;
-      species->ComputeShootingGuess(ctx, g, d);
-
-      // Seed the guess into this discovery-build species' scf_parameters_[tuning_index]
-      // so its ComputeBackground / shooter residual see a valid potential. Do NOT write it
-      // into the file content: the fc is user-facing state checked for unread parameters,
-      // and DoShooting writes the *resolved* shooting_parameter back into the fc (which
-      // the final build then reads). A guess here would never be read.
-      species->scf_parameters_[species->scf_tuning_index_] = g[0];
-    }
+    // Seed the guess into this discovery-build species' scf_parameters_[tuning_index]
+    // so its ComputeBackground / shooter residual see a valid potential. Do NOT write it
+    // into the file content: the fc is user-facing state checked for unread parameters,
+    // and DoShooting writes the *resolved* shooting_parameter back into the fc (which
+    // the final build then reads). A guess here would never be read.
+    species->scf_parameters_[species->scf_tuning_index_] = g[0];
   }
 
   std::string key = species->name();
@@ -896,8 +1007,7 @@ std::vector<Named> ScalarFieldSpecies::CreateAllForComposite(const SpeciesBuildC
   // quintessence default potential + attractor ICs and must stay byte-identical.
   std::vector<Named> result;
 
-  const double omega0_scf     = ReadOmegaScf(ctx);
-  const bool shooting_allowed = !ctx.omega0_closure_override.has_value();
+  const double omega0_scf = ReadOmegaScf(ctx);
   if (omega0_scf == 0.) {
     return result;
   }
@@ -957,17 +1067,14 @@ std::vector<Named> ScalarFieldSpecies::CreateAllForComposite(const SpeciesBuildC
                                                     std::move(exp1exp),
                                                     beta);
 
-  if (shooting_allowed) {
-    bool shooting_param_present = ctx.pfc->get<double>("scf_shooting_parameter").has_value();
-    if (!shooting_param_present) {
-      field->shooting_targets_ = {{"Omega_scf", "scf_shooting_parameter", omega0_scf}};
-      field->needs_shooting_   = true;
+  if (!ctx.pfc->get<double>("scf_shooting_parameter").has_value()) {
+    field->shooting_targets_ = {{"Omega_scf", "scf_shooting_parameter", omega0_scf}};
+    field->needs_shooting_   = true;
 
-      std::vector<double> g;
-      std::vector<double> d;
-      field->ComputeShootingGuess(ctx, g, d);                   // 1EXP guess: V0 ~ 3 H0^2 Omega
-      field->scf_parameters_[field->scf_tuning_index_] = g[0];  // seed V0 guess
-    }
+    std::vector<double> g;
+    std::vector<double> d;
+    field->ComputeShootingGuess(ctx, g, d);                   // 1EXP guess: V0 ~ 3 H0^2 Omega
+    field->scf_parameters_[field->scf_tuning_index_] = g[0];  // seed V0 guess
   }
 
   result.push_back({"ScalarField", std::move(field)});

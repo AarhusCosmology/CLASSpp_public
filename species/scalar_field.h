@@ -113,6 +113,19 @@ class ScalarFieldSpecies : public BaseSpecies {
     return pvecback[index_bg_p_];
   }
 
+  /** Twenty samples of the sources, and twenty rows of the background table, per period of a field
+   *  that oscillates (the axion). */
+  double SourceSamplingRate(const double* pvecback) const override;
+  double BackgroundTableStep(const double* pvecback) const override;
+  void ProcessBackgroundTable(const double* background_table,
+                              int n_rows,
+                              int row_stride,
+                              const double* z_table) override;
+  /** The centre of the band in which the oscillating field's perturbation grows, 0 without one. */
+  double ResonantWavenumber() const override {
+    return k_resonance_;
+  }
+
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override;
   void PrintBackgroundDetails(const double* pvecback_today, double rho_crit_today) const override;
 
@@ -251,8 +264,16 @@ class ScalarFieldSpecies : public BaseSpecies {
   // the legacy field and for each dot-syntax instance.
   static std::vector<Named> CreateConfigured(const SpeciesBuildContext& ctx,
                                              const InputKeys& keys,
-                                             double omega0_scf,
-                                             bool shooting_allowed);
+                                             double omega0_scf);
+
+  /** omega/H of the oscillating field, 0 for a potential in which it does not oscillate. */
+  double OscillationsOverH(double a, double H, double phi, double phi_prime) const;
+  double OscillationsOverH(const double* pvecback) const;
+  /** Refuses the point once the oscillating field's parametric resonance has grown its perturbation
+   *  beyond linear theory. */
+  void RefuseResonance(const PerturbLayout& layout,
+                       const double* y,
+                       const perturb_workspace* ppw) const;
 
   double V_scf(double phi) const;
   double dV_scf(double phi) const;
@@ -290,5 +311,6 @@ class ScalarFieldSpecies : public BaseSpecies {
   double phi_ini_scf_       = 1.;
   double phi_prime_ini_scf_ = 1.;
   double beta_              = 0.;
+  double k_resonance_       = 0.;  ///< centre of the resonance's band, 1/Mpc; 0 without one
   std::string column_tag_;
 };

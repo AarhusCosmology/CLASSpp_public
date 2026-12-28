@@ -119,8 +119,8 @@ std::vector<Named> Type3Species::CreateAll(const SpeciesBuildContext& ctx) {
   // present here.
   std::vector<Named> scf_built = ScalarFieldSpecies::CreateAllForComposite(ctx, beta);
   class_test_severe(scf_built.empty(),
-                    "scf_veta is set but no scalar field was configured (set Omega_scf and "
-                    "scf_parameters).");
+                    "scf_veta is set but no scalar field was configured (set Omega_scf > 0 and "
+                    "scf_parameters; the coupled field cannot close the budget).");
   auto scf_ptr = std::unique_ptr<ScalarFieldSpecies>(
       static_cast<ScalarFieldSpecies*>(scf_built.front().species.release()));
 

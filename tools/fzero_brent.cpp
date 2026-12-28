@@ -168,7 +168,7 @@ double fzero_Brent(
   }
   class_stop(
       "no sign change of the residual within %d evaluations from x = %.17g (residual %g "
-      "at x = %.17g)",
+      "at x = %.17g): the target may be out of reach",
       kMaxHuntEvaluations,
       x_guess,
       f1,

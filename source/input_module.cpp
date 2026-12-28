@@ -3517,11 +3517,23 @@ ShootingResult InputModule::DoShooting(const InputModulePtr& input_module) {
       residual(&x, 1, output.data());
       return output[0];
     };
-    xguess[0] = fzero_Brent(residual_1d,
-                            xguess[0],
-                            dxdF[0],
-                            input_module->precision_.tol_shooting_deltaF,
-                            &fevals);
+    try {
+      xguess[0] = fzero_Brent(residual_1d,
+                              xguess[0],
+                              dxdF[0],
+                              input_module->precision_.tol_shooting_deltaF,
+                              &fevals);
+    }
+    catch (const std::exception& e) {
+      if (!IsComputationError(e)) {
+        throw;
+      }
+      class_stop("the search for the '%s' that gives '%s' = %g failed: %s",
+                 w.targets[0].unknown_param.c_str(),
+                 w.targets[0].target_name.c_str(),
+                 w.targets[0].target_value,
+                 e.what());
+    }
   }
   else {
     fzero_Newton(residual,

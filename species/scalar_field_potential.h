@@ -26,6 +26,16 @@ struct ScalarFieldPotential {
                                           int tuning_index)>
       shooting_guess;
 
+  // The angular frequency per unit cosmic time (1/Mpc) at which the field oscillates about the
+  // potential's minimum with energy phi_dot^2/2 + V (M_pl^2/Mpc^2), as if H were 0: constant
+  // through a period, also where V'' vanishes at the minimum. Empty for a potential whose field
+  // does not oscillate.
+  std::function<double(double energy, const std::vector<double>& params)> oscillation_frequency;
+
+  // The centre k/(a omega) of the first band in which the oscillation, at that frequency omega,
+  // makes the field's own perturbation grow; empty where there is none.
+  std::function<double(const std::vector<double>& params)> resonance_k_over_omega;
+
   // What params holds, for the verbose background details.
   std::string parameter_names;
 };

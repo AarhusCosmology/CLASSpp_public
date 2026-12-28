@@ -1698,15 +1698,18 @@ void PerturbationsModule::perturb_get_k_list() {
     k_size_cmb_[index_md] = size_up_to(k_max_cmb[index_md]);
   };
 
-  /** - a species that modifies gravity may have a resonance too narrow for this grid: one mode is
-      placed on it, if it lies among the modes of the run. A mode closer to it than a quarter of
-      their spacing moves there, unless it is the first or the last; otherwise one is added. So no two
-      modes are close enough to turn the integrator's noise into a slope of the splines in k. */
+  /** - an oscillating field may have a resonance too narrow for this grid: one mode is placed on it,
+      if it lies among the modes of the run. A mode closer to it than a quarter of their spacing moves
+      there, unless it is the first or the last; otherwise one is added. So no two modes are close
+      enough to turn the integrator's noise into a slope of the splines in k. */
 
-  if (ppt->has_scalars && resolved_.gravity) {
+  if (ppt->has_scalars) {
     std::vector<double>& list = k_[index_md_scalars_];
-    const double k_resonance  = resolved_.gravity->ResonantWavenumber();
-    if (k_resonance > list.front() && k_resonance < list.back()) {
+    for (const auto& [name, sp] : all_species_) {
+      const double k_resonance = sp->ResonantWavenumber();
+      if (k_resonance <= list.front() || k_resonance >= list.back()) {
+        continue;
+      }
       const auto above     = std::upper_bound(list.begin(), list.end(), k_resonance);
       const auto below     = above - 1;
       const double quarter = 0.25 * (*above - *below);
