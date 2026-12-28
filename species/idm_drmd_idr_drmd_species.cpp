@@ -51,6 +51,10 @@ void IDM_DRMD_IDR_DRMD_Species::FinalizeBackground(double a,
                                                    double H,
                                                    const double* /*pvecback_B*/,
                                                    double* pvecback) {
+  if (!has_idm_drmd() || !has_idr_drmd()) {
+    pvecback[index_bg_G_over_aH_drmd_] = 0.;  // no coupling without one of the fluids
+    return;
+  }
   double Rint;
   double csp2;
   double Gint;
@@ -65,7 +69,7 @@ void IDM_DRMD_IDR_DRMD_Species::ProcessBackgroundTable(const double* background_
   // Decoupling redshift: the row where G_over_aH is closest to 1.
   for (int i = 0; i < n_rows; i++) {
     const double g = background_table[i * row_stride + index_bg_G_over_aH_drmd_];
-    if (pow(g - 1.0, 2.0) < pow(G_over_aH_tmp_ - 1.0, 2.0)) {
+    if (g > 0. && pow(g - 1.0, 2.0) < pow(G_over_aH_tmp_ - 1.0, 2.0)) {
       G_over_aH_tmp_ = g;
       z_dec_drmd_    = z_table[i];
     }

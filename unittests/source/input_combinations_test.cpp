@@ -157,6 +157,34 @@ void CheckInflationStoppedByHand() {
   }
 }
 
+/* Quadratic inflation from its one parameter: Vparam0 and Vparam1 are 0 when they are not given, not
+   the defaults of another potential (n_s was 0.9575 for 0.9634, #586). In slow roll 1 - n_s = 2/N and
+   r = 8/N with N counted to phi = 0. */
+void CheckInflationFromOneParameter() {
+  FileContent one = With({{"output", "tCl"},
+                          {"modes", "s,t"},
+                          {"P_k_ini type", "inflation_V_end"},
+                          {"full_potential", "polynomial"},
+                          {"phi_end", "0"},
+                          {"Vparam2", "1.64e-12"},
+                          {"N_star", "55"}});
+  FileContent all = one;
+  for (const char* name : {"Vparam0", "Vparam1", "Vparam3", "Vparam4"}) {
+    all.set(name, "0");
+  }
+  Cosmology from_one{one};
+  Cosmology from_all{all};
+  const auto& a = *from_one.GetPrimordialModule();
+  const auto& b = *from_all.GetPrimordialModule();
+  std::printf("quadratic inflation: n_s = %.5f, r = %.5f; with zeros given %.5f, %.5f\n",
+              a.n_s_,
+              a.r_,
+              b.n_s_,
+              b.r_);
+  assert(a.n_s_ == b.n_s_ && a.r_ == b.r_);
+  assert(std::fabs((1. - a.n_s_) * 55. / 2. - 1.) < 0.02);
+}
+
 /* In a closed universe the first point of the sum over wavenumbers has a weight of its own, which
    depends on the first k of the mode. Vectors and tensors took that of the scalars beside them. */
 void CheckClosedModes() {
@@ -261,6 +289,7 @@ int main() {
   CheckDarkRadiationStreaming();
   CheckHalfTanhFromTau();
   CheckInflationStoppedByHand();
+  CheckInflationFromOneParameter();
   CheckClosedModes();
   CheckVectorsBesideTensors();
   CheckGaugeOfTheOutput();

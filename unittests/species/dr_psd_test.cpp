@@ -13,6 +13,8 @@
 #include <vector>
 
 #include "background.h"
+#include "background_module.h"
+#include "cosmology.h"
 #include "decay_transition_kernel.h"  // Statistics
 #include "ncdm_test_util.h"
 #include "parser.h"
@@ -21,6 +23,7 @@
 #include "species/ncdm_base_species.h"
 #include "species/perturb_source_context.h"
 #include "species/species_build_context.h"
+#include "test_util.h"
 
 // Construct a standalone dr_psd directly (bypasses the factory) for plumbing
 // checks; `extra`-keyed FileContent lets a caller add e.g. an abundance key.
@@ -607,6 +610,21 @@ int main() {
     FileContent fc_default = BaseFc();
     auto sp_default        = MakeDrPsd(fc_default, Statistics::Boson);
     assert(sp_default->LMax(&ppr) == 17);
+  }
+
+  // ── #586: a free species does not integrate its occupation ──────────────────
+  // On its default grid (q up to 100) the bins of the thermal tail put rounding noise into the
+  // Jacobian of ndf15, which stopped at some values of h ("Step size too small"). The energy is that
+  // of Fermi-Dirac at the CMB's temperature, (11/4)^(4/3) standard neutrinos; the tail costs nothing.
+  for (int i = 0; i < 12; ++i) {
+    FileContent fc = Quiet();
+    fc.set("h", std::to_string(0.60 + 0.02 * i));
+    fc.set("N_ur", "0");
+    fc.set("drx.type", "dr_psd");
+    fc.set("drx.dr_T", "1");
+    Cosmology cosmo(fc);
+    const double Neff = cosmo.GetBackgroundModule()->Neff_;
+    assert(std::fabs(Neff / std::pow(11. / 4., 4. / 3.) - 1.) < 1e-3);
   }
 
   std::printf("dr_psd test passed\n");

@@ -2482,72 +2482,89 @@ void ThermodynamicsModule::thermodynamics_reionization_sample(recombination* pre
   /** - --> store these values in growing buffer */
   reio_buffer.insert(reio_buffer.end(), reio_vector.begin(), reio_vector.end());
 
-  int number_of_redshifts = 1;
-
   /** - (d) set the maximum step value (equal to the step in thermodynamics table) */
   double dz_max = preco->recombination_table[i * preco->re_size + preco->index_re_z] -
                   preco->recombination_table[(i - 1) * preco->re_size + preco->index_re_z];
 
   /** - (e) loop over redshift values in order to find values of z, x_e, kappa' (Tb and cb2 found later by integration). The sampling in z space is found here. */
 
-  /* initial step */
-  double dz = dz_max;
+  /* z, x_e, kappa' and d kappa/dz at one redshift, in reio_vector */
+  auto evaluate = [&](double z_new) {
+    double xe_new;
+    thermodynamics_reionization_function(z_new, preio, &xe_new);
 
-  while (z > 0.) {
-    class_test(dz < ppr->smallest_allowed_variation,
-               "stuck in the loop for reionization sampling, as if you were trying to impose a "
-               "discontinuous evolution for xe(z)");
-
-    /* - try next step */
-    double z_next = z - dz;
-    z_next        = std::max(z_next, 0.);
-
-    double xe_next;
-    thermodynamics_reionization_function(z_next, preio, &xe_next);
-
-    background_module_->background_tau_of_z(z_next, &tau);
-
+    background_module_->background_tau_of_z(z_new, &tau);
     background_module_->background_at_tau(tau,
                                           pba->short_info,
                                           pba->inter_normal,
                                           &last_index_back,
                                           pvecback);
+    const double H = pvecback[background_module_->index_bg_H_];
+    class_test(H == 0., "stop to avoid division by zero");
 
-    class_test(pvecback[background_module_->index_bg_H_] == 0., "stop to avoid division by zero");
+    const double dkappadtau_new = (1. + z_new) * (1. + z_new) * n_e_ * xe_new * _sigma_ *
+                                  _Mpc_over_m_ * FundamentalConstantsAt(z_new).ThomsonRescale();
+    class_test(dkappadtau_new == 0.,
+               "dkappadtau=%e at z = %g, stop to avoid division by zero",
+               dkappadtau_new,
+               z_new);
 
-    double dkappadtau_next = (1. + z_next) * (1. + z_next) * n_e_ * xe_next * _sigma_ *
-                             _Mpc_over_m_ * FundamentalConstantsAt(z_next).ThomsonRescale();
+    reio_vector[preio->index_re_z]          = z_new;
+    reio_vector[preio->index_re_xe]         = xe_new;
+    reio_vector[preio->index_re_dkappadtau] = dkappadtau_new;
+    reio_vector[preio->index_re_dkappadz]   = dkappadtau_new / H;
+  };
+  /* takes reio_vector as the next row */
+  auto accept = [&]() {
+    z          = reio_vector[preio->index_re_z];
+    dkappadz   = reio_vector[preio->index_re_dkappadz];
+    dkappadtau = reio_vector[preio->index_re_dkappadtau];
+    reio_buffer.insert(reio_buffer.end(), reio_vector.begin(), reio_vector.end());
+  };
 
-    double dkappadz_next = dkappadtau_next / pvecback[background_module_->index_bg_H_];
+  /* x_e(z), or the Thomson cross-section, may jump: at the edges of the bins of reio_bins_tanh, and
+     where the constants vary instantaneously. No step across a jump is small enough for the
+     sampling criterion, so it is a jump once the step falls below dz_min. The steepest smooth
+     histories need steps a hundred times larger (the start of reio_half_tanh with a width of 1e-3),
+     and dz_min is still a thousand times the rounding of z. The rows that crowded towards the jump
+     then give way to one straight piece between dz_jump on either side of it. The width matters: g'
+     is a spike there, and a jump of 1e-7 in z during reionization put TT up to 1e4 times too high,
+     when a source sample fell on it. The piece is centred on the jump, so that the optical depth is
+     a continuous function of the parameters, as the search for z_reio needs. */
+  const double dz_min  = 1e-11 * dz_max;
+  const double dz_jump = 0.05 * dz_max;
 
-    class_test((dkappadz == 0.) || (dkappadtau == 0.), "stop to avoid division by zero");
+  /* initial step */
+  double dz = dz_max;
 
-    double relative_variation = fabs((dkappadz_next - dkappadz) / dkappadz) +
-                                fabs((dkappadtau_next - dkappadtau) / dkappadtau);
+  while (z > 0.) {
+    if (!(dz >= dz_min)) {
+      const double z_jump = z;
+      while (reio_buffer.size() > static_cast<size_t>(preio->re_size) &&
+             reio_buffer[reio_buffer.size() - preio->re_size + preio->index_re_z] <=
+                 z_jump + dz_jump) {
+        reio_buffer.resize(reio_buffer.size() - preio->re_size);
+      }
+      if (reio_buffer[reio_buffer.size() - preio->re_size + preio->index_re_z] > z_jump + dz_jump) {
+        evaluate(z_jump + dz_jump);
+        accept();
+      }
+      evaluate(std::max(z_jump - dz_jump, 0.));
+      accept();
+      dz = dz_jump;
+      continue;
+    }
+
+    /* - try next step */
+    evaluate(std::max(z - dz, 0.));
+
+    const double relative_variation =
+        fabs((reio_vector[preio->index_re_dkappadz] - dkappadz) / dkappadz) +
+        fabs((reio_vector[preio->index_re_dkappadtau] - dkappadtau) / dkappadtau);
 
     if (relative_variation < ppr->reionization_sampling) {
-      /* accept the step: get \f$ z, X_e, d kappa / d z \f$ and store in growing table */
-
-      z          = z_next;
-      xe         = xe_next;
-      dkappadz   = dkappadz_next;
-      dkappadtau = dkappadtau_next;
-
-      class_test((dkappadz == 0.) || (dkappadtau == 0.),
-                 "dkappadz=%e, dkappadtau=%e, stop to avoid division by zero",
-                 dkappadz,
-                 dkappadtau);
-
-      reio_vector[preio->index_re_z]          = z;
-      reio_vector[preio->index_re_xe]         = xe;
-      reio_vector[preio->index_re_dkappadz]   = dkappadz;
-      reio_vector[preio->index_re_dkappadtau] = dkappadz *
-                                                pvecback[background_module_->index_bg_H_];
-
-      reio_buffer.insert(reio_buffer.end(), reio_vector.begin(), reio_vector.end());
-
-      number_of_redshifts++;
-
+      /* accept the step */
+      accept();
       dz = std::min(0.9 * (ppr->reionization_sampling / relative_variation), 5.) * dz;
       dz = std::min(dz, dz_max);
     }
@@ -2556,6 +2573,7 @@ void ThermodynamicsModule::thermodynamics_reionization_sample(recombination* pre
       dz = 0.9 * (ppr->reionization_sampling / relative_variation) * dz;
     }
   }
+  const int number_of_redshifts = static_cast<int>(reio_buffer.size()) / preio->re_size;
 
   /** - (f) allocate reionization_table with correct size */
   preio->reionization_table.resize(preio->re_size * number_of_redshifts);

@@ -275,6 +275,11 @@ class DrPsdSpecies : public NCDMBaseSpecies {
   void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
                                      double* y,
                                      const PerturbIcContext& ctx) override;
+  /** A free species, with nothing to change its comoving occupation, does not integrate it: the
+   *  occupation is the seed. As ODE variables, the bins of the thermal tail (1e-20 and below) put
+   *  rounding noise into the numerical Jacobian of ndf15, which could then not advance (#586). */
+  void SetFree();
+
   /** Publish df/dtau per bin of the background grid, which the composite fills: the Newtonian
    *  gauge needs it, since the collisions run on proper time, (1 + psi) dtau. */
   void SetPublishesRate(bool v) {
@@ -389,7 +394,9 @@ class DrPsdSpecies : public NCDMBaseSpecies {
   int index_bg_dfdlnq_ = -1;
   int index_bg_dfdtau_ = -1;
   bool publishes_rate_ = false;
-  int index_bi_f_      = -1;
+  bool free_           = false;
+  std::vector<double> f_seed_;  // the occupation at the start, on the background grid
+  int index_bi_f_ = -1;
   // Running severity of the negative occupations ComputeBackground sees on STORED
   // rows, i.e. before kFFloor hides them; they drive the one-per-decade warning
   // there and nothing else. Mutable because ComputeBackground is logically const on

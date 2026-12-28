@@ -14,6 +14,7 @@
 //    matched to the slip at first order in 1/Gamma, (k^2 delta_idr/4 + aH theta)/((1 + R) Gamma);
 //    without the 1/Gamma, a rate, the term had the wrong dimension and the slip was 140 times too
 //    large at k = 0.001/Mpc (and phiphi at L > 500 4% off where tight coupling ends early).
+// 3. The fluid alone (f_idm_drmd = 0) has no coupling: the column of Gamma/(aH) is 0, not 0/0.
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -22,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "background_module.h"
 #include "cosmology.h"
 #include "nonfinite.h"
 #include "output_table.h"
@@ -162,6 +164,17 @@ void CheckSwitchSlip() {
 }  // namespace
 
 int main() {
+  {
+    FileContent fc = RefusedPoint();
+    fc.set("f_idm_drmd", "0");
+    fc.set("output", "");
+    Cosmology cosmo(fc);
+    const auto G = cosmo.GetBackgroundModule()->GetOutputTable().column("G_over_aH_drmd");
+    for (const double g : G) {
+      assert(!IsNonFinite(g) && g == 0.);
+    }
+  }
+
   CheckRefusedPointConverges();
   CheckSwitchSlip();
   return 0;

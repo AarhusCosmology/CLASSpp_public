@@ -164,6 +164,10 @@ DrPsdSpecies::DrPsdSpecies(FileContent* pfc,
   }
 }
 
+void DrPsdSpecies::SetFree() {
+  free_ = true;
+}
+
 void DrPsdSpecies::PinTemperature(double T) {
   T_ = T;
   SetDegAndFactor(GetDeg());
@@ -195,13 +199,10 @@ std::vector<Named> DrPsdSpecies::CreateAll(const SpeciesBuildContext& ctx) {
   for (const auto& name : instances) {
     (void) ctx.pfc->get<std::string>(name + ".type");  // mark consumed
     const Statistics stat = ParseStatistics(ctx.pfc, name);
-    result.push_back({name,
-                      std::make_unique<DrPsdSpecies>(ctx.pfc,
-                                                     name,
-                                                     *ctx.ncdm_settings,
-                                                     ctx.pba,
-                                                     ctx.bgm,
-                                                     stat)});
+    auto species =
+        std::make_unique<DrPsdSpecies>(ctx.pfc, name, *ctx.ncdm_settings, ctx.pba, ctx.bgm, stat);
+    species->SetFree();
+    result.push_back({name, std::move(species)});
   }
   return result;
 }
@@ -310,11 +311,15 @@ void DrPsdSpecies::RegisterBackgroundIndices(int& index_bg) {
 }
 
 void DrPsdSpecies::RegisterIntegrationIndices(int& index_bi) {
+  if (free_) {
+    return;
+  }
   index_bi_f_  = index_bi;
   index_bi    += N_q_bg_;
 }
 
 void DrPsdSpecies::SetBackgroundInitialConditions(const BackgroundICContext& ctx) {
+  f_seed_.resize(N_q_bg_);
   for (int i = 0; i < N_q_bg_; ++i) {
     // Seed at the positivity floor (not a large subtracted offset): the per-bin f̄
     // feeds ∂f̄/∂lnq, the kernel's band factor / (1±f) coefficients and ρ,p, so f̄
@@ -323,8 +328,11 @@ void DrPsdSpecies::SetBackgroundInitialConditions(const BackgroundICContext& ctx
     // below ulp(seed) ≈2e-26 (high-q daughter bins), leaving f̄ as rounding noise.
     // Floored directly, no subtraction.
     // f_ini_ is the paper's per-daughter amplitude A (0 = starts empty).
-    const double f0                           = (f_ini_ > 0.) ? f_ini_ * ThermalF0(q_bg_[i]) : 0.;
-    ctx.pvecback_integration[index_bi_f_ + i] = f0 + kFFloor;
+    const double f0 = (f_ini_ > 0.) ? f_ini_ * ThermalF0(q_bg_[i]) : 0.;
+    f_seed_[i]      = f0 + kFFloor;
+  }
+  if (!free_) {
+    std::copy(f_seed_.begin(), f_seed_.end(), ctx.pvecback_integration + index_bi_f_);
   }
 }
 
@@ -342,14 +350,15 @@ double DrPsdSpecies::InitialRadiationOmega0(double H0) const {
 }
 
 void DrPsdSpecies::ComputeBackground(double a, const double* pvecback_B, double* pvecback) {
-  const int N = N_q_bg_;
+  const int N           = N_q_bg_;
+  const double* f_state = free_ ? f_seed_.data() : pvecback_B + index_bi_f_;
   std::vector<double> f_df(2 * N);
   std::vector<double> ddf(N);
   std::vector<double> lnq(N);
   for (int i = 0; i < N; ++i) {
     // Floor at kFFloor (gains dominate; f stays strictly positive). No seed
     // subtraction: f̄ is the true occupation (see the IC seed).
-    const double f_raw = pvecback_B[index_bi_f_ + i];
+    const double f_raw = f_state[i];
     // The clamp below is what makes a negative occupation INVISIBLE downstream, so
     // report it here or it cannot be observed at all: every published column, and
     // every diagnostic built on one, sees kFFloor and not the negative value. This
@@ -367,7 +376,7 @@ void DrPsdSpecies::ComputeBackground(double a, const double* pvecback_B, double*
       // and the difference is the whole positivity question (see LumpTheta).
       double peak = 0.;
       for (int j = 0; j < N; ++j) {
-        peak = std::max(peak, pvecback_B[index_bi_f_ + j]);
+        peak = std::max(peak, f_state[j]);
       }
       const double rel = (peak > 0.) ? -f_raw / peak : 0.;
       if (rel > worst_negative_rel_) {

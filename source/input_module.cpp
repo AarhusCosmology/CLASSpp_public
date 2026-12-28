@@ -5,6 +5,7 @@
 #include "input_module.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -2057,11 +2058,22 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
     }
 
     ppm->phi_end = pfc->get_or("phi_end", ppm->phi_end);
-    ppm->V0      = pfc->get_or("Vparam0", ppm->V0);
-    ppm->V1      = pfc->get_or("Vparam1", ppm->V1);
-    ppm->V2      = pfc->get_or("Vparam2", ppm->V2);
-    ppm->V3      = pfc->get_or("Vparam3", ppm->V3);
-    ppm->V4      = pfc->get_or("Vparam4", ppm->V4);
+
+    /* The defaults of V0 to V4 are one potential, not five numbers to mix with those of another:
+       once one parameter is given, the others are 0. */
+    const std::array<std::pair<const char*, double*>, 5> parameters = {{{"Vparam0", &ppm->V0},
+                                                                        {"Vparam1", &ppm->V1},
+                                                                        {"Vparam2", &ppm->V2},
+                                                                        {"Vparam3", &ppm->V3},
+                                                                        {"Vparam4", &ppm->V4}}};
+    const bool any_given = std::any_of(parameters.begin(), parameters.end(), [&](const auto& p) {
+      return pfc->get<double>(p.first).has_value();
+    });
+    if (any_given) {
+      for (const auto& [name, value] : parameters) {
+        *value = pfc->get_or(name, 0.);
+      }
+    }
 
     if (ppm->potential == monodromy) {
       check_monodromy_parameters(ppm);
