@@ -898,6 +898,18 @@ class BaseSpecies {
     return 0.;
   }
 
+  /**
+   * Values of ln a at which the integration of the perturbations stops and starts again, for a
+   * feature of the equations that is over in a small part of an e-fold: a step can pass over it, and
+   * the error estimate does not know (P(k) was up to 2.4% off for the sign-switching Lambda, #586).
+   * Give several, no further apart than the feature is wide. The explicit evolvers may take just two
+   * steps between two of them (ndf15 takes at least ten). Values outside the background table are
+   * skipped.
+   */
+  virtual std::vector<double> PerturbationBreaks() const {
+    return {};
+  }
+
   /** The wavenumber in 1/Mpc at the centre of a narrow resonance of an oscillating field, which the
    *  perturbation module adds to the modes of the run, or 0 for none. Read once the background is
    *  computed. */

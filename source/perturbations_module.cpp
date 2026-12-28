@@ -32,6 +32,10 @@
 #include "thermodynamics_module.h"
 #include "thread_pool.h"
 
+/* A break of the integration (BaseSpecies::PerturbationBreaks) this close to its start or end, relative
+   in tau, is dropped: an evolver cannot step over a piece within rounding. */
+constexpr double kMinBreakDistance = 1e-9;
+
 PerturbationsModule::PerturbationsModule(InputModulePtr input_module,
                                          BackgroundModulePtr background_module,
                                          ThermodynamicsModulePtr thermodynamics_module)
@@ -1330,6 +1334,22 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
   /** - --> infer total number of time steps, tau_size_ */
   tau_size_ = static_cast<int>(tau_sampling_.size());
 
+  /** - where the integration of the perturbations stops and starts again: the breaks the species ask
+        for that lie in the background table, not within rounding of today */
+  tau_breaks_.clear();
+  const double ln_a_table_start = log(
+      background_module_->background_table_[background_module_->index_bg_a_]);
+  for (const auto& [name, sp] : all_species_) {
+    for (const double ln_a : sp->PerturbationBreaks()) {
+      if (ln_a > ln_a_table_start && ln_a < -kMinBreakDistance) {
+        double tau_break;
+        background_module_->background_tau_of_z(std::expm1(-ln_a), &tau_break);
+        tau_breaks_.push_back(tau_break);
+      }
+    }
+  }
+  std::sort(tau_breaks_.begin(), tau_breaks_.end());
+
   /** - check the maximum redshift z_max_pk at which the Fourier
       transfer functions \f$ T_i(k,z)\f$ should be computable by
       interpolation. If it is equal to zero, only \f$ T_i(k,z=0)\f$
@@ -2301,17 +2321,28 @@ void PerturbationsModule::perturb_solve(int index_md,
 
     /* what found the switches and set the initial conditions used the tables as well */
     ppw->tau_tables = -1.;
-    generic_evolver(derivs,
-                    interval_limit[index_interval],
-                    interval_limit[index_interval + 1],
-                    ppw->pv->y.data(),
-                    ppw->pv->pt_size,
-                    options);
+
+    /* in pieces, where a species asks for a stop (PerturbationBreaks) */
+    EvolverStats interval_stats;
+    double tau_start        = interval_limit[index_interval];
+    const double tau_finish = interval_limit[index_interval + 1];
+    auto integrate_to_break = [&](double tau_break) {
+      generic_evolver(derivs, tau_start, tau_break, ppw->pv->y.data(), ppw->pv->pt_size, options);
+      interval_stats.Add(call_stats); /* each call sets call_stats anew */
+      tau_start = tau_break;
+    };
+    for (const double tau_break : tau_breaks_) {
+      if (tau_break > tau_start * (1. + kMinBreakDistance) &&
+          tau_break < tau_finish * (1. - kMinBreakDistance)) {
+        integrate_to_break(tau_break);
+      }
+    }
+    integrate_to_break(tau_finish);
 
     /* One lock per interval rather than an atomic per step. */
     {
       std::scoped_lock guard(evolver_stats_mutex_);
-      evolver_stats_.Add(call_stats);
+      evolver_stats_.Add(interval_stats); /* all pieces between the breaks */
       if (options.histograms != nullptr) {
         erk_histograms_.Add(call_histograms);
       }

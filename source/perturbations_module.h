@@ -249,6 +249,7 @@ class PerturbationsModule : public BaseModule {
   //@}
 
   std::vector<double> tau_sampling_; /**< array of tau values */
+  std::vector<double> tau_breaks_;   /**< the species' PerturbationBreaks, ascending in tau */
 
   /** Evolver step statistics, summed over every wavenumber and every thread.
    *

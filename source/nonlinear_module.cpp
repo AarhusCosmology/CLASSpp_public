@@ -93,6 +93,19 @@ void hmcode_growth_derivs(double a,
   dy[1] = 1.5 * Om * y[0] / (a * a) - (2. + AH / H2) * y[1] / a;
 }
 
+/** The rough shape of a matter power spectrum: k at small k, k^-3 at large k. P(k) is interpolated
+ *  in ln k relative to it. P itself is a power of k too steep for the 10 nodes per decade: near the
+ *  last node it was up to 1.6% off (#586), and is 1e-4 off now. ln P is as good for cold dark matter,
+ *  but where a warm species cuts P off its tiny values reach the nodes before the cutoff: 4% off for
+ *  1 keV, for 0.6% here (1% before). The break, in 1/Mpc, is where that is best, within a factor of
+ *  two. Isocurvature modes and curvature do not have P ~ k at the smallest k; in the first
+ *  two intervals P is up to 1.7 times further off there than without the shape. */
+double SpectrumShape(double k) {
+  constexpr double kBreak = 0.05;
+  const double x          = k / kBreak;
+  return k / ((1. + x * x) * (1. + x * x));
+}
+
 }  // namespace
 
 NonlinearModule::NonlinearModule(InputModulePtr input_module,
@@ -393,48 +406,39 @@ void NonlinearModule::nonlinear_pk_at_k_and_z(enum pk_outputs pk_output,
         (just need to interpolate at the right k) */
 
     if (k > exp(ln_k_[0])) {
-      std::vector<double> ddout_pk_at_z;
-      int last_index;
-
-      ddout_pk_at_z.resize(k_size_);
-
-      array_spline_table_lines(ln_k_.data(),
-                               k_size_,
-                               out_pk_at_z.data(),
-                               1,
-                               ddout_pk_at_z.data(),
-                               _SPLINE_NATURAL_);
-
-      array_interpolate_spline(ln_k_.data(),
-                               k_size_,
-                               out_pk_at_z.data(),
-                               ddout_pk_at_z.data(),
-                               1,
-                               log(k),
-                               &last_index,
-                               out_pk,
-                               1);
-
-      if (do_ic) {
-        std::vector<double> ddout_pk_ic_at_z;
-        ddout_pk_ic_at_z.resize(k_size_ * ic_ic_size_);
-
+      /* relative to SpectrumShape */
+      auto interpolate = [&](std::vector<double>& table, int columns, double* out) {
+        for (int index_k = 0; index_k < k_size_; index_k++) {
+          const double shape = SpectrumShape(k_[index_k]);
+          for (int column = 0; column < columns; column++) {
+            table[index_k * columns + column] /= shape;
+          }
+        }
+        std::vector<double> dd_table(k_size_ * columns);
+        int last_index;
         array_spline_table_lines(ln_k_.data(),
                                  k_size_,
-                                 out_pk_ic_at_z.data(),
-                                 ic_ic_size_,
-                                 ddout_pk_ic_at_z.data(),
-                                 _SPLINE_NATURAL_);
-
+                                 table.data(),
+                                 columns,
+                                 dd_table.data(),
+                                 _SPLINE_EST_DERIV_);
         array_interpolate_spline(ln_k_.data(),
                                  k_size_,
-                                 out_pk_ic_at_z.data(),
-                                 ddout_pk_ic_at_z.data(),
-                                 ic_ic_size_,
+                                 table.data(),
+                                 dd_table.data(),
+                                 columns,
                                  log(k),
                                  &last_index,
-                                 out_pk_ic,
-                                 ic_ic_size_);
+                                 out,
+                                 columns);
+        for (int column = 0; column < columns; column++) {
+          out[column] *= SpectrumShape(k);
+        }
+      };
+
+      interpolate(out_pk_at_z, 1, out_pk);
+      if (do_ic) {
+        interpolate(out_pk_ic_at_z, ic_ic_size_, out_pk_ic);
       }
     }
 
@@ -553,7 +557,7 @@ void NonlinearModule::nonlinear_pk_at_kvec_and_zvec(
                              ln_pk_table.data(),
                              zvec_size,
                              ddln_pk_table.data(),
-                             _SPLINE_NATURAL_);
+                             _SPLINE_EST_DERIV_);
 
   /** - Outside [kmin,kmax], P is zero (if needed, one could add some extrapolation here) */
 

@@ -59,6 +59,14 @@ double SignSwitchingLambdaSpecies::SourceSamplingRate(const double* pvecback) co
          std::max(std::fabs(std::log(a) - ln_a_switch_), 1. / eta_);
 }
 
+std::vector<double> SignSwitchingLambdaSpecies::PerturbationBreaks() const {
+  std::vector<double> ln_a;
+  for (int widths = -6; widths <= 6; ++widths) {
+    ln_a.push_back(ln_a_switch_ + widths / eta_);
+  }
+  return ln_a;
+}
+
 void SignSwitchingLambdaSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
                                                              perturb_vector* /*pv*/,
                                                              const precision* /*ppr*/,

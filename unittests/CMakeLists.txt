@@ -39,6 +39,7 @@ class_unit_test(test-tensor-tight-coupling source/tensor_tight_coupling_test.cpp
 class_unit_test(test-tam-hierarchy source/tam_hierarchy_test.cpp)
 class_unit_test(test-vector-modes source/vector_modes_test.cpp)
 class_unit_test(test-lensing-extrapolation source/lensing_extrapolation_test.cpp)
+class_unit_test(test-pk-interpolation source/pk_interpolation_test.cpp)
 class_unit_test(test-nonlinear-threads source/nonlinear_threads_test.cpp)
 class_unit_test(test-k-output-tables source/k_output_tables_test.cpp)
 class_unit_test(test-free-streaming-cutoff source/free_streaming_cutoff_test.cpp)

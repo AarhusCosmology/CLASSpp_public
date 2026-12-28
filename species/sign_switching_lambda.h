@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 #include "lambda.h"
 #include "ppf_component.h"
 
@@ -121,6 +123,10 @@ class SignSwitchingLambdaSpecies : public LambdaSpecies, public PpfComponent {
    *  sharp switch (eta = 200, 0.005 wide) is the late-ISW one, 0.1 in ln a, and stepped over it
    *  (one extra sample in 600). */
   double SourceSamplingRate(const double* pvecback) const override;
+
+  /** Every 1/eta from 6/eta before the switch, where the pressure's spike is 2e-5 of its height, to
+   *  6/eta after it. Wider pieces leave P(k) 0.02% (every 2/eta) to 0.5% (one piece of 6/eta) off. */
+  std::vector<double> PerturbationBreaks() const override;
 
  private:
   double z_switch_;

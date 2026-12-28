@@ -1,5 +1,9 @@
 # Sign-switching Lambda with PPF perturbations; the PPF closure as a component (2026-12-16)
 
+**Status 2026-12-27:** the integrator could step over the switch at the default tolerance (P(k) up to 2.4% off at eta = 20 and
+10% at eta = 200, #586). The integration now stops every 1/eta within 6/eta of it, which leaves 1e-5 and 3e-4 [M]; the tighter
+tolerance of the brute-force settings below is no longer what makes P(k) right.
+
 **Status 2026-12-16:** built on branch `species/sign-switching-lambda-ppf`. It replaces the perturbation part of
 `2026-11-28-sign-switching-lambda-design.md`: "Lambda_s has no perturbations", the late-ISW kick called the boundary
 term of a true step, and the synchronous-only restriction. The background of that spec is unchanged. Evidence tags:
