@@ -20,7 +20,7 @@
  *  between tolerances of 1e-4 and 1e-6 (its report of 17 December 2026).
  *
  *  THE JACOBIAN. EvolverOptions::jacobian, when given, is called for it. Otherwise it is
- *  differenced by ndf15's numjac, at y_size right-hand sides each. It is reused across
+ *  differenced (NumericalJacobian), at y_size right-hand sides each. It is reused across
  *  steps while Newton converges quickly (rate below 0.1), recomputed after a step on
  *  which it did not, and recomputed on a Newton failure, but not on an error-test failure:
  *  Newton converged there, which is the evidence that the Jacobian is still good.

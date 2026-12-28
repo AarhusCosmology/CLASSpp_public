@@ -130,8 +130,8 @@ struct EvolverOptions {
   /** Analytic Jacobian diagonal. Consumed by etd, which exponentiates it. */
   std::optional<EvolverDiagonal> derivs_diagonal;
 
-  /** The full analytic Jacobian. Consumed by radau5, which otherwise differences
-   *  derivs neq times per Jacobian (ndf15's numjac). For a system of a few hundred
+  /** The full analytic Jacobian. Consumed by radau5 and ndf15, which otherwise difference
+   *  derivs neq times per Jacobian (NumericalJacobian). For a system of a few hundred
    *  equations whose right-hand side is an integral over all of them, that is most of
    *  the cost: in FortEPiaNO's low-reheating run 27,600 of 28,900 right-hand sides were
    *  for Jacobians (fortepiano-opt report, 17 December 2026). */
@@ -146,7 +146,8 @@ struct EvolverOptions {
    *  by Steen Hannestad, 18 December 2026). 0: the steps follow the error control alone. */
   int exact_sample_every = 0;
 
-  /** The norm of the weighted local error. Consumed by radau5; unset, it is max_norm. In
+  /** The norm of the weighted local error. Consumed by radau5 and by ndf15, there also for Newton's
+   *  iterations; unset, it is max_norm. In
    *  rms_norm the error of a few components may exceed rtol by up to sqrt(y_size), which suits
    *  a large system whose results are sums over many components while a few of them oscillate:
    *  in the max norm those few set the step. In the neutrino density matrices after a reheating

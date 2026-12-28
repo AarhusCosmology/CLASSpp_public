@@ -13,6 +13,7 @@
 #include "bbn_nuclides.h"
 #include "bisection.h"
 #include "errors.h"
+#include "evolver_ndf15.h"
 #include "evolver_radau5.h"
 #include "quadrature.h"
 #include "thread_pool.h"
@@ -1669,7 +1670,12 @@ NeutrinoMatricesResult SolveOnce(const NeutrinoMatricesInput& input, double z_ot
        RMS norm 609, with N_eff and Y_p unchanged to 1e-7 and D/H to 2e-6 [measured
        2026-12-19]. */
     options.error_norm = EvolverErrorNorm::rms_norm;
-    evolver_radau5(derivs, x_from, x_to, state.data(), neq, options);
+    if (input.ndf15) {
+      evolver_ndf15(derivs, x_from, x_to, state.data(), neq, options);
+    }
+    else {
+      evolver_radau5(derivs, x_from, x_to, state.data(), neq, options);
+    }
     result.stats.Add(stats);
     result.me_over_t_end = x_to / all.z.back();
     if (result.me_over_t_end >= kPairsGone) {

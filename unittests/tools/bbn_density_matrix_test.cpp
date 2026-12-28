@@ -322,6 +322,31 @@ void test_network_after_a_reheating_at_1_mev() {
 
 }  // namespace
 
+/* ndf15, with the analytic Jacobian and the RMS norm that radau5 uses, on the standard history. Its
+   local errors add up to more than radau5's, hence the smaller tolerance. */
+void test_ndf15_agrees_with_radau5() {
+  NeutrinoMatricesInput in;
+  in.threads                          = 4;
+  const NeutrinoMatricesResult radau5 = SolveNeutrinoMatrices(in);
+  in.ndf15                            = true;
+  in.rtol                             = 1.0e-8;
+  const NeutrinoMatricesResult ndf15  = SolveNeutrinoMatrices(in);
+  std::printf("ndf15: N_eff %.7f, radau5 %.7f; right-hand sides %lld / %lld\n",
+              ndf15.neff,
+              radau5.neff,
+              ndf15.stats.derivs_evaluations,
+              radau5.stats.derivs_evaluations);
+  assert(std::fabs(ndf15.neff - radau5.neff) < 1.0e-5);
+  /* The Jacobian is the analytic one: a differenced one costs hundreds of them each. */
+  assert(ndf15.stats.derivs_evaluations < 1000);
+  assert(std::fabs(ndf15.z_end / radau5.z_end - 1.0) < 1.0e-6);
+  for (int flavour = 0; flavour < 3; ++flavour) {
+    for (std::size_t i = 0; i < ndf15.y.size(); ++i) {
+      assert(std::fabs(ndf15.f_flavour[flavour][i] / radau5.f_flavour[flavour][i] - 1.0) < 1.0e-4);
+    }
+  }
+}
+
 int main() {
   test_momentum_grid();
   test_standard_against_fortepiano();
@@ -336,5 +361,6 @@ int main() {
   test_jacobian_early_in_a_reheating();
   test_network_after_a_reheating_at_1_mev();
   std::printf("bbn density matrix tests passed\n");
+  test_ndf15_agrees_with_radau5();
   return 0;
 }

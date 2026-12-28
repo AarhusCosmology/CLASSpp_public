@@ -29,6 +29,7 @@
 #include "evolver_ndf15.h"
 #include "evolver_options.h"
 #include "nonfinite.h"
+#include "numerical_jacobian.h"
 
 namespace {
 
@@ -56,7 +57,7 @@ void derivs_finite(double /*x*/, double* /*y*/, double* dy) {
   dy[0] = 1.0;
 }
 
-// Finite at the state y = 1 and nowhere else: the shape that reaches numjac's
+// Finite at the state y = 1 and nowhere else: the shape that reaches the numerical Jacobian's
 // perturbed evaluations y + del*e_j with a healthy state and a poisoned column.
 void derivs_nan_off_the_state(double /*x*/, double* y, double* dy) {
   dy[0] = (y[0] == 1.0) ? -1.0 : RuntimeNaN();
@@ -136,7 +137,7 @@ void test_finite_run_still_completes() {
 // std::max(a, NaN) returns a, so a NaN state passed both the Newton test and the
 // local error test and the run completed silently with a poisoned state; on x86-64
 // (GCC, maxsd) the NaN reached the Newton norm and the run ended in an anonymous
-// "Step size too small". When a stalled Newton iteration sent a NaN state to numjac,
+// "Step size too small". When a stalled Newton iteration sent a NaN state to the numerical Jacobian,
 // its row-maximum search (>=, false for NaN) left Rowmax at 0 and read through the
 // null row pointer ydel_Fdel[0] (UBSan; a PR #495 variant segfaulted on 33/36 cells
 // at Gamma >= 1e5). Both platforms must now stop with the NaN named.
@@ -180,21 +181,18 @@ void test_ndf15_finite_run_still_completes() {
   std::printf("nonfinite: ndf15 finite run unaffected (y=%.6f)\n", y);
 }
 
-// numjac on its own: the state and its derivative are finite, the column evaluated
+// The numerical Jacobian on its own: the state and its derivative are finite, the column evaluated
 // at y + del is not. Must be an error that names the column, not a segfault.
-void test_numjac_aborts_on_nonfinite_column() {
+void test_numerical_jacobian_aborts_on_nonfinite_column() {
   const int neq = 1;
-  jacobian jac;
-  numjac_workspace ws;
-  initialize_jacobian(&jac, neq);
-  initialize_numjac_workspace(&ws, neq);
-  std::vector<double> y    = {0., 1.};  // 1-based, as ndf15 holds it
-  std::vector<double> fval = {0., -1.};
-  int nfe                  = 0;
-  bool threw               = false;
+  JacobianMatrix jac(neq, JacobianMatrix::Storage::dense);
+  NumericalJacobian numerical(neq);
+  const std::vector<double> y    = {1.};
+  const std::vector<double> fval = {-1.};
+  bool threw                     = false;
   std::string msg;
   try {
-    numjac(derivs_nan_off_the_state, 0., y.data(), fval.data(), &jac, &ws, 1e-10, neq, &nfe);
+    numerical.Evaluate(derivs_nan_off_the_state, 0., y.data(), fval.data(), 1e-10, &jac);
   }
   catch (const std::runtime_error& e) {
     threw = true;
@@ -203,7 +201,7 @@ void test_numjac_aborts_on_nonfinite_column() {
   assert(threw);
   assert(msg.find("non-finite") != std::string::npos);
   assert(msg.find("y[0]") != std::string::npos);
-  std::printf("nonfinite: numjac aborted as required: %s\n", msg.c_str());
+  std::printf("nonfinite: numerical Jacobian aborted as required: %s\n", msg.c_str());
 }
 
 // StepMakesNoProgress lives in the same -fno-fast-math TU and for the same reason:
@@ -251,7 +249,7 @@ int main() {
   test_finite_run_still_completes();
   test_ndf15_finite_run_still_completes();
   test_ndf15_aborts_on_nonfinite();
-  test_numjac_aborts_on_nonfinite_column();
+  test_numerical_jacobian_aborts_on_nonfinite_column();
   std::printf("evolver nonfinite test passed\n");
   return 0;
 }

@@ -318,7 +318,7 @@ class DecayTransitionKernel {
      *  f_H = 3.1e-16 and boson bin 85 held f = -2.8e-31; d(df_H)/d(f_phi[85]), measured
      *  by finite differences of size 1e-27, 1e-24, 1e-21, 1e-18, came out 1.2e11, 1.3e8,
      *  1.4e5, 1.6e2 -- i.e. the response to the step is a constant ~1e-16 jump, against a
-     *  df_H of -2.1e-15. numjac's columns there are meaningless, simplified Newton stops
+     *  df_H of -2.1e-15. the numerical Jacobian's columns there are meaningless, simplified Newton stops
      *  contracting (newnrm == oldnrm at every h), and ndf15 shrinks h to 1e-13 at a fixed
      *  ln a and stays there. Hypotheses killed on the way: Pauli blocking (f_l <= 0.964
      *  everywhere at the stall) and f_phi >> 1 (the offending bin is EMPTY, not full).
@@ -346,7 +346,7 @@ class DecayTransitionKernel {
      *  blocks completely and its derivative vanishes), not a failure.
      *
      *  CHOOSING d. It must sit above both the noise the integrator leaves in bins below
-     *  its absolute tolerance and numjac's increment there (~sqrt(eps) abstol = 1.5e-23
+     *  its absolute tolerance and the numerical Jacobian's increment there (~sqrt(eps) abstol = 1.5e-23
      *  for abstol 1e-15), and well below any occupation that matters. Measured on the
      *  stall case: d = 1e-30 still stalls (> 120 s), 1e-24 finishes in 52 s (5294 rejected
      *  steps, 1845 Jacobians), and 1e-20, 1e-18, 1e-15 all finish in 3.1 s with 15

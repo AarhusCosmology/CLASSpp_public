@@ -37,6 +37,11 @@ struct NeutrinoMatricesInput {
   double x_end   = 35.0; /**< m_e a at the end; continued until m_e/T_gamma >= 25 */
   int samples    = 500;  /**< stage samples, log-spaced in x */
   double rtol    = 1.0e-5;
+  /** Integrate with ndf15 instead of radau5. Without a reheating it is about twice as fast, but only
+   *  as accurate at an rtol of 1e-8 as radau5 at 1e-5. After a low reheating with the inverted
+   *  ordering it can get stuck above order 2 (docs/superpowers/specs/
+   *  2026-12-28-numerical-jacobian-design.md). exact_sample_every must be 0. */
+  bool ndf15 = false;
 
   /** Vacuum mixing: sin^2 of the angles, and the mass splittings in eV^2. The best fit of
    *  NuFIT 7.0 (Esteban et al., arXiv:2612.27390, table 2, "with ATM-tables": Super-Kamiokande,

@@ -323,9 +323,12 @@ void test_robertson() {
     }
     assert(std::fabs(run->y[0] + run->y[1] + run->y[2] - 1.0) < 1.0e-12);
   }
+  const Run ndf15_analytic = Integrate(derivs, {1.0, 0.0, 0.0}, 0.0, 40.0, 1.0e-10, {}, jac, true);
   for (int i = 0; i < 3; ++i) {
     assert(std::fabs(ndf15.y[i] / reference[i] - 1.0) < 1.0e-6);
+    assert(std::fabs(ndf15_analytic.y[i] / reference[i] - 1.0) < 1.0e-6);
   }
+  assert(std::llabs(ndf15_analytic.stats.steps_accepted - ndf15.stats.steps_accepted) < 40);
   std::printf("robertson: y2 %.3e numeric Jacobian, %.3e analytic, %.3e ndf15 (reference %.3e)\n",
               numeric.y[1] / reference[1] - 1.0,
               analytic.y[1] / reference[1] - 1.0,
@@ -410,9 +413,6 @@ void test_options() {
   EvolverOptions with_order = base();
   with_order.max_order      = 3;
   assert(Throws([&] { evolver_radau5(f, 0.0, 1.0, &y, 1, with_order); }));
-  EvolverOptions with_jac = base();
-  with_jac.jacobian       = jac;
-  assert(Throws([&] { evolver_ndf15(f, 0.0, 1.0, &y, 1, with_jac); }));
   EvolverOptions with_exact     = base();
   with_exact.exact_sample_every = 2;
   assert(Throws([&] { evolver_ndf15(f, 0.0, 1.0, &y, 1, with_exact); }));
@@ -420,10 +420,13 @@ void test_options() {
   assert(Throws([&] { evolver_radau5(f, 0.0, 1.0, &y, 1, with_exact); }));
   EvolverOptions with_norm = base();
   with_norm.error_norm     = EvolverErrorNorm::rms_norm;
-  assert(Throws([&] { evolver_ndf15(f, 0.0, 1.0, &y, 1, with_norm); }));
-  y = 1.0;
-  evolver_radau5(f, 0.0, 1.0, &y, 1, with_jac);
+  with_norm.jacobian       = jac;
+  y                        = 1.0;
+  evolver_radau5(f, 0.0, 1.0, &y, 1, with_norm);
   assert(std::fabs(y - std::exp(-1.0)) < 1.0e-5);
+  y = 1.0;
+  evolver_ndf15(f, 0.0, 1.0, &y, 1, with_norm);
+  assert(std::fabs(y - std::exp(-1.0)) < 1.0e-3);
 }
 
 /** A right-hand side that turns non-finite stops the run with an error rather than

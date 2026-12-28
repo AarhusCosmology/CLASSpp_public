@@ -9,8 +9,8 @@
 
 #include "common.h"
 #include "dense_lu.h"
-#include "evolver_ndf15.h" /* numjac and its workspace */
 #include "nonfinite.h"
+#include "numerical_jacobian.h"
 
 namespace {
 
@@ -165,48 +165,27 @@ void evolver_radau5(EvolverDerivs derivs,
   std::vector<double> f_tmp(n);
   std::vector<double> dy_tmp(n);
   std::vector<Complex> rhs_complex(n);
-  std::vector<double> J(n * n);
 
   DenseLu<double> lu_real(neq);
   DenseLu<Complex> lu_complex(neq);
 
-  /* The fallback: ndf15's numjac, which indexes y and f from 1 and keeps what it learns
-     about the increments between calls. */
-  struct jacobian numeric;
-  struct numjac_workspace numeric_ws;
-  std::vector<double> y1;
-  std::vector<double> f1;
-  if (!analytic.has_value()) {
-    initialize_jacobian(&numeric, neq);
-    initialize_numjac_workspace(&numeric_ws, neq);
-    numeric.use_sparse = 0;
-    y1.assign(n + 1, 0.0);
-    f1.assign(n + 1, 0.0);
-  }
+  JacobianMatrix J(neq, JacobianMatrix::Storage::dense);
+  NumericalJacobian numerical(neq); /* the fallback without an analytic Jacobian */
   /* The Jacobian at (x, y0), whose right-hand side is f0. */
   const auto refresh_jacobian = [&](double x) {
     counters.jacobians += 1;
     if (analytic.has_value()) {
-      (*analytic)(x, y0.data(), f0.data(), J.data());
-      return;
+      (*analytic)(x, y0.data(), f0.data(), J.FillDense());
     }
-    for (std::size_t i = 0; i < n; ++i) {
-      y1[i + 1] = y0[i];
-      f1[i + 1] = f0[i];
-    }
-    int evaluations = 0;
-    numjac(derivs, x, y1.data(), f1.data(), &numeric, &numeric_ws, abstol, neq, &evaluations);
-    counters.derivs_evaluations += evaluations;
-    for (std::size_t i = 0; i < n; ++i) {
-      for (std::size_t j = 0; j < n; ++j) {
-        J[i * n + j] = numeric.dfdy[i + 1][j + 1];
-      }
+    else {
+      counters.derivs_evaluations +=
+          numerical.Evaluate(derivs, x, y0.data(), f0.data(), abstol, &J);
     }
   };
   const auto factorise = [&](double h, double x) {
     counters.lu_decompositions += 2;
-    const bool real_ok          = FactoriseShifted(lu_real, kGamma / h, J);
-    const bool complex_ok       = FactoriseShifted(lu_complex, Complex(kAlpha / h, kBeta / h), J);
+    const bool real_ok          = FactoriseShifted(lu_real, kGamma / h, J.dense());
+    const bool complex_ok = FactoriseShifted(lu_complex, Complex(kAlpha / h, kBeta / h), J.dense());
     class_test(!real_ok || !complex_ok,
                "radau5: the iteration matrix is singular at x = %e with h = %e",
                x,
@@ -243,12 +222,9 @@ void evolver_radau5(EvolverDerivs derivs,
                                absh);
     derivs(x + dx, y0.data(), f_tmp.data());
     counters.derivs_evaluations += 1;
+    J.Multiply(f0.data(), dy_tmp.data());
     for (std::size_t i = 0; i < n; ++i) {
-      double Jf = 0.0;
-      for (std::size_t j = 0; j < n; ++j) {
-        Jf += J[i * n + j] * f0[j];
-      }
-      dy_tmp[i] = Jf + (f_tmp[i] - f0[i]) / dx;
+      dy_tmp[i] += (f_tmp[i] - f0[i]) / dx;
     }
     const double rh = 1.25 *
                       std::sqrt(0.5 * error_norm(dy_tmp.data(), y0.data(), y0.data()) / rtol);

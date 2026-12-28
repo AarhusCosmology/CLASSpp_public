@@ -1,10 +1,12 @@
-/* numjac, the numerical Jacobian of ndf15 (tools/evolver_ndf15.cpp).
+/* NumericalJacobian, JacobianMatrix and IterationMatrix (include/numerical_jacobian.h).
 
-   Until 2026-12-28 it learnt from its first calls which entries are zero, and then perturbed columns
+   Until 2026-12-28 the numerical Jacobian learnt from its first calls which entries are zero, and then perturbed columns
    without a common row together. An entry can look like zero and not be: its effect is below the
    rounding error of the row, or its coupling is switched on later. Its effect was then divided by
    the increment of another column. In a neutrino isocurvature mode that made an entry -1.6e4
    instead of -0.013, and ndf15 never finished (#571). */
+
+#include "numerical_jacobian.h"
 
 #include <algorithm>
 #include <cassert>
@@ -38,46 +40,33 @@ struct LinearSystem {
   }
 };
 
-/* What numjac keeps between calls, and the Jacobian of its last one. */
+/* The numerical Jacobian of a system, with what it learns between calls. */
 class Numjac {
  public:
-  explicit Numjac(const LinearSystem& system) : system_(system) {
-    initialize_jacobian(&jac_, kNeq);
-    initialize_numjac_workspace(&workspace_, kNeq);
-  }
+  explicit Numjac(const LinearSystem& system) : system_(system) {}
 
   /* Returns the number of evaluations of the right-hand side. */
   int Call(const std::vector<double>& y) {
-    std::vector<double> y1(kNeq + 1, 0.);
-    std::vector<double> f1(kNeq + 1, 0.);
-    std::copy(y.begin(), y.end(), y1.begin() + 1);
-    system_.Derivs(y1.data() + 1, f1.data() + 1);
+    std::vector<double> f(kNeq, 0.);
+    system_.Derivs(y.data(), f.data());
     auto derivs = [this](double /*t*/, double* state, double* dy) { system_.Derivs(state, dy); };
-    int evaluations = 0;
-    numjac(derivs, 0., y1.data(), f1.data(), &jac_, &workspace_, kAbsTol, kNeq, &evaluations);
-    return evaluations;
+    return numerical_.Evaluate(derivs, 0., y.data(), f.data(), kAbsTol, &matrix_);
   }
 
   bool Sparse() const {
-    return jac_.use_sparse != 0;
+    return matrix_.is_sparse();
   }
-
   double Entry(int row, int col) const {
-    if (!Sparse()) {
-      return jac_.dfdy[row + 1][col + 1];
-    }
-    for (int p = jac_.spJ->Ap[col]; p < jac_.spJ->Ap[col + 1]; ++p) {
-      if (jac_.spJ->Ai[p] == row) {
-        return jac_.xjac[p];
-      }
-    }
-    return 0.;
+    return matrix_(row, col);
+  }
+  const JacobianMatrix& Matrix() const {
+    return matrix_;
   }
 
  private:
   const LinearSystem& system_;
-  struct jacobian jac_;
-  struct numjac_workspace workspace_;
+  JacobianMatrix matrix_{kNeq, JacobianMatrix::Storage::sparse_if_possible};
+  NumericalJacobian numerical_{kNeq};
 };
 
 /* Every entry, and one evaluation per column. */
@@ -146,25 +135,17 @@ void test_rounding_noise_is_no_entry() {
         dy[1] += units * 1.5e14;  // the last bit of 1e30 is worth 1.4e14
       }
     };
-    struct jacobian jac;
-    struct numjac_workspace workspace;
-    initialize_jacobian(&jac, kNeq);
-    initialize_numjac_workspace(&workspace, kNeq);
-    std::vector<double> y(kNeq + 1, 1e-10);
-    std::vector<double> f(kNeq + 1, 0.);
-    derivs(0., y.data() + 1, f.data() + 1);
-    int evaluations = 0;
-    numjac(derivs, 0., y.data(), f.data(), &jac, &workspace, kAbsTol, kNeq, &evaluations);
-    bool found = false;
-    for (int p = jac.spJ->Ap[4]; p < jac.spJ->Ap[5]; ++p) {
-      found = found || jac.spJ->Ai[p] == 1;
-    }
-    assert(found == (units > 1.));
+    const std::vector<double> y(kNeq, 1e-10);
+    std::vector<double> f(kNeq, 0.);
+    derivs(0., std::vector<double>(y).data(), f.data());
+    JacobianMatrix matrix(kNeq, JacobianMatrix::Storage::sparse_if_possible);
+    NumericalJacobian(kNeq).Evaluate(derivs, 0., y.data(), f.data(), kAbsTol, &matrix);
+    assert((matrix(1, 4) != 0.) == (units > 1.));
   }
 }
 
-/* The matrix is sparse up to max(3 neq, neq^2 / 5) = 80 entries. At one more, numjac goes over to the
-   dense matrix in the middle of a column, and stays with it. */
+/* The matrix is sparse up to max(3 neq, neq^2 / 5) = 80 entries. At one more, the matrix becomes
+   dense in the middle of a column, and stays so. */
 void test_too_many_entries_for_sparse() {
   LinearSystem s = Decay();
   int entries    = kNeq;
@@ -187,6 +168,79 @@ void test_too_many_entries_for_sparse() {
   s.at(1, 12) = 0.;
   CheckExact(numjac, s, y);
   assert(!numjac.Sparse());
+}
+
+/* (1 - h J) x = b and J v, sparse and dense, with a new h and with a new Jacobian. */
+void test_iteration_matrix() {
+  LinearSystem s = Decay();
+  s.at(0, 19)    = 2.;
+  s.at(19, 0)    = -3.;
+  s.at(7, 3)     = 0.5;
+  s.at(2, 11)    = 1.5;
+  const std::vector<double> y(kNeq, 1.);
+  Numjac numjac(s);
+  IterationMatrix iteration;
+  const auto check = [&](double h) {
+    iteration.Factorise(numjac.Matrix(), h);
+    std::vector<double> b(kNeq);
+    std::vector<double> x(kNeq);
+    std::vector<double> Jx(kNeq);
+    for (int i = 0; i < kNeq; ++i) {
+      b[i] = std::cos(1. + i);
+    }
+    iteration.Solve(b.data(), x.data());
+    numjac.Matrix().Multiply(x.data(), Jx.data());
+    for (int i = 0; i < kNeq; ++i) {
+      assert(std::fabs(x[i] - h * Jx[i] - b[i]) < 1e-12);
+    }
+  };
+  numjac.Call(y);
+  check(0.1);
+  check(0.7);  // the same pivots
+  s.at(12, 5) = 4.;
+  s.at(5, 12) = -4.;
+  numjac.Call(y);
+  check(0.7);
+  assert(numjac.Sparse());
+  for (int i = 0; i < kNeq; ++i) {
+    for (int j = 0; j < i; ++j) {
+      s.at(i, j) += 0.01 * (i + 2. * j);
+    }
+  }
+  numjac.Call(y);
+  assert(!numjac.Sparse());
+  check(0.7);
+  check(0.1);
+}
+
+/* One IterationMatrix for two Jacobians in turn: each is filled once, and their patterns and sizes
+   differ. */
+void test_iteration_matrix_of_two_jacobians() {
+  IterationMatrix iteration;
+  int shift = 0;
+  for (const int n : {20, 20, 30}) {
+    ++shift;
+    JacobianMatrix matrix(n, JacobianMatrix::Storage::sparse_if_possible);
+    matrix.BeginColumns();
+    for (int col = 0; col < n; ++col) {
+      std::vector<double> column(n, 0.);
+      column[col]                = -1.;
+      column[(col + shift) % n] += 2.;
+      matrix.AppendColumn(column.data());
+    }
+    iteration.Factorise(matrix, 0.3);
+    std::vector<double> b(n);
+    std::vector<double> x(n);
+    std::vector<double> Jx(n);
+    for (int i = 0; i < n; ++i) {
+      b[i] = std::cos(1. + i);
+    }
+    iteration.Solve(b.data(), x.data());
+    matrix.Multiply(x.data(), Jx.data());
+    for (int i = 0; i < n; ++i) {
+      assert(std::fabs(x[i] - 0.3 * Jx[i] - b[i]) < 1e-12);
+    }
+  }
 }
 
 /* ndf15 with a coupling hidden by rounding. y[2] starts at 0, where numjac raises its increment to
@@ -234,6 +288,8 @@ int main() {
   test_switched_on_later();
   test_rounding_noise_is_no_entry();
   test_too_many_entries_for_sparse();
+  test_iteration_matrix();
+  test_iteration_matrix_of_two_jacobians();
   test_ndf15_with_a_hidden_coupling();
   return 0;
 }

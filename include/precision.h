@@ -681,8 +681,8 @@ struct precision {
    * PER-MODULE, because the three callers do not want the same integrator. The
    * decaying-NCDM inverse-decay sector is the case that forced this: its
    * BACKGROUND Jacobian is genuinely dense (every parent momentum bin couples to
-   * every daughter bin through the collision integral, so numjac abandons
-   * sparsity and ndf15 costs ~84x more than rkdp45 for answers agreeing to 4e-9
+   * every daughter bin through the collision integral, so ndf15 abandons
+   * sparsity and costs ~84x more than rkdp45 for answers agreeing to 4e-9
    * of the energy budget), while its PERTURBATION Jacobian stays sparse and
    * stiffness-limited, where an implicit method is the natural choice. With one
    * global setting that model cannot express its own best configuration.

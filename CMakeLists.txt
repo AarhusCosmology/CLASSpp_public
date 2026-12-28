@@ -155,6 +155,7 @@ set(CLASS_TOOLS_FILES
   tools/evolver_etd.cpp
   tools/evolver_ndf15.cpp
   tools/evolver_radau5.cpp
+  tools/numerical_jacobian.cpp
   tools/evolver_options.cpp
   tools/fzero_brent.cpp
   tools/nonfinite.cpp
