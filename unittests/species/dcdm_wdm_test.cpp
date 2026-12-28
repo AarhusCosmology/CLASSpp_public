@@ -310,7 +310,7 @@ int main() {
   //    rho-weighted moment: the edge-difference part of dJ/dlnq telescopes to
   //    ~0 for interior cutoffs, so
   //      Sum dq q^2 eps dJdlnq  ==  - Sum dq q^2 eps (3 + q^2/eps^2) J
-  //    up to the sparsity seed (~1e-12 rel.) and edge-pdf leakage. This is the
+  //    up to the floor of the weights (~1e-12 rel.) and edge-pdf leakage. This is the
   //    g-channel's load-bearing property: it drives the daughter's fluid-limit
   //    (low-k) metric growth; its absence measured as a flat -7.6% P_m deficit
   //    (see .superpowers/sdd/task-3-lowk-diagnosis.md). Checked at three
@@ -463,8 +463,7 @@ int main() {
   // ── Perturbed run smoke test: Cls finite, spectra suppressed vs LCDM-ish ───
   //
   // Perturbed run smoke test: the full pipeline runs and Cls are finite.
-  // (Uses momenta_bins=48 to stay fast; the historical momenta_bins=32
-  // -ffast-math background failure no longer reproduces on master.)
+  // (Uses momenta_bins=48 to stay fast.)
   {
     FileContent fc = BaseFc();
     fc.set("h", "0.67");
@@ -473,12 +472,26 @@ int main() {
     fc.set("lensing", "yes");
     fc.set("l_max_scalars", "600");  // keep the smoke test fast
     fc.set("P_k_max_h/Mpc", "1.");
-    fc.set("ddm.momenta_bins",
-           "48");  // fast (32 as in the brief hits a pre-existing bg bug, see above)
+    fc.set("ddm.momenta_bins", "48");
     Cosmology cosmo(fc);
     auto& spm = cosmo.GetSpectraModule();
     (void) spm;  // reaching here without a throw = the full pipeline ran
     std::printf("full perturbed dcdm_wdm pipeline ran\n");
+  }
+
+  // The background with ndf15 at 32 and 64 momenta. A Jacobian entry of rounding noise, drho_dcdm'/df =
+  // -2e32, made rho_crit negative here without the floor of the weights (kWeightFloor).
+  for (const char* bins : {"32", "64"}) {
+    FileContent fc;
+    fc.set("omega_cdm", "0.06");
+    fc.set("w.type", "dcdm_wdm");
+    fc.set("w.Omega_ini", "0.12");
+    fc.set("w.vkick", "0.01");
+    fc.set("w.Gamma", "20");
+    fc.set("w.momenta_bins", bins);
+    fc.set("evolver_background", "1");
+    Cosmology cosmo(fc);
+    assert(cosmo.GetBackgroundModule()->age_ > 0.);
   }
 
   std::printf("dcdm_wdm daughter test passed\n");

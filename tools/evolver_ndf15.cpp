@@ -40,15 +40,22 @@ Statistics accumulate into a named EvolverStats and are handed back
 	to add some new physics without thinking too much about how the code work. So we
 	pay a few more function evaluations, and calculate the full jacobian every time.
 
-	Then, if jac->use_sparse, numjac will try to construct a sparse matrix from
-	the dense matrix. If there are too many nonzero elements in the dense matrix, numjac
-	will stop constructing the sparse matrix and set jac->use_sparse=false. The sparse
-	matrix is stored in the compressed column format. (See sparse.h).
+	If jac->use_sparse, numjac writes the non-zero entries of each column straight to a sparse
+	matrix, in the compressed column format (see sparse.h). If there are too many of them, it
+	goes over to the dense matrix and sets jac->use_sparse=0.
 
 	In the sparse case, we also do partial pivoting, but with diagonal preference. The
 	structure of the equations are nearly optimal for the LU decomposition, so we don't
 	want to mess it up by too many row permutations if we can avoid it. This is also why
 	do not use any column permutation to pre-order the matrix.
+
+	Every column costs one evaluation. Until 2026-12-28 columns that seemed to have no row in
+	common were perturbed together. What seemed so could be wrong: a coupling below the
+	rounding error of its row looked like a zero, and its effect was later charged to another
+	column of the group, divided by an increment that could be many decades smaller. In a
+	neutrino isocurvature mode ndf15 then never finished (#571), and in small test systems
+	Newton's iterations converged to a wrong result. Without the groups the 95 runs that were
+	compared (every model) take 0.4% more evaluations and no more time.
 */
 #include "evolver_ndf15.h"
 
@@ -197,11 +204,20 @@ void evolver_ndf15(EvolverDerivs derivs,
   derivs(t + tdel, y + 1, tempvec1 + 1);
   counters.derivs_evaluations += 1;
 
-  /*I assume that a full jacobi matrix is always calculated in the beginning...*/
-  for (int ii = 1; ii <= neq; ii++) {
-    ddfddt[ii] = 0.0;
+  /* J f, the Jacobian being sparse or dense */
+  std::fill(ddfddt + 1, ddfddt + neqp, 0.0);
+  if (jac.use_sparse) {
     for (int jj = 1; jj <= neq; jj++) {
-      ddfddt[ii] += (jac.dfdy[ii][jj]) * f0[jj];
+      for (int nz = jac.spJ->Ap[jj - 1]; nz < jac.spJ->Ap[jj]; nz++) {
+        ddfddt[jac.spJ->Ai[nz] + 1] += jac.xjac[nz] * f0[jj];
+      }
+    }
+  }
+  else {
+    for (int ii = 1; ii <= neq; ii++) {
+      for (int jj = 1; jj <= neq; jj++) {
+        ddfddt[ii] += (jac.dfdy[ii][jj]) * f0[jj];
+      }
     }
   }
 
@@ -981,6 +997,17 @@ void NumjacStopIfNonFinite(
       del);
 }
 
+/* Differences up to this many units in the last place of a row count as zero. */
+constexpr double kRoundingUnits = 4.;
+
+/* One column of the differences F(y + del e_j) - F(y), and its largest entry. */
+struct ColumnProbe {
+  double del;     /* the increment */
+  double size;    /* |largest difference| */
+  double f_moved; /* |F(y + del e_j)| in its row */
+  double f_here;  /* |F(y)| in its row */
+};
+
 }  // namespace
 
 void numjac(EvolverDerivs derivs,
@@ -992,44 +1019,15 @@ void numjac(EvolverDerivs derivs,
             double thresh,
             int neq,
             int* nfe) {
-  /*	Routine that computes the jacobian numerically. It is based on the numjac
-	implementation in MATLAB, but a feature for recognising sparsity in the
-	jacobian and taking advantage of that has been added.
+  /*	Routine that computes the jacobian numerically, one column at a time. It is based on
+	the numjac implementation in MATLAB.
   */
-  double eps    = 1e-16;
-  double br     = pow(eps, 0.875);
-  double bl     = pow(eps, 0.75);
-  double bu     = pow(eps, 0.25);
-  double facmin = pow(eps, 0.78);
-  double facmax = 0.1;
-  int logjpos;
-  bool pattern_broken;
-  double tmpfac;
-  double difmax2 = 0.;
-  double del2;
-  double ffscale;
-  int i;
-  int j;
-  double maxval1;
-  double maxval2;
-  int colmax;
-  int group;
-  int row;
-  int nz;
-  int nz2;
-  double Fdiff_absrm;
-  double Fdiff_new;
-  double** dFdy;
-  double* fac;
-  int* Ap = nullptr;
-  int* Ai = nullptr;
-
-  dFdy = jac->dfdy.data(); /* Assign pointer to dfdy directly for easier notation. */
-  fac  = jac->jacvec.data();
-  if (jac->use_sparse) {
-    Ap = jac->spJ->Ap.data();
-    Ai = jac->spJ->Ai.data();
-  }
+  const double eps    = 1e-16;
+  const double br     = pow(eps, 0.875);
+  const double bl     = pow(eps, 0.75);
+  const double bu     = pow(eps, 0.25);
+  const double facmin = pow(eps, 0.78);
+  const double facmax = 0.1;
 
   /* Set new_jacobian flag: */
   jac->new_jacobian = true;
@@ -1037,314 +1035,118 @@ void numjac(EvolverDerivs derivs,
   NumjacStopIfNonFinite(y, neq, t, "y", -1, 0.);
   NumjacStopIfNonFinite(fval, neq, t, "dy", -1, 0.);
 
-  for (j = 1; j <= neq; j++) {
-    nj_ws->yscale[j] = std::max(fabs(y[j]), thresh);
-    nj_ws->del[j]    = (y[j] + fac[j] * nj_ws->yscale[j]) - y[j];
-  }
+  double* yydel  = nj_ws->yydel.data();
+  double* ffdel  = nj_ws->ffdel.data();
+  double* column = nj_ws->column.data();
+  std::copy(y + 1, y + neq + 1, yydel + 1);
 
-  /*Select an increment del for a difference approximation to
-    column j of dFdy.  The vector fac accounts for experience
-    gained in previous calls to numjac.
-  */
-  for (j = 1; j <= neq; j++) {
-    if (nj_ws->del[j] == 0.0) {
-      for (;;) {
-        if (fac[j] < facmax) {
-          fac[j]        = std::min(100 * fac[j], facmax);
-          nj_ws->del[j] = (y[j] + fac[j] * nj_ws->yscale[j]) - y[j];
-          if (nj_ws->del[j] == 0.0) {
-            break;
-          }
-        }
-        else {
-          nj_ws->del[j] = thresh;
-          break;
-        }
+  /* Evaluates the function at y + del e_j, into ffdel. The increment points into the region. */
+  const auto probe = [&](int j, double del) {
+    del      = fval[j] >= 0.0 ? fabs(del) : -fabs(del);
+    yydel[j] = y[j] + del;
+    derivs(t, yydel + 1, ffdel + 1);
+    *nfe     += 1;
+    yydel[j]  = y[j];
+    NumjacStopIfNonFinite(ffdel, neq, t, "dy", j - 1, del);
+    int row     = 1;
+    double size = 0.0;
+    for (int i = 1; i <= neq; i++) {
+      const double difference = fabs(ffdel[i] - fval[i]);
+      if (difference >= size) {
+        size = difference;
+        row  = i;
       }
     }
-  }
+    return ColumnProbe{del, size, fabs(ffdel[row]), fabs(fval[row])};
+  };
+  /* A difference within the rounding error of its row says nothing about the entry, and divided by
+     a tiny increment it can be anything: one bit of a row of size 1e30 over an increment of 1e-18
+     was an entry of -2e32, which threw the state away when its column first needed a correction,
+     1193 steps later (dcdm_wdm at 32 momenta). */
+  const auto fill_column = [&](double del) {
+    for (int i = 1; i <= neq; i++) {
+      const double difference = ffdel[i] - fval[i];
+      const double rounding   = kRoundingUnits * std::numeric_limits<double>::epsilon() *
+                                std::max(fabs(ffdel[i]), fabs(fval[i]));
+      column[i]               = fabs(difference) <= rounding ? 0.0 : difference / del;
+    }
+  };
 
-  /* keep del pointing into region: */
-  for (j = 1; j <= neq; j++) {
-    if (fval[j] >= 0.0) {
-      nj_ws->del[j] = fabs(nj_ws->del[j]);
-    }
-    else {
-      nj_ws->del[j] = -fabs(nj_ws->del[j]);
-    }
-  }
-
-  /* Sparse calculation?*/
-  if ((jac->use_sparse) && (jac->repeated_pattern >= jac->trust_sparse)) {
-    /* Everything done sparse'ly. Do we have a grouping? */
-    if (jac->has_grouping == 0) {
-      jac->max_group = column_grouping(jac->spJ.get(), jac->col_group.data(), jac->col_wi.data());
-      jac->has_grouping = 1;
-    }
-    colmax = jac->max_group + 1;
-    for (j = 1; j <= colmax; j++) {
-      /*loop over groups */
-      group = j - 1;
-      for (i = 1; i <= neq; i++) {
-        /*Add y-vector.. */
-        nj_ws->ydel_Fdel[i][j] = y[i];
-        /*Add del of all groupmembers:*/
-        if (jac->col_group[i - 1] == group) {
-          nj_ws->ydel_Fdel[i][j] += nj_ws->del[i];
-        }
+  int nz = 0; /* Number of non-zeros in the sparse matrix */
+  for (int j = 1; j <= neq; j++) {
+    /* Select an increment del for the difference. The vector fac accounts for experience
+       gained in previous calls to numjac. */
+    double& fac         = jac->jacvec[j];
+    const double yscale = std::max(fabs(y[j]), thresh);
+    double del          = (y[j] + fac * yscale) - y[j];
+    while (del == 0.0) {
+      if (fac >= facmax) {
+        del = thresh;
+        break;
       }
+      fac = std::min(100 * fac, facmax);
+      del = (y[j] + fac * yscale) - y[j];
     }
-  }
-  else {
-    /*Normal calculation: */
-    colmax = neq;
-    for (j = 1; j <= neq; j++) {
-      for (i = 1; i <= neq; i++) {
-        nj_ws->ydel_Fdel[i][j] = y[i];
-      }
-      nj_ws->ydel_Fdel[j][j] += nj_ws->del[j];
-    }
-  }
+    const ColumnProbe first = probe(j, del);
+    fill_column(first.del);
 
-  /* The next section should work regardless of sparse...*/
-  /* Evaluate the function at y+delta vectors:*/
-  for (j = 1; j <= colmax; j++) {
-    for (i = 1; i <= neq; i++) {
-      nj_ws->yydel[i] = nj_ws->ydel_Fdel[i][j];
-    }
-    derivs(t, nj_ws->yydel.data() + 1, nj_ws->ffdel.data() + 1);
-
-    *nfe += 1;
-    if (FirstNonFinite(nj_ws->ffdel.data() + 1, neq) >= 0) {
-      /* Name the first state entry this probe perturbed: column j when dense, the
-         first member of column group j-1 when grouped. */
-      int probed = j;
-      if ((jac->use_sparse) && (jac->repeated_pattern >= jac->trust_sparse)) {
-        for (i = 1; i <= neq; i++) {
-          if (jac->col_group[i - 1] == j - 1) {
-            probed = i;
-            break;
-          }
-        }
-      }
-      NumjacStopIfNonFinite(nj_ws->ffdel.data(), neq, t, "dy", probed - 1, nj_ws->del[probed]);
-    }
-    for (i = 1; i <= neq; i++) {
-      nj_ws->ydel_Fdel[i][j] = nj_ws->ffdel[i];
-    }
-  }
-
-  /*Using the Fdel array, form the jacobian and construct max-value arrays.
-    First we do it for the sparse case, then for the normal case:*/
-  if ((jac->use_sparse) && (jac->repeated_pattern >= jac->trust_sparse)) {
-    /* Sparse case:*/
-    for (j = 0; j < neq; j++) {
-      /*Loop over columns, and assign corresponding group:*/
-      group       = jac->col_group[j];
-      Fdiff_new   = 0.0;
-      Fdiff_absrm = 0.0;
-      for (i = Ap[j]; i < Ap[j + 1]; i++) {
-        /* Loop over rows in the sparse matrix */
-        row = Ai[i] + 1;
-        /* Do I want to construct the full jacobian? No, that is ugly..*/
-        Fdiff_absrm = std::max(Fdiff_absrm, fabs(Fdiff_new));
-        Fdiff_new   = nj_ws->ydel_Fdel[row][group + 1] -
-                      fval[row]; /*Remember to access the column of the corresponding group */
-        if (fabs(Fdiff_new) >= Fdiff_absrm) {
-          nj_ws->Rowmax[j + 1] = row;
-          nj_ws->Difmax[j + 1] = fabs(Fdiff_new);
-        }
-        /* Assign value to sparse rep of jacobian: */
-        jac->xjac[i] = Fdiff_new / nj_ws->del[j + 1];
-      }
-      /* The maximum numerical value of Fdel in true column j+1*/
-      nj_ws->absFdelRm[j + 1] = fabs(nj_ws->ydel_Fdel[nj_ws->Rowmax[j + 1]][group + 1]);
-    }
-  }
-  else {
-    /*Normal case:*/
-    for (j = 1; j <= neq; j++) {
-      Fdiff_new   = 0.0;
-      Fdiff_absrm = 0.0;
-      for (i = 1; i <= neq; i++) {
-        Fdiff_absrm = std::max(fabs(Fdiff_new), Fdiff_absrm);
-        Fdiff_new   = nj_ws->ydel_Fdel[i][j] - fval[i];
-        dFdy[i][j]  = Fdiff_new / nj_ws->del[j];
-        /*Find row maximums:*/
-        if (fabs(Fdiff_new) >= Fdiff_absrm) {
-          /* Found new max location in column */
-          nj_ws->Rowmax[j] = i;
-          nj_ws->Difmax[j] = fabs(Fdiff_new);
-        }
-      }
-      nj_ws->absFdelRm[j] = fabs(nj_ws->ydel_Fdel[nj_ws->Rowmax[j]][j]);
-    }
-  }
-
-  /* Adjust fac for next call to numjac. */
-  for (i = 1; i <= neq; i++) {
-    nj_ws->absFvalue[i] = fabs(fval[i]);
-  }
-  for (j = 1; j <= neq; j++) {
-    nj_ws->absFvalueRm[j] = nj_ws->absFvalue[nj_ws->Rowmax[j]];
-  }
-
-  logjpos = 0;
-  for (j = 1; j <= neq; j++) {
-    if (((nj_ws->absFdelRm[j] < TINY) && (nj_ws->absFvalueRm[j] < TINY)) ||
-        (nj_ws->Difmax[j] < TINY)) {
-      nj_ws->logj[j] = 1; /*.true.*/
-      logjpos        = 1;
-    }
-    else {
-      nj_ws->logj[j] = 0;
-    }
-  }
-
-  if (logjpos == 1) {
-    for (i = 1; i <= neq; i++) {
-      nj_ws->yydel[i]  = y[i];
-      nj_ws->Fscale[i] = std::max(nj_ws->absFdelRm[i], nj_ws->absFvalueRm[i]);
-    }
     /* If the difference in f values is so small that the column might be just
-       ! roundoff error, try a bigger increment. */
-    for (j = 1; j <= neq; j++) {
-      if ((nj_ws->logj[j] == 1) && (nj_ws->Difmax[j] <= (br * nj_ws->Fscale[j]))) {
-        tmpfac = std::min(sqrt(fac[j]), facmax);
-        del2   = (y[j] + tmpfac * nj_ws->yscale[j]) - y[j];
-        if ((tmpfac != fac[j]) && (del2 != 0.0)) {
-          if (fval[j] >= 0.0) {
-            /*! keep del pointing into region */
-            del2 = fabs(del2);
+       roundoff error, try a bigger increment. */
+    if ((first.size < TINY) && (first.size <= br * std::max(first.f_moved, first.f_here))) {
+      const double tmpfac = std::min(sqrt(fac), facmax);
+      const double del2   = (y[j] + tmpfac * yscale) - y[j];
+      if ((tmpfac != fac) && (del2 != 0.0)) {
+        const ColumnProbe second = probe(j, del2);
+        if (second.size * fabs(second.del) * tmpfac >= first.size * fabs(first.del)) {
+          /* The new difference is more significant, so use the column computed with it, and
+             adjust fac for the next call to numjac. */
+          fill_column(second.del);
+          const double ffscale = std::max(second.f_moved, second.f_here);
+          if (second.size <= bl * ffscale) {
+            /* The difference is small, so increase the increment. */
+            fac = std::min(10 * tmpfac, facmax);
+          }
+          else if (second.size > bu * ffscale) {
+            /* The difference is large, so reduce the increment. */
+            fac = std::max(0.1 * tmpfac, facmin);
           }
           else {
-            del2 = -fabs(del2);
-          }
-          nj_ws->yydel[j] = y[j] + del2;
-          derivs(t, nj_ws->yydel.data() + 1, nj_ws->ffdel.data() + 1);
-          *nfe            += 1;
-          nj_ws->yydel[j]  = y[j];
-          NumjacStopIfNonFinite(nj_ws->ffdel.data(), neq, t, "dy", j - 1, del2);
-          int rowmax2 = 1;
-          Fdiff_new   = 0.0;
-          Fdiff_absrm = 0.0;
-          for (i = 1; i <= neq; i++) {
-            Fdiff_absrm   = std::max(Fdiff_absrm, fabs(Fdiff_new));
-            Fdiff_new     = nj_ws->ffdel[i] - fval[i];
-            nj_ws->tmp[i] = Fdiff_new / del2;
-            if (fabs(Fdiff_new) >= Fdiff_absrm) {
-              rowmax2 = i;
-              difmax2 = fabs(Fdiff_new);
-            }
-          }
-          maxval1 = difmax2 * fabs(del2) * tmpfac;
-          maxval2 = nj_ws->Difmax[j] * fabs(nj_ws->del[j]);
-          if (maxval1 >= maxval2) {
-            /* The new difference is more significant, so
-	       use the column computed with this increment.
-	       This depends on wether we are in sparse mode or not: */
-            if ((jac->use_sparse) && (jac->repeated_pattern >= jac->trust_sparse)) {
-              for (i = Ap[j - 1]; i < Ap[j]; i++) {
-                jac->xjac[i] = nj_ws->tmp[Ai[i] + 1];
-              }
-            }
-            else {
-              for (i = 1; i <= neq; i++) {
-                dFdy[i][j] = nj_ws->tmp[i];
-              }
-            }
-            /* Adjust fac for the next call to numjac. */
-            ffscale = std::max(fabs(nj_ws->ffdel[rowmax2]), nj_ws->absFvalue[rowmax2]);
-            if (difmax2 <= bl * ffscale) {
-              /* The difference is small, so increase the increment. */
-              fac[j] = std::min(10 * tmpfac, facmax);
-            }
-            else if (difmax2 > bu * ffscale) {
-              /* The difference is large, so reduce the increment. */
-              fac[j] = std::max(0.1 * tmpfac, facmin);
-            }
-            else {
-              fac[j] = tmpfac;
-            }
+            fac = tmpfac;
           }
         }
       }
     }
-  }
-  /* If use_sparse is true but I still don't trust the sparsity pattern, go through the full calculated jacobi-
-     matrix, deduce the sparsity pattern, compare with the old pattern, and write the new sparse Jacobi matrix.
-     If I do this cleverly, I only have to walk through the jacobian once, and I don't need any local storage.*/
 
-  if ((jac->use_sparse) && (jac->repeated_pattern < jac->trust_sparse)) {
-    nz             = 0; /*Number of non-zeros */
-    Ap[0]          = 0;
-    pattern_broken = false;
-    for (j = 1; j <= neq; j++) {
-      for (i = 1; i <= neq; i++) {
-        if ((i == j) || (fabs(dFdy[i][j]) != 0.0)) {
-          /* Diagonal or non-zero index found. */
-          if (nz >= jac->max_nonzero) {
-            /* Too many non-zero points to take advantage of sparsity.*/
-            jac->use_sparse = 0;
-            break;
-          }
-          /* Test pattern if it is still unbroken: */
-          /* Two conditions must be met if the pattern is intact: Ap[j-1]<=nz<Ap[j],
-	     so that we are in the right column, and (i-1) must exist in column. Ai[nz]*/
-          /* We should first test if nz is in the column, otherwise pattern is dead:*/
-          if ((!pattern_broken) && (jac->has_pattern)) {
-            if ((nz < Ap[j - 1]) || (nz >= Ap[j])) {
-              /* If we are no longer in the right column, pattern is broken for sure. */
-              pattern_broken = true;
-            }
-          }
-          if ((!pattern_broken) && (jac->has_pattern)) {
-            /* Up to this point, the new jacobian has managed to fit in the old
-	       sparsity pattern..*/
-            if (Ai[nz] != (i - 1)) {
-              /* The current non-zero rownumber does not fit the current entry in the
-		 sparse matrix. Pattern MIGHT be broken. Scan ahead in the sparse matrix
-		 to search for the row entry: (Remember: the indices are sorted..)*/
-              pattern_broken = true;
-              for (nz2 = nz; (nz2 < Ap[j]) && (Ai[nz2] <= (i - 1)); nz2++) {
-                /* Go through the rest of the column with the added constraint that
-		   the row index in the sparse matrix should be smaller than the current
-		   row index i-1:*/
-                if (Ai[nz2] == (i - 1)) {
-                  /* sparsity pattern recovered.. */
-                  pattern_broken = false;
-                  nz             = nz2;
-                  break;
-                }
-                /* Write a zero entry in the sparse matrix, in case we recover pattern. */
-                jac->xjac[nz2] = 0.0;
-              }
-            }
-          }
-          /* The following works no matter the status of the pattern: */
-          /* Write row_number: */
-          Ai[nz] = i - 1;
-          /* Write value: */
-          jac->xjac[nz] = dFdy[i][j];
-          nz++;
+    if (jac->use_sparse) {
+      int* Ap = jac->spJ->Ap.data();
+      int* Ai = jac->spJ->Ai.data();
+      Ap[0]   = 0;
+      for (int i = 1; i <= neq; i++) {
+        if ((i != j) && (column[i] == 0.0)) {
+          continue;
         }
-      }
-      /* Break this loop too if I have hit max non-zero points: */
-      if (!jac->use_sparse) {
-        break;
+        if (nz >= jac->max_nonzero) {
+          /* Too many non-zero points to take advantage of sparsity: go over to the dense
+             matrix, with the columns so far. */
+          jac->use_sparse = 0;
+          std::fill(jac->dfdy_data_vec.begin(), jac->dfdy_data_vec.end(), 0.0);
+          for (int col = 1; col < j; col++) {
+            for (int k = Ap[col - 1]; k < Ap[col]; k++) {
+              jac->dfdy[Ai[k] + 1][col] = jac->xjac[k];
+            }
+          }
+          break;
+        }
+        Ai[nz]        = i - 1;
+        jac->xjac[nz] = column[i];
+        nz++;
       }
       Ap[j] = nz;
     }
-    if (jac->use_sparse) {
-      if ((jac->has_pattern) && (!pattern_broken)) {
-        /*New jacobian fitted into the current sparsity pattern:*/
-        jac->repeated_pattern++;
+    if (!jac->use_sparse) {
+      for (int i = 1; i <= neq; i++) {
+        jac->dfdy[i][j] = column[i];
       }
-      else {
-        /*Something has changed (or first run), better still do the full calculation..*/
-        jac->repeated_pattern = 0;
-      }
-      jac->has_pattern = 1;
     }
   }
 } /* End of numjac */
@@ -1362,11 +1164,6 @@ void initialize_jacobian(struct jacobian* jac, int neq) {
   jac->cnzmax      = 12 * jac->max_nonzero / 5;
 
   /*Maximal number of non-zero entries to be considered sparse */
-  jac->repeated_pattern = 0;
-  jac->trust_sparse     = 4;
-  /* Number of times a pattern is repeated before we trust it. */
-  jac->has_grouping = 0;
-  jac->has_pattern  = 0;
 
   /*Setup memory for the pointers of the dense method:*/
 
@@ -1384,8 +1181,6 @@ void initialize_jacobian(struct jacobian* jac, int neq) {
   /*Setup memory for the sparse method, if used: */
   if (jac->use_sparse) {
     jac->xjac.resize(jac->max_nonzero);
-    jac->col_group.resize(neq);
-    jac->col_wi.resize(neq);
     jac->Cp.resize(neq + 1);
     jac->Ci.resize(jac->cnzmax);
 
@@ -1402,27 +1197,7 @@ void initialize_jacobian(struct jacobian* jac, int neq) {
 
 void initialize_numjac_workspace(struct numjac_workspace* nj_ws, int neq) {
   int neqp = neq + 1;
-  /* Allocate vectors and matrices using RAII backing storage: */
-
-  nj_ws->yscale.resize(neqp);
-  nj_ws->del.resize(neqp);
-  nj_ws->Difmax.resize(neqp);
-  nj_ws->absFdelRm.resize(neqp);
-  nj_ws->absFvalue.resize(neqp);
-  nj_ws->absFvalueRm.resize(neqp);
-  nj_ws->Fscale.resize(neqp);
   nj_ws->ffdel.resize(neqp);
   nj_ws->yydel.resize(neqp);
-  nj_ws->tmp.resize(neqp);
-
-  nj_ws->ydel_Fdel_data_vec.assign(neq * neq + 1, 0.0);
-  nj_ws->ydel_Fdel.resize(neq + 1);
-  nj_ws->ydel_Fdel[0] = nullptr;
-  nj_ws->ydel_Fdel[1] = nj_ws->ydel_Fdel_data_vec.data();
-  for (int i = 2; i <= neq; i++) {
-    nj_ws->ydel_Fdel[i] = nj_ws->ydel_Fdel[i - 1] + neq; /* Set row pointers... */
-  }
-
-  nj_ws->logj.resize(neqp);
-  nj_ws->Rowmax.resize(neqp);
+  nj_ws->column.resize(neqp);
 }

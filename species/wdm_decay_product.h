@@ -42,19 +42,12 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
   static constexpr std::string_view kTypeName = "dcdm_wdm";
   static constexpr double kQKick              = 10.0;  // p/T0, internal convention
 
-  /** Static-sparsity seed for the injection source. ndf15's numjac derives the
-   *  Jacobian sparsity pattern from exact zeros and locks it permanently once it
-   *  repeats (tools/evolver_ndf15.cpp: pattern from fabs(dFdy)!=0, locked after
-   *  trust_sparse repeats, never re-derived). A moving compact source would lock
-   *  a too-narrow pattern early and corrupt the grouped Jacobian when the
-   *  footprint sweeps on. Flooring every weight (renormalized, Σw stays exactly
-   *  1) keeps every injection row structurally coupled to rho_dcdm at all times
-   *  at a physically invisible level (~1e-12 of the instantaneous deposit).
-   *  This trick only works because J is LINEAR in rho_dcdm (the floor is a
-   *  fixed fraction of the same A that scales with rho_dcdm) — a nonlinear
-   *  coupling would decouple the seeded pattern from the finite-difference
-   *  Jacobian numjac actually probes, defeating the pattern-lock. */
-  static constexpr double kSparsityFloor = 1e-12;
+  /** Every momentum bin receives at least this share of the injection, which is far below what
+   *  matters. Without it a bin's source starts from exactly zero, and ndf15 takes many more steps
+   *  over the background: at 96 momenta 111,500 instead of 7,700 for Gamma = 1000 km/s/Mpc, and
+   *  the more the faster the decay [measured 2026-12-28]. The likely reason is that it follows the
+   *  onset of each bin at relative accuracy. The results agree. */
+  static constexpr double kWeightFloor = 1e-12;
 
   // ── Fiducial-cosmology placement helpers ───────────────────────────────────
   // Placement-only fixed LCDM background — NOT physics. Maps a decay time t (Mpc)

@@ -488,8 +488,8 @@ def mode_pert_convergence(args, root, workdir):
     """Exercise the NEW inverse-decays perturbation path
     (DNCDMInvSpecies::AddCouplingDerivs) end-to-end on BOTH evolvers, per the
     research-plugins checklist warning that the nonlinear kernel coupling can defeat
-    ndf15's numjac sparsity lock. Reports completion per evolver; on completion, a
-    light sanity that P(k) is finite/positive. The full parent->daughter
+    the sparsity pattern ndf15 trusted until 26.10.15. Reports completion per evolver;
+    on completion, a light sanity that P(k) is finite/positive. The full parent->daughter
     delta/theta/sigma convergence-morphology check (thesis Fig 6.9) needs mTk
     transfer output at the equilibrium epochs and is documented as DEFERRED here
     (Task-3.4 precedent) -- the gating deliverable is a clean end-to-end run."""

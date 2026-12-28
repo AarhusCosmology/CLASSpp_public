@@ -8,9 +8,7 @@
 	The LU factorization is a left-looking algorithm based on the algorithms
 	presented in "Direct Methods for Sparse Linear Systems", ISBN 978-0-898716-13-9.
 	The primary modification is the ability to refactor a matrix, based on an
-	earlier factorization. The routine column_grouping calculates the 'first fit'
-	column grouping of a sparse matrix, which is used for evaluating the Jacobian
-	with far fewer function evaluations.*/
+	earlier factorization.*/
 
 #include "sparse.h"
 
@@ -360,60 +358,6 @@ void sp_refactor(sp_num* N, sp_mat* A) {
   for (p = 0; p < lnz; p++) {
     Li[p] = pinv[Li[p]];
   }
-}
-
-int column_grouping(sp_mat* G, int* col_g, int* filled) {
-  int testcol;
-  int groupnum;
-  bool fitted;
-  int neq;
-  int i;
-  int* Ap;
-  int* Ai;
-  bool done;
-
-  neq = G->ncols;
-  Ai  = G->Ai.data();
-  Ap  = G->Ap.data();
-  for (i = 0; i < neq; i++) {
-    col_g[i] = -1;
-  }
-
-  for (groupnum = 0; groupnum < neq; groupnum++) {
-    //Reset filled vector:
-    for (i = 0; i < neq; i++) {
-      filled[i] = 0;
-    }
-    //Try to assign remaining columns to current group:
-    done = true;
-    for (testcol = 0; testcol < neq; testcol++) {
-      if (col_g[testcol] != -1) {
-        continue;
-      }
-      done = false;
-      //Is current testcol in conflict with the groups filling vector?
-      fitted = true;
-      for (i = Ap[testcol]; i < Ap[testcol + 1]; i++) {
-        if (filled[Ai[i]] != 0) {
-          fitted = false;
-          break;
-        }
-      }
-      if (fitted) {
-        //Test succesfull
-        col_g[testcol] = groupnum;
-        for (i = Ap[testcol]; i < Ap[testcol + 1]; i++) {
-          filled[Ai[i]] = 1;
-        }
-      }
-    }
-    if (done) {
-      //No columns remaining.
-      //No column belongs to current groupnum.
-      break;
-    }
-  }
-  return (groupnum - 1);
 }
 
 void sp_amd(int* Cp, int* Ci, int n, int nzmax, int* P, int* W) {

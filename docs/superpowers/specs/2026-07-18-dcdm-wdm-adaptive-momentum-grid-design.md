@@ -205,6 +205,11 @@ cutoffs; the decisive field check is `P_m(model)/P_m(ΛCDM control) ≈ 1` at k 
 forcing. RKDP45 remains the faster choice for production (~14×, non-stiff hierarchy) — a
 recommendation for the notebook, not a constraint in code.
 
+**Update (2026-12-28, PR #591):** the diagnosis below was wrong for the background. It computed one Jacobian,
+at the start, so no pattern was trusted; the blow-up came from an entry of rounding noise, which `numjac` now
+drops. `numjac` no longer trusts a pattern at all. The floor stays, as `kWeightFloor`, for another reason: without
+it ndf15 takes up to 25 times more steps over the background when the decay is fast.
+
 **Static-sparsity floor (added 2026-07-23 after the Task-2 field gate).** `ndf15`'s numjac derives
 the Jacobian sparsity pattern from **exact zeros** in a dense Jacobian
 (`tools/evolver_ndf15.cpp`: `fabs(dFdy) != 0`), locks it permanently after `trust_sparse`

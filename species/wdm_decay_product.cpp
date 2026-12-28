@@ -359,11 +359,10 @@ void WdmDecayProductSpecies::FillInjection(double a,
   const double sigma = SigmaAt(u_cut);
   GaussWeights(u_cut, sigma, scratch_w_.data());
 
-  // Static-sparsity floor (see kSparsityFloor doc): w -> (w + f)/(1 + N f)
-  // keeps Sum w = 1 exactly while making every row structurally nonzero.
-  const double fnorm = 1.0 / (1.0 + N * kSparsityFloor);
+  // A floor under every weight (see kWeightFloor), with Sum w = 1 kept exact.
+  const double fnorm = 1.0 / (1.0 + N * kWeightFloor);
   for (int i = 0; i < N; ++i) {
-    scratch_w_[i] = (scratch_w_[i] + kSparsityFloor) * fnorm;
+    scratch_w_[i] = (scratch_w_[i] + kWeightFloor) * fnorm;
   }
 
   for (int i = 0; i < N; ++i) {
@@ -406,9 +405,8 @@ void WdmDecayProductSpecies::FillInjection(double a,
     p_lo                      = p_hi;
     const double epsilon      = std::sqrt(q_[i] * q_[i] + a2 * M_ * M_);
     const double q2_over_eps2 = q_[i] * q_[i] / (epsilon * epsilon);
-    // + kSparsityFloor: static-sparsity seed (sign irrelevant, structure only)
-    dJdlnq[i] = A * (diff + kSparsityFloor) / (dq_[i] * q_[i] * q_[i] * epsilon) -
-                (3. + q2_over_eps2) * J[i];
+    dJdlnq[i]                 = A * (diff + kWeightFloor) / (dq_[i] * q_[i] * q_[i] * epsilon) -
+                                (3. + q2_over_eps2) * J[i];
   }
 }
 

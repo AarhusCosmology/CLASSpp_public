@@ -16,18 +16,10 @@ struct jacobian {
   std::vector<double> jacvec; /*Stores experience gained from subsequent calls */
   DenseLu<double> lu;         /* 1 - hinvGak J and its factors, dense method */
   /*Sparse stuff:*/
-  int use_sparse       = 0;
-  int max_nonzero      = 0; /*Maximal number of non-zero entries to be considered sparse */
-  int repeated_pattern = 0;
-  int trust_sparse =
-      0; /* Number of times a pattern is repeated (actually included) before we trust it. */
-  int has_grouping  = 0;
-  int has_pattern   = 0;
+  int use_sparse    = 0;
+  int max_nonzero   = 0;     /*Maximal number of non-zero entries to be considered sparse */
   bool new_jacobian = false; /* True if sp_ludcmp has not been run on the current jacobian. */
   int cnzmax        = 0;
-  std::vector<int> col_group;  /* Column grouping. Groups go from 0 to max_group*/
-  std::vector<int> col_wi;     /* Workarray for column grouping*/
-  int max_group = 0;           /*Number of columngroups -1 */
   std::unique_ptr<sp_mat> spJ; /* Stores the matrix we want to decompose */
   std::vector<double> xjac;    /*Stores the values of the sparse jacobian. (Same pattern as spJ) */
   std::unique_ptr<sp_num> Numerical; /*Stores the LU decomposition.*/
@@ -39,24 +31,9 @@ struct jacobian {
 };
 
 struct numjac_workspace {
-  std::vector<double> yscale;
-  std::vector<double> del;
-  std::vector<double> Difmax;
-  std::vector<double> absFdelRm;
-  std::vector<double> absFvalue;
-  std::vector<double> absFvalueRm;
-  std::vector<double> Fscale;
-  std::vector<double> ffdel;
-  std::vector<double> yydel;
-  std::vector<double> tmp;
-
-  std::vector<double*> ydel_Fdel; /* row pointers into ydel_Fdel_data_vec */
-
-  std::vector<int> logj;
-  std::vector<int> Rowmax;
-
-  /* Contiguous flat backing for ydel_Fdel */
-  std::vector<double> ydel_Fdel_data_vec;
+  std::vector<double> ffdel;  /* f at the perturbed state */
+  std::vector<double> yydel;  /* the perturbed state */
+  std::vector<double> column; /* the column of the jacobian */
 };
 
 void initialize_jacobian(struct jacobian* jac, int neq);
