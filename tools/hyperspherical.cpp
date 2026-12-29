@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "function_ref.h"
+#include "fzero_brent.h"
 
 namespace {
 
@@ -504,91 +505,6 @@ double airy_cheb_approx(double z) {
   return airy_4(z);
 }
 
-bool fzero_ridder(FunctionRef<double(double x)> func,
-                  double x1,
-                  double x2,
-                  double xtol,
-                  double fl, /* func(x1) */
-                  double fh, /* func(x2) */
-                  double* xzero,
-                  int* fevals) {
-  /**Using Ridders' method, return the root of a function func known to
-      lie between x1 and x2. The root *xzero is found to an
-      approximate accuracy xtol.
-   */
-  int j;
-  int MAXIT = 1000;
-  double ans;
-  double fm;
-  double fnew;
-  double s;
-  double xh;
-  double xl;
-  double xm;
-  double xnew;
-  if ((fl > 0.0 && fh < 0.0) || (fl < 0.0 && fh > 0.0)) {
-    xl  = x1;
-    xh  = x2;
-    ans = -1.11e11;
-    for (j = 1; j <= MAXIT; j++) {
-      xm      = 0.5 * (xl + xh);
-      fm      = func(xm);
-      *fevals = (*fevals) + 1;
-      s       = sqrt(fm * fm - fl * fh);
-      if (s == 0.0) {
-        *xzero = ans;
-        return true;
-      }
-      xnew = xm + (xm - xl) * ((fl >= fh ? 1.0 : -1.0) * fm / s);
-      if (fabs(xnew - ans) <= xtol) {
-        *xzero = ans;
-        return true;
-      }
-      ans     = xnew;
-      fnew    = func(ans);
-      *fevals = (*fevals) + 1;
-      if (fnew == 0.0) {
-        *xzero = ans;
-        return true;
-      }
-      if (std::copysign(fm, fnew) != fm) {
-        xl = xm;
-        fl = fm;
-        xh = ans;
-        fh = fnew;
-      }
-      else if (std::copysign(fl, fnew) != fl) {
-        xh = ans;
-        fh = fnew;
-      }
-      else if (std::copysign(fh, fnew) != fh) {
-        xl = ans;
-        fl = fnew;
-      }
-      else {
-        return false;
-      }
-      if (fabs(xh - xl) <= xtol) {
-        *xzero = ans;
-        return true;
-      }
-    }
-    fprintf(stderr, "fzero_ridder: maximum number of iterations exceeded");
-    return false;
-  }
-  /* An endpoint is already a root. */
-  if (fl == 0.0) {
-    *xzero = x1;
-    return true;
-  }
-  if (fh == 0.0) {
-    *xzero = x2;
-    return true;
-  }
-  fprintf(stderr, "fzero_ridder: the root must be bracketed.");
-  return false;
-}
-
 /** The highest l of lvec below l_WKB and its index: the recurrences run up to it. */
 std::pair<int, int> RecurrenceTop(const int* lvec, int nl, int l_WKB) {
   for (int k = nl - 1; k >= 0; k--) {
@@ -931,20 +847,7 @@ void hyperspherical_get_xmin_from_Airy(
     Fright = Fnew;
   }
 
-  class_test(!fzero_ridder(phi_wkb_minus_phiminabs,
-                           xleft,
-                           xright,
-                           xtol,
-                           Fleft,
-                           Fright,
-                           xmin,
-                           fevals),
-             "failed to find WKB xmin for K=%d, l=%d, beta=%g between x=%g and x=%g",
-             K,
-             l,
-             beta,
-             xleft,
-             xright);
+  *xmin = fzero_Brent(phi_wkb_minus_phiminabs, xleft, Fleft, xright, Fright, 0., xtol, fevals);
 }
 
 void hyperspherical_get_xmin_from_approx(

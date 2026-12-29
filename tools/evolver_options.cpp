@@ -88,6 +88,12 @@ void EvolverOptionsCheck(const EvolverOptions& options,
   reject(EvolverFeature::Jacobian, options.jacobian.has_value(), "jacobian");
   reject(EvolverFeature::ExactSamples, options.exact_sample_every != 0, "exact_sample_every");
   reject(EvolverFeature::ErrorNorm, options.error_norm.has_value(), "error_norm");
+  reject(EvolverFeature::StopAt, options.stop_at.has_value(), "stop_at");
+  reject(EvolverFeature::MaxStep, options.max_step != 0., "max_step");
+  class_test_severe(IsNonFinite(options.max_step) || options.max_step < 0.,
+                    "%s: max_step must be 0 (no limit) or positive, got %g",
+                    evolver_name,
+                    options.max_step);
   class_test_severe(options.exact_sample_every < 0,
                     "%s: exact_sample_every must be 0 (off) or positive, got %d",
                     evolver_name,

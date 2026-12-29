@@ -9,6 +9,11 @@ its own terms, not because anything here needs it; 5.2 says so. Section 8 record
 was measured when asking whether these two call sites should move to the `evolver_*`
 interface, and why they did not.
 
+**Superseded in part, 2026-12-29.** Sections 5 and 8 describe integrations that no longer
+exist: the evolvers got the stop event that 8.3 asks for, each mode is one evolver call in
+$\ln a$, and `generic_integrator` and `primordial_inflation_pt_stepsize` are gone. See
+`2026-12-29-evolver-stop-event-design.md`.
+
 **Review, 2026-09-06 (PR #415).** Two of three automated review findings were acted on:
 the monodromy parameter-domain checks now in section 3, and a symbol collision in
 `explanatory.ini` (it used `x` for the field variable and then again for the resonance

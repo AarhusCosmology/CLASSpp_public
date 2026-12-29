@@ -458,6 +458,74 @@ void test_controllers() {
   }
 }
 
+/* --- stop_at ------------------------------------------------------------- */
+
+/* y'' = -y from y = 0, y' = 1, that is sin x: the end is a condition on the state. */
+template <class Tab>
+void test_stop_event() {
+  auto oscillator = [](double, double* y, double* dy) {
+    dy[0] = y[1];
+    dy[1] = -y[0];
+  };
+  const double range[2] = {0., 100.};
+  const int used[2]     = {1, 1};
+  int samples           = 0;
+  double last           = 0.;
+  auto output           = [&](double, double*, double*, int) { ++samples; };
+  auto each_step        = [&](double x, double*, double*) { last = x; };
+  EvolverStats stats;
+  EvolverOptions options;
+  options.rtol            = 1e-9;
+  options.abstol          = 1e-9;
+  options.x_sampling      = range;
+  options.x_sampling_size = 2;
+  options.used_in_output  = used;
+  options.output          = output;
+  options.print_variables = each_step;
+  options.stats           = &stats;
+
+  /* the maximum of y, where the derivative handed over is that of the state */
+  auto until_maximum = [](double, double* y, double* dy) {
+    assert(dy[0] == y[1]);
+    return dy[0];
+  };
+  options.stop_at = until_maximum;
+  double y[2]     = {0., 1.};
+  evolver_erk_run<Tab>(oscillator, 0., 100., y, 2, options);
+  printf("  %-7s stops at pi/2 to %.1e, y' = %.1e\n",
+         Tab::kName,
+         std::fabs(last - std::acos(0.)),
+         y[1]);
+  assert(std::fabs(last - std::acos(0.)) < 1e-8);
+  assert(std::fabs(y[1]) < 1e-11);
+  assert(std::fabs(y[0] - 1.) < 1e-8);
+  assert(samples == 1);  // the point at 0; nothing beyond the end
+  const long long free_steps = stats.steps_accepted;
+
+  /* no step longer than max_step */
+  options.max_step = 0.01;
+  y[0]             = 0.;
+  y[1]             = 1.;
+  evolver_erk_run<Tab>(oscillator, 0., 100., y, 2, options);
+  assert(stats.steps_accepted >= 157 && stats.steps_accepted > free_steps);
+  assert(std::fabs(last - std::acos(0.)) < 1e-10);
+  options.max_step = 0.;
+
+  /* met at the start: nothing happens */
+  y[0] = 0.5;
+  y[1] = -1.;
+  evolver_erk_run<Tab>(oscillator, 0., 100., y, 2, options);
+  assert(y[0] == 0.5 && y[1] == -1.);
+
+  /* never met: x_end */
+  auto never      = [](double, double*, double*) { return 1.; };
+  options.stop_at = never;
+  y[0]            = 0.;
+  y[1]            = 1.;
+  evolver_erk_run<Tab>(oscillator, 0., 100., y, 2, options);
+  assert(last == 100. && std::fabs(y[0] - std::sin(100.)) < 1e-6);
+}
+
 }  // namespace
 
 int main() {
@@ -478,6 +546,9 @@ int main() {
   test_hermite_interpolant();
   printf("Step controllers:\n");
   test_controllers();
+  printf("Stop events:\n");
+  test_stop_event<ErkDormandPrince45>();
+  test_stop_event<ErkTsitouras54>();
   printf("evolver_erk_test: all assertions passed\n");
   return 0;
 }

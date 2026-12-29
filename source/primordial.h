@@ -34,10 +34,6 @@ enum target_quantity { _aH_, _phi_, _end_inflation_, _a_ };
 
 enum integration_direction { backward, forward };
 
-/** enum specifying if we want to evolve quantities with conformal or proper time */
-
-enum time_definition { conformal, proper };
-
 /** enum specifying how, in the inflation_V_end case, the value of phi_pivot should calculated */
 
 enum phi_pivot_methods { N_star, ln_aH_ratio, ln_aH_ratio_auto };
@@ -197,29 +193,6 @@ struct primordial {
       0; /**< flag regulating the amount of information sent to standard output (none if set to zero) */
 
   //@}
-};
-
-struct primordial_inflation_parameters_and_workspace {
-  double N  = 0.0;
-  double a2 = 0.0;
-
-  double V   = 0.0;
-  double dV  = 0.0;
-  double ddV = 0.0;
-  double aH  = 0.0;
-
-  double H    = 0.0;
-  double dH   = 0.0;
-  double ddH  = 0.0;
-  double dddH = 0.0;
-
-  double zpp_over_z = 0.0;
-  double app_over_a = 0.0;
-
-  double k = 0.0;
-
-  integration_direction integrate{};
-  time_definition time{};
 };
 
 #endif

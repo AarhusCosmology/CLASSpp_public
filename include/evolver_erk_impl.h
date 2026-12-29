@@ -10,6 +10,7 @@
 #include "common.h"  // class_test, class_stop
 #include "evolver_erk.h"
 #include "evolver_options.h"
+#include "fzero_brent.h"
 #include "nonfinite.h"
 
 namespace erk_detail {
@@ -175,6 +176,15 @@ void evolver_erk_run(EvolverDerivs derivs,
   derivs(t, ycur, k[0]);
   ++counters.derivs_evaluations;
 
+  /* the value of stop_at at t; positive until the end */
+  double event = options.stop_at.has_value() ? (*options.stop_at)(t, ycur, k[0]) : 1.;
+  if (event <= 0.) {
+    if (options.stats != nullptr) {
+      *options.stats = counters;
+    }
+    return;
+  }
+
   const double hmax = fabs(x_end - x_ini) / 10.0;
   double absh;
   if (x_size > 1) {
@@ -216,8 +226,42 @@ void evolver_erk_run(EvolverDerivs derivs,
 
   const bool step_to_output = (cfg.output_stepping == ErkOutputStepping::exact);
 
-  while ((t - x_end) * tdir < 0.0) {
-    double h          = hnew;
+  /* One step of length h from (t, ycur), whose derivative is k[0], to ynew. Tab::kStages, not s:
+     MSVC takes no local constant as a template argument inside a lambda. */
+  auto advance = [&](double h) {
+    erk_detail::Stages<Tab>(std::make_integer_sequence<int, Tab::kStages - 1>{},
+                            derivs,
+                            t,
+                            ycur,
+                            h,
+                            k,
+                            neq,
+                            ytemp.data(),
+                            ynew);
+    counters.derivs_evaluations += Tab::kStages - 1;
+    if constexpr (!Tab::kFsal) {
+      erk_detail::Combine<Tab::b, 0>(std::make_integer_sequence<int, Tab::kStages>{},
+                                     ycur,
+                                     h,
+                                     k,
+                                     neq,
+                                     ynew);
+    }
+  };
+  /* ... and its derivative there, which an FSAL pair already has */
+  auto evaluate_end = [&](double h) {
+    if constexpr (!Tab::kFsal) {
+      derivs(t + h, ynew, k[idx_end]);
+      ++counters.derivs_evaluations;
+    }
+  };
+
+  bool stopped = false;
+  while (!stopped && (t - x_end) * tdir < 0.0) {
+    double h = hnew;
+    if (options.max_step > 0. && fabs(h) > options.max_step) {
+      h = tdir * options.max_step;
+    }
     const double hmin = 100.0 * DBL_MIN * fabs(t);
     class_test(fabs(h) < hmin,
                "%s: step size %e fell below minimum %e at x=%e",
@@ -249,19 +293,7 @@ void evolver_erk_run(EvolverDerivs derivs,
     }
 
     /* stage 0 is k[0], known from the step before */
-    erk_detail::Stages<Tab>(std::make_integer_sequence<int, s - 1>{},
-                            derivs,
-                            t,
-                            ycur,
-                            h,
-                            k,
-                            neq,
-                            ytemp.data(),
-                            ynew);
-    counters.derivs_evaluations += s - 1;
-    if constexpr (!Tab::kFsal) {
-      erk_detail::Combine<Tab::b, 0>(std::make_integer_sequence<int, s>{}, ycur, h, k, neq, ynew);
-    }
+    advance(h);
     const double errmax = erk_detail::ErrorNorm<Tab::e>(std::make_integer_sequence<int, s>{},
                                                         ynew,
                                                         h,
@@ -352,9 +384,23 @@ void evolver_erk_run(EvolverDerivs derivs,
     /* step accepted */
     erk_detail::Record(&counters.steps_accepted, histograms, true, t, errnorm / rtol);
 
-    if constexpr (!Tab::kFsal) {
-      derivs(t + h, ynew, k[idx_end]);
-      ++counters.derivs_evaluations;
+    evaluate_end(h);
+
+    if (options.stop_at.has_value()) {
+      const double event_new = (*options.stop_at)(t + h, ynew, k[idx_end]);
+      if (event_new <= 0.) {
+        auto event_after = [&](double length) {
+          advance(length);
+          evaluate_end(length);
+          return (*options.stop_at)(t + length, ynew, k[idx_end]);
+        };
+        int evaluations = 0;
+        h = fzero_Brent(event_after, 0., event, h, event_new, 0., 1e-12 * fabs(h), &evaluations);
+        event_after(h);
+        clamped = false;
+        stopped = true;
+      }
+      event = event_new;
     }
 
     if (print_variables.has_value()) {

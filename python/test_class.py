@@ -1250,7 +1250,6 @@ class TestReviewRegressions(TestClass):
             'output': 'tCl',
             'modes': 's, t',
             'k_per_decade_primordial': 200,
-            'primordial_inflation_tol_integration': 1e-5,
         }
 
         spectra = {}

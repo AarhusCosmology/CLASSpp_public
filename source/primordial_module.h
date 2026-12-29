@@ -1,6 +1,9 @@
 #ifndef PRIMORDIAL_MODULE_H
 #define PRIMORDIAL_MODULE_H
 
+#include <array>
+#include <cmath>
+
 #include "base_module.h"
 #include "input_module.h"
 #include "perturbations_module.h"
@@ -58,34 +61,67 @@ class PrimordialModule : public BaseModule {
   void primordial_get_lnk_list(double kmin, double kmax, double k_per_decade);
   void primordial_analytic_spectrum_init();
   void primordial_analytic_spectrum(int index_md, int index_ic1_ic2, double k, double* pk) const;
-  void primordial_inflation_potential(double phi, double* V, double* dV, double* ddV) const;
-  void primordial_inflation_hubble(
-      double phi, double* H, double* dH, double* ddH, double* dddH) const;
-  void primordial_inflation_indices();
+
+  /** The inflaton potential and its derivatives with respect to the field. */
+  struct InflatonPotential {
+    double V;
+    double dV;
+    double ddV;
+  };
+  /** H(phi) and its derivatives with respect to the field. */
+  struct InflationHubble {
+    double H;
+    double dH;
+    double ddH;
+    double dddH;
+  };
+  /** The background of inflation at one time. */
+  struct InflatonState {
+    double lna  = 0.; /**< ln a */
+    double phi  = 0.; /**< the field, in units of the Planck mass */
+    double dphi = 0.; /**< dphi/dlna. Follows from phi with an H(phi), or in slow roll */
+  };
+  /** What drives the background and the modes there, with ln a as the time. */
+  struct InflatonRates {
+    double H;
+    double dphi;       /**< dphi/dlna */
+    double dlndphi;    /**< d ln(dphi/dlna)/dlna */
+    double zpp_over_z; /**< z''/z over (aH)^2, for the scalars; z = a dphi/dlna */
+    double app_over_a; /**< a''/a over (aH)^2, for the tensors */
+  };
+  /** The spectra of one wavenumber. */
+  struct InflationSpectra {
+    double curvature;
+    double tensors;
+  };
+  InflatonPotential primordial_inflation_potential(double phi) const;
+  InflationHubble primordial_inflation_hubble(double phi) const;
+  InflatonRates primordial_inflation_rates(const InflatonState& state,
+                                           bool slow_roll = false) const;
+  double aH(const InflatonState& state) const {
+    return exp(state.lna) * primordial_inflation_rates(state).H;
+  }
   void primordial_inflation_solve_inflation();
-  void primordial_inflation_analytic_spectra(const double* y_ini);
-  void primordial_inflation_spectra(double* y_ini);
-  void primordial_inflation_one_wavenumber(const double* y_ini, int index_k);
-  void primordial_inflation_one_k(
-      double k, double* y, double* dy, double* curvature, double* tensor);
-  void primordial_inflation_find_attractor(
-      double phi_0, double precision, double* y, double* dy, double* H_0, double* dphidt_0);
-  void primordial_inflation_evolve_background(double* y,
-                                              double* dy,
-                                              enum target_quantity target,
-                                              double stop,
-                                              bool check_epsilon,
-                                              enum integration_direction direction,
-                                              enum time_definition time);
-  void primordial_inflation_check_potential(double phi, double* V, double* dV, double* ddV);
-  void primordial_inflation_check_hubble(
-      double phi, double* H, double* dH, double* ddH, double* dddH);
-  void primordial_inflation_get_epsilon(double phi, double* epsilon);
-  void primordial_inflation_find_phi_pivot(double* y, double* dy);
-  void primordial_inflation_derivs(double tau,
-                                   double* y,
-                                   double* dy,
-                                   primordial_inflation_parameters_and_workspace* ppipaw) const;
+  void primordial_inflation_analytic_spectra(InflatonState state);
+  void primordial_inflation_spectra(const InflatonState& ini);
+  template <std::size_t size, class Derivs, class StopAt, class EachStep>
+  double primordial_inflation_integrate(double lna,
+                                        integration_direction direction,
+                                        const Derivs& derivs,
+                                        const StopAt& stop_at,
+                                        const EachStep& each_step,
+                                        std::array<double, size>& y) const;
+  InflationSpectra primordial_inflation_one_k(double k, const InflatonState& ini) const;
+  double primordial_inflation_find_attractor(double phi_0, double precision) const;
+  InflatonState primordial_inflation_evolve_background(const InflatonState& state,
+                                                       target_quantity target,
+                                                       double stop,
+                                                       bool check_epsilon,
+                                                       integration_direction direction) const;
+  InflatonPotential primordial_inflation_check_potential(double phi) const;
+  InflationHubble primordial_inflation_check_hubble(double phi) const;
+  double primordial_inflation_get_epsilon(double phi) const;
+  double primordial_inflation_find_phi_pivot() const;
   void primordial_external_spectrum_init();
 
   PerturbationsModulePtr perturbations_module_;
@@ -130,24 +166,6 @@ class PrimordialModule : public BaseModule {
       tilt_; /**< all tilts in matrix form: tilt[index_md][index_ic1_ic2] */
   std::vector<std::vector<double>>
       running_; /**< all runnings in matrix form: running[index_md][index_ic1_ic2] */
-  //@}
-
-  //@{
-  /** @name - for the inflation simulator, indices in vector of
-      background/perturbation */
-  int index_in_a_       = -1; /**< scale factor */
-  int index_in_phi_     = -1; /**< inflaton vev */
-  int index_in_dphi_    = -1; /**< its time derivative */
-  int index_in_ksi_re_  = -1; /**< Mukhanov variable (real part) */
-  int index_in_ksi_im_  = -1; /**< Mukhanov variable (imaginary part) */
-  int index_in_dksi_re_ = -1; /**< Mukhanov variable (real part, time derivative) */
-  int index_in_dksi_im_ = -1; /**< Mukhanov variable (imaginary part, time derivative) */
-  int index_in_ah_re_   = -1; /**< tensor perturbation (real part) */
-  int index_in_ah_im_   = -1; /**< tensor perturbation (imaginary part) */
-  int index_in_dah_re_  = -1; /**< tensor perturbation (real part, time derivative) */
-  int index_in_dah_im_  = -1; /**< tensor perturbation (imaginary part, time derivative) */
-  int in_bg_size_       = 0;  /**< size of vector of background quantities only */
-  int in_size_          = 0;  /**< full size of vector */
   //@}
 };
 

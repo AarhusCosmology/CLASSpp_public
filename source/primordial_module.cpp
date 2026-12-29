@@ -8,7 +8,7 @@
 #include <cmath>
 #include <utility>
 
-#include "dei_rkck.h"
+#include "evolver_options.h"
 #include "thread_pool.h"
 
 #ifdef _WIN32
@@ -319,8 +319,6 @@ void PrimordialModule::primordial_init() {
   else if ((ppm->primordial_spec_type == inflation_V) ||
            (ppm->primordial_spec_type == inflation_H) ||
            (ppm->primordial_spec_type == inflation_V_end)) {
-    primordial_inflation_indices();
-
     if (ppm->primordial_verbose > 0) {
       printf(" (simulating inflation)\n");
     }
@@ -690,49 +688,33 @@ void PrimordialModule::primordial_analytic_spectrum(int index_md,
  * This routine encodes the inflaton scalar potential
  *
  * @param phi            Input: background inflaton field value in units of Mp
- * @param V              Output: inflaton potential in units of \f$ Mp^4\f$
- * @param dV             Output: first derivative of inflaton potential wrt the field
- * @param ddV            Output: second derivative of inflaton potential wrt the field
+ * @return the inflaton potential in units of \f$ Mp^4\f$, with its derivatives wrt the field
  */
 
-void PrimordialModule::primordial_inflation_potential(double phi,
-                                                      double* V,
-                                                      double* dV,
-                                                      double* ddV) const {
-  double e;
-  double de;
-  double dde;
-  double mu;
-  double dmu;
-  double ddmu;
-  double l;
-  double dl;
-  double ddl;
-  double p;
-  double dp;
-  double ddp;
+PrimordialModule::InflatonPotential PrimordialModule::primordial_inflation_potential(
+    double phi) const {
+  InflatonPotential v{};
 
   switch (ppm->potential) {
       /* V(phi)=polynomial in phi */
     case polynomial:
 
-      *V   = ppm->V0 + phi * ppm->V1 + pow(phi, 2) / 2. * ppm->V2 + pow(phi, 3) / 6. * ppm->V3 +
-             pow(phi, 4) / 24. * ppm->V4;
-      *dV  = ppm->V1 + phi * ppm->V2 + pow(phi, 2) / 2. * ppm->V3 + pow(phi, 3) / 6. * ppm->V4;
-      *ddV = ppm->V2 + phi * ppm->V3 + pow(phi, 2) / 2. * ppm->V4;
+      v.V   = ppm->V0 + phi * ppm->V1 + pow(phi, 2) / 2. * ppm->V2 + pow(phi, 3) / 6. * ppm->V3 +
+              pow(phi, 4) / 24. * ppm->V4;
+      v.dV  = ppm->V1 + phi * ppm->V2 + pow(phi, 2) / 2. * ppm->V3 + pow(phi, 3) / 6. * ppm->V4;
+      v.ddV = ppm->V2 + phi * ppm->V3 + pow(phi, 2) / 2. * ppm->V4;
       break;
 
       /* V(phi) = Lambda^4(1+cos(phi/f)) = V0 (1+cos(phi/V1)) */
     case natural:
 
-      *V   = ppm->V0 * (1. + cos(phi / ppm->V1));
-      *dV  = -ppm->V0 / ppm->V1 * sin(phi / ppm->V1);
-      *ddV = -ppm->V0 / ppm->V1 / ppm->V1 * cos(phi / ppm->V1);
+      v.V   = ppm->V0 * (1. + cos(phi / ppm->V1));
+      v.dV  = -ppm->V0 / ppm->V1 * sin(phi / ppm->V1);
+      v.ddV = -ppm->V0 / ppm->V1 / ppm->V1 * cos(phi / ppm->V1);
       break;
 
       /* Higgs inflation from arXiv:1403.6078 */
-    case higgs_inflation:
-
+    case higgs_inflation: {
       // correspondence with 1403.6078:
       // V0 = b
       // V1 = ksi
@@ -741,30 +723,31 @@ void PrimordialModule::primordial_inflation_potential(double phi,
       // mu = bar(mu)/M_P
       // phi = -chi/M_P
 
-      e   = exp(2. / sqrt(6.) * sqrt(8. * _PI_) * phi);
-      de  = 2. / sqrt(6.) * sqrt(8. * _PI_) * e;
-      dde = 2. / 3. * 8. * _PI_ * e;
+      const double e   = exp(2. / sqrt(6.) * sqrt(8. * _PI_) * phi);
+      const double de  = 2. / sqrt(6.) * sqrt(8. * _PI_) * e;
+      const double dde = 2. / 3. * 8. * _PI_ * e;
 
-      mu   = pow(1. - e, 0.5);
-      dmu  = -0.5 * de * pow(1. - e, -0.5);
-      ddmu = -0.5 * dde * pow(1. - e, -0.5) - 0.25 * de * de * pow(1. - e, -1.5);
+      const double mu   = pow(1. - e, 0.5);
+      const double dmu  = -0.5 * de * pow(1. - e, -0.5);
+      const double ddmu = -0.5 * dde * pow(1. - e, -0.5) - 0.25 * de * de * pow(1. - e, -1.5);
 
-      l   = log(mu / ppm->V2);
-      dl  = dmu / mu;
-      ddl = ddmu / mu - dl * dl;
+      const double l   = log(mu / ppm->V2);
+      const double dl  = dmu / mu;
+      const double ddl = ddmu / mu - dl * dl;
 
-      p   = 1. / 16. + ppm->V3 / ppm->V0 + l * l;
-      dp  = 2. * dl * l;
-      ddp = 2. * ddl * l + 2. * dl * dl;
+      const double p   = 1. / 16. + ppm->V3 / ppm->V0 + l * l;
+      const double dp  = 2. * dl * l;
+      const double ddp = 2. * ddl * l + 2. * dl * dl;
 
-      *V   = ppm->V0 / 4. / pow(8. * _PI_, 2) / ppm->V1 / ppm->V1 * p * pow(mu, 4);
-      *dV  = ppm->V0 / 4. / pow(8. * _PI_, 2) / ppm->V1 / ppm->V1 *
-             (dp * pow(mu, 4) + 4. * p * dmu * pow(mu, 3));
-      *ddV = ppm->V0 / 4. / pow(8. * _PI_, 2) / ppm->V1 / ppm->V1 *
-             (ddp * pow(mu, 4) + 8. * dp * dmu * pow(mu, 3) + 4. * p * ddmu * pow(mu, 3) +
-              12. * p * pow(dmu * mu, 2));
+      v.V   = ppm->V0 / 4. / pow(8. * _PI_, 2) / ppm->V1 / ppm->V1 * p * pow(mu, 4);
+      v.dV  = ppm->V0 / 4. / pow(8. * _PI_, 2) / ppm->V1 / ppm->V1 *
+              (dp * pow(mu, 4) + 4. * p * dmu * pow(mu, 3));
+      v.ddV = ppm->V0 / 4. / pow(8. * _PI_, 2) / ppm->V1 / ppm->V1 *
+              (ddp * pow(mu, 4) + 8. * dp * dmu * pow(mu, 3) + 4. * p * ddmu * pow(mu, 3) +
+               12. * p * pow(dmu * mu, 2));
 
       break;
+    }
 
       /* Axion monodromy with a sinusoidal modulation, arXiv:0907.2916 eq. (2.2),
          generalised from the linear monodromy of that paper to an arbitrary power.
@@ -809,11 +792,11 @@ void PrimordialModule::primordial_inflation_potential(double phi,
 
       /* dV/dphi = -dV/dx, d2V/dphi2 = +d2V/dx2. The x^(p-2) term is dropped
          rather than multiplied by zero for p=1: 0*pow(0,-1) would be a NaN. */
-      *V   = ppm->V0 * (x * x_pm1 + b * f * cos(x / f));
-      *dV  = -ppm->V0 * (p * x_pm1 - b * sin(x / f));
-      *ddV = ppm->V0 * (-b / f * cos(x / f));
+      v.V   = ppm->V0 * (x * x_pm1 + b * f * cos(x / f));
+      v.dV  = -ppm->V0 * (p * x_pm1 - b * sin(x / f));
+      v.ddV = ppm->V0 * (-b / f * cos(x / f));
       if (p != 1.) {
-        *ddV += ppm->V0 * p * (p - 1.) * x_pm1 / x;
+        v.ddV += ppm->V0 * p * (p - 1.) * x_pm1 / x;
       }
       break;
     }
@@ -822,69 +805,81 @@ void PrimordialModule::primordial_inflation_potential(double phi,
 
     default:
       class_stop("ppm->potential=%d different from all known cases", ppm->potential);
-      break;
   }
+
+  return v;
 }
 
 /**
  * This routine encodes the function \f$ H(\phi)\f$
  *
- * @param H              Output: Hubble parameters in units of Mp
- * @param dH             Output: \f$ dH / d\phi \f$
- * @param ddH            Output: \f$ d^2H / d\phi^2 \f$
- * @param dddH           Output: \f$ d^3H / d\phi^3 \f$
+ * @param phi            Input: background inflaton field value in units of Mp
+ * @return the Hubble parameter in units of Mp, with its derivatives wrt the field
  */
 
-void PrimordialModule::primordial_inflation_hubble(
-    double phi, double* H, double* dH, double* ddH, double* dddH) const {
-  *H    = ppm->H0 + phi * ppm->H1 + pow(phi, 2) / 2. * ppm->H2 + pow(phi, 3) / 6. * ppm->H3 +
-          pow(phi, 4) / 24. * ppm->H4;
-  *dH   = ppm->H1 + phi * ppm->H2 + pow(phi, 2) / 2. * ppm->H3 + pow(phi, 3) / 6. * ppm->H4;
-  *ddH  = ppm->H2 + phi * ppm->H3 + pow(phi, 2) / 2. * ppm->H4;
-  *dddH = ppm->H3 + phi * ppm->H4;
+PrimordialModule::InflationHubble PrimordialModule::primordial_inflation_hubble(double phi) const {
+  return {ppm->H0 + phi * ppm->H1 + pow(phi, 2) / 2. * ppm->H2 + pow(phi, 3) / 6. * ppm->H3 +
+              pow(phi, 4) / 24. * ppm->H4,
+          ppm->H1 + phi * ppm->H2 + pow(phi, 2) / 2. * ppm->H3 + pow(phi, 3) / 6. * ppm->H4,
+          ppm->H2 + phi * ppm->H3 + pow(phi, 2) / 2. * ppm->H4,
+          ppm->H3 + phi * ppm->H4};
 }
 
 /**
- * This routine defines indices used by the inflation simulator
+ * The rates of change with ln a of the background, from the exact equations of motion.
+ *
+ * With \f$ \epsilon = 4 \pi (d\phi/d\ln a)^2 \f$, Friedmann's equation is
+ * \f$ H^2 (1 - \epsilon/3) = 8 \pi V/3 \f$ and the one of the field
+ * \f$ \phi_{NN} = -(3 - \epsilon) (\phi_N + V'/(8 \pi V)) \f$ (N = ln a). For an H(phi),
+ * \f$ \phi_N = -H'/(4 \pi H) \f$.
+ *
+ * @param state     Input: the background
+ * @param slow_roll Input: with a potential, replace the equation of the field by its first-order
+ *                         approximation \f$ \phi_N = -V'/(8 \pi V) \f$, which neglects the kinetic
+ *                         energy and can be integrated backward in time
+ * @return the rates and H; dlndphi is 0 in slow roll, where dphi follows from phi
  */
-void PrimordialModule::primordial_inflation_indices() {
-  int index_in;
 
-  index_in = 0;
+PrimordialModule::InflatonRates PrimordialModule::primordial_inflation_rates(
+    const InflatonState& state, bool slow_roll) const {
+  InflatonRates rates{};
 
-  /* indices for background quantities */
-  index_in_a_ = index_in;
-  index_in++;
-  index_in_phi_ = index_in;
-  index_in++;
   if (has_potential()) {
-    index_in_dphi_ = index_in;
-    index_in++;
+    const InflatonPotential v = primordial_inflation_potential(state.phi);
+    const double slow_dphi    = -v.dV / v.V / 8. / _PI_;
+
+    if (slow_roll) {
+      rates.H    = sqrt(8. * _PI_ / 3. * v.V);
+      rates.dphi = slow_dphi;
+      return rates;
+    }
+
+    const double dphi    = state.dphi;
+    const double epsilon = 4. * _PI_ * dphi * dphi;
+    const double H2      = 8. * _PI_ / 3. * v.V / (1. - epsilon / 3.);
+
+    rates.H          = sqrt(H2);
+    rates.dphi       = dphi;
+    rates.dlndphi    = -(3. - epsilon) * (1. - slow_dphi / dphi);
+    rates.app_over_a = 2. - epsilon;
+    rates.zpp_over_z = 2. - v.ddV / H2 - 7. * epsilon - 16. * _PI_ * dphi * v.dV / H2 +
+                       2. * epsilon * epsilon;
+    return rates;
   }
 
-  /* size of background vector */
-  in_bg_size_ = index_in;
+  const InflationHubble h = primordial_inflation_hubble(state.phi);
+  const double dlnH       = h.dH / h.H;
+  const double ddH        = h.ddH / h.H;
+  const double dddH       = h.dddH / h.H;
 
-  /* indices for perturbations */
-  index_in_ksi_re_ = index_in;
-  index_in++;
-  index_in_ksi_im_ = index_in;
-  index_in++;
-  index_in_dksi_re_ = index_in;
-  index_in++;
-  index_in_dksi_im_ = index_in;
-  index_in++;
-  index_in_ah_re_ = index_in;
-  index_in++;
-  index_in_ah_im_ = index_in;
-  index_in++;
-  index_in_dah_re_ = index_in;
-  index_in++;
-  index_in_dah_im_ = index_in;
-  index_in++;
-
-  /* size of perturbation vector */
-  in_size_ = index_in;
+  rates.H          = h.H;
+  rates.dphi       = -dlnH / 4. / _PI_;
+  rates.dlndphi    = (h.ddH / h.dH - dlnH) * rates.dphi;
+  rates.app_over_a = 2. - 4. * _PI_ * rates.dphi * rates.dphi;
+  rates.zpp_over_z = 2. - 3. / 4. / _PI_ * ddH + 1. / 2. / _PI_ * dlnH * dlnH +
+                     (ddH * ddH / 2. + dlnH * dddH / 2. - 2. * dlnH * dlnH * ddH + pow(dlnH, 4)) /
+                         8. / _PI_ / _PI_;
+  return rates;
 }
 
 /**
@@ -896,71 +891,25 @@ void PrimordialModule::primordial_inflation_indices() {
 
 void PrimordialModule::primordial_inflation_solve_inflation() {
   /** Summary: */
-  /** - define local variables */
-  std::vector<double> y(in_size_);
-  std::vector<double> y_ini(in_size_);
-  std::vector<double> dy(in_size_);
-  double a_pivot;
-  double a_try;
-  double H_pivot;
-  double dphidt_pivot = 0.0;
-  double dphidt_try;
-  double aH_ini;
-  double aH_end;
-  double k_max;
-  double k_min;
 
   /** - eventually, needs first to find phi_pivot */
-  if (ppm->primordial_spec_type == inflation_V_end) {
-    primordial_inflation_find_phi_pivot(y.data(), dy.data());
+  phi_pivot_ = (ppm->primordial_spec_type == inflation_V_end)
+                   ? primordial_inflation_find_phi_pivot()
+                   : 0.;
+
+  /** - state at the pivot, when k_pivot crosses the horizon while phi=phi_pivot. The slope of the
+      potential or of \f$ H(\phi)\f$ is checked there, and with a potential the slow-roll
+      attractor is assumed to have been reached. If there is no such solution, the code stops. */
+
+  if (has_potential() && (ppm->primordial_verbose > 1)) {
+    printf(" (search attractor at pivot)\n");
   }
-  else {
-    phi_pivot_ = 0.;
-  }
-
-  /** - compute H_pivot at phi_pivot */
-  switch (ppm->primordial_spec_type) {
-    case inflation_V:
-    case inflation_V_end:
-
-      /** - check positivity and negative slope of potential in field pivot
-        value, and find value of phi_dot and H for field's pivot value,
-        assuming slow-roll attractor solution has been reached. If no
-        solution, code will stop there. */
-
-      if (ppm->primordial_verbose > 1) {
-        printf(" (search attractor at pivot)\n");
-      }
-
+  InflatonState pivot;
+  pivot.phi = phi_pivot_;
+  pivot.dphi =
       primordial_inflation_find_attractor(phi_pivot_,
-                                          ppr->primordial_inflation_attractor_precision_pivot,
-                                          y.data(),
-                                          dy.data(),
-                                          &H_pivot,
-                                          &dphidt_pivot);
-      break;
-
-    case inflation_H: {
-      /** - check positivity and negative slope of \f$ H(\phi)\f$ in field pivot
-        value, and get H_pivot */
-
-      double dH;
-      double ddH;
-      double dddH;
-
-      primordial_inflation_check_hubble(phi_pivot_, &H_pivot, &dH, &ddH, &dddH);
-      break;
-    }
-
-    default:
-      class_stop("ppm->primordial_spec_type=%d different from possible relevant cases",
-                 ppm->primordial_spec_type);
-      break;
-  }
-
-  /** - find a_pivot, value of scale factor when k_pivot crosses horizon while phi=phi_pivot */
-
-  a_pivot = ppm->k_pivot / H_pivot;
+                                          ppr->primordial_inflation_attractor_precision_pivot);
+  pivot.lna = log(ppm->k_pivot / primordial_inflation_rates(pivot).H);
 
   /** - integrate background solution starting from phi_pivot and until
       k_max>>aH. This ensures that the inflationary model considered
@@ -972,22 +921,14 @@ void PrimordialModule::primordial_inflation_solve_inflation() {
     printf(" (check inflation duration after phi_pivot=%e)\n", phi_pivot_);
   }
 
-  k_max  = exp(lnk_[lnk_size_ - 1]);
-  aH_end = k_max / ppr->primordial_inflation_ratio_max;
+  const double k_min = exp(lnk_[0]);
+  const double k_max = exp(lnk_[lnk_size_ - 1]);
 
-  y[index_in_a_]   = a_pivot;
-  y[index_in_phi_] = phi_pivot_;
-  if (has_potential()) {
-    y[index_in_dphi_] = a_pivot * dphidt_pivot;
-  }
-
-  primordial_inflation_evolve_background(y.data(),
-                                         dy.data(),
+  primordial_inflation_evolve_background(pivot,
                                          _aH_,
-                                         aH_end,
+                                         k_max / ppr->primordial_inflation_ratio_max,
                                          true,
-                                         forward,
-                                         conformal);
+                                         forward);
 
   /* we need to do the opposite: to check that there is an initial
      time such that k_min << (aH)_ini. A guess is made by integrating
@@ -1010,116 +951,39 @@ void PrimordialModule::primordial_inflation_solve_inflation() {
     printf(" (check inflation duration before pivot)\n");
   }
 
-  k_min  = exp(lnk_[0]);
-  aH_ini = k_min / ppr->primordial_inflation_ratio_min;
+  const double aH_ini = k_min / ppr->primordial_inflation_ratio_min;
+  InflatonState ini   = pivot;
 
-  switch (ppm->primordial_spec_type) {
-    case inflation_V:
-    case inflation_V_end: {
-      int counter = 0;
-      double phi_try;
-      double H_try;
+  if (has_potential()) {
+    int counter = 0;
+    do {
+      counter++;
+      class_test(counter >= ppr->primordial_inflation_phi_ini_maxit,
+                 "when searching for an initial value of phi just before observable inflation "
+                 "takes place, could not converge after %d iterations. The potential does not "
+                 "allow eough inflationary e-folds before reaching the pivot scale",
+                 counter);
 
-      y[index_in_a_]   = a_pivot;
-      y[index_in_phi_] = phi_pivot_;
+      /* with the approximate backward solution, aim a bit earlier than aH_ini */
+      ini = primordial_inflation_evolve_background(ini,
+                                                   _aH_,
+                                                   aH_ini * ppr->primordial_inflation_aH_ini_target,
+                                                   true,
+                                                   backward);
+      ini.dphi = primordial_inflation_find_attractor(
+          ini.phi,
+          ppr->primordial_inflation_attractor_precision_initial);
 
-      do {
-        /* counter to avoid infinite loop */
-        counter++;
-
-        class_test(counter >= ppr->primordial_inflation_phi_ini_maxit,
-                   "when searching for an initial value of phi just before observable inflation "
-                   "takes place, could not converge after %d iterations. The potential does not "
-                   "allow eough inflationary e-folds before reaching the pivot scale",
-                   counter);
-
-        /* try to find a value phi_try such that
-         aH=aH_ini*(ppr->primordial_inflation_aH_ini_target) (default:
-         aH_ini*0.9). But this is using the approximate backward
-         solution. So, anyway, we will check using the exact forward
-         solution that at this phi_try, we really have aH < aH_ini; if
-         this is not the case, we will iterate until a correct phi_try
-         is found. */
-
-        primordial_inflation_evolve_background(y.data(),
-                                               dy.data(),
-                                               _aH_,
-                                               aH_ini * ppr->primordial_inflation_aH_ini_target,
-                                               true,
-                                               backward,
-                                               conformal);
-
-        phi_try = y[index_in_phi_];
-
-        /* in inflation_V case, find the accurate attractor solution for
-         phi_ini', and then the correct value of a_ini, and finally of
-         dphi/dtau_ini */
-
-        /* find dphi/dt_ini (unlike dphi/dtau_ini, this does not depend on normalization of a) */
-        primordial_inflation_find_attractor(phi_try,
-                                            ppr->primordial_inflation_attractor_precision_initial,
-                                            y.data(),
-                                            dy.data(),
-                                            &H_try,
-                                            &dphidt_try);
-
-        /* we need to normalize a properly so that a=a_pivot when
-         phi=phi_pivot. To do so, we evolve starting arbitrarily from
-         a_ini=1, and then we rescale a_ini appropriately. */
-
-        y[index_in_a_]    = 1.;
-        y[index_in_phi_]  = phi_try;
-        y[index_in_dphi_] = y[index_in_a_] * dphidt_try;  // dphi/dtau = a dphi/dt
-
-        primordial_inflation_evolve_background(y.data(),
-                                               dy.data(),
-                                               _phi_,
-                                               phi_pivot_,
-                                               true,
-                                               forward,
-                                               conformal);
-
-        /* now impose the correct a_ini */
-        a_try = a_pivot / y[index_in_a_];
-
-        /* in case another iteration will be needed, set a new starting point for the routine primordial_inflation_evolve_background(...,backward) */
-        y[index_in_a_]   = a_try;
-        y[index_in_phi_] = phi_try;
-
-      } while (a_try * H_try > aH_ini);
-
-      y_ini[index_in_a_]    = a_try;
-      y_ini[index_in_phi_]  = phi_try;
-      y_ini[index_in_dphi_] = y_ini[index_in_a_] * dphidt_try;  // dphi/dtau = a dphi/dt
-
-      break;
-    }
-
-    case inflation_H:
-
-      y[index_in_a_]   = a_pivot;
-      y[index_in_phi_] = phi_pivot_;
-
-      primordial_inflation_evolve_background(y.data(),
-                                             dy.data(),
-                                             _aH_,
-                                             aH_ini,
-                                             true,
-                                             backward,
-                                             conformal);
-
-      y_ini[index_in_a_]   = y[index_in_a_];
-      y_ini[index_in_phi_] = y[index_in_phi_];
-
-      break;
-
-    default:
-      class_stop("ppm->primordial_spec_type=%d different from possible relevant cases",
-                 ppm->primordial_spec_type);
-      break;
+      /* shift ln a so that the exact forward solution passes phi_pivot at the pivot's ln a */
+      ini.lna += pivot.lna -
+                 primordial_inflation_evolve_background(ini, _phi_, phi_pivot_, true, forward).lna;
+    } while (aH(ini) > aH_ini);
+  }
+  else {
+    ini = primordial_inflation_evolve_background(ini, _aH_, aH_ini, true, backward);
   }
 
-  /** - starting from this time, i.e. from y_ini[ ], we run the routine
+  /** - starting from this time, we run the routine
       which takes care of computing the primordial spectrum. */
 
   if (ppm->primordial_verbose > 1) {
@@ -1127,10 +991,10 @@ void PrimordialModule::primordial_inflation_solve_inflation() {
   }
 
   if (ppm->behavior == numerical) {
-    primordial_inflation_spectra(y_ini.data());
+    primordial_inflation_spectra(ini);
   }
   else if (ppm->behavior == analytical) {
-    primordial_inflation_analytic_spectra(y_ini.data());
+    primordial_inflation_analytic_spectra(ini);
   }
   else {
     class_stop("Uncomprehensible value of the flag ppm->behavior=%d", ppm->behavior);
@@ -1139,31 +1003,10 @@ void PrimordialModule::primordial_inflation_solve_inflation() {
   /** - before ending, we want to compute and store the values of \f$ \phi \f$
       corresponding to k=aH for k_min and k_max */
 
-  y[index_in_a_]   = y_ini[index_in_a_];
-  y[index_in_phi_] = y_ini[index_in_phi_];
-  if (has_potential()) {
-    y[index_in_dphi_] = y_ini[index_in_dphi_];
-  }
-
-  primordial_inflation_evolve_background(y.data(),
-                                         dy.data(),
-                                         _aH_,
-                                         k_min,
-                                         false,
-                                         forward,
-                                         conformal);
-
-  phi_min_ = y[index_in_phi_];
-
-  primordial_inflation_evolve_background(y.data(),
-                                         dy.data(),
-                                         _aH_,
-                                         k_max,
-                                         false,
-                                         forward,
-                                         conformal);
-
-  phi_max_ = y[index_in_phi_];
+  const InflatonState at_k_min =
+      primordial_inflation_evolve_background(ini, _aH_, k_min, false, forward);
+  phi_min_ = at_k_min.phi;
+  phi_max_ = primordial_inflation_evolve_background(at_k_min, _aH_, k_max, false, forward).phi;
 
   if (ppm->primordial_verbose > 1) {
     printf(" (observable power spectrum goes from %e to %e)\n", phi_min_, phi_max_);
@@ -1176,40 +1019,22 @@ void PrimordialModule::primordial_inflation_solve_inflation() {
  * comparing with exact numerical computation performed by
  * primordial_inflation_spectra().
  *
- * @param y_ini Input: initial conditions for the vector of background/perturbations, already allocated and filled
+ * @param state Input: the background before the first mode leaves the horizon
  */
 
-void PrimordialModule::primordial_inflation_analytic_spectra(const double* y_ini) {
-  std::vector<double> y(in_size_);
-  std::vector<double> dy(in_size_);
-
-  /** Summary */
-  /** - initialize the background part of the running vector */
-  y[index_in_a_]   = y_ini[index_in_a_];
-  y[index_in_phi_] = y_ini[index_in_phi_];
-  if (has_potential()) {
-    y[index_in_dphi_] = y_ini[index_in_dphi_];
-  }
-
+void PrimordialModule::primordial_inflation_analytic_spectra(InflatonState state) {
   /** - loop over Fourier wavenumbers */
   for (int index_k = 0; index_k < lnk_size_; index_k++) {
-    double k = exp(lnk_[index_k]);
-
     /* evolve background until k=aH is reached */
-    primordial_inflation_evolve_background(y.data(), dy.data(), _aH_, k, false, forward, conformal);
+    state = primordial_inflation_evolve_background(state, _aH_, exp(lnk_[index_k]), false, forward);
 
-    /** - read value of phi at time when k=aH */
-    double phi_k = y[index_in_phi_];
-
-    /** - get potential (and its derivatives) at this value */
-    double V;
-    double dV;
-    double ddV;
-    primordial_inflation_check_potential(phi_k, &V, &dV, &ddV);
+    /** - get potential (and its derivatives) at the value of phi at time when k=aH */
+    const InflatonPotential v = primordial_inflation_check_potential(state.phi);
 
     /** - calculate the analytic slow-roll formula for the spectra */
-    double curvature = 128. * _PI_ / 3. * pow(V, 3) / pow(dV, 2);
-    double tensors   = pow(dV / V, 2) / _PI_ * 128. * _PI_ / 3. * pow(V, 3) / pow(dV, 2);
+    const double curvature = 128. * _PI_ / 3. * pow(v.V, 3) / pow(v.dV, 2);
+    const double tensors   = pow(v.dV / v.V, 2) / _PI_ * 128. * _PI_ / 3. * pow(v.V, 3) /
+                             pow(v.dV, 2);
 
     /** - store the obtained result for curvature and tensor perturbations */
     lnpk_[perturbations_module_->index_md_scalars_][index_k] = log(curvature);
@@ -1224,26 +1049,26 @@ void PrimordialModule::primordial_inflation_analytic_spectra(const double* y_ini
 
 /**
  * Routine with a loop over wavenumbers for the computation of the primordial
- * spectrum. For each wavenumber it calls primordial_inflation_one_wavenumber()
+ * spectrum. For each wavenumber it calls primordial_inflation_one_k()
  *
- * @param y_ini Input: initial conditions for the vector of background/perturbations, already allocated and filled
+ * @param ini Input: the background before the first mode is followed
  */
 
-void PrimordialModule::primordial_inflation_spectra(double* y_ini) {
+void PrimordialModule::primordial_inflation_spectra(const InflatonState& ini) {
   Tools::TaskSystem task_system(pba->number_of_threads);
   std::vector<std::future<void>> future_output;
 
   /* loop over Fourier wavenumbers */
   for (int index_k = 0; index_k < lnk_size_; index_k++) {
-    future_output.push_back(task_system.AsyncTask([this, y_ini, index_k]() {
-      primordial_inflation_one_wavenumber(y_ini, index_k);
-      return;
+    future_output.push_back(task_system.AsyncTask([this, &ini, index_k]() {
+      const InflationSpectra spectra = primordial_inflation_one_k(exp(lnk_[index_k]), ini);
+      lnpk_[perturbations_module_->index_md_scalars_][index_k] = log(spectra.curvature);
+      lnpk_[perturbations_module_->index_md_tensors_][index_k] = log(spectra.tensors);
     }));
   }
   for (std::future<void>& future : future_output) {
     future.get();
   }
-  future_output.clear();
 
   is_non_zero_[perturbations_module_->index_md_scalars_][perturbations_module_->index_ic_ad_] =
       true;
@@ -1252,199 +1077,149 @@ void PrimordialModule::primordial_inflation_spectra(double* y_ini) {
 }
 
 /**
- * Routine coordinating the computation of the primordial
- * spectrum for one wavenumber. It calls primordial_inflation_one_k() to
- * integrate the perturbation equations, and then it stores the result
- * for the scalar/tensor spectra.
+ * The integrations of the inflation simulator: from ln a = lna to the first zero of `stop_at`,
+ * forward or backward in ln a. The evolvers integrate towards larger x, so x counts the e-folds
+ * from the start, and the functions given are called with ln a instead.
  *
- * @param y_ini   Input: initial conditions for the vector of background/perturbations, already allocated and filled
- * @param index_k Input: index of wavenumber to be considered
+ * @param derivs    Input: dy/dlna
+ * @param stop_at   Input: a function of (ln a, y, dy/dlna) that is positive until the end
+ * @param each_step Input: called after each step with the same arguments
+ * @param y         Input/Output: the state
+ * @return ln a at the end
  */
 
-void PrimordialModule::primordial_inflation_one_wavenumber(const double* y_ini, int index_k) {
-  double k;
-  double curvature;
-  double tensors;
-  std::vector<double> y(in_size_);
-  std::vector<double> dy(in_size_);
+template <std::size_t size, class Derivs, class StopAt, class EachStep>
+double PrimordialModule::primordial_inflation_integrate(double lna,
+                                                        integration_direction direction,
+                                                        const Derivs& derivs,
+                                                        const StopAt& stop_at,
+                                                        const EachStep& each_step,
+                                                        std::array<double, size>& y) const {
+  constexpr double kMostEfolds = 1000.;
+  const double sign            = (direction == forward) ? 1. : -1.;
+  const double range[]         = {0., kMostEfolds};
+  double end                   = 0.;
+  std::array<int, size> used{};
 
-  k = exp(lnk_[index_k]);
+  auto evolver_derivs = [&](double x, double* y_x, double* dy_x) {
+    derivs(lna + sign * x, y_x, dy_x);
+    for (std::size_t i = 0; i < size; i++) {
+      dy_x[i] *= sign;
+    }
+  };
+  auto evolver_stop = [&](double x, double* y_x, double* dy_x) {
+    return stop_at(lna + sign * x, y_x, dy_x);
+  };
+  auto evolver_step = [&](double x, double* y_x, double* /*dy_x*/) {
+    end = x;
+    each_step(lna + sign * x, y_x);
+  };
+  auto no_output = [](double, double*, double*, int) {};
 
-  /** Summary */
-  /** - initialize the background part of the running vector */
-  y[index_in_a_]   = y_ini[index_in_a_];
-  y[index_in_phi_] = y_ini[index_in_phi_];
-  if (has_potential()) {
-    y[index_in_dphi_] = y_ini[index_in_dphi_];
-  }
+  EvolverOptions options;
+  options.rtol = ppr->primordial_inflation_tol_integration;
+  /* The variables are of order one or logarithms: the tolerance is an absolute one below that. */
+  options.abstol          = options.rtol;
+  options.x_sampling      = range;
+  options.x_sampling_size = 2;
+  options.used_in_output  = used.data();
+  options.output          = no_output;
+  options.print_variables = evolver_step;
+  options.stop_at         = evolver_stop;
+  options.max_step        = ppr->primordial_inflation_bg_stepsize;
+  options.erk             = ppr->erk_controller_config();
+  evolver_tsit5(evolver_derivs, 0., kMostEfolds, y.data(), size, options);
 
-  /** - evolve the background until the relevant initial time for
-      integrating perturbations */
-  primordial_inflation_evolve_background(y.data(),
-                                         dy.data(),
-                                         _aH_,
-                                         k / ppr->primordial_inflation_ratio_min,
-                                         false,
-                                         forward,
-                                         conformal);
-
-  /** - evolve the background/perturbation equations from this time and
-      until some time after Horizon crossing */
-  primordial_inflation_one_k(k, y.data(), dy.data(), &curvature, &tensors);
-
-  class_test(curvature <= 0., "negative curvature spectrum");
-
-  class_test(tensors <= 0., "negative tensor spectrum");
-
-  /** - store the obtained result for curvature and tensor perturbations */
-  lnpk_[perturbations_module_->index_md_scalars_][index_k] = log(curvature);
-  lnpk_[perturbations_module_->index_md_tensors_][index_k] = log(tensors);
+  class_test(end >= kMostEfolds,
+             "inflation did not get to the requested point within %g e-folds",
+             kMostEfolds);
+  return lna + sign * end;
 }
 
 /**
  * Routine integrating the background plus perturbation equations for
  * each wavenumber, and returning the scalar and tensor spectrum.
  *
+ * The modes are the Mukhanov variable \f$ \xi \f$ and \f$ a h \f$, in units of the amplitude
+ * \f$ 1/\sqrt{2k} \f$ of the vacuum, and their conformal time derivatives over k.
+ *
  * @param k     Input: Fourier wavenumber
- * @param y     Input: running vector of background/perturbations, already allocated and initialized
- * @param dy    Input: running vector of background/perturbation derivatives, already allocated
- * @param curvature  Output: curvature perturbation
- * @param tensor     Output: tensor perturbation
+ * @param ini   Input: the background before the mode is followed
+ * @return the curvature and tensor perturbation
  */
 
-void PrimordialModule::primordial_inflation_one_k(
-    double k, double* y, double* dy, double* curvature, double* tensor) {
-  /** Summary: */
+PrimordialModule::InflationSpectra PrimordialModule::primordial_inflation_one_k(
+    double k, const InflatonState& ini) const {
+  enum { phi, lndphi, xi_re, xi_im, dxi_re, dxi_im, ah_re, ah_im, dah_re, dah_im, size };
 
-  /** - define local variables */
-  double tau_start;
-  double tau_end;
-  double dtau;
-  double dtau_done;
-  double z;
-  double ksi2;
-  double ah2;
-  double aH;
-  double curvature_old;
-  double curvature_new;
-  double dlnPdN;
+  /** - evolve the background until the relevant initial time for
+      integrating perturbations */
+  const InflatonState start =
+      primordial_inflation_evolve_background(ini,
+                                             _aH_,
+                                             k / ppr->primordial_inflation_ratio_min,
+                                             false,
+                                             forward);
 
-  struct primordial_inflation_parameters_and_workspace pipaw{};
-  auto derivs = [this, &pipaw](double tau, double* y_tau, double* dy_tau) {
-    primordial_inflation_derivs(tau, y_tau, dy_tau, &pipaw);
+  /** - initial conditions for the perturbations, Bunch-Davies vacuum */
+  std::array<double, size> y{};
+  y[phi]    = start.phi;
+  y[lndphi] = log(start.dphi);
+  y[xi_re]  = 1.;
+  y[dxi_im] = -1.;
+  y[ah_re]  = 1.;
+  y[dah_im] = -1.;
+
+  InflatonRates rates{};
+  double k_over_aH = 0.;
+
+  auto derivs = [&](double lna, const double* y, double* dy) {
+    rates      = primordial_inflation_rates({lna, y[phi], exp(y[lndphi])});
+    k_over_aH  = k * exp(-lna) / rates.H;
+    dy[phi]    = rates.dphi;
+    dy[lndphi] = rates.dlndphi;
+    /* xi'' = -(k^2 - z''/z) xi, and the same for a h with a''/a */
+    const double scalar = rates.zpp_over_z / k_over_aH - k_over_aH;
+    const double tensor = rates.app_over_a / k_over_aH - k_over_aH;
+    dy[xi_re]           = k_over_aH * y[dxi_re];
+    dy[xi_im]           = k_over_aH * y[dxi_im];
+    dy[dxi_re]          = scalar * y[xi_re];
+    dy[dxi_im]          = scalar * y[xi_im];
+    dy[ah_re]           = k_over_aH * y[dah_re];
+    dy[ah_im]           = k_over_aH * y[dah_im];
+    dy[dah_re]          = tensor * y[ah_re];
+    dy[dah_im]          = tensor * y[ah_im];
   };
-  struct generic_integrator_workspace gi;
 
-  /** - initialize the generic integrator (same integrator already used
-      in background, thermodynamics and perturbation modules) */
+  /** - follow the mode until it is well outside the horizon AND the curvature is stable. derivs
+      has just been called at the point asked for. */
+  auto until_frozen = [&](double /*lna*/, const double* y, const double* dy) {
+    const double horizon = log(k_over_aH / ppr->primordial_inflation_ratio_max);
+    if (horizon > 0.) {
+      return horizon;
+    }
+    /* d ln P / d ln a, where P goes as |xi|^2 / z^2 and z = a dphi/dlna */
+    const double dlnP = 2. * (y[xi_re] * dy[xi_re] + y[xi_im] * dy[xi_im]) /
+                            (y[xi_re] * y[xi_re] + y[xi_im] * y[xi_im]) -
+                        2. * (1. + rates.dlndphi);
+    return std::max(horizon, fabs(dlnP) / ppr->primordial_inflation_tol_curvature - 1.);
+  };
+  auto each_step = [](double, const double*) {};
 
-  pipaw.N         = in_size_;
-  pipaw.integrate = forward;
-  pipaw.time      = conformal;
-  pipaw.k         = k;
+  const double lna =
+      primordial_inflation_integrate(start.lna, forward, derivs, until_frozen, each_step, y);
 
-  initialize_generic_integrator(pipaw.N, &gi);
-
-  /* initial conditions for the perturbations, Bunch-Davies vacuum */
-  y[index_in_ksi_re_]  = 1. / sqrt(2. * k);
-  y[index_in_ksi_im_]  = 0.;
-  y[index_in_dksi_re_] = 0.;
-  y[index_in_dksi_im_] = -k * y[index_in_ksi_re_];
-
-  y[index_in_ah_re_]  = 1. / sqrt(2. * k);
-  y[index_in_ah_im_]  = 0.;
-  y[index_in_dah_re_] = 0.;
-  y[index_in_dah_im_] = -k * y[index_in_ah_re_];
-
-  /** - initialize variable used for deciding when to stop the calculation (= when the curvature remains stable) */
-  curvature_new = _HUGE_;
-
-  /** - initialize conformal time to arbitrary value (here, only variations
-      of tau matter: the equations that we integrate do not depend
-      explicitly on time) */
-  tau_end = 0;
-
-  /** - compute derivative of initial vector and infer first value of adaptive time-step */
-  primordial_inflation_derivs(tau_end, y, dy, &pipaw);
-
-  /* The outer step has to resolve the fastest scale in the system. Two of them
-     are obvious: the mode's own frequency k, and the effective frequency
-     sqrt|k^2 - z''/z| that the mode actually oscillates at. The third, aH, is
-     the one that used to be missing. It never binds while the mode is
-     sub-horizon (there aH <= k/ratio_min), but after horizon exit sqrt|k^2 -
-     z''/z| passes through zero -- once for a smooth potential, repeatedly for a
-     modulated one -- and the step jumps to 2*pi/k while a is growing
-     exponentially. The adaptive integrator then has to swallow many e-folds in
-     one call, and gives up. Capping the step at the expansion time is the same
-     criterion primordial_inflation_evolve_background() already applies. See
-     docs/superpowers/specs/2026-09-06-axion-monodromy-inflation-design.md sec. 5. */
-  aH   = dy[index_in_a_] / y[index_in_a_];
-  dtau = ppr->primordial_inflation_pt_stepsize * 2. * _PI_ /
-         std::max({sqrt(fabs(dy[index_in_dksi_re_] / y[index_in_ksi_re_])), k, aH});
-
-  /** - loop over time */
-  do {
-    /*  new time interval [tau_start, tau_end] over which equations will be
-        integrated. The right-hand side does not depend explicitly on tau, so
-        we are free to re-anchor the interval at every step, and we do:
-        generic_integrator() compares its internal step to the ABSOLUTE start
-        time x1, so letting tau accumulate makes that guard tighten without
-        bound. After a thousand steps tau reaches ~1e7 and a perfectly healthy
-        substep of 1e-9 is rejected as "step size too small". Anchoring at
-        [dtau, 2*dtau] makes the guard mean what it says: stop when a substep
-        falls to ~1e-16 of the step we asked for. */
-    tau_start = dtau;
-
-    tau_end = tau_start + dtau;
-
-    /* the step actually taken, needed below to turn a change in curvature into
-       a rate: dtau itself is overwritten with the NEXT step before it is used */
-    dtau_done = dtau;
-
-    class_test(tau_end == tau_start,
-               "integration step no longer advances time: numerical precision prevents progress");
-
-    /* evolve the system */
-    generic_integrator(derivs,
-                       tau_start,
-                       tau_end,
-                       y,
-                       ppr->primordial_inflation_tol_integration,
-                       ppr->smallest_allowed_variation,
-                       &gi);
-
-    /* compute derivatives at tau_end, useful to infer new time step and spectra */
-    primordial_inflation_derivs(tau_end, y, dy, &pipaw);
-
-    /* new aH */
-    aH = dy[index_in_a_] / y[index_in_a_];
-
-    /* new time step (see the comment on the first one) */
-    dtau = ppr->primordial_inflation_pt_stepsize * 2. * _PI_ /
-           std::max({sqrt(fabs(dy[index_in_dksi_re_] / y[index_in_ksi_re_])), k, aH});
-
-    /* store previous value of curvature (at tau_start) */
-    curvature_old = curvature_new;
-
-    /* new curvature */
-    z    = y[index_in_a_] * dy[index_in_phi_] / aH;
-    ksi2 = y[index_in_ksi_re_] * y[index_in_ksi_re_] + y[index_in_ksi_im_] * y[index_in_ksi_im_];
-    curvature_new = k * k * k / 2. / _PI_ / _PI_ * ksi2 / z / z;
-
-    /* variation of curvature with time (dimensionless) */
-    dlnPdN = (curvature_new - curvature_old) / dtau_done * y[index_in_a_] / dy[index_in_a_] /
-             curvature_new;
-
-    /* stop when (k >> aH) AND curvature is stable */
-  } while ((k / aH >= ppr->primordial_inflation_ratio_max) ||
-           (fabs(dlnPdN) > ppr->primordial_inflation_tol_curvature));
-
-  /** - store final value of curvature for this wavenumber */
-  *curvature = curvature_new;
-
-  /** - store final value of tensor perturbation for this wavenumber */
-  ah2     = y[index_in_ah_re_] * y[index_in_ah_re_] + y[index_in_ah_im_] * y[index_in_ah_im_];
-  *tensor = 32. * k * k * k / _PI_ * ah2 / y[index_in_a_] / y[index_in_a_];
+  /** - return the final value of curvature and tensor perturbation for this wavenumber. Outside the
+      horizon both spectra fall towards their constant value as 1 + (k/aH)^2, exactly in de Sitter
+      space: dividing by this makes up for stopping at k/aH = primordial_inflation_ratio_max */
+  const InflatonRates end = primordial_inflation_rates({lna, y[phi], exp(y[lndphi])});
+  const double dphi       = end.dphi;
+  const double k_over_a   = k * exp(-lna) / sqrt(1. + pow(k * exp(-lna) / end.H, 2));
+  InflationSpectra spectra{};
+  spectra.curvature = pow(k_over_a / (2. * _PI_ * dphi), 2) *
+                      (y[xi_re] * y[xi_re] + y[xi_im] * y[xi_im]);
+  spectra.tensors = 16. / _PI_ * k_over_a * k_over_a * (y[ah_re] * y[ah_re] + y[ah_im] * y[ah_im]);
+  return spectra;
 }
 
 /**
@@ -1455,55 +1230,36 @@ void PrimordialModule::primordial_inflation_one_k(
  * from various values of phi, corresponding to earlier and earlier
  * value before phi_0, and separated by a small arbitrary step size,
  * corresponding roughly to 1 e-fold of inflation. Each time, the
- * integration starts with the initial condition \f$ \phi=-V'/3H\f$ (slow-roll
- * prediction). If the found value of \f$\phi'\f$ in phi_0 is stable (up to
- * the parameter "precision"), the code considers that there is an
+ * integration starts from the slow-roll prediction. If the \f$ d\phi/d\ln a \f$ found
+ * in phi_0 is stable (up to the parameter "precision"), the code considers that there is an
  * attractor, and stops iterating. If this process does not converge,
  * it returns an error message.
  *
  * @param phi_0     Input: field value at which we wish to find the solution
  * @param precision Input: tolerance on output values (if too large, an attractor will always considered to be found)
- * @param y         Input: running vector of background variables, already allocated and initialized
- * @param dy        Input: running vector of background derivatives, already allocated
- * @param H_0       Output: Hubble value at phi_0 for attractor solution
- * @param dphidt_0  Output: field derivative value at phi_0 for attractor solution
+ * @return \f$ d\phi/d\ln a \f$ at phi_0 for the attractor solution. H(phi) has it without a search
  */
 
-void PrimordialModule::primordial_inflation_find_attractor(
-    double phi_0, double precision, double* y, double* dy, double* H_0, double* dphidt_0) {
-  double V_0;
-  double dV_0;
-  double ddV_0;
-  double V   = 0.;
-  double dV  = 0.;
-  double ddV = 0.;
-  double a;
-  double dphidt;
-  double dphidt_0new;
-  double dphidt_0old;
-  double phi;
-  int counter;
+double PrimordialModule::primordial_inflation_find_attractor(double phi_0, double precision) const {
+  if (!has_potential()) {
+    primordial_inflation_check_hubble(phi_0);
+    return primordial_inflation_rates({0., phi_0, 0.}).dphi;
+  }
 
-  /* we want a series of value of phi' in phi_0, obtained by
-     integrating the system from earlier and earlier time. The first
-     value iof the series is the slow-roll prediction phi' =
-     -V'/3H. The following lines compute this value and initialize relevant quantities. */
+  auto slow_roll = [&](double phi) {
+    const InflatonPotential v = primordial_inflation_check_potential(phi);
+    return -v.dV / v.V / 8. / _PI_;
+  };
 
-  primordial_inflation_check_potential(phi_0, &V_0, &dV_0, &ddV_0);
-
-  dphidt_0new = -dV_0 / 3. / sqrt((8. * _PI_ / 3.) * V_0);
-  phi         = phi_0;
-  counter     = 0;
-
-  dphidt_0old = dphidt_0new / (precision + 2.);  // this silly value just
-                                                 // ensures that the loop
-                                                 // below will be executed
-                                                 // at least once.
+  double phi  = phi_0;
+  double dphi = slow_roll(phi_0);
+  double previous;
+  int counter = 0;
 
   /* loop over different values of phi, from which the background
      equations are integrated until phi_0 */
 
-  while (fabs(dphidt_0new / dphidt_0old - 1.) >= precision) {
+  do {
     counter++;
     class_test(counter >= ppr->primordial_inflation_attractor_maxit,
                "could not converge after %d iterations: there exists no attractor solution near "
@@ -1513,56 +1269,33 @@ void PrimordialModule::primordial_inflation_find_attractor(
                phi_0,
                precision);
 
-    dphidt_0old = dphidt_0new;
-
     /* take one step in phi, corresponding roughly to adding one more
        e-fold of inflation */
-
-    phi = phi + dV_0 / V_0 / 16. / _PI_;
-
-    /* fix the initial phi' to the slow-roll prediction in that point,
-       and initialize other relevant quantities */
-
-    primordial_inflation_check_potential(phi, &V, &dV, &ddV);
-
-    a                 = 1.;
-    dphidt            = -dV / 3. / sqrt((8. * _PI_ / 3.) * V);
-    y[index_in_a_]    = a;
-    y[index_in_phi_]  = phi;
-    y[index_in_dphi_] = a * dphidt;
-
-    /* evolve the background equations until phi_0 is reached */
-
-    primordial_inflation_evolve_background(y, dy, _phi_, phi_0, true, forward, conformal);
-
-    /* compute phi' in phi_0, this is the new point in the series
-       which convergence we want to check */
-
-    dphidt_0new = y[index_in_dphi_] / y[index_in_a_];
-  }
-
-  /* if we have converged and found the attractor, we take the last
-     value of phi' in phi_0 to be the correct one for the attractor
-     solution */
-
-  *dphidt_0 = dphidt_0new;
-  *H_0      = sqrt((8. * _PI_ / 3.) * (0.5 * dphidt_0new * dphidt_0new + V_0));
+    phi      -= 0.5 * slow_roll(phi_0);
+    previous  = dphi;
+    dphi      = primordial_inflation_evolve_background({0., phi, slow_roll(phi)},
+                                                       _phi_,
+                                                       phi_0,
+                                                       true,
+                                                       forward)
+                    .dphi;
+  } while (fabs(dphi / previous - 1.) >= precision);
 
   if (ppm->primordial_verbose > 1) {
-    printf(" (attractor found in phi=%g with phi'=%g, H=%g)\n", phi_0, *dphidt_0, *H_0);
+    printf(" (attractor found in phi=%g with dphi/dlna=%g, H=%g)\n",
+           phi_0,
+           dphi,
+           primordial_inflation_rates({0., phi_0, dphi}).H);
   }
+  return dphi;
 }
 
 /**
- * Routine integrating background equations only, from initial values
- * stored in y, to a final value (if target = _aH_, until aH =
- * aH_stop; if target = _phi_, till phi = phi_stop; if target =
- * _end_inflation_, until \f$ d^2a/dt^2 = 0\f$ (here t = proper time)). In
- * output, y contains the final background values. In addition, if
- * check_epsilon is true, the routine controls at each step that the
- * expansion is accelerated and that inflation holds (wepsilon>1),
- * otherwise it returns an error. Thanks to the last argument, it is
- * also possible to specify whether the integration should be carried
+ * Routine integrating background equations only, until the target quantity (aH, phi, a, or
+ * for target = _end_inflation_ the end of the accelerated expansion) reaches its value `stop`.
+ * The state comes back as it is if it is there or beyond already. In addition, if
+ * check_epsilon is true, the routine controls at each step that inflation holds (epsilon<1),
+ * otherwise it returns an error. The integration can be carried
  * forward or backward in time. For the inflation_H case, only a 1st
  * order differential equation is involved, so the forward and
  * backward case can be done exactly without problems. For the
@@ -1575,238 +1308,69 @@ void PrimordialModule::primordial_inflation_find_attractor(
  * that after using this approximation, the code always computes (and
  * relies on) the exact forward solution.
  *
- * @param y             Input/output: running vector of background variables, already allocated and initialized
- * @param dy            Input: running vector of background derivatives, already allocated
- * @param target        Input: whether the goal is to reach a given aH or \f$ \phi \f$
- * @param stop          Input: the target value of either aH or \f$ \phi \f$
- * @param check_epsilon Input: whether we should impose inflation (epsilon>1) at each step
+ * @param state         Input: the background at the start
+ * @param target        Input: the quantity that ends the integration
+ * @param stop          Input: its value there (not used for _end_inflation_)
+ * @param check_epsilon Input: whether we should impose inflation (epsilon<1) at each step
  * @param direction     Input: whether we should integrate forward or backward in time
- * @param time          Input: definition of time (proper or conformal)
+ * @return the background at the end
  */
 
-void PrimordialModule::primordial_inflation_evolve_background(double* y,
-                                                              double* dy,
-                                                              enum target_quantity target,
-                                                              double stop,
-                                                              bool check_epsilon,
-                                                              enum integration_direction direction,
-                                                              enum time_definition time) {
-  struct primordial_inflation_parameters_and_workspace pipaw{};
-  auto derivs = [this, &pipaw](double tau, double* y_tau, double* dy_tau) {
-    primordial_inflation_derivs(tau, y_tau, dy_tau, &pipaw);
-  };
-  struct generic_integrator_workspace gi;
-  double tau_start;
-  double tau_end;
-  double dtau = 0.;
-  double H;
-  double dH;
-  double ddH;
-  double dddH;
-  double epsilon = 0.0;
-  double epsilon_old;
-  double quantity = 0.;
-  double V;
-  double dV;
-  double ddV;
-  double sign_dtau = 0.;
+PrimordialModule::InflatonState PrimordialModule::primordial_inflation_evolve_background(
+    const InflatonState& state,
+    target_quantity target,
+    double stop,
+    bool check_epsilon,
+    integration_direction direction) const {
+  const bool slow_roll = (direction == backward) && has_potential();
+  const double sign    = (direction == forward) ? 1. : -1.;
+  InflatonRates rates{};
 
-  pipaw.N = in_bg_size_;
-
-  if ((direction == backward) && has_potential()) {
-    // -1 to remove the differential equation for phi', since we stick to the attractor
-    pipaw.N -= 1;
-  }
-
-  pipaw.integrate = direction;
-  pipaw.time      = time;
-
-  switch (direction) {
-    case forward:
-      sign_dtau = 1.;
-      break;
-    case backward:
-      sign_dtau = -1.;
-      break;
-  }
-
-  initialize_generic_integrator(pipaw.N, &gi);
-
-  /* at starting point, compute eventually epsilon */
-
-  if (check_epsilon) {
-    primordial_inflation_get_epsilon(y[index_in_phi_], &epsilon);
-  }
-
-  /* at starting point, compute the stepsize dtau */
-
-  tau_end = 0;
-
-  primordial_inflation_derivs(tau_end, y, dy, &pipaw);
-
-  // timestep (if time = conformal, dtau is the conformal time step,
-  // if time = proper, dtau is in fact dt, the proper time step)
-  auto next_timestep = [&]() {
-    if ((direction == forward) && has_potential()) {
-      return ppr->primordial_inflation_bg_stepsize *
-             std::min(y[index_in_a_] / dy[index_in_a_],
-                      fabs(y[index_in_dphi_] / dy[index_in_dphi_]));
-    }
-    // minus sign for backward in time
-    return sign_dtau * ppr->primordial_inflation_bg_stepsize * y[index_in_a_] / dy[index_in_a_];
+  auto derivs = [&](double lna, const double* y, double* dy) {
+    rates = primordial_inflation_rates({lna, y[0], exp(y[1])}, slow_roll);
+    dy[0] = rates.dphi;
+    dy[1] = rates.dlndphi;
   };
 
-  /* expected value of target quantity after the next step */
-  auto next_quantity = [&]() {
-    double next = 0.;
+  /* what is left to the target. derivs has just been called at the point asked for */
+  auto distance = [&](double lna, const double* y, const double* /*dy*/) {
     switch (target) {
       case _aH_:
-        // next (approximate) value of aH after next step
-        // (a+[da/dx]*dx) H = aH (1 + [da/dx] / a dx)
-        // where dtau can be conformal or proper time
-        next = dy[index_in_a_] * (1. + dy[index_in_a_] / y[index_in_a_] * dtau);
-        if (time == conformal) {
-          next /= y[index_in_a_];
-        }
-        break;
+        return sign * (log(stop / rates.H) - lna);
       case _phi_:
-        // next (approximate) value of phi after next step
-        next = y[index_in_phi_] + dy[index_in_phi_] * dtau;
-        break;
-      case _end_inflation_:
-        // current value of quantity = - d2a/dt2 /a = [- (a'/a)^2 + 3/2 8pi/3 phi'^2]/a^2
-        next = -pow(dy[index_in_a_] / y[index_in_a_], 2) +
-               4 * _PI_ * y[index_in_dphi_] * y[index_in_dphi_];
-        if (time == conformal) {
-          next /= pow(y[index_in_a_], 2);
-        }
-        break;
+        return sign * (stop - y[0]);
       case _a_:
-        // next (approximate) value of a after next step
-        next = y[index_in_a_] + dy[index_in_a_] * dtau;
-        break;
+        return sign * (log(stop) - lna);
+      case _end_inflation_:
+        return rates.app_over_a - 1.; /* the second time derivative of a over a H^2 */
     }
-    return next;
+    return 0.;
   };
 
-  if (target == _end_inflation_) {
-    class_test(ppm->primordial_spec_type != inflation_V_end,
-               "the target _end_inflation_ is only coded to work with inflation_V_end (but could "
-               "be generalized if needed)");
-    // the goal is to reach d2a/dt2 = 0 (end of accelerated expansion)
-    stop = 0.;
-  }
-
-  dtau     = next_timestep();
-  quantity = next_quantity();
-
-  /* loop over time steps, checking that there will be no overshooting */
-
-  while (sign_dtau * (quantity - stop) < 0.) {
-    /* check that V(phi) or H(phi) do not take forbidden values
-       (negative or positive derivative) */
-
+  /* check that V(phi) or H(phi) do not take forbidden values (negative or positive derivative),
+     and eventually that epsilon does not become greater than one */
+  double epsilon  = primordial_inflation_get_epsilon(state.phi);
+  auto check_step = [&](double /*lna*/, const double* y) {
     if (has_potential()) {
-      primordial_inflation_check_potential(y[index_in_phi_], &V, &dV, &ddV);
+      primordial_inflation_check_potential(y[0]);
     }
     else {
-      primordial_inflation_check_hubble(y[index_in_phi_], &H, &dH, &ddH, &dddH);
+      primordial_inflation_check_hubble(y[0]);
     }
-
-    /* take one time step */
-
-    tau_start = tau_end;
-
-    tau_end = tau_start + dtau;
-
-    // mind the fabs(...) below (works for both forward and backward integration)
-    class_test(fabs(dtau / tau_start) < ppr->smallest_allowed_variation,
-               "integration step: relative change in time =%e < machine precision : leads either "
-               "to numerical error or infinite loop",
-               dtau / tau_start);
-
-    generic_integrator(derivs,
-                       tau_start,
-                       tau_end,
-                       y,
-                       ppr->primordial_inflation_tol_integration,
-                       ppr->smallest_allowed_variation,
-                       &gi);
-
-    /* eventually, check that epsilon is not becoming greater than one */
-
     if (check_epsilon) {
-      epsilon_old = epsilon;
-
-      primordial_inflation_get_epsilon(y[index_in_phi_], &epsilon);
-
+      const double epsilon_old = epsilon;
+      epsilon                  = primordial_inflation_get_epsilon(y[0]);
       class_test((epsilon > 1) && (epsilon_old <= 1),
                  "Inflaton evolution crosses the border from epsilon<1 to epsilon>1 at "
                  "phi=%g. Inflation disrupted during the observable e-folds",
-                 y[index_in_phi_]);
+                 y[0]);
     }
+  };
 
-    /* recompute new value of next conformal time step */
-
-    primordial_inflation_derivs(tau_end, y, dy, &pipaw);
-
-    dtau     = next_timestep();
-    quantity = next_quantity();
-  }
-
-  /* Perform one last step with a simple trapezoidal integral. This
-     will bring exactly phi or a forward to phi_stop or a_stop, or
-     approximately aH forward to aH_stop, or approximately [-d2a/dt2
-     /a] backward to zero. */
-
-  switch (target) {
-    case _aH_:
-      switch (time) {
-        case proper:
-          dtau = (stop / dy[index_in_a_] - 1.) / dy[index_in_a_];
-          break;
-        case conformal:
-          dtau = (stop / (dy[index_in_a_] / y[index_in_a_]) - 1.) /
-                 (dy[index_in_a_] / y[index_in_a_]);
-          break;
-      }
-      break;
-    case _phi_:
-      dtau = (stop - y[index_in_phi_]) / dy[index_in_phi_];
-      break;
-    case _end_inflation_:
-      primordial_inflation_check_potential(y[index_in_phi_], &V, &dV, &ddV);
-      // We can easily pull back quantity=-d2a/dt2 /a by noticing that
-      // d(quantity)/dtau = 8piG phi' phi'' / a^2 (exact relation!)
-      // or
-      // d(quantity)/dtau = 8piG phi^dot (a phi^dot)^dot = 8piG phi^dot (a^dot phi^dot+ a phi^dotdot)
-      // By taking the step dtau = - quantity / [d(quantity)/dtau] we nearly reach quantity=0 (end of inflation), up to very good approximation
-      switch (time) {
-        case proper:
-          dtau = -quantity /
-                 (8. * _PI_ * dy[index_in_phi_] *
-                  (dy[index_in_a_] * dy[index_in_phi_] + y[index_in_a_] * dy[index_in_dphi_]));
-
-          break;
-        case conformal:
-          dtau = -quantity / (8. * _PI_ / y[index_in_a_] / y[index_in_a_] * dy[index_in_phi_] *
-                              dy[index_in_dphi_]);
-          break;
-      }
-      break;
-    case _a_:
-      dtau = (stop - y[index_in_a_]) / dy[index_in_a_];
-      break;
-  }
-
-  y[index_in_a_]   += dy[index_in_a_] * dtau;
-  y[index_in_phi_] += dy[index_in_phi_] * dtau;
-  if ((direction == forward) && has_potential()) {
-    y[index_in_dphi_] += dy[index_in_dphi_] * dtau;
-  }
-
-  // this last step updates also the dy[]
-  primordial_inflation_derivs(tau_end, y, dy, &pipaw);
+  std::array<double, 2> y{state.phi, (has_potential() && !slow_roll) ? log(state.dphi) : 0.};
+  const double lna =
+      primordial_inflation_integrate(state.lna, direction, derivs, distance, check_step, y);
+  return {lna, y[0], primordial_inflation_rates({lna, y[0], exp(y[1])}, slow_roll).dphi};
 }
 
 /**
@@ -1817,27 +1381,25 @@ void PrimordialModule::primordial_inflation_evolve_background(double* y,
  * the first option.
  *
  * @param phi       Input: field value where to perform the check
- * @param V              Output: inflaton potential in units of \f$ Mp^4\f$
- * @param dV             Output: first derivative of inflaton potential wrt the field
- * @param ddV            Output: second derivative of inflaton potential wrt the field
+ * @return the inflaton potential with its derivatives (see primordial_inflation_potential())
  */
 
-void PrimordialModule::primordial_inflation_check_potential(double phi,
-                                                            double* V,
-                                                            double* dV,
-                                                            double* ddV) {
-  primordial_inflation_potential(phi, V, dV, ddV);
+PrimordialModule::InflatonPotential PrimordialModule::primordial_inflation_check_potential(
+    double phi) const {
+  const InflatonPotential v = primordial_inflation_potential(phi);
 
-  class_test(*V <= 0.,
+  class_test(v.V <= 0.,
              "This potential becomes negative at phi=%g, before the end of observable inflation. "
              "It  cannot be treated by this code",
              phi);
 
-  class_test(*dV >= 0.,
+  class_test(v.dV >= 0.,
              "All the code is written for the case dV/dphi<0. Here, in phi=%g, we have dV/dphi=%g. "
              "This potential cannot be treated by this code",
              phi,
-             *dV);
+             v.dV);
+
+  return v;
 }
 
 /**
@@ -1849,213 +1411,135 @@ void PrimordialModule::primordial_inflation_check_potential(double phi,
  * option: phi increases, H decreases.
  *
  * @param phi       Input: field value where to perform the check
- * @param H         Output: Hubble parameters in units of Mp
- * @param dH        Output: \f$ dH / d\phi \f$
- * @param ddH       Output: \f$ d^2H / d\phi^2 \f$
- * @param dddH      Output: \f$ d^3H / d\phi^3 \f$
+ * @return the Hubble parameter with its derivatives (see primordial_inflation_hubble())
  */
 
-void PrimordialModule::primordial_inflation_check_hubble(
-    double phi, double* H, double* dH, double* ddH, double* dddH) {
-  primordial_inflation_hubble(phi, H, dH, ddH, dddH);
+PrimordialModule::InflationHubble PrimordialModule::primordial_inflation_check_hubble(
+    double phi) const {
+  const InflationHubble h = primordial_inflation_hubble(phi);
 
-  class_test(*H < 0., "this H(phi) is not physical. H = %e", *H);
+  class_test(h.H < 0., "this H(phi) is not physical. H = %e", h.H);
 
-  class_test(*dH > 0., "this H(phi) is not decreasing with growing phi. dH/dphi = %e", *dH);
+  class_test(h.dH >= 0., "this H(phi) is not decreasing with growing phi. dH/dphi = %e", h.dH);
+
+  return h;
 }
 
 /**
  * Routine computing the first slow-roll parameter epsilon
  *
  * @param phi       Input: field value where to compute epsilon
- * @param epsilon   Output: result
+ * @return epsilon
  */
 
-void PrimordialModule::primordial_inflation_get_epsilon(double phi, double* epsilon) {
-  double V;
-  double dV;
-  double ddV;
-  double H;
-  double dH;
-  double ddH;
-  double dddH;
-
-  switch (ppm->primordial_spec_type) {
-    case inflation_V:
-    case inflation_V_end:
-
-      primordial_inflation_potential(phi, &V, &dV, &ddV);
-
-      *epsilon = 1. / 16. / _PI_ * pow(dV / V, 2);
-      break;
-
-    case inflation_H:
-
-      primordial_inflation_hubble(phi, &H, &dH, &ddH, &dddH);
-
-      *epsilon = 1. / 4. / _PI_ * pow(dH / H, 2);
-      break;
-
-    default:
-      class_stop("ppm->primordial_spec_type=%d different from possible relevant cases",
-                 ppm->primordial_spec_type);
-      break;
+double PrimordialModule::primordial_inflation_get_epsilon(double phi) const {
+  if (has_potential()) {
+    const InflatonPotential v = primordial_inflation_potential(phi);
+    return 1. / 16. / _PI_ * pow(v.dV / v.V, 2);
   }
+
+  const InflationHubble h = primordial_inflation_hubble(phi);
+  return 1. / 4. / _PI_ * pow(h.dH / h.H, 2);
 }
 
 /**
  * Routine searching phi_pivot when a given amount of inflation is requested.
  *
- * @param y         Input: running vector of background variables, already allocated and initialized
- * @param dy        Input: running vector of background derivatives, already allocated
+ * @return phi_pivot
  */
 
-void PrimordialModule::primordial_inflation_find_phi_pivot(double* y, double* dy) {
+double PrimordialModule::primordial_inflation_find_phi_pivot() const {
   /** Summary: */
 
-  /** - define local variables */
-  double epsilon;
-  double dphi;
-  double phi_try;
-  double H_try;
-  double dphidt_try;
-  double ratio_try = 0.;
-  double phi_left;
-  double phi_right;
-  double phi_mid;
-  double phi_start; /* where epsilon is small, and the search for phi_pivot starts */
-  double phi_stop;
-  double dphidt_start;
-  double H_start;
-  double
-      aH_ratio_after_start; /* aH and a at the end of inflation, over their values at phi_start */
-  double a_ratio_after_start;
-  target_quantity end_quantity; /* what marks the end of inflation, for the background integrator */
-  double end_value;
-  double target = 0.;
-  double a_pivot;
-  double aH_pivot;
+  /* The amount of inflation is counted in ln a or in ln aH; phi_pivot_target holds
+     log(a_end/a_*) or log(aH_end/aH_*) accordingly. */
+  const bool count_a                    = (ppm->phi_pivot_method == N_star);
+  const target_quantity amount_quantity = count_a ? _a_ : _aH_;
+  auto amount = [&](const InflatonState& state) { return count_a ? state.lna : log(aH(state)); };
 
-  double rho_end;
-  double h;
-  double H0;
-  double rho_c0;
-  double sigma_B;
-  double Omega_g0;
-  double Omega_r0;
+  double phi_start;             /* where the search for phi_pivot starts */
+  target_quantity end_quantity; /* what marks the end of inflation */
 
-  /** - check whether in vicinity of phi_end, inflation is still ongoing */
-
-  primordial_inflation_get_epsilon(ppm->phi_end - ppr->primordial_inflation_end_dphi, &epsilon);
-
-  /** - case in which epsilon>1: hence we must find the value phi_stop <
+  /** - case in which epsilon>1 in vicinity of phi_end: hence we must find the value phi_stop <
       phi_end where inflation ends up naturally */
 
-  if (epsilon > 1.) {
-    // assume that inflation ends up naturally
+  if (primordial_inflation_get_epsilon(ppm->phi_end - ppr->primordial_inflation_end_dphi) > 1.) {
+    end_quantity = _end_inflation_;
 
     /** - --> find latest value of the field such that epsilon = primordial_inflation_small_epsilon (default: 0.1) */
 
     /** - --> bracketing right-hand value is phi_end (but the potential will not be evaluated exactly there, only closeby */
-    phi_right = ppm->phi_end;
+    double phi_right = ppm->phi_end;
 
     /** - --> bracketing left-hand value is found by iterating with logarithmic step until epsilon < primordial_inflation_small_epsilon */
-    dphi = ppr->primordial_inflation_end_dphi;
+    double dphi = ppr->primordial_inflation_end_dphi;
     do {
       dphi *= ppr->primordial_inflation_end_logstep;
-      primordial_inflation_get_epsilon(ppm->phi_end - dphi, &epsilon);
-    } while (epsilon > ppr->primordial_inflation_small_epsilon);
-    phi_left = ppm->phi_end - dphi;
+    } while (primordial_inflation_get_epsilon(ppm->phi_end - dphi) >
+             ppr->primordial_inflation_small_epsilon);
+    double phi_left = ppm->phi_end - dphi;
 
     /** - --> find value such that epsilon = primordial_inflation_small_epsilon by bisection */
-    /* bisection kept inline: bisects phi but stops on |epsilon - target| and phi_mid from the final iteration is read afterward */
+    /* bisection kept inline: bisects phi but stops on |epsilon - target| and phi_start from the final iteration is read afterward */
+    double epsilon;
     do {
-      phi_mid = 0.5 * (phi_left + phi_right);
-      primordial_inflation_get_epsilon(phi_mid, &epsilon);
+      phi_start = 0.5 * (phi_left + phi_right);
+      epsilon   = primordial_inflation_get_epsilon(phi_start);
       if (epsilon < ppr->primordial_inflation_small_epsilon) {
-        phi_left = phi_mid;
+        phi_left = phi_start;
       }
       else {
-        phi_right = phi_mid;
+        phi_right = phi_start;
       }
     } while (fabs(epsilon - ppr->primordial_inflation_small_epsilon) >
              ppr->primordial_inflation_small_epsilon_tol);
-
-    /** - --> value found and stored as phi_start */
-    phi_start = phi_mid;
-
-    /** - --> find inflationary attractor in phi_start (should exist since epsilon<<1 there) */
-    primordial_inflation_find_attractor(phi_start,
-                                        ppr->primordial_inflation_attractor_precision_initial,
-                                        y,
-                                        dy,
-                                        &H_start,
-                                        &dphidt_start);
-
-    /** - --> compute amount of inflation between this phi_start and the end of inflation */
-    y[index_in_a_]    = 1.;
-    y[index_in_phi_]  = phi_start;
-    y[index_in_dphi_] = y[index_in_a_] * dphidt_start;
-
-    end_quantity = _end_inflation_;
-    end_value    = 0.;
-    primordial_inflation_evolve_background(y,
-                                           dy,
-                                           end_quantity,
-                                           end_value,
-                                           false,
-                                           forward,
-                                           conformal);
-
-    // we have used here conformal time, so aH = dy[a]/y[a]
-    aH_ratio_after_start = dy[index_in_a_] / y[index_in_a_] / H_start;
-    a_ratio_after_start  = y[index_in_a_];
   }
 
   /** - case in which epsilon<1: inflation is still going on at phi_end and is stopped there by
       hand, like in hybrid models. No inflation is left after phi_start = phi_end */
   else {
-    phi_start = ppm->phi_end;
-
-    primordial_inflation_find_attractor(phi_start,
-                                        ppr->primordial_inflation_attractor_precision_initial,
-                                        y,
-                                        dy,
-                                        &H_start,
-                                        &dphidt_start);
-
-    end_quantity         = _phi_;
-    end_value            = ppm->phi_end;
-    aH_ratio_after_start = 1.;
-    a_ratio_after_start  = 1.;
+    end_quantity = _phi_;
+    phi_start    = ppm->phi_end;
   }
 
-  switch (ppm->phi_pivot_method) {
-    case ln_aH_ratio_auto:
+  auto on_attractor = [&](double phi) {
+    return InflatonState{
+        0.,
+        phi,
+        primordial_inflation_find_attractor(phi,
+                                            ppr->primordial_inflation_attractor_precision_initial)};
+  };
+  auto end_of_inflation = [&](const InflatonState& state) {
+    return primordial_inflation_evolve_background(state,
+                                                  end_quantity,
+                                                  ppm->phi_end,
+                                                  false,
+                                                  forward);
+  };
 
-      /* get the target value of ln_aH_ratio */
+  /** - --> find inflationary attractor in phi_start (should exist since epsilon<<1 there), and the
+      end of inflation from there */
+  const InflatonState start = on_attractor(phi_start);
+  const InflatonState end   = end_of_inflation(start);
 
-      rho_end = 2. / 8. / _PI_ * pow(aH_ratio_after_start * H_start, 2);
-      rho_end = 8 * _PI_ / 3. * rho_end / (_G_ * _h_P_ / pow(_c_, 3)) * pow(_Mpc_over_m_, 2);
-      h       = 0.7;
-      H0      = h * 1.e5 / _c_;
-      rho_c0  = pow(H0, 2);
+  double target = ppm->phi_pivot_target;
+  if (ppm->phi_pivot_method == ln_aH_ratio_auto) {
+    /* get the target value of ln_aH_ratio */
 
-      sigma_B  = 2. * pow(_PI_, 5) * pow(_k_B_, 4) / 15. / pow(_h_P_, 3) / pow(_c_, 2);
-      Omega_g0 = (4. * sigma_B / _c_ * pow(2.726, 4.)) /
-                 (3. * _c_ * _c_ * 1.e10 * h * h / _Mpc_over_m_ / _Mpc_over_m_ / 8. / _PI_ / _G_);
-      Omega_r0 = 3.046 * 7. / 8. * pow(4. / 11., 4. / 3.) * Omega_g0;
+    double rho_end  = 2. / 8. / _PI_ * pow(aH(end), 2);
+    rho_end         = 8 * _PI_ / 3. * rho_end / (_G_ * _h_P_ / pow(_c_, 3)) * pow(_Mpc_over_m_, 2);
+    const double h  = 0.7;
+    const double H0 = h * 1.e5 / _c_;
+    const double rho_c0 = pow(H0, 2);
 
-      target = log(H0 / 0.05 * pow(Omega_r0, 0.5) * pow(2. / 100., 1. / 12.) *
-                   pow(rho_end / rho_c0, 0.25));
-      break;
+    const double sigma_B  = 2. * pow(_PI_, 5) * pow(_k_B_, 4) / 15. / pow(_h_P_, 3) / pow(_c_, 2);
+    const double Omega_g0 = (4. * sigma_B / _c_ * pow(2.726, 4.)) /
+                            (3. * _c_ * _c_ * 1.e10 * h * h / _Mpc_over_m_ / _Mpc_over_m_ / 8. /
+                             _PI_ / _G_);
+    const double Omega_r0 = 3.046 * 7. / 8. * pow(4. / 11., 4. / 3.) * Omega_g0;
 
-    /* phi_pivot_target holds log(aH_end/aH_*) or log(a_end/a_*), as the method says */
-    case ln_aH_ratio:
-    case N_star:
-
-      target = ppm->phi_pivot_target;
-      break;
+    target = log(H0 / 0.05 * pow(Omega_r0, 0.5) * pow(2. / 100., 1. / 12.) *
+                 pow(rho_end / rho_c0, 0.25));
   }
 
   /** - --> by starting from phi_start and integrating an approximate
@@ -2068,324 +1552,51 @@ void PrimordialModule::primordial_inflation_find_phi_pivot(double* y, double* dy
       inflation before the pivot, since the calculation of the spectrum
       in the observable range will require even more. */
 
-  y[index_in_a_]   = 1.;
-  y[index_in_phi_] = phi_start;
-
-  switch (ppm->phi_pivot_method) {
-    case ln_aH_ratio_auto:
-    case ln_aH_ratio:
-
-      primordial_inflation_evolve_background(y,
-                                             dy,
-                                             _aH_,
-                                             H_start /
-                                                 exp(target +
-                                                     ppr->primordial_inflation_extra_efolds) *
-                                                 aH_ratio_after_start,
+  const double phi_try =
+      primordial_inflation_evolve_background(start,
+                                             amount_quantity,
+                                             exp(amount(end) - target -
+                                                 ppr->primordial_inflation_extra_efolds),
                                              true,
-                                             backward,
-                                             conformal);
-      break;
-
-    case N_star:
-
-      primordial_inflation_evolve_background(y,
-                                             dy,
-                                             _a_,
-                                             1. /
-                                                 exp(target +
-                                                     ppr->primordial_inflation_extra_efolds) *
-                                                 a_ratio_after_start,
-                                             true,
-                                             backward,
-                                             conformal);
-      break;
-  }
-
-  /* we now have a value phi_try believed to be close to and slightly smaller than phi_pivot */
-
-  phi_try = y[index_in_phi_];
-
-  /** - --> find attractor in phi_try */
-
-  primordial_inflation_find_attractor(phi_try,
-                                      ppr->primordial_inflation_attractor_precision_initial,
-                                      y,
-                                      dy,
-                                      &H_try,
-                                      &dphidt_try);
+                                             backward)
+          .phi;
 
   /** - --> check the total amount of inflation between phi_try and the end of inflation */
 
-  y[index_in_a_]    = 1.;
-  y[index_in_phi_]  = phi_try;
-  y[index_in_dphi_] = dphidt_try;
+  const InflatonState early = on_attractor(phi_try);
+  const InflatonState stop  = end_of_inflation(early);
 
-  primordial_inflation_evolve_background(y, dy, end_quantity, end_value, false, forward, proper);
-
-  switch (ppm->phi_pivot_method) {
-    case ln_aH_ratio_auto:
-    case ln_aH_ratio:
-
-      // aH_ratio (we have used here proper time, so aH = dy[a])
-      ratio_try = dy[index_in_a_] / H_try;
-      break;
-
-    case N_star:
-
-      // a_ratio
-      ratio_try = y[index_in_a_];
-      break;
-  }
-
-  class_test(log(ratio_try) < target,
+  class_test(amount(stop) - amount(early) < target,
              "phi_try not small enough, log(aH_stop/aH_try) or log(a_stop/a_try) (depending on "
              "what you asked) is equal to %e instead of requested %e; must write here a loop to "
              "deal automatically with this situation (by decreasing phi_try iteratively), or "
              "must increase precision parameter primordial_inflation_extra_efolds",
-             log(ratio_try),
+             amount(stop) - amount(early),
              target);
-
-  phi_stop = y[1];
-
-  if (ppm->primordial_verbose > 1) {
-    printf(" (inflation stops in phi_stop = %e)\n", phi_stop);
-  }
 
   /** - --> go back to phi_try, and now find phi_pivot such that the amount
       of inflation between phi_pivot and the end of inflation is
       exactly the one requested. */
-  y[index_in_a_]    = 1.;
-  y[index_in_phi_]  = phi_try;
-  y[index_in_dphi_] = dphidt_try;
-
-  switch (ppm->phi_pivot_method) {
-    case ln_aH_ratio_auto:
-    case ln_aH_ratio:
-
-      primordial_inflation_evolve_background(y,
-                                             dy,
-                                             _aH_,
-                                             H_try * ratio_try / exp(target),
-                                             false,
-                                             forward,
-                                             proper);
-      break;
-
-    case N_star:
-
-      primordial_inflation_evolve_background(y,
-                                             dy,
-                                             _a_,
-                                             ratio_try / exp(target),
-                                             false,
-                                             forward,
-                                             proper);
-      break;
-  }
-
-  phi_pivot_ = y[1];
+  const InflatonState pivot = primordial_inflation_evolve_background(early,
+                                                                     amount_quantity,
+                                                                     exp(amount(stop) - target),
+                                                                     false,
+                                                                     forward);
 
   if (ppm->primordial_verbose > 1) {
-    printf(" (reached phi_pivot=%e)\n", phi_pivot_);
+    printf(" (inflation stops in phi_stop = %e)\n", stop.phi);
+    printf(" (reached phi_pivot=%e)\n", pivot.phi);
 
     /* - --> In verbose mode, check that phi_pivot is correct. Done by
        restarting from phi_pivot and going again till the end of
        inflation. */
 
-    aH_pivot = dy[0];
-    a_pivot  = y[0];
-    primordial_inflation_evolve_background(y, dy, end_quantity, end_value, false, forward, proper);
+    const InflatonState again = end_of_inflation(pivot);
     printf(" (from phi_pivot till the end, ln(aH_2/aH_1) = %e, ln(a_2/a_1) = %e)\n",
-           log(dy[0] / aH_pivot),
-           log(y[0] / a_pivot));
+           log(aH(again) / aH(pivot)),
+           again.lna - pivot.lna);
   }
-}
-
-/**
- * Routine returning derivative of system of background/perturbation
- * variables. The generic integrator calls it through a lambda.
- *
- * @param tau    Input: time (not used explicitly inside the routine, but
- *                      requested by the generic integrator)
- * @param y      Input/output: running vector of background variables, already
- *                             allocated and initialized
- * @param dy     Input: running vector of background derivatives, already
- *                      allocated
- * @param ppipaw Input/Output: all necessary input variables apart from y
- */
-
-void PrimordialModule::primordial_inflation_derivs(
-    double tau,
-    double* y,
-    double* dy,
-    primordial_inflation_parameters_and_workspace* ppipaw) const {
-  // a2
-  ppipaw->a2 = y[index_in_a_] * y[index_in_a_];
-
-  // BACKGROUND
-
-  switch (ppm->primordial_spec_type) {
-    case inflation_V:
-    case inflation_V_end:
-
-      primordial_inflation_potential(y[index_in_phi_], &(ppipaw->V), &(ppipaw->dV), &(ppipaw->ddV));
-
-      switch (ppipaw->integrate) {
-        case forward:
-
-          switch (ppipaw->time) {
-            case conformal:
-
-              // a H = a'/a
-              ppipaw->aH = sqrt((8 * _PI_ / 3.) * (0.5 * y[index_in_dphi_] * y[index_in_dphi_] +
-                                                   ppipaw->a2 * ppipaw->V));
-              // 1: a
-              dy[index_in_a_] = y[index_in_a_] * ppipaw->aH;
-              // 2: phi
-              dy[index_in_phi_] = y[index_in_dphi_];
-              // 3: dphi/dtau
-              dy[index_in_dphi_] = -2. * ppipaw->aH * y[index_in_dphi_] - ppipaw->a2 * ppipaw->dV;
-              break;
-
-            case proper:
-
-              // a H = adot
-              ppipaw->aH = y[index_in_a_] *
-                           sqrt((8 * _PI_ / 3.) *
-                                (0.5 * y[index_in_dphi_] * y[index_in_dphi_] + ppipaw->V));
-              // 1: a
-              dy[index_in_a_] = ppipaw->aH;
-              // 2: phi
-              dy[index_in_phi_] = y[index_in_dphi_];
-              // 3: dphi/dt
-              dy[index_in_dphi_] = -3. * ppipaw->aH / y[index_in_a_] * y[index_in_dphi_] -
-                                   ppipaw->dV;
-              break;
-          }
-
-          // z''/z (assumes that conformal time is requested)
-          ppipaw->zpp_over_z = 2 * ppipaw->aH * ppipaw->aH - ppipaw->a2 * ppipaw->ddV -
-                               4. * _PI_ *
-                                   (7. * y[index_in_dphi_] * y[index_in_dphi_] +
-                                    4. * y[index_in_dphi_] / ppipaw->aH * ppipaw->a2 * ppipaw->dV) +
-                               32. * _PI_ * _PI_ * pow(y[index_in_dphi_], 4) / pow(ppipaw->aH, 2);
-
-          // a''/a (assumes that conformal time is requested)
-          ppipaw->app_over_a = 2. * ppipaw->aH * ppipaw->aH -
-                               4. * _PI_ * y[index_in_dphi_] * y[index_in_dphi_];
-
-          break;
-
-          // For backward integration of approximate slow-roll solution:
-          // Neglect kinetic energy of the field phi'^2/(2a^2) w.r.t. potential energy V
-          // Neglect phi'' w.r.t 2aHphi', reducing 2nd order Klein-Gordon to approximate 1st-order
-        case backward:
-
-          switch (ppipaw->time) {
-            case conformal:
-
-              // a H = a'/a
-              ppipaw->aH = sqrt((8 * _PI_ / 3.) * ppipaw->a2 * ppipaw->V);
-              // 1: a
-              dy[index_in_a_] = y[index_in_a_] * ppipaw->aH;
-              // 2: phi
-              dy[index_in_phi_] = -ppipaw->a2 * ppipaw->dV / 3. / ppipaw->aH;
-              break;
-
-            case proper:
-
-              // a H = da/dt
-              ppipaw->aH = y[index_in_a_] * sqrt((8 * _PI_ / 3.) * ppipaw->V);
-              // 1: a
-              dy[index_in_a_] = ppipaw->aH;
-              // 2: phi
-              dy[index_in_phi_] = -ppipaw->dV / 3. / ppipaw->aH * y[index_in_a_];
-              break;
-          }
-
-          break;
-      }
-
-      break;
-
-    case inflation_H:
-
-      primordial_inflation_hubble(y[index_in_phi_],
-                                  &(ppipaw->H),
-                                  &(ppipaw->dH),
-                                  &(ppipaw->ddH),
-                                  &(ppipaw->dddH));
-
-      switch (ppipaw->time) {
-        case conformal:
-
-          // 1: a
-          dy[index_in_a_] = ppipaw->a2 * ppipaw->H;
-          // 2: phi
-          dy[index_in_phi_] = -1. / 4. / _PI_ * y[index_in_a_] * ppipaw->dH;
-          break;
-
-        case proper:
-
-          // 1: a
-          dy[index_in_a_] = y[index_in_a_] * ppipaw->H;
-          // 2: phi
-          dy[index_in_phi_] = -1. / 4. / _PI_ * ppipaw->dH;
-          break;
-      }
-
-      // z''/z (assumes that conformal time is requested)
-      ppipaw->zpp_over_z = 2. * ppipaw->a2 * ppipaw->H * ppipaw->H -
-                           3. / 4. / _PI_ * ppipaw->a2 * ppipaw->H * ppipaw->ddH +
-                           1. / 16. / _PI_ / _PI_ * ppipaw->a2 * ppipaw->ddH * ppipaw->ddH +
-                           1. / 16. / _PI_ / _PI_ * ppipaw->a2 * ppipaw->dH * ppipaw->dddH -
-                           1. / 4. / _PI_ / _PI_ * ppipaw->a2 * ppipaw->dH * ppipaw->dH *
-                               ppipaw->ddH / ppipaw->H +
-                           1. / 2. / _PI_ * ppipaw->a2 * ppipaw->dH * ppipaw->dH +
-                           1. / 8. / _PI_ / _PI_ * ppipaw->a2 * ppipaw->dH * ppipaw->dH *
-                               ppipaw->dH * ppipaw->dH / ppipaw->H / ppipaw->H;
-
-      // a''/a (assumes that conformal time is requested)
-      ppipaw->app_over_a = 2. * ppipaw->a2 * ppipaw->H * ppipaw->H -
-                           4. * _PI_ * dy[index_in_phi_] * dy[index_in_phi_];
-
-      break;
-
-    default:
-      class_stop("ppm->primordial_spec_type=%d different from possible relevant cases",
-                 ppm->primordial_spec_type);
-      break;
-  }
-
-  if (ppipaw->N <=
-      in_bg_size_) {  // mind the <= instead of ==, necessary because for backward integration 1 equation is removed
-    return;
-  }
-
-  // PERTURBATIONS
-
-  class_test(ppipaw->time == proper, "For inflaton perturbations, only conformal time is coded.");
-
-  // SCALARS
-  // 4: ksi_re
-  dy[index_in_ksi_re_] = y[index_in_dksi_re_];
-  // 5: ksi_im
-  dy[index_in_ksi_im_] = y[index_in_dksi_im_];
-  // 6: d ksi_re / dtau
-  dy[index_in_dksi_re_] = -(ppipaw->k * ppipaw->k - ppipaw->zpp_over_z) * y[index_in_ksi_re_];
-  // 7: d ksi_im / dtau
-  dy[index_in_dksi_im_] = -(ppipaw->k * ppipaw->k - ppipaw->zpp_over_z) * y[index_in_ksi_im_];
-
-  // TENSORS
-  // 8: ah_re
-  dy[index_in_ah_re_] = y[index_in_dah_re_];
-  // 9: ah_im
-  dy[index_in_ah_im_] = y[index_in_dah_im_];
-  // 10: d ah_re / dtau
-  dy[index_in_dah_re_] = -(ppipaw->k * ppipaw->k - ppipaw->app_over_a) * y[index_in_ah_re_];
-  // 11: d ah_im / dtau
-  dy[index_in_dah_im_] = -(ppipaw->k * ppipaw->k - ppipaw->app_over_a) * y[index_in_ah_im_];
+  return pivot.phi;
 }
 
 /**

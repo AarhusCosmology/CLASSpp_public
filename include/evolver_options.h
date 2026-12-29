@@ -31,6 +31,9 @@ using EvolverDerivs   = FunctionRef<void(double x, double* y, double* dy)>;
 using EvolverOutput   = FunctionRef<void(double x, double* y, double* dy, int index_x)>;
 using EvolverPrint    = FunctionRef<void(double x, double* y, double* dy)>;
 using EvolverDiagonal = FunctionRef<void(double x, double* y, double* diag)>;
+/** The integration ends where this function falls to zero. y and dy are the state and its
+ *  derivative at x, and derivs was called there last. */
+using EvolverEvent = FunctionRef<double(double x, double* y, double* dy)>;
 /** The dense Jacobian of derivs at (x, y), whose right-hand side is dy:
  *  jac[i * y_size + j] = d dy_i / d y_j, row-major. */
 using EvolverJacobian = FunctionRef<void(double x, double* y, double* dy, double* jac)>;
@@ -86,6 +89,8 @@ enum class EvolverFeature {
   Jacobian,      /**< jacobian */
   ExactSamples,  /**< exact_sample_every */
   ErrorNorm,     /**< error_norm */
+  StopAt,        /**< stop_at */
+  MaxStep,       /**< max_step */
 };
 
 struct EvolverOptions {
@@ -167,6 +172,20 @@ struct EvolverOptions {
    *  means their defaults. This used to be process-wide state that three
    *  modules each had to remember to establish before evolving. */
   std::optional<ErkControllerConfig> erk;
+
+  /** The end of the integration when it is a condition on the state rather than a value of x:
+   *  the first zero of this function, which has to be positive before it. It is looked for at the
+   *  end of each step. The step that passes the zero is repeated with a shorter length, which
+   *  Brent's method finds, so that y ends on the zero to the accuracy of the steps, not of the
+   *  dense output. Two zeros within one step go unnoticed (see max_step). x_end is then only
+   *  the farthest point: the caller checks whether the condition was met. Consumed by the
+   *  explicit Runge-Kutta evolvers. */
+  std::optional<EvolverEvent> stop_at;
+
+  /** The longest step, or 0 for no limit: for a right-hand side that is not defined far beyond
+   *  stop_at, or a stop_at that varies faster than the state. Consumed by the explicit
+   *  Runge-Kutta evolvers. */
+  double max_step = 0.;
 
   /** Where to write step statistics, or null for none.
    *

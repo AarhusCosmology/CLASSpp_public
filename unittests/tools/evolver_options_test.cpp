@@ -122,6 +122,13 @@ void test_features_are_rejected_where_unsupported() {
       {"ErkController",
        EvolverFeature::ErkController,
        [](EvolverOptions& o) { o.erk = ErkControllerConfig{}; }},
+      {"StopAt",
+       EvolverFeature::StopAt,
+       [](EvolverOptions& o) {
+         static const auto never = [](double, double*, double*) { return 1.; };
+         o.stop_at               = never;
+       }},
+      {"MaxStep", EvolverFeature::MaxStep, [](EvolverOptions& o) { o.max_step = 0.1; }},
   };
 
   for (const Case& c : cases) {
@@ -165,6 +172,12 @@ void test_real_evolvers_reject_what_they_ignore() {
   controller.erk            = ErkControllerConfig{};
   assert(throws(controller, evolver_ndf15));
   assert(!throws(controller, evolver_rkdp45));
+
+  EvolverOptions event = Baseline(sampling);
+  const auto never     = [](double, double*, double*) { return 1.; };
+  event.stop_at        = never;
+  assert(throws(event, evolver_ndf15)); /* only the explicit pairs look for events */
+  assert(!throws(event, evolver_rkdp45));
 
   (void) y;
 }

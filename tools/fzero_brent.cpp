@@ -1,5 +1,6 @@
 #include "fzero_brent.h"
 
+#include <algorithm>
 #include <cmath>
 #include <exception>
 
@@ -17,16 +18,30 @@ constexpr int kMaxHuntEvaluations = 30;
    instead, a computation error as well. */
 constexpr int kMaxBrentEvaluations = 100;
 
-/* Brent's method on the bracket [a, b], f(a) f(b) < 0, after Brent, "Algorithms for
-   Minimization without Derivatives" (1973), ch. 4. b is the best estimate, c the end that
-   keeps the sign change, a the previous b. */
-double Brent(FunctionRef<double(double x)> func,
-             double a,
-             double fa,
-             double b,
-             double fb,
-             double tolF,
-             int* fevals) {
+}  // namespace
+
+double fzero_Brent(FunctionRef<double(double x)> func,
+                   double a,
+                   double fa,
+                   double b,
+                   double fb,
+                   double tolF,
+                   double tolx,
+                   int* fevals) {
+  if (std::fabs(fa) <= tolF) {
+    return a;
+  }
+  if (std::fabs(fb) <= tolF) {
+    return b;
+  }
+  class_test((fa > 0.) == (fb > 0.),
+             "no sign change between x = %.17g (residual %g) and x = %.17g (residual %g)",
+             a,
+             fa,
+             b,
+             fb);
+  /* After Brent, "Algorithms for Minimization without Derivatives" (1973), ch. 4. b is the best
+     estimate, c the end that keeps the sign change, a the previous b. */
   double c  = a;
   double fc = fa;
   double d  = b - a;
@@ -46,6 +61,10 @@ double Brent(FunctionRef<double(double x)> func,
       fb = fc;
       fc = fa;
     }
+    const double m = 0.5 * (c - b);
+    if (std::fabs(m) <= 0.5 * tolx) {
+      return b;
+    }
     /* The sign change sits between two adjacent doubles and |F| is above tolF at both: a
        jump of the residual, not a root. Any wider bracket still holds a representable point
        that may be the root, however steep the residual or close to 0 the root. */
@@ -56,9 +75,8 @@ double Brent(FunctionRef<double(double x)> func,
                fc,
                b);
     /* The smallest step: the spacing of doubles at b, towards c, so that every step reaches
-       a new representable point inside the bracket. */
-    const double tol = std::fabs(next - b);
-    const double m   = 0.5 * (c - b);
+       a new representable point inside the bracket, or what tolx allows. */
+    const double tol = std::max(std::fabs(next - b), 0.5 * tolx);
     if (std::fabs(e) < tol || std::fabs(fa) <= std::fabs(fb)) {
       d = m;
       e = m;
@@ -112,8 +130,6 @@ double Brent(FunctionRef<double(double x)> func,
              b);
 }
 
-}  // namespace
-
 double fzero_Brent(
     FunctionRef<double(double x)> func, double x_guess, double dxdF, double tolF, int* fevals) {
   double x1 = x_guess;
@@ -155,7 +171,7 @@ double fzero_Brent(
       return x2;
     }
     if ((f1 > 0.) != (f2 > 0.)) {
-      return Brent(func, x1, f1, x2, f2, tolF, fevals);
+      return fzero_Brent(func, x1, f1, x2, f2, tolF, 0., fevals);
     }
     if (std::fabs(f2) > 5. * std::fabs(f1)) {
       direction = -direction;  // moving away from the root

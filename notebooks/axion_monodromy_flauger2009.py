@@ -34,7 +34,7 @@
 #
 # 1. **Units.** The paper uses reduced Planck units ($M_p^2 = 1/8\pi G$, $H^2 = \rho/3$);
 #    the CLASS inflation module uses the non-reduced Planck mass ($H^2 = 8\pi\rho/3$, see
-#    `primordial_inflation_derivs_member`). Hence $\phi_\mathrm{CLASS} =
+#    `primordial_inflation_rates`). Hence $\phi_\mathrm{CLASS} =
 #    \phi_\mathrm{paper}/\sqrt{8\pi}$ and $V_\mathrm{CLASS} = V_\mathrm{paper}/(8\pi)^2$.
 #    The potential is form-invariant under that rescaling, so only $\mu^3$ and $f$ move;
 #    $b$ and the shape are unchanged.
@@ -52,7 +52,7 @@
 # |---|---|---|---|
 # | `primordial_inflation_ratio_min` | 100 | $\gtrsim 1.5/(2f\phi_*)$ | each mode must be started *before* it resonates with the oscillating background, which happens at $-k\tau = 1/(2f\phi_*)$ |
 # | `k_per_decade_primordial` | 10 | $\gtrsim 3.7/(f\phi_*)$ | ten samples per oscillation of $P(k)$ |
-# | `primordial_inflation_tol_integration` | $10^{-3}$ | $10^{-5}$ | the default leaves ~4% mode-to-mode scatter once the background oscillates |
+# | `primordial_inflation_tol_integration` | $10^{-6}$ | $10^{-7}$ | the field has to be right to a small part of the period $f$ of the modulation |
 
 # %%
 import math
@@ -132,7 +132,7 @@ def monodromy_parameters(f, b, p=1.0, phi_star=PHI_STAR):
 
 
 def primordial_settings(f, phi_star=PHI_STAR, k_per_oscillation=10.0,
-                        ratio_min_margin=3.0, tol=1e-5):
+                        ratio_min_margin=3.0, tol=1e-7):
     """Precision parameters sized from the model, not from CLASS's defaults."""
     y = f * phi_star
     return {
@@ -430,10 +430,9 @@ CONVERGENCE_CASES = [
                                     2 * primordial_settings(F_CONV)["k_per_decade_primordial"]}),
     ("ratio_min x3", {"primordial_inflation_ratio_min":
                       3 * primordial_settings(F_CONV)["primordial_inflation_ratio_min"]}),
-    ("tol_integration 1e-3 (default)", {"primordial_inflation_tol_integration": 1e-3}),
+    ("tol_integration 1e-6 (default)", {"primordial_inflation_tol_integration": 1e-6}),
     ("tol_integration 1e-7", {"primordial_inflation_tol_integration": 1e-7}),
-    ("pt_stepsize 0.002", {"primordial_inflation_pt_stepsize": 0.002}),
-    ("bg_stepsize 0.001", {"primordial_inflation_bg_stepsize": 0.001}),
+    ("bg_stepsize 0.01", {"primordial_inflation_bg_stepsize": 0.01}),
     ("ratio_max 0.005", {"primordial_inflation_ratio_max": 0.005}),
 ]
 

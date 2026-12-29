@@ -47,7 +47,9 @@ static constexpr std::initializer_list<EvolverFeature> kErkFeatures =
     {EvolverFeature::ErkController,
      EvolverFeature::Stats,
      EvolverFeature::Histograms,
-     EvolverFeature::AbsTol};
+     EvolverFeature::AbsTol,
+     EvolverFeature::StopAt,
+     EvolverFeature::MaxStep};
 
 void evolver_rkdp45(EvolverDerivs derivs,
                     double x_ini,

@@ -133,6 +133,32 @@ void a_jump_is_not_a_root() {
   expect(fevals <= 100, "fevals <= 100");
 }
 
+// The second half on its own: the caller has the sign change already, and may ask for x rather than F.
+void a_bracket_is_closed() {
+  const double root = std::cbrt(2.);
+  auto cubic        = [](double x) { return x * x * x - 2.; };
+  int fevals        = 0;
+  double x          = fzero_Brent(cubic, 0., -2., 2., 6., 0., 1e-10, &fevals);
+  std::printf("  x - root = %.1e, %d evaluations\n", x - root, fevals);
+  expect(std::fabs(x - root) <= 1e-10, "std::fabs(x - root) <= 1e-10");
+  expect(fevals <= 15, "fevals <= 15");  // bisection takes 34
+
+  /* an end that is a root already costs nothing */
+  fevals = 0;
+  x      = fzero_Brent(cubic, 0., 0., 2., 6., 0., 1e-10, &fevals);
+  expect(x == 0. && fevals == 0, "x == 0. && fevals == 0");
+
+  /* no sign change between the ends */
+  bool refused = false;
+  try {
+    fzero_Brent(cubic, 2., 6., 3., 25., 0., 1e-10, &fevals);
+  }
+  catch (const std::runtime_error&) {
+    refused = true;
+  }
+  expect(refused, "refused");
+}
+
 }  // namespace
 
 int main() {
@@ -145,6 +171,7 @@ int main() {
   run("a NaN is backed off", a_nan_is_backed_off);
   run("no root is a computation error", no_root_is_a_computation_error);
   run("a jump is not a root", a_jump_is_not_a_root);
+  run("a bracket is closed", a_bracket_is_closed);
   std::printf(failures ? "fzero_brent_test: %d FAILED\n" : "fzero_brent_test: all passed\n",
               failures);
   return failures ? 1 : 0;

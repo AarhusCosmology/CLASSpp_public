@@ -27,3 +27,20 @@
  */
 double fzero_Brent(
     FunctionRef<double(double x)> func, double x_guess, double dxdF, double tolF, int* fevals);
+
+/**
+ * The root of func inside a bracket: func(a) = fa and func(b) = fb have opposite signs, or one
+ * of them is a root already. The windows of the hyperspherical Bessel functions, the stop_at
+ * event of the evolvers, and the second half of the search above.
+ *
+ * Converged means |F(x)| <= tolF or |x - root| <= tolx; with tolx = 0 the rules above hold. The
+ * last evaluation need not be at the returned x when tolx decides.
+ */
+double fzero_Brent(FunctionRef<double(double x)> func,
+                   double a,
+                   double fa,
+                   double b,
+                   double fb,
+                   double tolF,
+                   double tolx,
+                   int* fevals);

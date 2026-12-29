@@ -792,15 +792,13 @@ struct precision {
       100.0; /**< for each k, start following wavenumber when aH = k/primordial_inflation_ratio_min */
   double primordial_inflation_ratio_max =
       1.0 /
-      50.0; /**< for each k, stop following wavenumber, at the latest, when aH = k/primordial_inflation_ratio_max */
+      50.0; /**< for each k, stop following wavenumber, at the earliest, when aH = k/primordial_inflation_ratio_max */
   int primordial_inflation_phi_ini_maxit =
       10000; /**< maximum number of iteration when searching a suitable initial field value phi_ini (value reached when no long-enough slow-roll period before the pivot scale) */
-  double primordial_inflation_pt_stepsize =
-      0.01; /**< controls the integration timestep for inflaton perturbations */
   double primordial_inflation_bg_stepsize =
-      0.005; /**< controls the integration timestep for inflaton background */
+      0.1; /**< the longest integration step during inflation, in e-folds */
   double primordial_inflation_tol_integration =
-      1.0e-3; /**< controls the precision of the ODE integration during inflation */
+      1.0e-6; /**< tolerance of the integration of the background and the modes during inflation */
   double primordial_inflation_attractor_precision_pivot =
       0.001; /**< targeted precision when searching attractor solution near phi_pivot */
   double primordial_inflation_attractor_precision_initial =

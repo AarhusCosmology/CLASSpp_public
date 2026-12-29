@@ -149,7 +149,6 @@ set(CLASS_TOOLS_FILES
   tools/output_table.cpp
   tools/decay_harness.cpp
   tools/decay_transition_kernel.cpp
-  tools/dei_rkck.cpp
   tools/acoustic_spline.cpp
   tools/evolver_erk.cpp
   tools/evolver_etd.cpp

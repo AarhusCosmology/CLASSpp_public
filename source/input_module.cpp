@@ -3275,7 +3275,6 @@ void precision::parse(const FileContent& fc) {
   read(fc, "primordial_inflation_ratio_min", primordial_inflation_ratio_min);
   read(fc, "primordial_inflation_ratio_max", primordial_inflation_ratio_max);
   read(fc, "primordial_inflation_phi_ini_maxit", primordial_inflation_phi_ini_maxit);
-  read(fc, "primordial_inflation_pt_stepsize", primordial_inflation_pt_stepsize);
   read(fc, "primordial_inflation_bg_stepsize", primordial_inflation_bg_stepsize);
   read(fc, "primordial_inflation_tol_integration", primordial_inflation_tol_integration);
   read(fc,
