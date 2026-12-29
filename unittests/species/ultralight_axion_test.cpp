@@ -304,6 +304,86 @@ void CheckStandalone() {
   }
 }
 
+/* The H that the field was solved with, from its Klein-Gordon equation H (du/d ln a + 3 u) = -m^2 phi
+   at the nodes, against the main background's. Not just before the switch to the fluid: the density
+   steps there, and the spline of the main table rings. */
+double FieldHAgainstMain(Cosmology& cosmo, const UlaSolution& s, double a_min) {
+  const auto& bg = cosmo.GetBackgroundModule();
+  double d       = 0.;
+  for (size_t i = 0; i < s.kg_ln_a.size(); ++i) {
+    const double force = s.m * s.m * s.kg_phi[i];
+    if (s.kg_ln_a[i] < std::log(a_min) || s.kg_ln_a[i] > std::min(0., s.ln_a_switch - 0.3)) {
+      continue;
+    }
+    const double z = std::exp(-s.kg_ln_a[i]) - 1.;
+    const double H = bg->GetBackgroundAtZ(z)[bg->index_bg_H_];
+    d              = std::max(d,
+                              std::fabs(H * (s.kg_du[i] + 3. * s.kg_u[i]) + force) /
+                                  (std::fabs(3. * H * s.kg_u[i]) + std::fabs(force)));
+  }
+  return d;
+}
+
+/* The axion's own H has every density law of the dark energy, also of the one that closes the budget:
+   it took them all for a cosmological constant, and the gauges differed by up to 3% in TT. */
+void CheckBesideDarkEnergy() {
+  using Inputs                                 = std::vector<std::pair<const char*, const char*>>;
+  const std::pair<const char*, Inputs> cases[] = {
+      {"Lambda", {}},
+      {"early dark energy",
+       {{"fluid_equation_of_state", "pheno_axion"},
+        {"n_pheno_axion", "3"},
+        {"log10_axion_ac", "-3.5"},
+        {"fraction_fld_ac", "0.1"},
+        {"Theta_initial_fld", "2.8"}}},
+      {"w0 and wa beside Lambda", {{"Omega_fld", "0.3"}, {"w0_fld", "-0.7"}, {"wa_fld", "-0.5"}}},
+      {"w0 and wa, closing", {{"Omega_Lambda", "0"}, {"w0_fld", "-0.7"}, {"wa_fld", "-0.5"}}},
+      {"PEDE, closing", {{"Omega_Lambda", "0"}, {"fluid_equation_of_state", "PEDE"}}},
+      {"Lambda with a sign switch", {{"z_switch_lambda", "1.7"}}},
+  };
+  for (const auto& [name, inputs] : cases) {
+    for (const char* m : {"1e-32", "1e-27"}) {
+      FileContent fc = Quiet();
+      fc.set("m_ula", m);
+      fc.set("Omega_ula", "0.02");
+      for (const auto& [key, value] : inputs) {
+        fc.set(key, value);
+      }
+      Cosmology cosmo(fc);
+      const auto& bg  = cosmo.GetBackgroundModule();
+      const auto* ula = dynamic_cast<const UltraLightAxionSpecies*>(
+          bg->all_species_.at("ULA").get());
+      assert(ula != nullptr);
+      const double dH = FieldHAgainstMain(cosmo, ula->solution(), 1e-5);
+      std::printf("4. m_ula = %s eV beside %s: the field's H - main H %.1e\n", m, name, dH);
+      assert(dH < 1e-4);  // 3e-5 measured with the sign switch, else 1e-8
+    }
+  }
+}
+
+/* A scalar field that closes the budget has no density before the background is solved: refused, as
+   it is beside Lambda. */
+void CheckScalarFieldClosing() {
+  FileContent fc = Quiet();
+  fc.set("m_ula", "1e-27");
+  fc.set("Omega_ula", "0.02");
+  fc.set("Omega_Lambda", "0");
+  fc.set("Omega_fld", "0");
+  fc.set("Omega_scf", "-1");
+  fc.set("attractor_ic_scf", "yes");
+  fc.set("scf_parameters", "1, 0, 0, 0");
+  bool refused = false;
+  try {
+    Cosmology cosmo(fc);
+    cosmo.GetBackgroundModule();
+  }
+  catch (const std::exception& e) {
+    refused = std::string(e.what()).find("cannot give its density") != std::string::npos;
+    std::printf("4. beside a closing scalar field: %s\n", e.what());
+  }
+  assert(refused);
+}
+
 /* 5. */
 void CheckNede() {
   for (const char* key : {"z_c_NEDE", "log10_z_c_NEDE"}) {
@@ -397,6 +477,8 @@ int main() {
   CheckMatchingAgainstTriggerClass();
   CheckContinuity();
   CheckStandalone();
+  CheckBesideDarkEnergy();
+  CheckScalarFieldClosing();
   CheckNede();
   CheckRefusals();
   std::printf("ultralight_axion_test: all checks passed\n");

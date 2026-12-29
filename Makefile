@@ -3,6 +3,8 @@ BUILD_DIR ?= build/cmake
 XCODE_DIR ?= build/xcode
 # The Python the classy targets build and install for, e.g. `PYTHON=python3.12 make xcode`.
 PYTHON ?= python
+# How many compilers run at once. A bare `--parallel` puts no limit on make: all 110 files at once.
+JOBS ?= $(or $(CMAKE_BUILD_PARALLEL_LEVEL),$(shell getconf _NPROCESSORS_ONLN))
 
 .PHONY: all class class_profiled classy classy-pip-dev xcode test clean
 
@@ -17,17 +19,17 @@ $(BUILD_DIR)/CMakeCache.txt:
 	cmake -S . -B $(BUILD_DIR)
 
 class class_profiled: $(BUILD_DIR)/CMakeCache.txt
-	cmake --build $(BUILD_DIR) --target $@ --parallel
+	cmake --build $(BUILD_DIR) --target $@ --parallel $(JOBS)
 
 # One unit test, e.g. `make test-parser`: any target unittests/CMakeLists.txt declares.
 test-%: $(BUILD_DIR)/CMakeCache.txt
-	cmake --build $(BUILD_DIR) --target $@ --parallel
+	cmake --build $(BUILD_DIR) --target $@ --parallel $(JOBS)
 
 # Every unit test unittests/CMakeLists.txt declares (its unit-tests target), in a
 # single cmake invocation so `make -j test` cannot race parallel builds of the
 # same build directory.
 test: $(BUILD_DIR)/CMakeCache.txt
-	cmake --build $(BUILD_DIR) --target unit-tests --parallel
+	cmake --build $(BUILD_DIR) --target unit-tests --parallel $(JOBS)
 	ctest --test-dir $(BUILD_DIR) --output-on-failure
 
 # Builds + installs classy via pip (scikit-build-core -> CMake), then recreates

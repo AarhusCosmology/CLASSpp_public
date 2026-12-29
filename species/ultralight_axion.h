@@ -17,8 +17,9 @@ class BackgroundModule;
 /**
  * H^2(a)/H0^2 of the universe without the species being built, before the background is solved:
  * the species built so far (BackgroundDensityOverH0Sq) and the curvature. The closure species, if
- * there is one, is built last; a cosmological constant stands in for it, which closes the budget
- * around Omega_target, the density today of the species being built. ctx must outlive the result.
+ * there is one, joins them only later, so a copy of it is built here, with the density that closes
+ * the budget around Omega_target, the density today of the species being built. ctx must outlive
+ * the result.
  */
 std::function<double(double a)> BuiltSpeciesH2(const SpeciesBuildContext& ctx, double Omega_target);
 
@@ -115,8 +116,8 @@ void MatchUlaBackground(double m, double H, double dH_dlna, double phi, double u
  * Its background depends on H(a), and the background module integrates every species in one
  * pass with no point at which a species may replace its variables. So it is solved privately at
  * construction, with H^2 from the densities of the species built before it plus its own (and
- * NEDE's, for the trigger), and the closure estimated as a cosmological constant (its density
- * is known in advance because this species' present density is an input). The main background
+ * NEDE's, for the trigger), and that of the closure species (whose density today is known in
+ * advance because this species' present density is an input). The main background
  * then reads the table like a closed form.
  *
  * The field obeys the Klein-Gordon equation until m/H = ula_switch_m_over_H (10, Passaglia & Hu's

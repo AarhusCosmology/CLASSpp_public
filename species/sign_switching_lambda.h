@@ -94,6 +94,7 @@ class SignSwitchingLambdaSpecies : public LambdaSpecies, public PpfComponent {
                   const double* y,
                   perturb_workspace* ppw) const override;
 
+  double BackgroundDensityOverH0Sq(double a, double H0) const override;
   void RegisterBackgroundIndices(int& index_bg) override;
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override;

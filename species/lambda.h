@@ -30,6 +30,10 @@ class LambdaSpecies : public BaseSpecies {
     return Omega0_lambda_;
   }
 
+  double BackgroundDensityOverH0Sq(double /*a*/, double /*H0*/) const override {
+    return Omega0_lambda_;
+  }
+
   /** Derived parameters (Cosmology::GetDerivedParameter): Omega_Lambda, also as Omega0_lambda. */
   std::optional<double> GetParam(const std::string& name) const override {
     if (name == "Omega_Lambda" || name == "Omega0_lambda") {

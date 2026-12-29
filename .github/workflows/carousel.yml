@@ -17,6 +17,11 @@ on:
 permissions:
   contents: read
 
+# For cmake, pip and the Makefile. Three jobs can build at once on the server, which has 24 GB; a compiler
+# takes up to 0.8 GB, and without a limit make starts one for every file.
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 8
+
 jobs:
   carousel:
     # CLASSpp_public receives this file with master, but has no self-hosted runners.

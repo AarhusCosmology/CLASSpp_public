@@ -194,6 +194,14 @@ void FluidSpecies::ComputeWFld(double a,
   }
 }
 
+double FluidSpecies::BackgroundDensityOverH0Sq(double a, double /*H0*/) const {
+  double w;
+  double dw_over_da;
+  double integral;
+  ComputeWFld(a, &w, &dw_over_da, &integral);
+  return GetOmega0() * exp(integral);
+}
+
 bool FluidSpecies::ReachesPhantomDivide() const {
   double w_ini;
   double w_0;

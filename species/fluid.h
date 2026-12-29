@@ -43,6 +43,8 @@ class FluidSpecies : public DeltaThetaSpecies {
     return Omega0_fld_;
   }
 
+  double BackgroundDensityOverH0Sq(double a, double H0) const override;
+
   /** Derived parameters (Cosmology::GetDerivedParameter): Omega0_fld. */
   std::optional<double> GetParam(const std::string& name) const override {
     if (name == "Omega0_fld") {

@@ -19,6 +19,10 @@ void SignSwitchingLambdaSpecies::RegisterBackgroundIndices(int& index_bg) {
   class_define_index(index_bg_p_lambda_, true, index_bg, 1);
 }
 
+double SignSwitchingLambdaSpecies::BackgroundDensityOverH0Sq(double a, double /*H0*/) const {
+  return Omega0_lambda_ * std::tanh(eta_ * (std::log(a) - ln_a_switch_)) / S_today_;
+}
+
 void SignSwitchingLambdaSpecies::ComputeBackground(double a,
                                                    const double* /*pvecback_B*/,
                                                    double* pvecback) {

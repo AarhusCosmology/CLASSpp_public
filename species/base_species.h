@@ -674,8 +674,8 @@ class BaseSpecies {
 
   /** This species' density at scale factor a in units of H0^2, without a background
    *  table, for events that must be located before the background is solved. The
-   *  default scales GetOmega0() by the energy type, which is exact for a constant
-   *  equation of state, and refuses EnergyType::Other; NCDM overrides it. */
+   *  default scales the GetOmega0() of radiation and matter, and refuses every other
+   *  species: one whose density follows another law has to override it. */
   virtual double BackgroundDensityOverH0Sq(double a, double H0) const;
 
   /** Relativistic (radiation-like) Omega0 contribution at early times.

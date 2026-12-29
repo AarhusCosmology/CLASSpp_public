@@ -12,6 +12,11 @@ permissions:
 
 # CLASSpp_public receives these files with master, but has no self-hosted runners, and anyone
 # can open a pull request there: iftest runs only in CLASSpp, and every other job waits for it.
+# For cmake, pip and the Makefile. Three jobs can build at once on the server, which has 24 GB; a compiler
+# takes up to 0.8 GB, and without a limit make starts one for every file.
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 8
+
 jobs:
   # The public repository's master is the last commit that passed this workflow, since
   # conclude pushes exactly that commit. If master has not moved since, nothing runs.
@@ -203,7 +208,7 @@ jobs:
         cd main_class
         flags="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g1"
         cmake -S . -B build/sanitizer -DCLASS_FAST_MATH=OFF -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags"
-        cmake --build build/sanitizer --target class --parallel
+        cmake --build build/sanitizer --target class
     - name: AddressSanitizer and UndefinedBehaviorSanitizer 🤖
       env:
         UBSAN_OPTIONS: print_stacktrace=1
@@ -244,7 +249,7 @@ jobs:
         "$RUNNER_TEMP/venv/bin/python" -m pip install --upgrade pip
         "$RUNNER_TEMP/venv/bin/python" -m pip install --group main_class/pyproject.toml:test
     - name: make
-      run: cd main_class && make class -j && pip install .
+      run: cd main_class && make class && pip install .
     - name: Generate input files
       run: |
         cd main_class/python
@@ -286,7 +291,7 @@ jobs:
         "$RUNNER_TEMP/venv/bin/python" -m pip install --upgrade pip
         "$RUNNER_TEMP/venv/bin/python" -m pip install --group main_class/pyproject.toml:test
     - name: make
-      run: cd main_class && make class -j && pip install .
+      run: cd main_class && make class && pip install .
     - name: Generate input files
       run: |
         cd main_class/python

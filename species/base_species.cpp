@@ -66,8 +66,7 @@ double BaseSpecies::BackgroundDensityOverH0Sq(double a, double /*H0*/) const {
       return GetOmega0() / (a * a * a * a);
     case EnergyType::Matter:
       return GetOmega0() / (a * a * a);
-    case EnergyType::DarkEnergy:
-      return GetOmega0();
+    case EnergyType::DarkEnergy: /* a constant only for a cosmological constant */
     case EnergyType::Other:
       break;
   }

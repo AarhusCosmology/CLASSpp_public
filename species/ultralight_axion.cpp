@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <stdexcept>
+#include <vector>
 
+#include "all_species.h"
 #include "arrays.h"
 #include "background.h"
 #include "background_module.h"
@@ -59,13 +62,24 @@ std::function<double(double)> BuiltSpeciesH2(const SpeciesBuildContext& ctx, dou
   for (const auto& sp : *ctx.all_species) {
     Omega_built += sp->GetOmega0();
   }
-  const double Omega_Lambda = (ctx.pba->closure_species != ClosureSpecies::None)
-                                  ? 1. - ctx.pba->Omega0_k - Omega_built - Omega_target
-                                  : 0.;
-  return [&ctx, Omega_Lambda](double a) {
-    double H2 = ctx.pba->Omega0_k / (a * a) + Omega_Lambda;
+  /* shared, because std::function has to be able to copy the lambda */
+  auto closure = std::make_shared<std::vector<Named>>();
+  if (ctx.pba->closure_species != ClosureSpecies::None) {
+    SpeciesBuildContext closure_ctx     = ctx;
+    closure_ctx.omega0_closure_override = 1. - ctx.pba->Omega0_k - Omega_built - Omega_target;
+    for (const auto& entry : kAllSpeciesFactories) {
+      if (entry.name == ClosureSpeciesName(ctx.pba->closure_species)) {
+        *closure = entry.create_all(closure_ctx);
+      }
+    }
+  }
+  return [&ctx, closure](double a) {
+    double H2 = ctx.pba->Omega0_k / (a * a);
     for (const auto& sp : *ctx.all_species) {
       H2 += sp->BackgroundDensityOverH0Sq(a, ctx.pba->H0);
+    }
+    for (const auto& entry : *closure) {
+      H2 += entry.species->BackgroundDensityOverH0Sq(a, ctx.pba->H0);
     }
     return H2;
   };

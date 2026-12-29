@@ -312,7 +312,10 @@ NOT_IN_CAROUSEL = ('LCDM', 'isocurvature')
 
 def carousel(seed, number=50):
     """`number` random combinations of two or three models, each with a random setting of COVERING,
-    {name: input}. The same seed gives the same ones, until MODELS changes."""
+    {name: input}. The same seed gives the same ones, until MODELS changes. The carousel
+    compares the gauges, and at the default tolerance ndf15 alone makes some differ by more than the
+    test allows in Newtonian gauge: 8% in P(k) at k = 2/Mpc for self-interacting neutrinos beside
+    quintessence."""
     draw = random.Random(seed)
     models = [name for name in MODELS if name not in NOT_IN_CAROUSEL]
     result = {}
@@ -321,5 +324,5 @@ def carousel(seed, number=50):
         setting = draw.choice(COVERING)
         scenario = combine(names, setting)
         if scenario is not None and not is_incompatible(scenario):
-            result[f"{'+'.join(names)}_{describe(setting)}"] = scenario
+            result[f"{'+'.join(names)}_{describe(setting)}"] = {'tol_perturb_integration': 1e-5, **scenario}
     return result
