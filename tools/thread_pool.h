@@ -87,18 +87,20 @@ class TaskSystem {
  public:
   TaskSystem(unsigned int count = std::thread::hardware_concurrency())
       : count_(count), index_(0), queues_{count_} {
-    for (unsigned int n = 0; n < count_; ++n) {
-      threads_.emplace_back([&, n] { Run(n); });
+    try {
+      for (unsigned int n = 0; n < count_; ++n) {
+        threads_.emplace_back([&, n] { Run(n); });
+      }
+    }
+    catch (...) {
+      /* the system has no more threads: end those that run, which use the queues */
+      Finish();
+      throw;
     }
   }
 
   ~TaskSystem() {
-    for (auto& e : queues_) {
-      e.Done();
-    }
-    for (auto& e : threads_) {
-      e.join();
-    }
+    Finish();
   }
 
   template <typename F>
@@ -121,6 +123,15 @@ class TaskSystem {
   }
 
  private:
+  void Finish() {
+    for (auto& e : queues_) {
+      e.Done();
+    }
+    for (auto& e : threads_) {
+      e.join();
+    }
+  }
+
   void Run(unsigned int i) {
     while (true) {
       std::function<void()> f;

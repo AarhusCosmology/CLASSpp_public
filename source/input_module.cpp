@@ -951,13 +951,16 @@ void InputModule::ReadContext() {
   }
 
   if (auto threads = pfc->get<int>("threads")) {
+    class_test_severe((*threads < 1) || (*threads > 8192),
+                      "threads = %d, but it has to be between 1 and 8192",
+                      *threads);
     pba->number_of_threads = *threads;
   }
   else {
     // If threads was not specified an input, use std::thread::hardware_concurrency() as
     // default. Then loop through a list of environment variable names, and if one of
     // them is set to value 0 < threads <= 8192, use that one instead.
-    pba->number_of_threads = std::thread::hardware_concurrency();
+    pba->number_of_threads = std::max(std::thread::hardware_concurrency(), 1U);  // 0 = unknown
     for (const std::string& env_var_name : {"SLURM_CPUS_PER_TASK", "OMP_NUM_THREADS"}) {
       if (char* s = std::getenv(env_var_name.c_str())) {
         int threads = std::atoi(s);
@@ -1449,11 +1452,13 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
     pth->annihilation_zmin      = pfc->get_or("annihilation_zmin", pth->annihilation_zmin);
     pth->annihilation_f_halo    = pfc->get_or("annihilation_f_halo", pth->annihilation_f_halo);
     pth->annihilation_z_halo    = pfc->get_or("annihilation_z_halo", pth->annihilation_z_halo);
-
-    pth->has_on_the_spot = pfc->get_yes_no("on the spot").value_or(pth->has_on_the_spot);
   }
 
   pth->decay = pfc->get_or("decay", pth->decay);
+
+  if ((pth->annihilation > 0.) || (pth->decay > 0.)) {
+    pth->has_on_the_spot = pfc->get_yes_no("on the spot").value_or(pth->has_on_the_spot);
+  }
 
   pth->compute_damping_scale =
       pfc->get_yes_no("compute damping scale").value_or(pth->compute_damping_scale);

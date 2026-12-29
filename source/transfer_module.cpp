@@ -492,7 +492,9 @@ void TransferModule::transfer_get_l_list() {
   /** - when the logarithmic step becomes larger than some linear step,
       stick to this linear step till l_max */
 
-  increment = ppr->l_linstep * thermodynamics_module_->angular_rescaling_;
+  /* angular_rescaling_ < 1 in a closed universe: the product may truncate to 0 */
+  increment =
+      std::max(static_cast<int>(ppr->l_linstep * thermodynamics_module_->angular_rescaling_), 1);
 
   while ((l_.back() + increment) <= l_max) {
     l_.push_back(l_.back() + increment);

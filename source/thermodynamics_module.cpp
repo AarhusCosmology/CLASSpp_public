@@ -1726,7 +1726,7 @@ void ThermodynamicsModule::thermodynamics_onthespot_energy_injection(double z,
  */
 
 void ThermodynamicsModule::thermodynamics_energy_injection(double z, double* energy_rate) {
-  if (pth->annihilation > 0) {
+  if ((pth->annihilation > 0) || (pth->decay > 0)) {
     double result;
 
     if (!pth->has_on_the_spot) {
@@ -2328,9 +2328,10 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
   /** - (d) if reionization implemented with reio_inter scheme */
 
   else if (pth->reio_parametrization == reio_inter) {
-    /* this parametrization requires at least one point (z,xe) */
-    class_test(pth->reio_inter_num < 1,
-               "current implementation of reio_inter requires at least one point (z,xe)");
+    /* the first point is at z = 0 and the last one where reionization starts */
+    class_test_severe(pth->reio_inter_num < 2,
+                      "reio_inter needs at least two points (z,xe), not %d",
+                      pth->reio_inter_num);
 
     /* this parametrization requires that the first z value is zero */
     class_test(pth->reio_inter_z[0] != 0.,
@@ -2429,6 +2430,10 @@ void ThermodynamicsModule::thermodynamics_reionization_sample(recombination* pre
                "reionization_z_start_max = %e > largest redshift in thermodynamics table",
                ppr->reionization_z_start_max);
   }
+  class_test(i == 0,
+             "reionization has to start before today, not at z = %g: use reio_parametrization = "
+             "reio_none for a universe without it",
+             preio->reionization_parameters[preio->index_reio_start]);
 
   /** - --> get redshift */
   double z = preco->recombination_table[i * preco->re_size + preco->index_re_z];
@@ -2620,10 +2625,9 @@ void ThermodynamicsModule::thermodynamics_reionization_sample(recombination* pre
                        preio->reionization_table[i * preio->re_size + preio->index_re_Tb]) /
                       pvecback[background_module_->index_bg_H_];
 
-    if (pth->annihilation > 0) {
-      double energy_rate;
-      thermodynamics_energy_injection(z, &energy_rate);
-
+    double energy_rate;
+    thermodynamics_energy_injection(z, &energy_rate);
+    if (energy_rate > 0.) {
       xe = preio->reionization_table[i * preio->re_size + preio->index_re_xe];
       const EnergyDeposition dep = energy_deposition_fractions(pth->chi_type, xe);
 

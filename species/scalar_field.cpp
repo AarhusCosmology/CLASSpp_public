@@ -778,9 +778,10 @@ std::vector<Named> ScalarFieldSpecies::CreateConfigured(const SpeciesBuildContex
   // ── tuning_index + bounds check ──────────────────────────────────────────
   int scf_tuning_index = 0;
   scf_tuning_index     = ctx.pfc->get_or(keys.tuning_index, scf_tuning_index);
-  class_test_severe(scf_tuning_index >= static_cast<int>(scf_parameters.size()),
-                    "Tuning index %s = %d is larger than the number of entries "
-                    "%zu in %s. Check your .ini file.",
+  class_test_severe(scf_tuning_index < 0 ||
+                        scf_tuning_index >= static_cast<int>(scf_parameters.size()),
+                    "Tuning index %s = %d is not an index of the %zu entries in %s, which start at "
+                    "0. Check your .ini file.",
                     keys.tuning_index.c_str(),
                     scf_tuning_index,
                     scf_parameters.size(),

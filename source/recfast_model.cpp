@@ -30,15 +30,26 @@ IonisationDerivatives RecfastModel::Derivatives(const RecombinationState& state,
   const double rescale_K                = pow(constants.TemperatureRescale(), -3);
   const double rescale_Lambda           = pow(constants.alpha, 8) * constants.me;
 
-  double Rdown = 1.e-19 * _a_PPB_ * pow((Tmat / 1.e4), _b_PPB_) /
-                 (1. + _c_PPB_ * pow((Tmat / 1.e4), _d_PPB_));
-  double Rup   = Rdown * pow((preco_->CR * Tmat), 1.5) * exp(-preco_->CDB / Tmat);
+  /* The CMB photoionizes the excited levels, so the upward rates take detailed balance at the
+     radiation temperature. RECFAST has the matter temperature, and its fudge factors with it:
+     the two are the same until long after recombination, and the gas is the colder one after
+     that. Gas that decays or annihilation heat above the CMB must not ionize itself, though:
+     at 3000 K it did so completely, where HyRec has x_e = 0.05 (2026-12-29). */
+  const double T_up       = std::min(Tmat, state.T_rad / constants.TemperatureRescale());
+  auto recombination_rate = [](double T) {
+    return 1.e-19 * _a_PPB_ * pow((T / 1.e4), _b_PPB_) / (1. + _c_PPB_ * pow((T / 1.e4), _d_PPB_));
+  };
+  double Rdown = recombination_rate(Tmat);
+  double Rup = recombination_rate(T_up) * pow((preco_->CR * T_up), 1.5) * exp(-preco_->CDB / T_up);
 
-  double sq_0     = sqrt(Tmat / _T_0_);
-  double sq_1     = sqrt(Tmat / _T_1_);
-  double Rdown_He = _a_VF_ /
-                    (sq_0 * pow((1. + sq_0), (1. - _b_VF_)) * pow((1. + sq_1), (1. + _b_VF_)));
-  double Rup_He   = 4. * Rdown_He * pow((preco_->CR * Tmat), 1.5) * exp(-preco_->CDB_He / Tmat);
+  auto helium_recombination_rate = [](double T, double a, double b) {
+    const double sq_0 = sqrt(T / _T_0_);
+    const double sq_1 = sqrt(T / _T_1_);
+    return a / (sq_0 * pow((1. + sq_0), (1. - b)) * pow((1. + sq_1), (1. + b)));
+  };
+  double Rdown_He = helium_recombination_rate(Tmat, _a_VF_, _b_VF_);
+  double Rup_He   = 4. * helium_recombination_rate(T_up, _a_VF_, _b_VF_) *
+                    pow((preco_->CR * T_up), 1.5) * exp(-preco_->CDB_He / T_up);
   double K        = preco_->CK / Hz * rescale_K;
 
   /* following is from recfast 1.5 */
@@ -55,10 +66,10 @@ IonisationDerivatives RecfastModel::Derivatives(const RecombinationState& state,
 
   /* following is from recfast 1.4 */
 
-  double Rdown_trip = _a_trip_ / (sq_0 * pow((1. + sq_0), (1. - _b_trip_)) *
-                                  pow((1. + sq_1), (1. + _b_trip_)));
-  double Rup_trip   = Rdown_trip * exp(-_h_P_ * _c_ * _L_He2St_ion_ / (_k_B_ * Tmat)) *
-                      pow(preco_->CR * Tmat, 1.5) * 4. / 3.;
+  double Rdown_trip = helium_recombination_rate(Tmat, _a_trip_, _b_trip_);
+  double Rup_trip   = helium_recombination_rate(T_up, _a_trip_, _b_trip_) *
+                      exp(-_h_P_ * _c_ * _L_He2St_ion_ / (_k_B_ * T_up)) *
+                      pow(preco_->CR * T_up, 1.5) * 4. / 3.;
 
   /* The rates' own powers of alpha and m_e go on last: each Rup is built from its
      unscaled Rdown. */
