@@ -296,11 +296,8 @@ class CompositeSpecies : public BaseSpecies {
   void SetPerturbs(const perturbs* ppt) override;
   void SetBackgroundInitialConditions(const BackgroundICContext& ctx) override;
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
-  void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
-  void BackgroundDerivsDiagonal(double tau,
-                                const double* y,
-                                double* diag,
-                                const double* pvecback) override;
+  void BackgroundDerivs(const double* y, double* dy, const double* pvecback) override;
+  void BackgroundDerivsDiagonal(const double* y, double* diag, const double* pvecback) override;
   void FinalizeBackground(double a, double H, const double* pvecback_B, double* pvecback) override;
   double Rho(const double* pvecback) const override;
   double P(const double* pvecback) const override;

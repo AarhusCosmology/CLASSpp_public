@@ -144,10 +144,7 @@ void ScalarFieldSpecies::ComputeBackground(double a, const double* pvecback_B, d
   pvecback[index_bg_p_prime_scf_] = 0.;
 }
 
-void ScalarFieldSpecies::BackgroundDerivs(double /*tau*/,
-                                          const double* y,
-                                          double* dy,
-                                          const double* pvecback) {
+void ScalarFieldSpecies::BackgroundDerivs(const double* y, double* dy, const double* pvecback) {
   const double a         = pvecback[bgm_->index_bg_a_];
   const double H         = pvecback[bgm_->index_bg_H_];
   const double phi       = y[index_bi_phi_scf_];

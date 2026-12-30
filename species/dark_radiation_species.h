@@ -63,7 +63,7 @@ class DarkRadiationSpecies : public BaseSpecies {
   void RegisterBackgroundIndices(int& index_bg) override;
   void RegisterIntegrationIndices(int& index_bi) override;
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
-  void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
+  void BackgroundDerivs(const double* y, double* dy, const double* pvecback) override;
 
   double P(const double* pvecback) const override {
     return pvecback[index_bg_rho_] / 3.;

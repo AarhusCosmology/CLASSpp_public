@@ -435,11 +435,8 @@ void DNCDMInvSpecies::ApplyKernelBackgroundDerivs(double a,
   }
 }
 
-void DNCDMInvSpecies::BackgroundDerivs(double tau,
-                                       const double* y,
-                                       double* dy,
-                                       const double* pvecback) {
-  CompositeSpecies::BackgroundDerivs(tau, y, dy, pvecback);  // parent/daughters: no-op sources
+void DNCDMInvSpecies::BackgroundDerivs(const double* y, double* dy, const double* pvecback) {
+  CompositeSpecies::BackgroundDerivs(y, dy, pvecback);  // parent/daughters: no-op sources
   if (parent_->bg_dfdtau_index() >= 0) {
     // Published by FinalizeBackground at this state.
     for (int i = 0; i < parent_->q_size(); ++i) {
@@ -477,11 +474,10 @@ void DNCDMInvSpecies::FinalizeBackground(double a,
   std::copy(df_phi_.begin(), df_phi_.end(), pvecback + boson_->bg_dfdtau_index());
 }
 
-void DNCDMInvSpecies::BackgroundDerivsDiagonal(double tau,
-                                               const double* y,
+void DNCDMInvSpecies::BackgroundDerivsDiagonal(const double* y,
                                                double* diag,
                                                const double* pvecback) {
-  CompositeSpecies::BackgroundDerivsDiagonal(tau, y, diag, pvecback);
+  CompositeSpecies::BackgroundDerivsDiagonal(y, diag, pvecback);
   const double a_bg = pvecback[bgm_->index_bg_a_];
 
   // The kernel caches its transitions from the last PrepareTransitions, and the

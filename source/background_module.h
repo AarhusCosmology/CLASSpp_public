@@ -13,7 +13,6 @@ class ModifiedGravity;
 class FluidSpecies;
 class DCDM_DR_Species;
 class IDM_DRMD_IDR_DRMD_Species;
-struct background_parameters_and_workspace;
 
 class BackgroundModule : public BaseModule {
  public:
@@ -166,7 +165,10 @@ class BackgroundModule : public BaseModule {
   std::optional<double> PeakEnergyFraction(const BaseSpecies& species,
                                            const std::string& param) const;
 
-  void background_functions(double* pvecback_B, short return_format, double* pvecback);
+  void background_functions(double a,
+                            const double* pvecback_B,
+                            short return_format,
+                            double* pvecback);
   bool storing_background_table_ = false;
 
   /** The species that modifies gravity, if any: it closes the Friedmann equations in
@@ -176,39 +178,29 @@ class BackgroundModule : public BaseModule {
   void background_init();
   void background_indices();
   void background_solve_evolver();
-  void background_initial_conditions(double* pvecback, double* pvecback_integration);
+  double background_initial_conditions(double* pvecback, double* pvecback_integration);
   void background_find_equality();
-  void background_derivs(double tau,
-                         double* y,
-                         double* dy,
-                         background_parameters_and_workspace* pbpaw);
-  void background_derivs_loga(double loga,
-                              double* y,
-                              double* dy,
-                              background_parameters_and_workspace* pbpaw);
+  void background_derivs_loga(double loga, const double* y, double* dy, double* pvecback);
   /** d(dy_i)/d(y_i) of the loga RHS, for the exponential evolver. Same shape and
    *  units as background_derivs_loga, including the 1/(a H) conversion. */
   void background_derivs_diagonal_loga(double loga,
-                                       double* y,
+                                       const double* y,
                                        double* diag,
-                                       background_parameters_and_workspace* pbpaw);
-  void background_add_line_to_bg_table(double loga, double* y, double* dy, int index_loga);
+                                       double* pvecback);
+  void background_add_line_to_bg_table(double loga, const double* y, int index_loga);
   void background_output_budget();
 
   /** @name - all indices for the vector of background quantities to be integrated (=bi)
    *
    * Most background quantities can be immediately inferred from the
    * scale factor. Only few of them require an integration with
-   * respect to conformal time (in the minimal case, only one quantity needs to
-   * be integrated with time: the scale factor, using the Friedmann
+   * respect to its logarithm (conformal time, for instance, from the Friedmann
    * equation). These indices refer to the vector of
-   * quantities to be integrated with time.
+   * quantities to be integrated.
    * {B} quantities are needed by background_functions() while {C} quantities are not.
    */
 
   //@{
-
-  int index_bi_a_ = -1; /**< {B} scale factor */
 
   int index_bi_time_ = -1; /**< {C} proper (cosmological) time in Mpc */
   int index_bi_rs_   = -1; /**< {C} sound horizon */
@@ -240,14 +232,6 @@ class BackgroundModule : public BaseModule {
       d2background_dtau2_table_; /**< table d2background_dtau2_table[index_tau*bg_size_+pba->index_bg] with values of \f$ d^2 b_i / d\tau^2 \f$ (conformal time) */
 
   //@}
-};
-
-/**
- * temporary parameters and workspace passed to the background_derivs_loga / background_derivs evolver functions
- */
-
-struct background_parameters_and_workspace {
-  double* pvecback = nullptr;
 };
 
 #endif  //BACKGROUND_MODULE_H

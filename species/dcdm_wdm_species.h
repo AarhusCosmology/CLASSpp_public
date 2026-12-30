@@ -56,7 +56,7 @@ class DCDM_WDM_Species : public CompositeSpecies {
 
   // Injection wiring (see class doc)
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
-  void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
+  void BackgroundDerivs(const double* y, double* dy, const double* pvecback) override;
 
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override;
 

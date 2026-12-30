@@ -29,10 +29,7 @@ void DCDMSpecies::ComputeBackground(double /*a*/, const double* pvecback_B, doub
   pvecback[index_bg_rho_] = pvecback_B[index_bi_rho_dcdm_];
 }
 
-void DCDMSpecies::BackgroundDerivs(double /*tau*/,
-                                   const double* y,
-                                   double* dy,
-                                   const double* pvecback) {
+void DCDMSpecies::BackgroundDerivs(const double* y, double* dy, const double* pvecback) {
   const double a   = pvecback[bgm_->index_bg_a_];
   const double H   = pvecback[bgm_->index_bg_H_];
   const double rho = y[index_bi_rho_dcdm_];

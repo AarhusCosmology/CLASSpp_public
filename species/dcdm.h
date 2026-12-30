@@ -42,7 +42,7 @@ class DCDMSpecies : public DeltaThetaSpecies {
   int bi_rho_index() const {
     return index_bi_rho_dcdm_;
   }
-  void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
+  void BackgroundDerivs(const double* y, double* dy, const double* pvecback) override;
   double P(const double* pvecback) const override;
   double RhoPrimeOverRho(const double* pvecback, double a_prime_over_a) const override;
 

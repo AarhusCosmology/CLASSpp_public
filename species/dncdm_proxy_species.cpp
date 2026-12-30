@@ -965,20 +965,16 @@ void DNCDMProxySpecies::ApplyKernelBackgroundDerivs(double a,
   dy[boson_->bi_rho_index()]   += fac * 0.5 * e_phi;
 }
 
-void DNCDMProxySpecies::BackgroundDerivs(double tau,
-                                         const double* y,
-                                         double* dy,
-                                         const double* pvecback) {
-  CompositeSpecies::BackgroundDerivs(tau, y, dy, pvecback);
+void DNCDMProxySpecies::BackgroundDerivs(const double* y, double* dy, const double* pvecback) {
+  CompositeSpecies::BackgroundDerivs(y, dy, pvecback);
   const double a_bg = pvecback[bgm_->index_bg_a_];
   ApplyKernelBackgroundDerivs(a_bg, y, dy, a_bg * pvecback[bgm_->index_bg_H_]);
 }
 
-void DNCDMProxySpecies::BackgroundDerivsDiagonal(double tau,
-                                                 const double* y,
+void DNCDMProxySpecies::BackgroundDerivsDiagonal(const double* y,
                                                  double* diag,
                                                  const double* pvecback) {
-  CompositeSpecies::BackgroundDerivsDiagonal(tau, y, diag, pvecback);
+  CompositeSpecies::BackgroundDerivsDiagonal(y, diag, pvecback);
 
   // The collision's per-bin self-coupling. This is the whole stiffness of the
   // background system: K/eps -> a*Gamma once the parent is non-relativistic, and

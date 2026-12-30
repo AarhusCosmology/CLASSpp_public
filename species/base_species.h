@@ -174,7 +174,7 @@ class BaseSpecies {
    * pvecback already contains all evaluated background quantities.
    * Default: nothing (species with analytic rho(a) don't override this).
    */
-  virtual void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) {}
+  virtual void BackgroundDerivs(const double* y, double* dy, const double* pvecback) {}
 
   /**
    * Contribute d(dy_i)/d(y_i) — the DIAGONAL of this species' background Jacobian —
@@ -193,10 +193,7 @@ class BaseSpecies {
    * A wrong SIGN is the dangerous case; pin any implementation against finite
    * differences of BackgroundDerivs.
    */
-  virtual void BackgroundDerivsDiagonal(double tau,
-                                        const double* y,
-                                        double* diag,
-                                        const double* pvecback) {}
+  virtual void BackgroundDerivsDiagonal(const double* y, double* diag, const double* pvecback) {}
 
   /** Energy density at current background state: the slot index_bg_rho_, which the species
    *  registers and fills. Composites sum over their children. */

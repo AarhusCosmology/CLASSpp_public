@@ -101,7 +101,7 @@ class DNCDMSpecies : public NCDMBaseSpecies {
   void RegisterIntegrationIndices(int& index_bi) override;
   void SetBackgroundInitialConditions(const BackgroundICContext& ctx) override;
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
-  void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
+  void BackgroundDerivs(const double* y, double* dy, const double* pvecback) override;
 
   // ── Perturbations ────────────────────────────────────────────────────────
 

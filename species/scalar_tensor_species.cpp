@@ -203,10 +203,7 @@ void ScalarTensorSpecies::CloseFriedmann(double a,
   rho_m /= f;
 }
 
-void ScalarTensorSpecies::BackgroundDerivs(double /*tau*/,
-                                           const double* y,
-                                           double* dy,
-                                           const double* pvecback) {
+void ScalarTensorSpecies::BackgroundDerivs(const double* y, double* dy, const double* pvecback) {
   dy[index_bi_phi_]       = y[index_bi_phi_prime_];
   dy[index_bi_phi_prime_] = pvecback[index_bg_phi_prime_prime_];
 }

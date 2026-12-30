@@ -99,15 +99,12 @@ class DNCDMProxySpecies : public DNCDMSector {
   void RegisterIntegrationIndices(int& index_bi) override;
   void SetBackgroundInitialConditions(const BackgroundICContext& ctx) override;
   void ComputeBackground(double a, const double* pvecback_B, double* pvecback) override;
-  void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
+  void BackgroundDerivs(const double* y, double* dy, const double* pvecback) override;
 
   /** The collision's per-bin self-coupling — the background system's whole
    *  stiffness (K/eps -> a*Gamma once the parent is non-relativistic). Reported so
    *  the exponential evolver integrates it exactly. */
-  void BackgroundDerivsDiagonal(double tau,
-                                const double* y,
-                                double* diag,
-                                const double* pvecback) override;
+  void BackgroundDerivsDiagonal(const double* y, double* diag, const double* pvecback) override;
 
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override;
 

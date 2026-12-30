@@ -52,21 +52,17 @@ void CompositeSpecies::ComputeBackground(double a, const double* pvecback_B, dou
   }
 }
 
-void CompositeSpecies::BackgroundDerivs(double tau,
-                                        const double* y,
-                                        double* dy,
-                                        const double* pvecback) {
+void CompositeSpecies::BackgroundDerivs(const double* y, double* dy, const double* pvecback) {
   for (auto& child : children_) {
-    child->BackgroundDerivs(tau, y, dy, pvecback);
+    child->BackgroundDerivs(y, dy, pvecback);
   }
 }
 
-void CompositeSpecies::BackgroundDerivsDiagonal(double tau,
-                                                const double* y,
+void CompositeSpecies::BackgroundDerivsDiagonal(const double* y,
                                                 double* diag,
                                                 const double* pvecback) {
   for (auto& child : children_) {
-    child->BackgroundDerivsDiagonal(tau, y, diag, pvecback);
+    child->BackgroundDerivsDiagonal(y, diag, pvecback);
   }
 }
 

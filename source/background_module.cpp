@@ -341,19 +341,19 @@ void BackgroundModule::background_tau_of_z(double z, double* tau) const {
  * Background quantities at given \f$ a \f$.
  *
  * Function evaluating all background quantities which can be computed
- * analytically as a function of {B} parameters such as the scale factor 'a'
- * (see discussion at the beginning of this file). In extended
- * cosmological models, the pvecback_B vector contains other input parameters than
- * just 'a', e.g. (phi, phidot) for quintessence, some temperature of
- * exotic relics, etc...
+ * analytically as a function of the scale factor 'a' and of the {B} variables:
+ * those that extended cosmological models integrate, e.g. (phi, phidot) for
+ * quintessence, some temperature of exotic relics, etc...
  *
- * @param pvecback_B    Input: vector containing all {B} type quantities (scale factor, ...)
+ * @param a             Input: scale factor
+ * @param pvecback_B    Input: vector of integrated variables, of which the {B} ones are read
  * @param return_format Input: format of output vector
  * @param pvecback      Output: vector of background quantities (assumed to be already allocated)
  */
 
 void BackgroundModule::background_functions(
-    double* pvecback_B, /* Vector containing all {B} quantities. */
+    double a,
+    const double* pvecback_B, /* Vector containing all {B} quantities. */
     short return_format,
     double*
         pvecback /* vector with argument pvecback[index_bg] (must be already allocated with a size compatible with return_format) */
@@ -365,7 +365,6 @@ void BackgroundModule::background_functions(
   storing_background_table_ = (return_format == pba->long_info);
 
   /** - initialize local variables */
-  double a       = pvecback_B[index_bi_a_];
   double rho_tot = 0.;
   double p_tot   = 0.;
   /* rho_r, rho_m and the dark energy: each species adds itself by its energy type, a composite
@@ -646,13 +645,13 @@ void BackgroundModule::background_indices() {
   /* -> end of indices in the long vector of background values */
   bg_size_ = index_bg;
 
-  /* - now, indices in vector of variables to integrate.
-     First {B} variables, then {C} variables. */
+  /* - now, indices in vector of variables to integrate with respect to ln a.
+     First conformal time, then {B} variables, then the other {C} variables. */
 
   index_bi = 0;
 
-  /* -> scale factor */
-  class_define_index(index_bi_a_, true, index_bi, 1);
+  /* -> conformal time */
+  class_define_index(index_bi_tau_, true, index_bi, 1);
 
   /* -> integration indices for all species (each species owns its own offsets) */
   for (const auto& [name, sp] : all_species_) {
@@ -671,16 +670,8 @@ void BackgroundModule::background_indices() {
   class_define_index(index_bi_D_, true, index_bi, 1);
   class_define_index(index_bi_D_prime_, true, index_bi, 1);
 
-  /* -> index for conformal time in vector of variables to integrate */
-  class_define_index(index_bi_tau_, true, index_bi, 1);
-
   /* -> end of indices in the vector of variables to integrate */
   bi_size_ = index_bi;
-
-  /* index_bi_tau must be the last index, because tau is part of this vector for the purpose of being stored, */
-  /* but it is not a quantity to be integrated (since integration is over tau itself) */
-  class_test(index_bi_tau_ != index_bi - 1,
-             "background integration requires index_bi_tau to be the last of all index_bi's");
 
   /* Set BackgroundModule pointer on all active species (default is no-op) */
   for (const auto& [name, sp] : all_species_) {
@@ -697,44 +688,38 @@ void BackgroundModule::background_solve_evolver() {
 
   /** - define local variables */
 
-  /* parameters and workspace for the background_derivs_loga / background_derivs evolver functions */
-  struct background_parameters_and_workspace bpaw{};
   /* vector of quantities to be integrated */
   std::vector<double> pvecback_integration(bi_size_);
-  /* vector of all background quantities */
+  /* vector of all background quantities, the workspace of the evolver functions */
   std::vector<double> pvecback(bg_size_);
-
-  bpaw.pvecback = pvecback.data();
 
   /* Solves the background from its initial conditions to today and fills the tables at rows
      uniform in ln a, `step` apart. */
   auto solve = [&](double step) {
     /** - impose initial conditions with background_initial_conditions() */
-    background_initial_conditions(pvecback.data(), pvecback_integration.data());
+    const double a_ini = background_initial_conditions(pvecback.data(),
+                                                       pvecback_integration.data());
 
     /** - Determine output vector */
-    double loga_ini   = log(pvecback_integration[index_bi_a_]);
+    double loga_ini   = log(a_ini);
     double loga_final = 0.;
     bt_size_          = (loga_final - loga_ini) / step;
     std::vector<double> loga(bt_size_);
     /* used_in_output is indexed by EQUATION, not by output row: the evolvers read
        used_in_output[k] for k < neq when deciding which components of the dense
        output to reconstruct. Size it by the equation count handed to the evolver
-       below (bi_size_ - 1), not by bt_size_ -- a species with a large integrated
+       below (bi_size_), not by bt_size_ -- a species with a large integrated
        background grid (e.g. a decaying-NCDM daughter momentum grid) makes neq
        exceed bt_size_ and every component past bt_size_ then reads heap garbage,
        silently dropping it from the interpolated table. Every background variable
        is needed by the output, so all entries are 1. */
-    std::vector<int> used_in_output(bi_size_ - 1, 1);
+    std::vector<int> used_in_output(bi_size_, 1);
     for (int index_loga = 0; index_loga < bt_size_; index_loga++) {
       loga[index_loga] = loga_ini + index_loga * (loga_final - loga_ini) / (bt_size_ - 1);
     }
     // -ffast-math robustness fix: preserve exact boundary values.
     loga.front() = loga_ini;
     loga.back()  = loga_final;
-
-    /** - Remember that we evolve tau at index_bi_a: */
-    pvecback_integration[index_bi_a_] = pvecback_integration[index_bi_tau_];
 
     /** - allocate background tables */
     tau_table_.resize(bt_size_);
@@ -747,14 +732,14 @@ void BackgroundModule::background_solve_evolver() {
        chosen evolver honours -- setting anything else is now an error rather than
        a silent ignore. That makes visible here what used to be buried in the
        evolver implementations: the Jacobian diagonal matters to etd alone. */
-    auto derivs = [this, &bpaw](double x, double* y, double* dy) {
-      background_derivs_loga(x, y, dy, &bpaw);
+    auto derivs = [this, &pvecback](double x, double* y, double* dy) {
+      background_derivs_loga(x, y, dy, pvecback.data());
     };
-    auto derivs_diagonal = [this, &bpaw](double x, double* y, double* diag) {
-      background_derivs_diagonal_loga(x, y, diag, &bpaw);
+    auto derivs_diagonal = [this, &pvecback](double x, double* y, double* diag) {
+      background_derivs_diagonal_loga(x, y, diag, pvecback.data());
     };
-    auto add_line_to_bg_table = [this](double x, double* y, double* dy, int index_x) {
-      background_add_line_to_bg_table(x, y, dy, index_x);
+    auto add_line_to_bg_table = [this](double x, double* y, double* /*dy*/, int index_x) {
+      background_add_line_to_bg_table(x, y, index_x);
     };
 
     EvolverOptions options;
@@ -768,15 +753,7 @@ void BackgroundModule::background_solve_evolver() {
     const Evolver generic_evolver =
         SelectEvolver(ppr->evolver_background, options, ppr->erk_controller_config(), &diagonal);
 
-    /* Size of vector to integrate is (bi_size_-1) rather than
-     * (bi_size_), since a is not integrated.
-     */
-    generic_evolver(derivs,
-                    loga_ini,
-                    loga_final,
-                    pvecback_integration.data(),
-                    bi_size_ - 1,
-                    options);
+    generic_evolver(derivs, loga_ini, loga_final, pvecback_integration.data(), bi_size_, options);
   };
 
   solve(ppr->back_integration_stepsize);
@@ -807,8 +784,8 @@ void BackgroundModule::background_solve_evolver() {
   /** - deduce age of the Universe */
   /* -> age in Gyears */
   age_ = pvecback_integration[index_bi_time_] / _Gyr_over_Mpc_;
-  /* -> conformal age in Mpc. Remember that tau is stored at index_bi_a now */
-  conformal_age_ = pvecback_integration[index_bi_a_];
+  /* -> conformal age in Mpc */
+  conformal_age_ = pvecback_integration[index_bi_tau_];
   /* -> contribution of decaying dark matter and dark radiation to the critical density today: */
   Omega0_dr_ = 0.;
   for (const auto& sp : all_species_) {
@@ -935,9 +912,10 @@ void BackgroundModule::background_solve_evolver() {
  *
  * @param pvecback             Input: vector of background quantities used as workspace
  * @param pvecback_integration Output: vector of background quantities to be integrated, returned with proper initial values
+ * @return the initial scale factor
  */
 
-void BackgroundModule::background_initial_conditions(
+double BackgroundModule::background_initial_conditions(
     double*
         pvecback, /* vector with argument pvecback[index_bg] (must be already allocated, normal format is sufficient) */
     double*
@@ -954,8 +932,6 @@ void BackgroundModule::background_initial_conditions(
   for (const auto& [name, sp] : all_species_) {
     a = sp->BackgroundAIni(a, ppr->tol_ncdm_initial_w);
   }
-
-  pvecback_integration[index_bi_a_] = a;
 
   /* Set initial values of {B} variables: */
   double Omega_rad = pba->Omega0_g;
@@ -975,7 +951,7 @@ void BackgroundModule::background_initial_conditions(
   }
 
   /* Infer pvecback from pvecback_integration */
-  background_functions(pvecback_integration, pba->normal_info, pvecback);
+  background_functions(a, pvecback_integration, pba->normal_info, pvecback);
 
   /* Just checking that our initial time indeed is deep enough in the radiation
      dominated regime */
@@ -1012,6 +988,8 @@ void BackgroundModule::background_initial_conditions(
   /** - set initial value of D and D' in RD. D will be renormalised later, but D' must be correct. */
   pvecback_integration[index_bi_D_]       = 1;
   pvecback_integration[index_bi_D_prime_] = 2 * a * pvecback[index_bg_H_];
+
+  return a;
 }
 
 /**
@@ -1122,73 +1100,6 @@ double BackgroundModule::GetZOfTau(double tau) const {
   int last_index = 0;
   background_at_tau(tau, pba->short_info, pba->inter_normal, &last_index, pvecback.data());
   return 1. / pvecback[index_bg_a_] - 1.;
-}
-
-/**
- * Computes background ODE derivatives with respect to conformal time
- * of quantities which are integrated (a, t, etc).
- *
- * Called via background_derivs_loga during evolver integration.
- *
- * @param tau   Input: conformal time
- * @param y     Input: vector of variable
- * @param dy    Output: its derivative (already allocated)
- * @param pbpaw Input/Output: workspace; pvecback receives the background at tau
- */
-void BackgroundModule::background_derivs(
-    double tau,
-    double* y, /* vector with argument y[index_bi] (must be already allocated with size bi_size_) */
-    double* dy, /* vector with argument dy[index_bi]
-                                                            (must be already allocated with
-                                                            size bi_size_) */
-    background_parameters_and_workspace* pbpaw) {
-  /** Summary: */
-
-  /** - define local variables */
-
-  double* pvecback;
-  double a;
-  double H;
-
-  pvecback = pbpaw->pvecback;
-
-  /** - calculate functions of \f$ a \f$ with background_functions() */
-  background_functions(y, pba->normal_info, pvecback);
-
-  /** - Short hand notation */
-  a = y[index_bi_a_];
-  H = pvecback[index_bg_H_];
-
-  /** - calculate \f$ a'=a^2 H \f$ */
-  dy[index_bi_a_] = y[index_bi_a_] * y[index_bi_a_] * pvecback[index_bg_H_];
-
-  /** - calculate \f$ t' = a \f$ */
-  dy[index_bi_time_] = y[index_bi_a_];
-
-  class_test(all_species_.photons().Rho(pvecback) <= 0.,
-             "rho_g = %e instead of strictly positive",
-             all_species_.photons().Rho(pvecback));
-
-  /** - calculate \f$ rs' = c_s \f$*/
-  dy[index_bi_rs_] = 1. /
-                     sqrt(3. * (1. + 3. * all_species_.baryons().Rho(pvecback) / 4. /
-                                         all_species_.photons().Rho(pvecback))) *
-                     sqrt(1. -
-                          pba->K * y[index_bi_rs_] * y[index_bi_rs_]);  // TBC: curvature correction
-
-  /** - solve second order growth equation  \f$ [D''(\tau)=-aHD'(\tau)+3/2 a^2 \rho_M D(\tau) \f$ */
-  double rho_M = 0.;
-  for (const auto& sp : all_species_) {
-    rho_M += sp->ColdMatterRho(pvecback);
-  }
-
-  dy[index_bi_D_]       = y[index_bi_D_prime_];
-  dy[index_bi_D_prime_] = -a * H * y[index_bi_D_prime_] + 1.5 * a * a * rho_M * y[index_bi_D_];
-
-  /* Species background ODE contributions (including DCDM_DR and DNCDM_DR composites). */
-  for (const auto& [name, sp] : all_species_) {
-    sp->BackgroundDerivs(tau, y, dy, pvecback);  // default is no-op
-  }
 }
 
 /**
@@ -1310,109 +1221,104 @@ void BackgroundModule::background_output_budget() {
  * (tau, t, etc), for the evolver (generic_evolver),
  * which calls it through a lambda in background_solve_evolver.
  *
- * @param loga  Input: log of the scale factor
- * @param y     Input: vector of variable
- * @param dy    Output: its derivative (already allocated)
- * @param pbpaw Input/Output: workspace; pvecback receives the background at loga
+ * The equations are written with respect to conformal time, here and in the species,
+ * and converted at the end with dtau/dloga = 1/(aH).
+ *
+ * @param loga     Input: log of the scale factor
+ * @param y        Input: vector of variables y[index_bi]
+ * @param dy       Output: its derivative (already allocated with size bi_size_)
+ * @param pvecback Output: workspace, receives the background at loga
  */
-void BackgroundModule::background_derivs_loga(
-    double loga,
-    double* y, /* vector with argument y[index_bi] (must be already allocated with size bi_size_) */
-    double* dy, /* vector with argument dy[index_bi]
-                                                                 (must be already allocated with
-                                                                 size bi_size_) */
-    background_parameters_and_workspace* pbpaw) {
-  double* pvecback = pbpaw->pvecback;
+void BackgroundModule::background_derivs_loga(double loga,
+                                              const double* y,
+                                              double* dy,
+                                              double* pvecback) {
+  const double a = exp(loga);
 
-  /** Note that we want to reuse as much as possible of the usual tau
-      integration, so inside y, index_bi_a is really the index of tau. */
-  double a       = exp(loga);
-  double tau     = y[index_bi_a_];
-  y[index_bi_a_] = a;
+  /** - calculate functions of \f$ a \f$ and of the {B} variables with background_functions() */
+  background_functions(a, y, pba->normal_info, pvecback);
 
-  /** Get derivatives w.r.t. conformal time */
-  background_derivs(tau, y, dy, pbpaw);
+  const double H     = pvecback[index_bg_H_];
+  const double rho_g = all_species_.photons().Rho(pvecback);
+  class_test(rho_g <= 0., "rho_g = %e instead of strictly positive", rho_g);
 
-  /** Swap a and tau again */
-  y[index_bi_a_] = tau;
-  /** Set dtau/dloga: */
-  dy[index_bi_a_] = 1.0;
+  /** - conformal time itself */
+  dy[index_bi_tau_] = 1.;
 
-  /** Convert to scale factor derivatives */
-  double H = pvecback[index_bg_H_];
-  for (int index_bi = 0; index_bi < bi_size_ - 1; index_bi++) {
+  /** - calculate \f$ t' = a \f$ */
+  dy[index_bi_time_] = a;
+
+  /** - calculate \f$ rs' = c_s \f$*/
+  dy[index_bi_rs_] = 1. / sqrt(3. * (1. + 3. * all_species_.baryons().Rho(pvecback) / 4. / rho_g)) *
+                     sqrt(1. -
+                          pba->K * y[index_bi_rs_] * y[index_bi_rs_]);  // TBC: curvature correction
+
+  /** - solve second order growth equation  \f$ [D''(\tau)=-aHD'(\tau)+3/2 a^2 \rho_M D(\tau) \f$ */
+  double rho_M = 0.;
+  for (const auto& sp : all_species_) {
+    rho_M += sp->ColdMatterRho(pvecback);
+  }
+
+  dy[index_bi_D_]       = y[index_bi_D_prime_];
+  dy[index_bi_D_prime_] = -a * H * y[index_bi_D_prime_] + 1.5 * a * a * rho_M * y[index_bi_D_];
+
+  /* Species background ODE contributions (including DCDM_DR and DNCDM_DR composites). */
+  for (const auto& [name, sp] : all_species_) {
+    sp->BackgroundDerivs(y, dy, pvecback);  // default is no-op
+  }
+
+  /** - convert d/dtau to d/dloga */
+  for (int index_bi = 0; index_bi < bi_size_; index_bi++) {
     dy[index_bi] *= 1. / (a * H);
   }
 }
 
 void BackgroundModule::background_derivs_diagonal_loga(double loga,
-                                                       double* y,
+                                                       const double* y,
                                                        double* diag,
-                                                       background_parameters_and_workspace* pbpaw) {
-  double* pvecback = pbpaw->pvecback;
-
-  // Same a/tau slot swap as background_derivs_loga: index_bi_a_ holds tau
-  // during integration, and the species read a from pvecback, which
-  // background_functions fills.
-  double a       = exp(loga);
-  double tau     = y[index_bi_a_];
-  y[index_bi_a_] = a;
+                                                       double* pvecback) {
+  const double a = exp(loga);
 
   // pvecback must be populated before the species are asked: they read a and H from
-  // it. background_derivs does this via background_functions on every call;
+  // it. background_derivs_loga does this via background_functions on every call;
   // do the same here rather than relying on a previous derivs call having left the
   // right state behind, which would make the evolver's call ORDER load-bearing.
-  background_functions(y, pba->normal_info, pvecback);
-
-  // bi_size_ - 1, not bi_size_: tau sits in the last slot and is stored but not
-  // integrated, so background_solve_evolver hands the evolver bi_size_ - 1 equations
-  // and diag is only that long. The scaling loop below already had this right.
-  for (int index_bi = 0; index_bi < bi_size_ - 1; index_bi++) {
-    diag[index_bi] = 0.;
-  }
+  background_functions(a, y, pba->normal_info, pvecback);
 
   // Only species with a stiff self-coupling contribute; the default is a no-op, so
   // the standard sector correctly reports zero and the exponential step reduces to
   // its explicit counterpart there.
+  std::fill_n(diag, bi_size_, 0.);
   for (const auto& [name, sp] : all_species_) {
-    sp->BackgroundDerivsDiagonal(tau, y, diag, pvecback);
+    sp->BackgroundDerivsDiagonal(y, diag, pvecback);
   }
-
-  y[index_bi_a_]    = tau;
-  diag[index_bi_a_] = 0.;  // dtau/dloga = 1 is state-independent
 
   // d/dtau -> d/dloga, matching the dy conversion exactly. The diagonal is a RATE,
   // so it takes the same 1/(a H) factor the derivatives do -- and only that: the
   // a-dependence of H does not enter d(dy_i)/d(y_i) at fixed loga.
-  double H = pvecback[index_bg_H_];
-  for (int index_bi = 0; index_bi < bi_size_ - 1; index_bi++) {
+  const double H = pvecback[index_bg_H_];
+  for (int index_bi = 0; index_bi < bi_size_; index_bi++) {
     diag[index_bi] *= 1. / (a * H);
   }
 }
 
 void BackgroundModule::background_add_line_to_bg_table(double loga,
-                                                       double* y,
-                                                       double* dy,
+                                                       const double* y,
                                                        int index_loga) {
-  double a       = exp(loga);
-  double tau     = y[index_bi_a_];
-  y[index_bi_a_] = a;
+  const double a = exp(loga);
 
   z_table_[index_loga]   = std::max(0., 1. / a - 1.);
-  tau_table_[index_loga] = tau;
+  tau_table_[index_loga] = y[index_bi_tau_];
 
   double* pvecback = background_table_.data() + index_loga * bg_size_;
 
-  // compute quantities depending only on {B} variables.
-  background_functions(y, pba->long_info, pvecback);
+  // compute quantities depending only on a and the {B} variables.
+  background_functions(a, y, pba->long_info, pvecback);
 
   pvecback[index_bg_time_] = y[index_bi_time_];
   pvecback[index_bg_rs_]   = y[index_bi_rs_];
   pvecback[index_bg_D_]    = y[index_bi_D_];
   pvecback[index_bg_f_]    = y[index_bi_D_prime_] / (y[index_bi_D_] * a * pvecback[index_bg_H_]);
-
-  //Swap a and tau again
-  y[index_bi_a_] = tau;
 }
 
 double BackgroundModule::GetOmega0NcdmTot() const {

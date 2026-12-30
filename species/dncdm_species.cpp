@@ -438,10 +438,7 @@ void DNCDMSpecies::ComputeBackground(double a, const double* pvecback_B, double*
   NCDMBaseSpecies::ComputeBackground(a, pvecback_B, pvecback);
 }
 
-void DNCDMSpecies::BackgroundDerivs(double /*tau*/,
-                                    const double* /*y*/,
-                                    double* dy,
-                                    const double* pvecback) {
+void DNCDMSpecies::BackgroundDerivs(const double* /*y*/, double* dy, const double* pvecback) {
   if (collision_owned_) {
     return;  // the composite assigns dy[index_bi_f_parent_+i] from the kernel
   }

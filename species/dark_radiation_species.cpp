@@ -25,10 +25,7 @@ void DarkRadiationSpecies::ComputeBackground(double /*a*/,
   pvecback[index_bg_injection_] = 0.;
 }
 
-void DarkRadiationSpecies::BackgroundDerivs(double /*tau*/,
-                                            const double* y,
-                                            double* dy,
-                                            const double* pvecback) {
+void DarkRadiationSpecies::BackgroundDerivs(const double* y, double* dy, const double* pvecback) {
   const double a = pvecback[bgm_->index_bg_a_];
   const double H = pvecback[bgm_->index_bg_H_];
 

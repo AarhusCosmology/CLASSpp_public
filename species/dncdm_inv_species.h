@@ -97,7 +97,7 @@ class DNCDMInvSpecies : public DNCDMSector {
   }
 
   // ── Background ─────────────────────────────────────────────────────────────
-  void BackgroundDerivs(double tau, const double* y, double* dy, const double* pvecback) override;
+  void BackgroundDerivs(const double* y, double* dy, const double* pvecback) override;
 
   /** When rho' is needed (NeedsExchangeRates): publishes the kernel's rates in the children's columns, where
    *  BackgroundDerivs reads them back instead of running the kernel a second time. */
@@ -107,10 +107,7 @@ class DNCDMInvSpecies : public DNCDMSector {
    *  stiff part of the whole background system: diag_H -> -a*Gamma, which is what
    *  sets rkdp45's step (h*lambda = 3.0 against a stability radius of 3.3) for the
    *  ~90% of the run that happens after the parent is extinct. */
-  void BackgroundDerivsDiagonal(double tau,
-                                const double* y,
-                                double* diag,
-                                const double* pvecback) override;
+  void BackgroundDerivsDiagonal(const double* y, double* diag, const double* pvecback) override;
 
   /** Writes the kernel background source into the parent+daughter f-slots of dy.
    *  Split out of BackgroundDerivs so it can be driven with an explicit a in the

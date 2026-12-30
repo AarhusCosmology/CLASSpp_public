@@ -45,11 +45,8 @@ void DCDM_WDM_Species::ComputeBackground(double a, const double* pvecback_B, dou
                       (slope >= 0) ? pvecback + slope : nullptr);
 }
 
-void DCDM_WDM_Species::BackgroundDerivs(double tau,
-                                        const double* y,
-                                        double* dy,
-                                        const double* pvecback) {
-  CompositeSpecies::BackgroundDerivs(tau, y, dy, pvecback);  // dcdm: rho' (dilution+decay)
+void DCDM_WDM_Species::BackgroundDerivs(const double* y, double* dy, const double* pvecback) {
+  CompositeSpecies::BackgroundDerivs(y, dy, pvecback);  // dcdm: rho' (dilution+decay)
 
   const double a = pvecback[bgm_->index_bg_a_];
   wdm_->FillInjection(a, dcdm_->Rho(pvecback), scratch_J_.data(), scratch_dJ_.data());
