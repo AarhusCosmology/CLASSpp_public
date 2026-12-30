@@ -2328,6 +2328,9 @@ void PerturbationsModule::perturb_solve(int index_md,
     const double tau_finish = interval_limit[index_interval + 1];
     auto integrate_to_break = [&](double tau_break) {
       generic_evolver(derivs, tau_start, tau_break, ppw->pv->y.data(), ppw->pv->pt_size, options);
+      /* What starts next reads the background, the metric and the tight-coupling shear from ppw
+         (perturb_vector_init). The explicit evolvers leave them at the last output time. */
+      derivs(tau_break, ppw->pv->y.data(), ppw->pv->dy.data());
       interval_stats.Add(call_stats); /* each call sets call_stats anew */
       tau_start = tau_break;
     };
@@ -3162,9 +3165,8 @@ void PerturbationsModule::perturb_vector_init(
       if ((pa_old[ppw->index_ap_tca] == static_cast<int>(tca_on)) &&
           (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_off))) {
         /* Hand the exact hierarchy the state tight coupling was standing in for. */
-        /* gw'' from the last Einstein evaluation, which is at (or within one
-           rejected step of) this switch time. It only enters the first-order
-           correction, so an error in it is second order. */
+        /* gw'' of this moment: perturb_solve ends every interval with a call of the right-hand
+           side. */
         const double dkappa = ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_];
         const double drift =
             PhotonsSpecies::TensorTcaDrift(ppw->pv->y[ppw->pv->index_pt_gwdot],
