@@ -213,6 +213,35 @@ void test_iteration_matrix() {
   check(0.1);
 }
 
+/* One Jacobian and a step that shrinks, as when Newton's iterations keep failing. At h = 1 the pivots of
+   variables 0 and 1 are their couplings, which vanish with h. Kept all the way down, as they were until
+   2026-12-30, they left nothing of x[0] and x[1]: thermal axions with dcdm_wdm stopped with "Step size
+   too small" in Newtonian gauge, where the metric couples variables by 1/k^2. */
+void test_iteration_matrix_of_a_shrinking_step() {
+  LinearSystem s = Decay();
+  s.at(0, 1)     = 1e4;
+  s.at(1, 0)     = -1e4;
+  const std::vector<double> y(kNeq, 1.);
+  Numjac numjac(s);
+  numjac.Call(y);
+  assert(numjac.Sparse());
+  IterationMatrix iteration;
+  for (double h = 1.; h > 1e-22; h *= 1e-3) {
+    iteration.Factorise(numjac.Matrix(), h);
+    std::vector<double> b(kNeq);
+    std::vector<double> x(kNeq);
+    std::vector<double> Jx(kNeq);
+    for (int i = 0; i < kNeq; ++i) {
+      b[i] = std::cos(1. + i);
+    }
+    iteration.Solve(b.data(), x.data());
+    numjac.Matrix().Multiply(x.data(), Jx.data());
+    for (int i = 0; i < kNeq; ++i) {
+      assert(std::fabs(x[i] - h * Jx[i] - b[i]) < 1e-12);
+    }
+  }
+}
+
 /* One IterationMatrix for two Jacobians in turn: each is filled once, and their patterns and sizes
    differ. */
 void test_iteration_matrix_of_two_jacobians() {
@@ -289,6 +318,7 @@ int main() {
   test_rounding_noise_is_no_entry();
   test_too_many_entries_for_sparse();
   test_iteration_matrix();
+  test_iteration_matrix_of_a_shrinking_step();
   test_iteration_matrix_of_two_jacobians();
   test_ndf15_with_a_hidden_coupling();
   return 0;

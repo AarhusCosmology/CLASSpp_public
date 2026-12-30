@@ -95,8 +95,8 @@ class NumericalJacobian {
 };
 
 /** The matrix 1 - h_gamma J of ndf15's Newton iterations and its LU factors, sparse or dense as
- *  the Jacobian is. The sparse factorisation orders the columns and finds the pivots once per
- *  Jacobian, and reuses both when only h_gamma changes. */
+ *  the Jacobian is. The sparse factorisation orders the columns once per Jacobian. When only h_gamma
+ *  changes it also reuses the pivots, unless one of them has become too small. */
 class IterationMatrix {
  public:
   void Factorise(const JacobianMatrix& jacobian, double h_gamma);

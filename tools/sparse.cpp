@@ -281,8 +281,9 @@ void sp_lusolve(sp_num* N, const double* b, double* x) {
   }
 }
 
-void sp_refactor(sp_num* N, sp_mat* A) {
+bool sp_refactor(sp_num* N, sp_mat* A, double pivtol) {
   double pivot;
+  double largest; /* below the pivot, in its column */
   double* Lx;
   double* Ux;
   double* x;
@@ -332,6 +333,7 @@ void sp_refactor(sp_num* N, sp_mat* A) {
     /* Assign values to U and L: */
     ipiv    = pvec[k];
     pivot   = x[ipiv];
+    largest = 0;
     Li[lnz] = ipiv;
     Lx[lnz] = 1;
     lnz++;
@@ -345,6 +347,7 @@ void sp_refactor(sp_num* N, sp_mat* A) {
       if (pinv[i] > k) {
         Li[lnz] = i;
         Lx[lnz] = x[i] / pivot;
+        largest = std::max(largest, fabs(x[i]));
         lnz++;
       }
       x[i] = 0;
@@ -352,12 +355,16 @@ void sp_refactor(sp_num* N, sp_mat* A) {
     Ui[unz] = k;
     Ux[unz] = pivot;
     unz++;
+    if (pivot == 0 || fabs(pivot) < pivtol * largest) {
+      return false;
+    }
   }
   Lp[n] = lnz;
   Up[n] = unz;
   for (p = 0; p < lnz; p++) {
     Li[p] = pinv[Li[p]];
   }
+  return true;
 }
 
 void sp_amd(int* Cp, int* Ci, int n, int nzmax, int* P, int* W) {

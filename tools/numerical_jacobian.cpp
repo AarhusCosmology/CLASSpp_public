@@ -28,6 +28,9 @@ constexpr double kNoDifference     = 1e-50;
 /* Differences up to this many units in the last place of a row count as zero. */
 constexpr double kRoundingUnits = 4.;
 
+/* A pivot of the sparse factorisation is at least this fraction of the largest entry it could be. */
+constexpr double kPivotTolerance = 1e-3;
+
 /* Stops the run when v has a NaN or Inf. probed < 0 means v is the state (what = "y") or its
    derivative (what = "dy"); otherwise v is the derivative at the finite-difference point
    y + del*e_probed. A NaN would pass every comparison below as a small difference. */
@@ -317,11 +320,12 @@ void IterationMatrix::FactoriseSparse(const sp_mat& jacobian, bool new_jacobian,
   }
   if (new_jacobian) {
     OrderColumns();
-    class_test(!sp_ludcmp(sparse_lu_.get(), matrix_.get(), 1e-3),
-               "Failure in sp_ludcmp. Possibly singular matrix!");
   }
-  else {
-    sp_refactor(sparse_lu_.get(), matrix_.get());
+  /* The old pivots are good enough for almost every new h_gamma. But one that is not on the diagonal
+     vanishes with h_gamma, and dividing by it leaves only rounding errors when the step shrinks a lot. */
+  if (new_jacobian || !sp_refactor(sparse_lu_.get(), matrix_.get(), kPivotTolerance)) {
+    class_test(!sp_ludcmp(sparse_lu_.get(), matrix_.get(), kPivotTolerance),
+               "Failure in sp_ludcmp. Possibly singular matrix!");
   }
 }
 
