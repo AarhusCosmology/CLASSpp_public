@@ -315,7 +315,9 @@ def carousel(seed, number=50):
     {name: input}. The same seed gives the same ones, until MODELS changes. The carousel
     compares the gauges, and at the default tolerance ndf15 alone makes some differ by more than the
     test allows in Newtonian gauge: 8% in P(k) at k = 2/Mpc for self-interacting neutrinos beside
-    quintessence."""
+    quintessence. omega_b is drawn from inside the range the perturbations accept (with the default Omega_b, a
+    large h from 100*theta_s leaves it). YHe is fixed unless a model sets it: random combinations leave
+    the sBBN table in N_eff."""
     draw = random.Random(seed)
     models = [name for name in MODELS if name not in NOT_IN_CAROUSEL]
     result = {}
@@ -324,5 +326,7 @@ def carousel(seed, number=50):
         setting = draw.choice(COVERING)
         scenario = combine(names, setting)
         if scenario is not None and not is_incompatible(scenario):
-            result[f"{'+'.join(names)}_{describe(setting)}"] = {'tol_perturb_integration': 1e-5, **scenario}
+            result[f"{'+'.join(names)}_{describe(setting)}"] = {
+                'tol_perturb_integration': 1e-5, 'YHe': 0.25, 'omega_b': round(draw.uniform(0.006, 0.038), 4),
+                **scenario}
     return result
