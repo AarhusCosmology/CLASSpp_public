@@ -420,8 +420,25 @@ void DrPsdSpecies::ComputeBackground(double a, const double* pvecback_B, double*
   // section below) — ∂lnf̄/∂lnq is exactly such a normalized quantity.
   array_spline_table_lines(lnq.data(), N, f_df.data(), 1, ddf.data(), _SPLINE_EST_DERIV_);
   array_derive_spline(lnq.data(), N, f_df.data(), ddf.data(), 1, 0, N);
+  /* The sum of q^3 df/dln q over the perturbation grid is -4 times that of q^3 f only up to the
+     error of the grid. It gives the density, momentum and shear at the start, the change of gauge
+     and the metric's driver, and the neutrino isocurvature modes need it to cancel against the
+     photons: with 14 linear bins TT at l = 2 was off by 1e4 in Newtonian gauge. Without
+     collisions f is constant, and so is this factor. */
+  double norm = 1.;
+  if (free_ && f_ini_ > 0.) {
+    double sum_f  = 0.;
+    double sum_df = 0.;
+    for (int i = 0; i < N; ++i) {
+      sum_f += dq_bg_[i] * std::pow(q_bg_[i], 3) * f_df[i];
+    }
+    for (int iq = 0; iq < q_size(); ++iq) {
+      sum_df += dq_[iq] * std::pow(q_[iq], 3) * f_df[N + bg_index(iq)];
+    }
+    norm = -4. * sum_f / sum_df;
+  }
   for (int i = 0; i < N; ++i) {
-    pvecback[index_bg_dfdlnq_ + i] = f_df[N + i];
+    pvecback[index_bg_dfdlnq_ + i] = norm * f_df[N + i];
   }
   NCDMBaseSpecies::ComputeBackground(a, pvecback_B, pvecback);
 }

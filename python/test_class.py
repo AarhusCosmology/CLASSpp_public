@@ -434,6 +434,25 @@ class TestReviewRegressions(TestClass):
         with self.assertRaisesRegex(CosmoComputationError, NO_BUDGET):
             self.cosmo.compute()
 
+    def test_dr_psd_neutrino_isocurvature_in_both_gauges(self):
+        """The photons and the neutrinos cancel in this mode. The error of dr_psd's momentum grid spoiled that:
+        TT at l = 2 was 1e4 times too large in Newtonian gauge."""
+        tt = []
+        for gauge in ('synchronous', 'newtonian'):
+            cosmo = Class()
+            cosmo.set(dict(self.verbose, **{**scenarios.MODELS['dr_psd'].parameters, 'output': 'tCl', 'ic': 'nid',
+                                            'YHe': 0.25, 'l_max_scalars': 200, 'gauge': gauge,
+                                            'tol_perturb_integration': 1e-5}))
+            tt.append(cosmo.raw_cl(200)['tt'][2:])
+        np.testing.assert_allclose(tt[0], tt[1], rtol=0.01)
+
+    def test_baryon_clumping_at_low_omega_b(self):
+        """In the thinnest zone helium still recombines at 18 K, where two exponentials of the triplet rate
+        underflow: their ratio was a NaN for omega_b < 0.01."""
+        self.cosmo.set(dict(self.verbose, **{'baryon_clumping_b': 0.5, 'omega_b': 0.007, 'YHe': 0.25}))
+        x_e = self.cosmo.get_thermodynamics()['x_e']
+        self.assertTrue(np.all(np.isfinite(x_e)) and np.all(x_e > 0.))
+
     def test_modified_gravity_with_quintessence(self):
         """At the first step, a = 1e-14, the scalar-tensor field's velocity starts from zero and crosses it again
         within 1e-9 e-folds: ndf15 stopped there (carousel of 2026-12-28). rkdp45 never did."""

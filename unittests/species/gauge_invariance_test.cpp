@@ -252,17 +252,17 @@ int main() {
        3e-3,
        {"delta_d", "delta_d_l", "delta_d_phi"}},
       // On its own, without the collisions of the decays, whose rate the change of gauge reads. The
-      // shift of its density is the integral of df/dln q: 20 bins leave 1e-2 in P(k), 40 bins 2e-3.
+      // shift of its density is the integral of df/dln q, normalized to -4 rho on this coarse grid.
       {"dark radiation with its own distribution function",
        {{"x.type", "dr_psd"},
         {"x.statistics", "fermion"},
         {"x.dr_f_ini_l", "0.5"},
         {"x.dr_q_sampling", "linear"},
-        {"x.dr_N_q", "40"},
-        {"x.dr_q_max", "22"},
+        {"x.dr_N_q", "14"},
+        {"x.dr_q_max", "16"},
         {"x.l_max", "8"}},
        1e-3,
-       4e-3},
+       2e-4},
       // The background leaves w = 1/3 while the majorons come and go (#569). A start after that would
       // go unseen here, since it is wrong equally in both gauges.
       {"majoron, 1 eV",

@@ -66,10 +66,11 @@ IonisationDerivatives RecfastModel::Derivatives(const RecombinationState& state,
 
   /* following is from recfast 1.4 */
 
-  double Rdown_trip = helium_recombination_rate(Tmat, _a_trip_, _b_trip_);
-  double Rup_trip   = helium_recombination_rate(T_up, _a_trip_, _b_trip_) *
-                      exp(-_h_P_ * _c_ * _L_He2St_ion_ / (_k_B_ * T_up)) *
-                      pow(preco_->CR * T_up, 1.5) * 4. / 3.;
+  double Rdown_trip               = helium_recombination_rate(Tmat, _a_trip_, _b_trip_);
+  const double T_ion_trip         = _h_P_ * _c_ * _L_He2St_ion_ / _k_B_;
+  const double Rup_trip_prefactor = helium_recombination_rate(T_up, _a_trip_, _b_trip_) *
+                                    pow(preco_->CR * T_up, 1.5) * 4. / 3.;
+  double Rup_trip                 = Rup_trip_prefactor * exp(-T_ion_trip / T_up);
 
   /* The rates' own powers of alpha and m_e go on last: each Rup is built from its
      unscaled Rdown. */
@@ -120,9 +121,14 @@ IonisationDerivatives RecfastModel::Derivatives(const RecombinationState& state,
       double tauHe_t = _A2P_t_ * n_He * (1. - x_He) * 3. / (8. * _PI_ * Hz * pow(_L_He_2Pt_, 3));
       double pHe_t   = (1. - exp(-tauHe_t)) / tauHe_t;
       double CL_PSt  = _h_P_ * _c_ * (_L_He_2Pt_ - _L_He_2St_) / _k_B_;
+      /* CfHe_t = C / (Rup_trip + C) with C = A exp(-CL_PSt / Tmat), divided by that exponential:
+         both underflow below 18 K, where helium still recombines in a thin enough gas (a zone of
+         baryon clumping at omega_b < 0.01), and 0 / 0 is a NaN. The exponent is negative,
+         since T_up <= Tmat and the ionization energy is the larger one. */
+      const double Rup_trip_over_exp = Rup_trip_prefactor * rescale_Rup *
+                                       exp(CL_PSt / Tmat - T_ion_trip / T_up);
       if ((Heflag == 3) || (Heflag == 5) || (x_H >= 0.99999)) {
-        CfHe_t = _A2P_t_ * pHe_t * exp(-CL_PSt / Tmat);
-        CfHe_t = CfHe_t / (Rup_trip + CfHe_t);
+        CfHe_t = _A2P_t_ * pHe_t;
       }
       else {
         Doppler          = 2. * _k_B_ * Tmat / (_m_H_ * _not4_ * _c_ * _c_);
@@ -133,9 +139,9 @@ IonisationDerivatives RecfastModel::Derivatives(const RecombinationState& state,
         pb               = 0.66;
         qb               = 0.9;
         AHcon            = _A2P_t_ / (1. + pb * pow(gamma_2Pt, qb)) / 3.;
-        CfHe_t           = (_A2P_t_ * pHe_t + AHcon) * exp(-CL_PSt / Tmat);
-        CfHe_t           = CfHe_t / (Rup_trip + CfHe_t);
+        CfHe_t           = _A2P_t_ * pHe_t + AHcon;
       }
+      CfHe_t = CfHe_t / (Rup_trip_over_exp + CfHe_t);
     }
   }
 
