@@ -64,13 +64,18 @@ ModesModulePtr& Cosmology::GetModesModule() {
   return modes_module_ptr_;
 }
 
+DistortionsModulePtr Cosmology::AverageDistortion() {
+  return GetInputModule()->distortions_.anisotropies ? GetDistortionsModule() : nullptr;
+}
+
 PerturbationsModulePtr& Cosmology::GetPerturbationsModule() {
   GetInputModule();  // may adopt a converged shooting build, filling the pointers below
   if (!perturbations_module_ptr_) {
     perturbations_module_ptr_ = std::make_shared<PerturbationsModule>(GetInputModule(),
                                                                       GetBackgroundModule(),
                                                                       GetThermodynamicsModule(),
-                                                                      *GetModesModule());
+                                                                      *GetModesModule(),
+                                                                      AverageDistortion());
   }
   return perturbations_module_ptr_;
 }

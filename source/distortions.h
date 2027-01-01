@@ -20,6 +20,9 @@ struct distortions {
   double nu_delta = 15.;
   //@}
 
+  /** Also compute the anisotropies of the distortion, in the perturbations module. */
+  bool anisotropies = false;
+
   short distortions_verbose = 0;
 };
 

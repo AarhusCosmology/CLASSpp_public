@@ -1,7 +1,7 @@
 # Anisotropies of the spectral distortions: the frequency hierarchy (2027-01-01)
 
-**Status 2027-01-01:** steps A and B are built. The average distortion they start from is #612.
-Steps C to E are designed here and not built. This is stage 4 of `2027-01-01-spectral-distortions-design.md`, done before
+**Status 2027-01-01:** steps A to C are built (A and B in #613). The average distortion they start from is #612.
+Steps D and E are designed here and not built. This is stage 4 of `2027-01-01-spectral-distortions-design.md`, done before
 stage 3: the better acoustic heat mostly changes y [?], and nothing here waits for it. Evidence tags: [M] measured here,
 [C] the code says so, [P] the literature says so, [?] not checked.
 
@@ -69,28 +69,46 @@ The anisotropies will need a first run without distortions there, or refuse `sig
 
 **Gauge.** The papers use the Newtonian gauge, we use the synchronous one by default. The amplitudes respond to the metric as
 the temperature does, with b0 in place of 1: -Phi' becomes the metric's continuity term, k Psi its Euler term, and the
-quadrupole gets its shear term. Psi in the collision terms is the local clock, and vanishes in the synchronous gauge. [?]
-Equal C_l in the two gauges will test this.
+quadrupole gets its shear term. Psi in the collision terms is the local clock, and vanishes in the synchronous gauge. A shift in
+time by alpha then moves each amplitude by -aH alpha (b0 - y0'/(aH)). The amplitudes of the two gauges differ by this to
+1.5e-3 of their size at worst, and mostly to 1e-4 or better, for LambdaCDM, decays and annihilation [M]. Two things were needed for it:
+
+- **The ionisation.** kappa' changes from place to place with the baryons and with x_e, taken as a function of the local temperature. Paper
+  II leaves x_e out, far from recombination; it moves mu by up to 3e-3 for decays.
+- **The end of the heat.** Stage 1 stops it at z = 1020, inside the visibility function. A sharp end is a different moment in each gauge, and it
+  fell inside a step of the solver, which made y wrong by 2 to 6% for decays. For the anisotropies the heat goes on to
+  `sd_z_min_anisotropies` = 100 and ends smoothly over the last e-fold. After recombination the baryons pass their heat on at the
+  rate of Compton scattering, and the acoustic waves dissipate as far as the photons still scatter in a Hubble time. So y here holds more
+  late heat than `y_sd` of stage 1.
+
+**Temperature today.** T_cmb is the observed one, so the average temperature shift is made to vanish today, not at the start.
 
 Alternatives: leave the acoustic heat out of the source (no reordering, but LambdaCDM's own signal, the floor of any
 search, would be missing); or evolve the average inside the perturbations module (the same stiff system again for every k).
 
 **Where the hierarchies live.** The distortion amplitudes are not a species: they carry no energy worth counting in the
-Einstein equations, and only read the photons, the baryons and the metric. A class `DistortionHierarchy`, owned by the
-perturbations module, registers its slots after all species. Nothing else in the module reads them, and a run without them
-has the same equations as today.
+Einstein equations, and only read the photons, the baryons and the metric. So they are not in the vector of perturbations
+either. The perturbations module records what drives them for a wavenumber, at times at most 0.3/k apart, and the class
+`DistortionHierarchy` solves for them afterwards, until the photons stream freely and the heat has ended. The tables stop at free
+streaming, since a hierarchy cut at l_max does not hold the monopole afterwards.
 
-**Cost.** 17 distortion amplitudes times l_max + 1 multipoles, 17 x 13 = 221 equations beside about 60 [?]. They follow
-the rest without feeding back, so an evolver can solve them after the standard step with the same step size. Only l = 0
-and 1 couple the amplitudes; for l >= 2 each amplitude is its own chain. ndf15's sparse LU sees a dense block of 34. To
-be measured before optimising.
+The recorded times change the first step that the evolvers take after an approximation switches, which they set from the distance
+to the next output. Two recorded wavenumbers moved C_l^TT by 4e-7 and C_l^EE by up to 2e-6 [M].
+
+**Solver.** Streaming and Thomson scattering, with polarisation, are the same for all 18 amplitudes, and only the monopole mixes
+them. An implicit step therefore needs two tridiagonal solutions and one of an 18 x 18 system. The method is the L-stable one of
+order 4 by Hairer and Wanner (five stages). The first amplitude is the temperature itself, which must follow the photons of the
+perturbations module: it does, to 1e-4 through recombination [M].
+
+**Perturbed heat.** Locally the heat is taken to be a function of the density of the dark matter that decays or annihilates, and
+of the temperature. Zero perturbation would not do: what is zero in one gauge is not in the other [M]. For decays and annihilation
+this is what paper III has, and the dark matter must be CDM; the dependence on T carries the share of the energy that becomes heat, which changes with the ionisation.
+For the acoustic waves and the cooling of the baryons it is exact outside the horizon and a guess inside [?].
 
 The temperature correction delta Theta is an amplitude too. Paper IV needs it for exact equilibrium at modified
 temperature, and its definition mixes with T_cmb. First version: distortions only, delta Theta in a later step.
 
-**Tight coupling.** Before the photons leave tight coupling, the dipole of each amplitude is b0 times the baryon velocity
-and the higher multipoles vanish to first order, as for the temperature. The amplitudes are evolved with their monopole
-only, and start with the photon hierarchy at the switch.
+**Tight coupling** needs no approximation, since the method is L-stable.
 
 **Initial conditions.** A mode starts long after the early heat [M]: k = 0.01/Mpc at z = 1e5. Outside the horizon an adiabatic
 perturbation is a patch that follows the average at its own temperature, so
@@ -138,8 +156,8 @@ channels of the instrument, as in stage 1, so two or three new types suffice, no
 |---|---|---|
 | A (built) | the matrices, and the average distortion as 18 equations | the spectrum of stage 1 from the same heat: 0.4% for LambdaCDM, 0.5% for annihilating and 0.1% for decaying dark matter; energy to 1e-12 [M] |
 | B (built) | the module order above | every existing output unchanged: byte-identical in nine runs (lensing and halofit, tensors, vectors, isocurvature, curvature, number counts, idm-idr, inflation, sigma8) [M] |
-| C | the hierarchies for the distortion amplitudes, without perturbed heat | paper IV's equilibrium: a uniform shift in temperature leaves y_l = shift x Theta_l; paper III's transfer functions |
-| D | sources, transfer types, C_l; perturbed heat of decaying dark matter | paper III's mu x T and y x T for single injections and decays |
+| C (built) | the hierarchies for the distortion amplitudes, at the `k_output_values` (`sd_anisotropies = yes`) | the solution outside the horizon through bursts of heat at z = 3e4 to 2e6: 3e-5, and 3e-7 with finer steps and the exact derivative of the heat; the temperature amplitude against the photons; the two gauges [M]. Not yet: paper III's transfer functions |
+| D | sources for all k, transfer types, C_l | paper III's mu x T and y x T for single injections and decays |
 | E | mu x T from primordial non-Gaussianity | the Sachs-Wolfe limit in the literature |
 
 Left out, as in the papers: polarised thermalisation [P], and the distortions' effect on the baryons and the metric [P].

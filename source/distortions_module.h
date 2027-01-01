@@ -4,9 +4,8 @@
 #include <vector>
 
 #include "base_module.h"
+#include "distortion_hierarchy.h"
 #include "input_module.h"
-
-class FrequencyHierarchy;
 
 /** The sky-averaged spectral distortion of the CMB: how much heat the photons got at each redshift,
  *  and what is left of it in their spectrum today.
@@ -39,6 +38,10 @@ class DistortionsModule : public BaseModule {
    *  amplitudes per row of the heating history. An independent calculation of the same
    *  spectrum, and the source of its anisotropies. */
   std::vector<std::vector<double>> AverageAmplitudes(const FrequencyHierarchy& hierarchy) const;
+
+  /** The same as the source of the anisotropies. T_cmb is the temperature today, so the
+   *  temperature shift is made to vanish then. */
+  DistortionHierarchy::Average AverageForAnisotropies(const FrequencyHierarchy& hierarchy) const;
 
   double mu_ = 0.; /**< chemical potential */
   double y_  = 0.; /**< Compton y, from before z = sd_z_min only: no reionization, no clusters */
@@ -74,7 +77,11 @@ class DistortionsModule : public BaseModule {
   void CheckComputed() const;
   /** k T/(m_e c^2) of the photons */
   double ThetaZ(double z) const;
-  void ComputeHeating();
+  /** The heat given to the photons from sd_z_max down to z_min. `through_recombination` describes the
+   *  time when they no longer scatter all the time, and ends the heat smoothly. */
+  std::vector<Heating> HeatingHistory(double z_min, bool through_recombination) const;
+  std::vector<std::vector<double>> Amplitudes(const FrequencyHierarchy& hierarchy,
+                                              const std::vector<Heating>& history) const;
   /** The integral of k P_R(k) exp(-2 k^2/k_D^2) over k. */
   std::vector<double> AcousticPower(const std::vector<double>& inverse_kD2) const;
   void ComputeSpectrum();

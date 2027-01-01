@@ -1,10 +1,12 @@
 #ifndef PERTURBATIONS_MODULE_H
 #define PERTURBATIONS_MODULE_H
 
+#include <memory>
 #include <mutex>
 #include <vector>
 
 #include "base_module.h"
+#include "distortion_hierarchy.h"
 #include "evolver_options.h"
 #include "input_module.h"
 #include "modes_module.h"
@@ -57,7 +59,8 @@ class PerturbationsModule : public BaseModule, public ModeGrid {
   PerturbationsModule(InputModulePtr input_module,
                       BackgroundModulePtr background_module,
                       ThermodynamicsModulePtr thermodynamics_module,
-                      const ModeGrid& modes);
+                      const ModeGrid& modes,
+                      const DistortionsModulePtr& distortions_module);
   ~PerturbationsModule();
   /** The name of a scalar initial condition, or with index_md = index_md_vectors_ of a vector
       one, for file names and headers. */
@@ -83,6 +86,11 @@ class PerturbationsModule : public BaseModule, public ModeGrid {
       several initial conditions, the rows of each follow those of the one before, in the
       order of index_ic. */
   std::vector<OutputTable> GetPerturbationTables(int index_md) const;
+  /** The monopoles of the distortion at the k_output_values (sd_anisotropies = yes), in ascending
+      order: the amplitudes of FrequencyHierarchy, beside the temperature, until the photons stream freely. */
+  const std::vector<OutputTable>& GetDistortionTables() const {
+    return distortion_tables_;
+  }
   /** The redshifts of the late-time sampling ln_tau_, on which P(k,z) and the transfer
       functions are tabulated, decreasing to today. */
   std::vector<double> GetLateTimeRedshifts() const;
@@ -347,6 +355,22 @@ class PerturbationsModule : public BaseModule, public ModeGrid {
                                                 const double* y,
                                                 double a_prime_over_a,
                                                 const perturb_workspace* ppw) const;
+
+  /** What the distortions respond to, at one time of the scalar modes. */
+  DistortionHierarchy::Driver DistortionDriver(double tau,
+                                               double* y,
+                                               std::vector<double>& dy,
+                                               perturb_parameters_and_workspace* pppaw);
+  /** The times at which the distortions of wavenumber k need their drivers, from tau_start to
+      tau_end, and all of tau_sampling_. */
+  std::vector<double> DistortionSampling(double k, double tau_start, double tau_end) const;
+  void StoreDistortions(int index_ikout,
+                        const std::vector<DistortionHierarchy::Driver>& drivers,
+                        const std::vector<DistortionHierarchy::Multipoles>& distortions,
+                        double tau_streaming);
+
+  std::unique_ptr<const DistortionHierarchy> distortion_hierarchy_; /**< if sd_anisotropies */
+  std::vector<OutputTable> distortion_tables_;
 
   BackgroundModulePtr background_module_;
   ThermodynamicsModulePtr thermodynamics_module_;

@@ -1412,7 +1412,8 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   }
 
   if (distortions_.has_distortions) {
-    distortions_.only_exotic = pfc->get_yes_no("sd_only_exotic").value_or(false);
+    distortions_.only_exotic  = pfc->get_yes_no("sd_only_exotic").value_or(false);
+    distortions_.anisotropies = pfc->get_yes_no("sd_anisotropies").value_or(false);
     /* The acoustic waves need the primordial spectrum, and that module takes its modes and initial
        conditions from the perturbations. With no other output there are no sources, and the
        perturbations module stops before it evolves anything. */
@@ -2508,6 +2509,16 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                     "adiabatic initial conditions only. Set 'sd_only_exotic = yes' to leave it "
                     "out.");
 
+  class_test_severe(distortions_.anisotropies &&
+                        (!ppt->has_scalars || !ppt->has_ad || ppt->has_bi || ppt->has_cdi ||
+                         ppt->has_nid || ppt->has_niv),
+                    "The anisotropies of the distortions (sd_anisotropies = yes) are coded for "
+                    "scalar modes with adiabatic initial conditions only.");
+  class_test_severe(distortions_.anisotropies && (ppm->sigma8 > 0.),
+                    "The anisotropies of the distortions (sd_anisotropies = yes) need the average "
+                    "distortion, and with it A_s, before the perturbations, while sigma8 or S8 "
+                    "gives A_s after them. Give A_s or ln10^{10}A_s instead.");
+
   pop->output_verbose = pfc->get_or<int>("output_verbose", pop->output_verbose);
 
   if (ppt->has_tensors) {
@@ -2637,6 +2648,10 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
     pop->write_perturbations = true;
   }
+  class_test_severe(distortions_.anisotropies && (ppt->k_output_values_num == 0),
+                    "The anisotropies of the distortions (sd_anisotropies = yes) are computed for "
+                    "the "
+                    "wavenumbers in k_output_values, and there are none.");
 
   /** - (i.4.) shall we write primordial spectra in a file? */
 
@@ -2798,6 +2813,7 @@ void precision::parse(const FileContent& fc) {
   read(fc, "sd_greens_file", sd_greens_file);
   read(fc, "sd_hierarchy_file", sd_hierarchy_file);
   read(fc, "sd_z_min", sd_z_min);
+  read(fc, "sd_z_min_anisotropies", sd_z_min_anisotropies);
   read(fc, "sd_z_max", sd_z_max);
   read(fc, "sd_z_size", sd_z_size);
   read(fc, "k_min_acc_diss", k_min_acc_diss);

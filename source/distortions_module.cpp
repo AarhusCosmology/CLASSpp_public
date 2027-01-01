@@ -16,7 +16,6 @@
 #include "arrays.h"
 #include "background_module.h"
 #include "energy_deposition.h"
-#include "frequency_hierarchy.h"
 #include "modes_module.h"
 #include "primordial_module.h"
 #include "thermodynamics_module.h"
@@ -141,7 +140,8 @@ DistortionsModule::DistortionsModule(InputModulePtr input_module,
     printf("Computing spectral distortions\n");
   }
 
-  ComputeHeating();
+  dlnz_    = (log1p(ppr->sd_z_max) - log1p(ppr->sd_z_min)) / (ppr->sd_z_size - 1);
+  heating_ = HeatingHistory(ppr->sd_z_min, false);
   ComputeSpectrum();
 
   if (psd->distortions_verbose > 0) {
@@ -152,22 +152,26 @@ DistortionsModule::DistortionsModule(InputModulePtr input_module,
 /**
  * The heat given to the photons at each redshift.
  */
-void DistortionsModule::ComputeHeating() {
-  class_test((ppr->sd_z_min <= 0.) || (ppr->sd_z_max <= ppr->sd_z_min),
-             "the heat is integrated from sd_z_max = %g down to sd_z_min = %g",
+std::vector<DistortionsModule::Heating> DistortionsModule::HeatingHistory(
+    double z_min, bool through_recombination) const {
+  class_test((z_min <= 0.) || (ppr->sd_z_max <= z_min) || (ppr->sd_z_min >= ppr->sd_z_max),
+             "the heat is integrated from sd_z_max = %g down to z = %g",
              ppr->sd_z_max,
-             ppr->sd_z_min);
+             z_min);
   class_test((ppr->sd_z_size < 100) || (ppr->sd_z_size > 1000000),
              "sd_z_size = %d: the heating history needs between 100 and 1e6 redshifts",
              ppr->sd_z_size);
 
-  const int z_size     = ppr->sd_z_size;
+  /* the same steps whatever z_min is */
   const double lnz_max = log1p(ppr->sd_z_max);
-  dlnz_                = (lnz_max - log1p(ppr->sd_z_min)) / (z_size - 1);
+  const double dlnz    = dlnz_;
+  const int z_size     = 1 + static_cast<int>(lround((lnz_max - log1p(z_min)) / dlnz));
 
-  heating_.resize(z_size);
+  std::vector<Heating> history(z_size);
   std::vector<double> dissipation(z_size); /* d(1/k_D^2)/dln(1+z), without its sign */
   std::vector<double> inverse_kD2(z_size);
+  std::vector<double> to_photons(z_size); /* share of the baryons' heat that the photons get */
+  std::vector<double> scatters(z_size);   /* chance of a photon to scatter within a Hubble time */
 
   /* in J/m^3, from CLASS's 8 pi G/3 rho in 1/Mpc^2 */
   const double energy_density_unit = 3. * pow(_c_, 4) / (8. * _PI_ * _G_) / pow(_Mpc_over_m_, 2);
@@ -175,8 +179,8 @@ void DistortionsModule::ComputeHeating() {
   std::vector<double> pvecthermo(thermodynamics_module_->th_size_);
 
   for (int index_z = 0; index_z < z_size; index_z++) {
-    Heating& heating = heating_[index_z];
-    const double z   = expm1(lnz_max - index_z * dlnz_);
+    Heating& heating = history[index_z];
+    const double z   = expm1(lnz_max - index_z * dlnz);
     heating          = {.z = z, .acoustic = 0., .cooling = 0., .exotic = 0., .scattering = 0.};
 
     const std::vector<double> pvecback = background_module_->GetBackgroundAtZ(z);
@@ -192,8 +196,11 @@ void DistortionsModule::ComputeHeating() {
     const double H_SI   = H * _c_ / _Mpc_over_m_;      /* 1/s */
     const double rho_SI = rho_g * energy_density_unit; /* J/m^3 */
 
-    const double dkappa = pvecthermo[thermodynamics_module_->index_th_dkappa_];
-    heating.scattering  = (1. + z) * dkappa / H * ThetaZ(z);
+    const double dkappa       = pvecthermo[thermodynamics_module_->index_th_dkappa_];
+    heating.scattering        = (1. + z) * dkappa / H * ThetaZ(z);
+    scatters[index_z]         = -expm1(-(1. + z) * dkappa / H);
+    const double compton_rate = 8. / 3. * _sigma_ * rho_SI / (_m_e_ * _c_) * x_e / (1. + fHe + x_e);
+    to_photons[index_z]       = compton_rate / (compton_rate + H_SI);
 
     /* Exotic heat. On the spot: before recombination the photons of a cascade are absorbed in much
        less than a Hubble time, and the integral over earlier injections that thermodynamics
@@ -220,12 +227,25 @@ void DistortionsModule::ComputeHeating() {
     inverse_kD2[index_z] = (index_z == 0)
                                ? dissipation[0] / 3.
                                : inverse_kD2[index_z - 1] +
-                                     0.5 * dlnz_ *
-                                         (dissipation[index_z - 1] + dissipation[index_z]);
+                                     0.5 * dlnz * (dissipation[index_z - 1] + dissipation[index_z]);
+  }
+
+  if (through_recombination) {
+    /* The baryons get the heat, and give it to the photons as fast as Compton scattering lets them;
+       the acoustic waves dissipate while the photons scatter. The end is made smooth, over the
+       last e-fold in 1+z, as a function of the temperature like the rest: a step would be at
+       different moments in the two gauges. */
+    for (int index_z = 0; index_z < z_size; index_z++) {
+      const double left         = std::min((z_size - 1 - index_z) * dlnz, 1.);
+      const double end          = left * left * (3. - 2. * left);
+      history[index_z].exotic  *= end * to_photons[index_z];
+      history[index_z].cooling *= end * to_photons[index_z];
+      dissipation[index_z]     *= end * scatters[index_z];
+    }
   }
 
   if (psd->only_exotic) {
-    return;
+    return history;
   }
 
   /* A mode that enters the horizon in radiation domination oscillates with the amplitude
@@ -242,8 +262,9 @@ void DistortionsModule::ComputeHeating() {
 
   const std::vector<double> power = AcousticPower(inverse_kD2);
   for (int index_z = 0; index_z < z_size; index_z++) {
-    heating_[index_z].acoustic = 4. * amplitude * amplitude * dissipation[index_z] * power[index_z];
+    history[index_z].acoustic = 4. * amplitude * amplitude * dissipation[index_z] * power[index_z];
   }
+  return history;
 }
 
 std::vector<double> DistortionsModule::AcousticPower(const std::vector<double>& inverse_kD2) const {
@@ -399,21 +420,56 @@ void DistortionsModule::ComputeSpectrum() {
 std::vector<std::vector<double>> DistortionsModule::AverageAmplitudes(
     const FrequencyHierarchy& hierarchy) const {
   CheckComputed();
-  const double lnz_max = log1p(heating_.front().z);
-  const int steps      = static_cast<int>(heating_.size()) - 1;
+  return Amplitudes(hierarchy, heating_);
+}
+
+std::vector<std::vector<double>> DistortionsModule::Amplitudes(
+    const FrequencyHierarchy& hierarchy, const std::vector<Heating>& history) const {
+  const double lnz_max = log1p(history.front().z);
+  const int steps      = static_cast<int>(history.size()) - 1;
   /* time runs as -ln(1+z); in between two rows both rates are close to power laws of 1+z, but the
      heat may have any sign */
   auto rates = [&](double t) -> FrequencyHierarchy::Rates {
     const double row    = std::clamp((t + lnz_max) / dlnz_, 0., static_cast<double>(steps));
     const int index     = std::min(static_cast<int>(row), steps - 1);
     const double f      = row - index;
-    const Heating& from = heating_[index];
-    const Heating& to   = heating_[index + 1];
+    const Heating& from = history[index];
+    const Heating& to   = history[index + 1];
     return {.scattering = pow(from.scattering, 1. - f) * pow(to.scattering, f),
             .heat       = (1. - f) * from.Total() + f * to.Total(),
             .theta_z    = ThetaZ(expm1(-t))};
   };
   return hierarchy.Evolve(-lnz_max, dlnz_, steps, rates);
+}
+
+DistortionHierarchy::Average DistortionsModule::AverageForAnisotropies(
+    const FrequencyHierarchy& hierarchy) const {
+  CheckComputed();
+  const std::vector<Heating> history = HeatingHistory(ppr->sd_z_min_anisotropies, true);
+  DistortionHierarchy::Average average{.lnz_start  = log1p(history.front().z),
+                                       .dlnz       = dlnz_,
+                                       .theta_0    = ThetaZ(0.),
+                                       .amplitudes = Amplitudes(hierarchy, history)};
+  const double shift = average.amplitudes.back()[FrequencyHierarchy::index_G];
+  for (std::vector<double>& amplitudes : average.amplitudes) {
+    amplitudes[FrequencyHierarchy::index_G] -= shift;
+  }
+  for (const Heating& heating : history) {
+    average.heat.push_back(heating.Total());
+    /* decays go with the density of the dark matter and annihilation with its square, so the
+       average rate, a function of (1+z)^3, tells the power */
+    double power = 0.;
+    if (heating.exotic != 0.) {
+      constexpr double kStep = 1e-3;
+      auto ln_rate           = [&](double lnz) {
+        return log(thermodynamics_module_->thermodynamics_onthespot_energy_injection(expm1(lnz)));
+      };
+      const double lnz = log1p(heating.z);
+      power            = (ln_rate(lnz + kStep) - ln_rate(lnz - kStep)) / (6. * kStep);
+    }
+    average.heat_dark.push_back(power * heating.exotic);
+  }
+  return average;
 }
 
 double DistortionsModule::ThetaZ(double z) const {

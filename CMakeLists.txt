@@ -66,6 +66,7 @@ set(CMAKE_XCODE_GENERATE_SCHEME ON)
 set(CLASS_SOURCE_FILES
   source/background_module.cpp
   source/cosmology.cpp
+  source/distortion_hierarchy.cpp
   source/distortions_module.cpp
   source/energy_deposition.cpp
   source/input_module.cpp

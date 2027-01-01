@@ -40,6 +40,8 @@ class Cosmology {
   double GetDerivedParameter(const std::string& name);
 
  private:
+  /** The average distortion, if its anisotropies are wanted, and otherwise null. */
+  DistortionsModulePtr AverageDistortion();
   bool shot_ = false;  // GetInputModule runs DoShooting once, on first use
   InputModulePtr input_module_ptr_;
   BackgroundModulePtr background_module_ptr_;
