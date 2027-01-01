@@ -38,6 +38,49 @@ double Dot(const std::vector<double>& a, const std::vector<double>& b) {
   return std::inner_product(a.begin(), a.end(), b.begin(), 0.);
 }
 
+/** The least-squares fit of mu, y and a temperature shift to a spectrum in the channels: mu is made
+ *  orthogonal to y, and g to both, and the fit solved backwards. */
+class ChannelFit {
+ public:
+  struct Result {
+    double mu;
+    double y;
+    double g;
+  };
+  ChannelFit(std::vector<double> y_shape, std::vector<double> mu_shape, std::vector<double> g_shape)
+      : y_(std::move(y_shape)), mu_rest_(std::move(mu_shape)), g_rest_(std::move(g_shape)) {
+    yy_   = Dot(y_, y_);
+    mu_y_ = Dot(mu_rest_, y_) / yy_;
+    g_y_  = Dot(g_rest_, y_) / yy_;
+    for (size_t i = 0; i < y_.size(); i++) {
+      mu_rest_[i] -= mu_y_ * y_[i];
+      g_rest_[i]  -= g_y_ * y_[i];
+    }
+    mumu_ = Dot(mu_rest_, mu_rest_);
+    g_mu_ = Dot(g_rest_, mu_rest_) / mumu_;
+    for (size_t i = 0; i < y_.size(); i++) {
+      g_rest_[i] -= g_mu_ * mu_rest_[i];
+    }
+    gg_ = Dot(g_rest_, g_rest_);
+  }
+  Result operator()(const std::vector<double>& spectrum) const {
+    const double g  = Dot(spectrum, g_rest_) / gg_;
+    const double mu = Dot(spectrum, mu_rest_) / mumu_ - g_mu_ * g;
+    return {.mu = mu, .y = Dot(spectrum, y_) / yy_ - mu_y_ * mu - g_y_ * g, .g = g};
+  }
+
+ private:
+  std::vector<double> y_;
+  std::vector<double> mu_rest_;
+  std::vector<double> g_rest_;
+  double yy_   = 0.;
+  double mumu_ = 0.;
+  double gg_   = 0.;
+  double mu_y_ = 0.;
+  double g_y_  = 0.;
+  double g_mu_ = 0.;
+};
+
 /** The Green's function of the thermalisation (distortions/greens_function.dat). */
 struct GreensFunction {
   std::vector<double> lnz; /**< ln(1+z) of the tabulated injections */
@@ -379,28 +422,9 @@ void DistortionsModule::ComputeSpectrum() {
     thermalised += heat - weight * at_z[nu_size];
   }
 
-  /** - the least-squares fit: make mu orthogonal to y, and g to both, and solve backwards */
-
-  const double yy   = Dot(y_shape, y_shape);
-  const double mu_y = Dot(mu_shape, y_shape) / yy;
-  const double g_y  = Dot(g_shape, y_shape) / yy;
-  auto without_y    = [&](const std::vector<double>& shape, double overlap) {
-    std::vector<double> rest(nu_size);
-    for (int index_nu = 0; index_nu < nu_size; index_nu++) {
-      rest[index_nu] = shape[index_nu] - overlap * y_shape[index_nu];
-    }
-    return rest;
-  };
-  const std::vector<double> mu_rest = without_y(mu_shape, mu_y);
-  std::vector<double> g_rest        = without_y(g_shape, g_y);
-  const double mumu                 = Dot(mu_rest, mu_rest);
-  const double g_mu                 = Dot(g_rest, mu_rest) / mumu;
-  for (int index_nu = 0; index_nu < nu_size; index_nu++) {
-    g_rest[index_nu] -= g_mu * mu_rest[index_nu];
-  }
-  const double g_fit = Dot(spectrum, g_rest) / Dot(g_rest, g_rest);
-  mu_                = Dot(spectrum, mu_rest) / mumu - g_mu * g_fit;
-  y_                 = Dot(spectrum, y_shape) / yy - mu_y * mu_ - g_y * g_fit;
+  const auto [mu, y, g_fit] = ChannelFit(y_shape, mu_shape, g_shape)(spectrum);
+  mu_                       = mu;
+  y_                        = y;
   /* the heat that became temperature: rho goes as T^4 */
   g_ = g_fit + thermalised / 4.;
 
@@ -442,6 +466,37 @@ std::vector<std::vector<double>> DistortionsModule::Amplitudes(
   return hierarchy.Evolve(-lnz_max, dlnz_, steps, rates);
 }
 
+DistortionsModule::Projection DistortionsModule::ProjectOnChannels(
+    const FrequencyHierarchy& hierarchy) const {
+  CheckComputed();
+  const size_t nu_size   = channels_.size();
+  const double GHz_per_x = _k_B_ * pba->T_cmb / _h_P_ * 1.e-9;
+  std::vector<double> y_shape(nu_size);
+  std::vector<double> mu_shape(nu_size);
+  std::vector<double> g_shape(nu_size);
+  for (size_t index_nu = 0; index_nu < nu_size; index_nu++) {
+    const Shapes shapes = ShapesAt(channels_[index_nu].nu / GHz_per_x);
+    y_shape[index_nu]   = shapes.y;
+    mu_shape[index_nu]  = shapes.mu;
+    g_shape[index_nu]   = shapes.g;
+  }
+  const ChannelFit fit(y_shape, mu_shape, g_shape);
+
+  Projection projection;
+  for (int amplitude = 0; amplitude < hierarchy.size(); amplitude++) {
+    std::vector<double> one(hierarchy.size(), 0.);
+    one[amplitude] = 1.;
+    std::vector<double> spectrum(nu_size);
+    for (size_t index_nu = 0; index_nu < nu_size; index_nu++) {
+      spectrum[index_nu] = hierarchy.Spectrum(one, channels_[index_nu].nu / GHz_per_x);
+    }
+    const auto [mu, y, g] = fit(spectrum);
+    projection.mu.push_back(mu);
+    projection.y.push_back(y);
+  }
+  return projection;
+}
+
 DistortionHierarchy::Average DistortionsModule::AverageForAnisotropies(
     const FrequencyHierarchy& hierarchy) const {
   CheckComputed();
@@ -456,18 +511,32 @@ DistortionHierarchy::Average DistortionsModule::AverageForAnisotropies(
   }
   for (const Heating& heating : history) {
     average.heat.push_back(heating.Total());
-    /* decays go with the density of the dark matter and annihilation with its square, so the
-       average rate, a function of (1+z)^3, tells the power */
-    double power = 0.;
-    if (heating.exotic != 0.) {
+    const double z            = heating.z;
+    const double decay        = thermodynamics_module_->DecayInjection(z);
+    const double annihilation = thermodynamics_module_->AnnihilationInjection(z);
+    double annihilation_power = 0.;
+    double decays_per_efold   = 0.;
+    double share_of_decay     = 0.;
+    if (decay + annihilation > 0.) {
+      share_of_decay = decay / (decay + annihilation);
+    }
+    /* annihilation goes with the square of the density of the dark matter: the average rate, a
+       function of (1+z)^3, tells the power, with halos or other changes in it */
+    if (annihilation > 0.) {
       constexpr double kStep = 1e-3;
       auto ln_rate           = [&](double lnz) {
-        return log(thermodynamics_module_->thermodynamics_onthespot_energy_injection(expm1(lnz)));
+        return log(thermodynamics_module_->AnnihilationInjection(expm1(lnz)));
       };
-      const double lnz = log1p(heating.z);
-      power            = (ln_rate(lnz + kStep) - ln_rate(lnz - kStep)) / (6. * kStep);
+      annihilation_power = (ln_rate(log1p(z) + kStep) - ln_rate(log1p(z) - kStep)) / (6. * kStep);
     }
-    average.heat_dark.push_back(power * heating.exotic);
+    /* decays go with the density, which falls with time as exp(-t/lifetime) */
+    if (pth->decay_lifetime > 0.) {
+      const double H   = background_module_->GetBackgroundAtZ(z)[background_module_->index_bg_H_];
+      decays_per_efold = _Mpc_over_m_ / _c_ / pth->decay_lifetime / H;
+    }
+    average.heat_time.push_back(heating.exotic * share_of_decay * decays_per_efold);
+    average.heat_dark.push_back(heating.exotic *
+                                (share_of_decay + (1. - share_of_decay) * annihilation_power));
   }
   return average;
 }

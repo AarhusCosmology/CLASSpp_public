@@ -1,6 +1,7 @@
 #ifndef PERTURBATIONS_MODULE_H
 #define PERTURBATIONS_MODULE_H
 
+#include <array>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -146,7 +147,10 @@ class PerturbationsModule : public BaseModule, public ModeGrid {
   int index_tp_vector_theta_ur_ = -1; /**< vectors: ur velocity (wTk) */
   int index_tp_t2_              = -1; /**< index value for temperature (j=2 term) */
   int index_tp_p_               = -1; /**< index value for polarization */
-  int index_tp_delta_tot_       = -1; /**< index value for total density fluctuation */
+  /** anisotropies of the distortions: three sources as for the temperature, of mu and then of y */
+  int index_tp_sd_mu_     = -1;
+  int index_tp_sd_y_      = -1;
+  int index_tp_delta_tot_ = -1; /**< index value for total density fluctuation */
 
   int index_tp_theta_m_   = -1; /**< index value for matter velocity fluctuation */
   int index_tp_theta_cb_  = -1; /**< index value for theta cb */
@@ -186,6 +190,7 @@ class PerturbationsModule : public BaseModule, public ModeGrid {
 
   bool has_source_t_       = false; /**< do we need source for CMB temperature? */
   bool has_source_p_       = false; /**< do we need source for CMB polarization? */
+  bool has_source_sd_      = false; /**< do we need sources for mu and y? */
   bool has_source_delta_m_ = false; /**< do we need source for delta of total matter? */
   bool has_source_delta_cb_ =
       false; /**< do we ALSO need source for delta of ONLY cdm and baryon? */
@@ -369,7 +374,20 @@ class PerturbationsModule : public BaseModule, public ModeGrid {
                         const std::vector<DistortionHierarchy::Multipoles>& distortions,
                         double tau_streaming);
 
+  /** The sources of mu and y at one wavenumber, from those of the temperature and what is left. */
+  void DistortionSources(int index_ic,
+                         int index_k,
+                         const std::vector<DistortionHierarchy::Driver>& drivers,
+                         const std::vector<DistortionHierarchy::Multipoles>& distortions);
+
   std::unique_ptr<const DistortionHierarchy> distortion_hierarchy_; /**< if sd_anisotropies */
+  /** mu or y in the channels: the share of each amplitude, and the response to a shift in
+   *  temperature after the heat */
+  struct DistortionObservable {
+    std::vector<double> share;
+    double response = 0.;
+  };
+  std::array<DistortionObservable, 2> distortion_observables_; /**< mu, y */
   std::vector<OutputTable> distortion_tables_;
 
   BackgroundModulePtr background_module_;

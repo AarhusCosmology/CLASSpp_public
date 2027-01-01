@@ -43,6 +43,13 @@ class DistortionsModule : public BaseModule {
    *  temperature shift is made to vanish then. */
   DistortionHierarchy::Average AverageForAnisotropies(const FrequencyHierarchy& hierarchy) const;
 
+  /** mu and y, as the fit over the channels finds them, of each amplitude of the hierarchy. */
+  struct Projection {
+    std::vector<double> mu;
+    std::vector<double> y;
+  };
+  Projection ProjectOnChannels(const FrequencyHierarchy& hierarchy) const;
+
   double mu_ = 0.; /**< chemical potential */
   double y_  = 0.; /**< Compton y, from before z = sd_z_min only: no reionization, no clusters */
   double g_  = 0.; /**< relative temperature shift Delta T/T since z = sd_z_max; unobservable */

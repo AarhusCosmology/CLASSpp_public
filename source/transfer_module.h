@@ -25,8 +25,10 @@ class TransferModule : public BaseModule {
      read (transfer_type_properties passes every one of them by value) */
   int index_tt_t_ =
       -1; /**< index for transfer type = temperature (sum of the j = 0, 1 and 2 terms) */
-  int index_tt_e_ = -1; /**< index for transfer type = E-polarization */
-  int index_tt_b_ = -1; /**< index for transfer type = B-polarization (tensors) */
+  int index_tt_e_     = -1; /**< index for transfer type = E-polarization */
+  int index_tt_sd_mu_ = -1; /**< index for transfer type = mu distortion */
+  int index_tt_sd_y_  = -1; /**< index for transfer type = y distortion */
+  int index_tt_b_     = -1; /**< index for transfer type = B-polarization (tensors) */
   /* Vectors have their own j = 1 temperature and B indices: the types of each mode are numbered
      from the common ones, so a shared index would hold whichever mode came last. */
   int index_tt_vector_b_ = -1; /**< B-polarization, vectors */

@@ -384,6 +384,14 @@ void ThermodynamicsModule::thermodynamics_init() {
 
   class_test((pth->decay < 0), "decay parameter cannot be negative");
 
+  class_test(pth->decay_lifetime < 0., "decay_lifetime (in s) cannot be negative");
+
+  class_test(pth->decay * pth->decay_lifetime > 1.,
+             "decay = %g for a decay_lifetime of %g s means that %g times the dark matter decays",
+             pth->decay,
+             pth->decay_lifetime,
+             pth->decay * pth->decay_lifetime);
+
   class_test((pth->decay > 0) && (Omega0_dm_ == 0.),
              "Dark matter decay needs dark matter: a cold species other than the baryons");
 
@@ -1470,6 +1478,14 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn() {
  */
 
 double ThermodynamicsModule::thermodynamics_onthespot_energy_injection(double z) const {
+  return AnnihilationInjection(z) + DecayInjection(z);
+}
+
+double ThermodynamicsModule::DarkMatterEnergyToday() const {
+  return pow(pba->H0 * _c_ / _Mpc_over_m_, 2) * 3 / 8. / _PI_ / _G_ * Omega0_dm_ * _c_ * _c_;
+}
+
+double ThermodynamicsModule::AnnihilationInjection(double z) const {
   /*redshift-dependent annihilation parameter*/
 
   double annihilation_at_z;
@@ -1494,8 +1510,7 @@ double ThermodynamicsModule::thermodynamics_onthespot_energy_injection(double z)
              pow(log((pth->annihilation_zmin + 1.) / (pth->annihilation_zmax + 1.)), 2)));
   }
 
-  double rho_cdm_today = pow(pba->H0 * _c_ / _Mpc_over_m_, 2) * 3 / 8. / _PI_ / _G_ * Omega0_dm_ *
-                         _c_ * _c_; /* energy density in J/m^3 */
+  const double rho_cdm_today = DarkMatterEnergyToday();
 
   double u_min = (1 + z) / (1 + pth->annihilation_z_halo);
 
@@ -1503,10 +1518,21 @@ double ThermodynamicsModule::thermodynamics_onthespot_energy_injection(double z)
                         0.000972 * u_min * u_min * u_min + 0.078108 * u_min * u_min * u_min * u_min,
                     -4);
 
-  /* energy density rate in J/m^3/s (remember that annihilation_at_z is in m^3/s/Kg and decay in s^-1) */
+  /* energy density rate in J/m^3/s (remember that annihilation_at_z is in m^3/s/Kg) */
   return pow(rho_cdm_today, 2) / _c_ / _c_ * pow((1 + z), 3) *
-             (pow((1. + z), 3) * annihilation_at_z + pth->annihilation_f_halo * erfc) +
-         rho_cdm_today * pow((1 + z), 3) * pth->decay;
+         (pow((1. + z), 3) * annihilation_at_z + pth->annihilation_f_halo * erfc);
+}
+
+double ThermodynamicsModule::DecayInjection(double z) const {
+  if (pth->decay == 0.) {
+    return 0.;
+  }
+  const double rate = DarkMatterEnergyToday() * pow((1 + z), 3) * pth->decay;
+  if (pth->decay_lifetime == 0.) {
+    return rate;
+  }
+  const double time = background_module_->GetBackgroundAtZ(z)[background_module_->index_bg_time_];
+  return rate * exp(-time * _Mpc_over_m_ / _c_ / pth->decay_lifetime);
 }
 
 /**

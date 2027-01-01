@@ -99,6 +99,8 @@ enum radial_function_type {
  */
 enum class TransferTerm {
   cmb_t,
+  sd_mu, /**< anisotropies of the spectral distortion: mu */
+  sd_y,  /**< ... and y */
   cmb_e,
   cmb_b,
   cmb_lensing,

@@ -417,6 +417,16 @@ class TestReviewRegressions(TestClass):
         self.assertTrue((heating['dQ_cooling'] < 0).all())
         self.assertTrue((heating['dQ_exotic'] == 0).all())
 
+    def test_distortion_anisotropies(self):
+        self.cosmo.set({**self.verbose, 'output': 'tCl,pCl,lCl,Sd', 'lensing': 'yes',
+                        'l_max_scalars': 600, 'sd_anisotropies': 'yes'})
+        cl = self.cosmo.raw_cl(600)
+        for name in ('tmu', 'ty', 'emu', 'ey', 'mumu', 'muy', 'yy'):
+            self.assertTrue(np.isfinite(cl[name]).all() and (cl[name][2:] != 0).any(), name)
+        self.assertTrue((cl['mumu'][2:] > 0).all() and (cl['yy'][2:] > 0).all())
+        self.assertTrue((cl['tmu'][2:]**2 <= cl['tt'][2:] * cl['mumu'][2:]).all())
+        self.assertEqual(len(self.cosmo.lensed_cl(600)['tt']), 601)
+
     def _assert_compute_succeeds(self, scenario):
         self.cosmo.set(dict(self.verbose, **scenario))
         self.cosmo.compute()

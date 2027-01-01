@@ -53,6 +53,7 @@ class SpectraModule : public BaseModule {
   bool has_te_ = false; /**< do we want \f$ C_l^{TE}\f$? */
   bool has_bb_ = false; /**< do we want \f$ C_l^{BB}\f$? (B = B-polarization) */
   bool has_pp_ = false; /**< do we want \f$ C_l^{\phi\phi}\f$? (CMB lensing potential) */
+  bool has_sd_ = false; /**< do we want the C_l of the spectral distortions? */
   bool has_tp_ = false; /**< do we want \f$ C_l^{T\phi}\f$? */
   bool has_ep_ = false; /**< do we want \f$ C_l^{E\phi}\f$? */
   bool has_dd_ = false; /**< do we want \f$ C_l^{dd}\f$? (d = density) */
@@ -67,6 +68,17 @@ class SpectraModule : public BaseModule {
   int index_ct_pp_ = -1; /**< index for type \f$ C_l^{\phi\phi} \f$*/
   int index_ct_tp_ = -1; /**< index for type \f$ C_l^{T\phi} \f$*/
   int index_ct_ep_ = -1; /**< index for type \f$ C_l^{E\phi} \f$*/
+  /** @name - anisotropies of the spectral distortions (sd_anisotropies): mu and y with the
+   *  temperature, the polarization and each other */
+  //@{
+  int index_ct_tmu_  = -1;
+  int index_ct_ty_   = -1;
+  int index_ct_emu_  = -1;
+  int index_ct_ey_   = -1;
+  int index_ct_mumu_ = -1;
+  int index_ct_muy_  = -1;
+  int index_ct_yy_   = -1;
+  //@}
   int index_ct_dd_ =
       -1; /**< first index for type \f$ C_l^{dd} \f$((d_size*d_size-(d_size-non_diag)*(d_size-non_diag-1)/2) values) */
   int index_ct_pd_ = -1; /**< first index for type \f$ C_l^{pd} \f$(d_size values) */

@@ -232,6 +232,8 @@ void TransferModule::transfer_indices_of_transfers(double q_period, double K, in
   if (ppt->has_scalars) {
     int index_tt = index_tt_common;
 
+    class_define_index(index_tt_sd_mu_, perturbations_module_->has_source_sd_, index_tt, 1);
+    class_define_index(index_tt_sd_y_, perturbations_module_->has_source_sd_, index_tt, 1);
     class_define_index(index_tt_lcmb_, ppt->has_cl_cmb_lensing_potential, index_tt, 1);
     class_define_index(index_tt_density_, ppt->has_nc_density, index_tt, ppt->selection_num);
     class_define_index(index_tt_rsd_, ppt->has_nc_rsd, index_tt, ppt->selection_num);
@@ -831,7 +833,8 @@ void TransferModule::transfer_get_k_list(double K) {
  */
 
 void TransferModule::transfer_type_properties() {
-  const int nbin = ppt->selection_num;
+  constexpr double kNeglectNothing = 1e5; /* 1/Mpc */
+  const int nbin                   = ppt->selection_num;
 
   types_.assign(md_size_, {});
   parts_max_ = 0;
@@ -865,6 +868,12 @@ void TransferModule::transfer_type_properties() {
         if (index_tt == index_tt_lcmb_) {
           type.term = TransferTerm::cmb_lensing;
         }
+        if (index_tt == index_tt_sd_mu_) {
+          type.term = TransferTerm::sd_mu;
+        }
+        if (index_tt == index_tt_sd_y_) {
+          type.term = TransferTerm::sd_y;
+        }
         in_bins(index_tt_density_, TransferTerm::nc_density);
         in_bins(index_tt_rsd_, TransferTerm::nc_rsd);
         in_bins(index_tt_d0_, TransferTerm::nc_d0);
@@ -884,6 +893,13 @@ void TransferModule::transfer_type_properties() {
                      double delta_k,
                      bool late_cut,
                      double l_half = 0.) {
+        /* mu and y have sources as long as there is heat, far from the last scattering: their cross
+           spectra need the temperature and the polarization at the wavenumbers that are neglected
+           otherwise, where the signal of decaying dark matter is */
+        if (_scalarsEXT_ && perturbations_module_->has_source_sd_) {
+          type.parts.push_back({index_tp, radial, kNeglectNothing, 0., late_cut});
+          return;
+        }
         type.parts.push_back({index_tp, radial, delta_k, l_half, late_cut});
       };
       /* number counts and galaxy lensing: the Limber threshold scales with the mean redshift of the bin */
@@ -911,22 +927,29 @@ void TransferModule::transfer_type_properties() {
              the three parts are integrated together. T1 is e^-kappa k (psi - phi) after
              recombination, the gravitational slip, which a modified gravity keeps at late times. */
           case TransferTerm::cmb_t:
-            cmb(pt->index_tp_t0_,
+          case TransferTerm::sd_mu:
+          case TransferTerm::sd_y: {
+            /* mu and y have the same three sources, one after the other */
+            const int first = (type.term == TransferTerm::sd_mu)  ? pt->index_tp_sd_mu_
+                              : (type.term == TransferTerm::sd_y) ? pt->index_tp_sd_y_
+                                                                  : -1;
+            cmb((first < 0) ? pt->index_tp_t0_ : first,
                 SCALAR_TEMPERATURE_0,
                 ppr->transfer_neglect_delta_k_S_t0,
                 false,
                 ppr->transfer_neglect_l_half_S_t0);
-            cmb(pt->index_tp_t1_,
+            cmb((first < 0) ? pt->index_tp_t1_ : first + 1,
                 SCALAR_TEMPERATURE_1,
                 ppr->transfer_neglect_delta_k_S_t1,
                 false,
                 ppr->transfer_neglect_l_half_S_t1);
-            cmb(pt->index_tp_t2_,
+            cmb((first < 0) ? pt->index_tp_t2_ : first + 2,
                 SCALAR_TEMPERATURE_2,
                 ppr->transfer_neglect_delta_k_S_t2,
                 false,
                 ppr->transfer_neglect_l_half_S_t2);
             break;
+          }
           case TransferTerm::cmb_e:
             cmb(pt->index_tp_p_,
                 SCALAR_POLARISATION_E,

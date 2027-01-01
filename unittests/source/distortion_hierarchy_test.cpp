@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -15,6 +16,7 @@
 #include "distortions_module.h"
 #include "frequency_hierarchy.h"
 #include "perturbations_module.h"
+#include "spectra_module.h"
 #include "test_util.h"
 #include "thermodynamics.h"
 
@@ -60,6 +62,7 @@ DistortionHierarchy::Average MakeAverage(const Burst& burst,
   for (int i = 0; i <= steps; i++) {
     average.heat.push_back(burst(lnz_start - i * average.dlnz));
     average.heat_dark.push_back(0.);
+    average.heat_time.push_back(0.);
   }
   return average;
 }
@@ -90,7 +93,8 @@ std::vector<DistortionHierarchy::Driver> OutsideHorizon(double k,
                        .metric_euler      = k * k * psi,
                        .metric_shear      = 0.,
                        .expansion         = 2.,
-                       .delta_dark        = 0.});
+                       .delta_dark        = 0.,
+                       .time_dark         = 0.});
   }
   return drivers;
 }
@@ -143,18 +147,28 @@ void CheckLocalPatch(double z_heat, double z_end, double tolerance) {
 /* In a cosmology. The temperature among the amplitudes must be that of the photons, and the two
    gauges must agree: a shift in time by alpha moves Theta_0 by -aH alpha, and with it the amplitudes
    by b0 - y0'/(aH) times that. */
-void CheckInCosmology(const char* what, const char* key, const char* value) {
+void CheckInCosmology(const char* what,
+                      const char* key,
+                      const char* value,
+                      const char* lifetime = nullptr) {
   std::vector<OutputTable> tables[2];
   DistortionHierarchy::Average average;
   for (const int newtonian : {0, 1}) {
     FileContent fc = Quiet();
-    fc.set("output", "tCl, Sd");
+    fc.set("output", "pCl, Sd"); /* without tCl only for the k_output_values */
     fc.set("sd_anisotropies", "yes");
     fc.set("gauge", newtonian == 1 ? "newtonian" : "synchronous");
     fc.set("k_output_values", "0.0005, 0.01, 0.1, 0.3");
+    fc.set("l_max_g",
+           "25"); /* as sd_l_max: with 12 the photons themselves are not converged at the end */
+    fc.set("l_max_pol_g", "25");
+    fc.set("l_max_scalars", "100");
     if (key != nullptr) {
       fc.set("sd_only_exotic", "yes");
       fc.set(key, value);
+      if (lifetime != nullptr) {
+        fc.set("decay_lifetime", lifetime);
+      }
     }
     Cosmology cosmo(fc);
     tables[newtonian] = cosmo.GetPerturbationsModule()->GetDistortionTables();
@@ -227,6 +241,7 @@ void CheckDarkHeat() {
   average.amplitudes.assign(rows, std::vector<double>(Basis().size(), 0.));
   average.heat.assign(rows, 1e-5);
   average.heat_dark.assign(rows, 2e-5); /* as annihilation */
+  average.heat_time.assign(rows, 0.);
 
   const double k     = 1e-9;
   const double delta = 0.01;
@@ -248,7 +263,8 @@ void CheckDarkHeat() {
                          .metric_euler      = 0.,
                          .metric_shear      = 0.,
                          .expansion         = 2.,
-                         .delta_dark        = dense * delta});
+                         .delta_dark        = dense * delta,
+                         .time_dark         = 0.});
     }
     const DistortionHierarchy hierarchy(Basis(), average, 4);
     energies[dense] = Basis().Energy(hierarchy.Evolve(k, 0., drivers).back().monopole);
@@ -262,11 +278,13 @@ void CheckDarkHeat() {
    that of CDM. */
 void CheckDarkMatter(const char* key, const char* value, double power) {
   FileContent fc = Quiet();
-  fc.set("output", "tCl, Sd");
+  fc.set("output", "mTk, Sd");
   fc.set("sd_only_exotic", "yes");
   fc.set(key, value);
   fc.set("sd_anisotropies", "yes");
   fc.set("k_output_values", "0.1");
+  fc.set("P_k_max_1/Mpc", "0.01");
+  fc.set("gauge", "newtonian"); /* the one that GetPerturbationTables gives */
   Cosmology cosmo(fc);
   const auto average = cosmo.GetDistortionsModule()->AverageForAnisotropies(Basis());
   assert(average.amplitudes.back()[FrequencyHierarchy::index_G] == 0.); /* T_cmb is today's */
@@ -285,13 +303,104 @@ void CheckDarkMatter(const char* key, const char* value, double power) {
   const double at          = ours.column("tau [Mpc]")[i];
   const size_t after       = std::ranges::upper_bound(tau, at) - tau.begin();
   assert(after > 0 && after < tau.size());
-  const double f        = (at - tau[after - 1]) / (tau[after] - tau[after - 1]);
-  const double expected = (1. - f) * delta[after - 1] + f * delta[after];
+  /* it grows as a power of tau */
+  const double f        = std::log(at / tau[after - 1]) / std::log(tau[after] / tau[after - 1]);
+  const double expected = delta[after - 1] * std::pow(delta[after] / delta[after - 1], f);
   std::printf("%s: density of the dark matter %.4f, CDM %.4f\n",
               key,
               ours.column("delta_dark")[i],
               expected);
-  assert(std::fabs(ours.column("delta_dark")[i] / expected - 1.) < 1e-2);
+  assert(std::fabs(ours.column("delta_dark")[i] / expected - 1.) < 1e-3);
+}
+
+/* Heat that comes long before today leaves numbers that underflow. And decays and annihilation
+   together respond to the dark matter as each does by itself. */
+void CheckMixedHeat() {
+  auto average = [](const char* annihilation, const char* decay, const char* lifetime) {
+    FileContent fc = Quiet();
+    fc.set("output", "Sd");
+    fc.set("sd_only_exotic", "yes");
+    fc.set("annihilation", annihilation);
+    fc.set("decay", decay);
+    if (*lifetime != '0') {
+      fc.set("decay_lifetime", lifetime);
+    }
+    return Cosmology(fc).GetDistortionsModule()->AverageForAnisotropies(Basis());
+  };
+  for (const char* lifetime : {"1e7", "1e8", "1e9"}) {
+    const auto decay = average("1e-6", "1e-20", lifetime);
+    for (size_t row = 0; row < decay.heat.size(); row++) {
+      assert(std::isfinite(decay.heat[row] + decay.heat_dark[row] + decay.heat_time[row]));
+    }
+  }
+  const auto annihilation = average("1e-7", "0", "0");
+  const auto decay        = average("0", "1e-25", "3e12");
+  const auto both         = average("1e-7", "1e-25", "3e12");
+  /* the ionisation, and so the share that becomes heat, is not the same after recombination */
+  for (size_t row = 0; row < both.heat.size() && both.lnz_start - row * both.dlnz > 7.6; row++) {
+    auto check = [&](double sum, double one, double other) {
+      assert(std::fabs(sum - one - other) < 1e-3 * sum + 1e-30);
+    };
+    check(both.heat[row], annihilation.heat[row], decay.heat[row]);
+    check(both.heat_dark[row], annihilation.heat_dark[row], decay.heat_dark[row]);
+    check(both.heat_time[row], annihilation.heat_time[row], decay.heat_time[row]);
+  }
+}
+
+/* The C_l with mu and y cannot depend on the gauge, and the spectra without them do not change. */
+struct Scenario {
+  const char* what;
+  std::vector<std::pair<std::string, std::string>> input;
+  double gauge_tolerance;
+  double tolerance;
+  /* D_l at l = 220, of this code with sd_l_max = 60, sd_sampling_stepsize = 0.01 and
+     sd_z_size = 3000 */
+  std::vector<std::pair<std::string, double>> expected;
+};
+
+void CheckSpectra(const Scenario& scenario) {
+  const char* what    = scenario.what;
+  constexpr int l_max = 300;
+  std::map<std::string, std::vector<double>> cl[3];
+  for (const int run : {0, 1, 2}) { /* synchronous, Newtonian, and without the anisotropies */
+    FileContent fc = Quiet();
+    fc.set("output", "tCl, pCl, Sd");
+    fc.set("l_max_scalars", std::to_string(l_max));
+    fc.set("gauge", run == 1 ? "newtonian" : "synchronous");
+    fc.set("sd_anisotropies", run == 2 ? "no" : "yes");
+    for (const auto& [key, value] : scenario.input) {
+      fc.set(key, value);
+    }
+    cl[run] = Cosmology(fc).GetSpectraModule()->cl_output(l_max);
+  }
+  for (const std::string name : {"tt", "ee", "te", "tmu", "ty", "emu", "ey", "mumu", "muy", "yy"}) {
+    const bool distorted = name.contains("mu") || name.contains("y");
+    assert(cl[2].contains(name) != distorted);
+    double largest = 0.;
+    double gauge   = 0.;
+    double without = 0.;
+    for (int l = 2; l <= l_max; l++) {
+      const double weight = l * (l + 1.);
+      const double value  = cl[0].at(name)[l];
+      largest             = std::max(largest, weight * std::fabs(value));
+      gauge               = std::max(gauge, weight * std::fabs(cl[1].at(name)[l] - value));
+      if (!distorted) {
+        without = std::max(without, weight * std::fabs(cl[2].at(name)[l] - value));
+      }
+    }
+    std::printf("%s, %s: gauges agree to %.1e, and with no distortion to %.1e\n",
+                what,
+                name.c_str(),
+                gauge / largest,
+                without / largest);
+    assert(gauge < scenario.gauge_tolerance * largest);
+    assert(without < 2e-4 * largest);
+  }
+  for (const auto& [name, expected] : scenario.expected) {
+    const double D_220 = 220. * 221. / (2. * _PI_) * cl[0].at(name)[220];
+    std::printf("%s, %s: D_220 is %.4e, expected %.4e\n", what, name.c_str(), D_220, expected);
+    assert(std::fabs(D_220 / expected - 1.) < scenario.tolerance);
+  }
 }
 
 /* What the initial conditions, the order of the modules and the dark matter do not allow. */
@@ -299,6 +408,7 @@ void CheckRefused() {
   for (const auto& [key, value, reason] : {std::tuple{"ic", "ad,cdi", "adiabatic"},
                                            std::tuple{"sigma8", "0.8", "before the perturbations"},
                                            std::tuple{"modes", "t", "scalar"},
+                                           std::tuple{"temperature contributions", "tsw", "split"},
                                            std::tuple{"k_output_values", "", "k_output_values"}}) {
     FileContent fc = Quiet();
     fc.set("output", "tCl, Sd");
@@ -306,7 +416,7 @@ void CheckRefused() {
     fc.set("annihilation", "1e-6");
     fc.set("sd_anisotropies", "yes");
     if (*value == '\0') {
-      fc.set("ic", "ad");
+      fc.set("output", "mPk, Sd"); /* neither spectra nor wavenumbers */
     }
     else {
       fc.set("k_output_values", "0.01");
@@ -344,7 +454,32 @@ int main() {
   CheckDarkMatter("annihilation", "1e-6", 2.);
   CheckInCosmology("LambdaCDM", nullptr, nullptr);
   CheckInCosmology("decay", "decay", "1e-25");
+  CheckInCosmology("decay with a lifetime", "decay", "1e-22", "1e11");
   CheckInCosmology("annihilation", "annihilation", "1e-6");
+  CheckMixedHeat();
+  CheckSpectra({"LambdaCDM",
+                {},
+                5e-4,
+                2e-3,
+                {{"tmu", -6.127e-17},
+                 {"ty", 2.403e-17},
+                 {"emu", -1.430e-19},
+                 {"ey", 6.547e-20},
+                 {"mumu", 4.990e-24},
+                 {"muy", -1.956e-24},
+                 {"yy", 7.684e-25}}});
+  CheckSpectra({"decay with a lifetime",
+                {{"sd_only_exotic", "yes"}, {"decay", "1e-20"}, {"decay_lifetime", "1e10"}},
+                5e-4,
+                1e-3,
+                {{"tmu", -2.168e-20}, {"ty", 8.606e-21}, {"emu", -4.981e-23}, {"ey", 2.025e-23}}});
+  /* heat until the end: fine time steps and a long hierarchy */
+  CheckSpectra({"decay for ever",
+                {{"sd_only_exotic", "yes"}, {"decay", "1e-25"}},
+                1e-2,
+                2e-2,
+                {{"tmu", -1.319e-20}, {"ty", 1.585e-20}, {"ey", 3.284e-23}, {"muy", -1.819e-29}}});
+  CheckSpectra({"curved", {{"Omega_k", "0.05"}}, 5e-4, 1., {}});
   CheckLocalPatch(3e4, 5e3, 5e-5);
   CheckLocalPatch(1.5e5, 1e4, 5e-5);
   CheckLocalPatch(3e5, 2e4, 5e-5);

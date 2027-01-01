@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cassert>
 #include <iterator>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -63,11 +64,19 @@ PerturbationsModule::PerturbationsModule(InputModulePtr input_module,
                         thermodynamics_module_->Omega0_dm_);
     }
     FrequencyHierarchy basis(ppr->sd_hierarchy_file);
-    DistortionHierarchy::Average average = distortions_module->AverageForAnisotropies(basis);
-    distortion_hierarchy_                = std::make_unique<DistortionHierarchy>(std::move(basis),
-                                                                                 std::move(average),
-                                                                                 ppr->l_max_g,
-                                                                                 pba->K);
+    DistortionHierarchy::Average average   = distortions_module->AverageForAnisotropies(basis);
+    DistortionsModule::Projection channels = distortions_module->ProjectOnChannels(basis);
+    distortion_observables_[0].share       = std::move(channels.mu);
+    distortion_observables_[1].share       = std::move(channels.y);
+    distortion_hierarchy_              = std::make_unique<DistortionHierarchy>(std::move(basis),
+                                                                               std::move(average),
+                                                                               ppr->sd_l_max,
+                                                                               pba->K);
+    const std::vector<double> response = distortion_hierarchy_->FinalResponse();
+    for (DistortionObservable& observable : distortion_observables_) {
+      observable.response =
+          std::inner_product(response.begin(), response.end(), observable.share.begin(), 0.);
+    }
   }
   perturb_init();
 }
@@ -981,6 +990,9 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
       index_type = index_type_common;
       class_define_index(index_tp_t0_, has_source_t_, index_type, 1);
       class_define_index(index_tp_t1_, has_source_t_, index_type, 1);
+      has_source_sd_ = has_source_t_ && (distortion_hierarchy_ != nullptr);
+      class_define_index(index_tp_sd_mu_, has_source_sd_, index_type, 3);
+      class_define_index(index_tp_sd_y_, has_source_sd_, index_type, 3);
       class_define_index(index_tp_delta_m_, has_source_delta_m_, index_type, 1);
       class_define_index(index_tp_delta_cb_, has_source_delta_cb_, index_type, 1);
       class_define_index(index_tp_delta_tot_, has_source_delta_tot_, index_type, 1);
@@ -1080,6 +1092,10 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
              "The precision parameter perturbations_sampling_boost_above_age_fraction should be "
              "between 0 and 1, not %e",
              ppr->perturbations_sampling_boost_above_age_fraction);
+
+  class_test(distortion_hierarchy_ && !(ppr->sd_sampling_stepsize > 0.),
+             "sd_sampling_stepsize should be positive, not %g",
+             ppr->sd_sampling_stepsize);
 
   /** - allocate background/thermodynamics vectors */
 
@@ -1234,7 +1250,13 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
                "infinite loop",
                ppr->perturb_sampling_stepsize * timescale_source);
 
-    tau = tau + ppr->perturb_sampling_stepsize * timescale_source;
+    /* the heat is a source far from the last scattering, which oscillates with the Bessel functions */
+    double stepsize = ppr->perturb_sampling_stepsize;
+    if (distortion_hierarchy_ &&
+        pvecback[background_module_->index_bg_a_] * (1. + ppr->sd_z_min_anisotropies) < 1.) {
+      stepsize = std::min(stepsize, ppr->sd_sampling_stepsize);
+    }
+    tau = tau + stepsize * timescale_source;
     tau_sampling_.push_back(tau);
   }
 
@@ -1723,7 +1745,9 @@ void PerturbationsModule::perturb_solve(int index_md,
   /** - the distortions follow from the other perturbations: record those until the photons
       stream freely, and solve for the distortions at the end */
 
-  const bool with_distortions = distortion_hierarchy_ && _scalars_ && ppw->index_ikout >= 0;
+  const bool distortion_source = has_source_sd_ && _scalars_ && index_k < k_size_cl_[index_md];
+  const bool with_distortions  = distortion_hierarchy_ && _scalars_ &&
+                                 (distortion_source || ppw->index_ikout >= 0);
   std::vector<double> sampling;
   std::vector<DistortionHierarchy::Driver> drivers;
   std::vector<double> dy_drivers;
@@ -1863,10 +1887,17 @@ void PerturbationsModule::perturb_solve(int index_md,
   }
 
   if (with_distortions) {
-    StoreDistortions(ppw->index_ikout,
-                     drivers,
-                     distortion_hierarchy_->Evolve(k, theta_g_start / (3. * k), drivers),
-                     tau_streaming);
+    const int drivers_per_step = std::max(1,
+                                          static_cast<int>(lround(ppr->perturb_sampling_stepsize /
+                                                                  ppr->sd_sampling_stepsize)));
+    const auto distortions =
+        distortion_hierarchy_->Evolve(k, theta_g_start / (3. * k), drivers, drivers_per_step);
+    if (distortion_source) {
+      DistortionSources(index_ic, index_k, drivers, distortions);
+    }
+    if (ppw->index_ikout >= 0) {
+      StoreDistortions(ppw->index_ikout, drivers, distortions, tau_streaming);
+    }
   }
 
   /** - complete the N-body-gauge gamma source. The stored k2gamma_Nb still
@@ -1915,8 +1946,13 @@ DistortionHierarchy::Driver PerturbationsModule::DistortionDriver(
   perturb_derivs(tau, y, dy.data(), pppaw);
   const PerturbScalarContext& ctx = ppw->scalar_ctx;
   double delta_dark               = 0.;
+  double time_dark                = 0.;
   if (resolved_.cdm != nullptr) {
-    delta_dark = y[static_cast<const CDMSpecies::PerturbLayout&>(*ppw->pv->cdm_layout).idx_delta];
+    const auto& cdm = static_cast<const CDMSpecies::PerturbLayout&>(*ppw->pv->cdm_layout);
+    delta_dark      = y[cdm.idx_delta];
+    if (ppt->gauge == possible_gauges::newtonian) { /* CDM is at rest in the synchronous gauge */
+      time_dark = y[cdm.idx_theta] / (ctx.k * ctx.k);
+    }
   }
   const double dkappa  = ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_];
   const double ddkappa = ppw->pvecthermo[thermodynamics_module_->index_th_ddkappa_];
@@ -1933,20 +1969,21 @@ DistortionHierarchy::Driver PerturbationsModule::DistortionDriver(
           .metric_shear      = ctx.metric_shear,
           .expansion  = -ppw->pvecback[background_module_->index_bg_H_prime_] /
                         (ctx.a_prime_over_a * ppw->pvecback[background_module_->index_bg_H_]),
-          .delta_dark = delta_dark};
+          .delta_dark = delta_dark,
+          .time_dark  = time_dark};
 }
 
 std::vector<double> PerturbationsModule::DistortionSampling(double k,
                                                             double tau_start,
                                                             double tau_end) const {
   /* steps of a fraction of tau, and of the phase of the acoustic oscillations */
-  constexpr double kMaxGrowth = 0.05;
   std::vector<double> sampling;
-  double tau = tau_start * (1. + 1e-3 * kMaxGrowth);
+  double tau = tau_start * (1. + 1e-3 * DistortionHierarchy::kMaxGrowth);
   auto next  = std::ranges::upper_bound(tau_sampling_, tau);
   sampling.push_back(tau);
   while (next != tau_sampling_.end()) {
-    const double step = std::min(kMaxGrowth * tau, DistortionHierarchy::kMaxPhase / k);
+    const double step = std::min(DistortionHierarchy::kMaxGrowth * tau,
+                                 DistortionHierarchy::kMaxPhase / k);
     /* beyond the end only the times of the sources, and no step much shorter than the others */
     if (tau >= tau_end || tau + 1.2 * step >= *next) {
       tau = *next;
@@ -1958,6 +1995,64 @@ std::vector<double> PerturbationsModule::DistortionSampling(double k,
     sampling.push_back(tau);
   }
   return sampling;
+}
+
+void PerturbationsModule::DistortionSources(
+    int index_ic,
+    int index_k,
+    const std::vector<DistortionHierarchy::Driver>& drivers,
+    const std::vector<DistortionHierarchy::Multipoles>& distortions) {
+  const int index_md                        = index_md_scalars_;
+  const std::array<int, 3> temperature      = {index_tp_t0_, index_tp_t1_, index_tp_t2_};
+  const std::array<int, 2> first_of_sources = {index_tp_sd_mu_, index_tp_sd_y_};
+
+  std::vector<double> pvecback(background_module_->bg_size_normal_);
+  std::vector<double> pvecthermo(thermodynamics_module_->th_size_);
+  int last_index_back   = 0;
+  int last_index_thermo = 0;
+  size_t record         = 0;
+  for (int index_tau = 0; index_tau < tau_size_; index_tau++) {
+    while (record < drivers.size() && drivers[record].tau < tau_sampling_[index_tau]) {
+      record++;
+    }
+    /* once the photons stream freely nothing is left beside the response to the temperature */
+    const bool recorded = record < drivers.size() &&
+                          drivers[record].tau == tau_sampling_[index_tau];
+    double transparency = 0.;
+    if (recorded) {
+      background_module_->background_at_tau(tau_sampling_[index_tau],
+                                            pba->normal_info,
+                                            pba->inter_normal,
+                                            &last_index_back,
+                                            pvecback.data());
+      thermodynamics_module_->thermodynamics_at_z(expm1(drivers[record].lnz),
+                                                  thermodynamics_module_->inter_normal_,
+                                                  &last_index_thermo,
+                                                  pvecback.data(),
+                                                  pvecthermo.data());
+      transparency = pvecthermo[thermodynamics_module_->index_th_exp_m_kappa_];
+    }
+    for (size_t which = 0; which < distortion_observables_.size(); which++) {
+      const DistortionObservable& observable = distortion_observables_[which];
+      for (int part = 0; part < 3; part++) {
+        double source = observable.response *
+                        sources_[index_md][index_ic * tp_size_[index_md] + temperature[part]]
+                                [index_tau * k_size_[index_md] + index_k];
+        if (recorded) {
+          const std::vector<double>& remainder = distortions[record].remainder[part];
+          source +=
+              transparency *
+              std::inner_product(remainder.begin(), remainder.end(), observable.share.begin(), 0.);
+        }
+        SetSourceValue(index_md,
+                       index_ic,
+                       first_of_sources[which] + part,
+                       index_tau,
+                       index_k,
+                       source);
+      }
+    }
+  }
 }
 
 void PerturbationsModule::StoreDistortions(

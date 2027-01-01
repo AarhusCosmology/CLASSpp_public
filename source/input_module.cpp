@@ -1380,6 +1380,9 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   }
 
   pth->decay = pfc->get_or("decay", pth->decay);
+  if (pth->decay > 0.) {
+    pth->decay_lifetime = pfc->get_or("decay_lifetime", pth->decay_lifetime);
+  }
 
   if ((pth->annihilation > 0.) || (pth->decay > 0.)) {
     pth->has_on_the_spot = pfc->get_yes_no("on the spot").value_or(pth->has_on_the_spot);
@@ -2514,6 +2517,12 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                          ppt->has_nid || ppt->has_niv),
                     "The anisotropies of the distortions (sd_anisotropies = yes) are coded for "
                     "scalar modes with adiabatic initial conditions only.");
+  class_test_severe(distortions_.anisotropies &&
+                        (ppt->switch_sw * ppt->switch_eisw * ppt->switch_lisw * ppt->switch_dop *
+                             ppt->switch_pol ==
+                         0),
+                    "The anisotropies of the distortions (sd_anisotropies = yes) cannot be split "
+                    "into parts: leave out 'temperature contributions'.");
   class_test_severe(distortions_.anisotropies && (ppm->sigma8 > 0.),
                     "The anisotropies of the distortions (sd_anisotropies = yes) need the average "
                     "distortion, and with it A_s, before the perturbations, while sigma8 or S8 "
@@ -2648,10 +2657,10 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
     pop->write_perturbations = true;
   }
-  class_test_severe(distortions_.anisotropies && (ppt->k_output_values_num == 0),
-                    "The anisotropies of the distortions (sd_anisotropies = yes) are computed for "
-                    "the "
-                    "wavenumbers in k_output_values, and there are none.");
+  class_test_severe(
+      distortions_.anisotropies && !ppt->has_cl_cmb_temperature && (ppt->k_output_values_num == 0),
+      "The anisotropies of the distortions (sd_anisotropies = yes) need the temperature "
+      "(tCl in 'output') for their spectra, or k_output_values.");
 
   /** - (i.4.) shall we write primordial spectra in a file? */
 
@@ -2814,6 +2823,8 @@ void precision::parse(const FileContent& fc) {
   read(fc, "sd_hierarchy_file", sd_hierarchy_file);
   read(fc, "sd_z_min", sd_z_min);
   read(fc, "sd_z_min_anisotropies", sd_z_min_anisotropies);
+  read(fc, "sd_sampling_stepsize", sd_sampling_stepsize);
+  read(fc, "sd_l_max", sd_l_max);
   read(fc, "sd_z_max", sd_z_max);
   read(fc, "sd_z_size", sd_z_size);
   read(fc, "k_min_acc_diss", k_min_acc_diss);

@@ -37,7 +37,14 @@ std::map<std::string, int> SpectraModule::cl_output_index_map() const {
                                        std::pair{"bb", index_ct_bb_},
                                        std::pair{"pp", index_ct_pp_},
                                        std::pair{"tp", index_ct_tp_},
-                                       std::pair{"ep", index_ct_ep_}}) {
+                                       std::pair{"ep", index_ct_ep_},
+                                       std::pair{"tmu", index_ct_tmu_},
+                                       std::pair{"ty", index_ct_ty_},
+                                       std::pair{"emu", index_ct_emu_},
+                                       std::pair{"ey", index_ct_ey_},
+                                       std::pair{"mumu", index_ct_mumu_},
+                                       std::pair{"muy", index_ct_muy_},
+                                       std::pair{"yy", index_ct_yy_}}) {
     if (index_ct >= 0) { /* an absent type has index -1 */
       index_map[name] = index_ct;
     }
@@ -258,6 +265,14 @@ void SpectraModule::spectra_indices() {
   class_define_index(index_ct_tp_, has_tp_, index_ct, 1);
   has_ep_ = polarization && scalar_lcmb;
   class_define_index(index_ct_ep_, has_ep_, index_ct, 1);
+  has_sd_ = perturbations_module_->has_source_sd_;
+  class_define_index(index_ct_tmu_, has_sd_, index_ct, 1);
+  class_define_index(index_ct_ty_, has_sd_, index_ct, 1);
+  class_define_index(index_ct_emu_, has_sd_ && polarization, index_ct, 1);
+  class_define_index(index_ct_ey_, has_sd_ && polarization, index_ct, 1);
+  class_define_index(index_ct_mumu_, has_sd_, index_ct, 1);
+  class_define_index(index_ct_muy_, has_sd_, index_ct, 1);
+  class_define_index(index_ct_yy_, has_sd_, index_ct, 1);
   has_dd_ = scalar_density;
   class_define_index(index_ct_dd_, has_dd_, index_ct, num_pairs);
   has_pd_ = scalar_lcmb && scalar_density;
@@ -290,8 +305,19 @@ void SpectraModule::spectra_indices() {
   };
   if (ppt->has_scalars) {
     const int index_md = perturbations_module_->index_md_scalars_;
-    for (const int index_cmb :
-         {index_ct_tt_, index_ct_ee_, index_ct_te_, index_ct_pp_, index_ct_tp_, index_ct_ep_}) {
+    for (const int index_cmb : {index_ct_tt_,
+                                index_ct_ee_,
+                                index_ct_te_,
+                                index_ct_pp_,
+                                index_ct_tp_,
+                                index_ct_ep_,
+                                index_ct_tmu_,
+                                index_ct_ty_,
+                                index_ct_emu_,
+                                index_ct_ey_,
+                                index_ct_mumu_,
+                                index_ct_muy_,
+                                index_ct_yy_}) {
       set_l_max(index_md, index_cmb, 1, ppt->l_scalar_max);
     }
     set_l_max(index_md, index_ct_dd_, num_pairs, ppt->l_lss_max);
@@ -444,7 +470,16 @@ void SpectraModule::spectra_cls() {
     if (scalars || vectors) {
       const std::vector<int> types =
           vectors ? std::vector<int>{index_ct_tt_, index_ct_ee_, index_ct_te_, index_ct_bb_}
-                  : std::vector<int>{index_ct_tt_, index_ct_ee_, index_ct_te_};
+                  : std::vector<int>{index_ct_tt_,
+                                     index_ct_ee_,
+                                     index_ct_te_,
+                                     index_ct_tmu_,
+                                     index_ct_ty_,
+                                     index_ct_emu_,
+                                     index_ct_ey_,
+                                     index_ct_mumu_,
+                                     index_ct_muy_,
+                                     index_ct_yy_};
       for (int index_ic1_ic2 = 0; index_ic1_ic2 < ic_ic_size_[index_md]; index_ic1_ic2++) {
         for (const int index_ct : types) {
           if ((index_ct < 0) || !is_non_zero_[index_md][index_ic1_ic2]) {
@@ -636,6 +671,23 @@ void SpectraModule::spectra_compute_cl(int index_md,
     /* types that only scalars have */
     const int p    = ptra.index_tt_lcmb_;
     const int lens = ptra.index_tt_lensing_;
+
+    if (has_sd_) {
+      auto cross = [&](int a, int b) {
+        return symmetrized(transfer_ic1[a], transfer_ic2[a], transfer_ic1[b], transfer_ic2[b]);
+      };
+      const int mu              = ptra.index_tt_sd_mu_;
+      const int y               = ptra.index_tt_sd_y_;
+      integrand[index_ct_tmu_]  = cross(t, mu);
+      integrand[index_ct_ty_]   = cross(t, y);
+      integrand[index_ct_mumu_] = cross(mu, mu);
+      integrand[index_ct_muy_]  = cross(mu, y);
+      integrand[index_ct_yy_]   = cross(y, y);
+      if (has_ee_) {
+        integrand[index_ct_emu_] = cross(e, mu);
+        integrand[index_ct_ey_]  = cross(e, y);
+      }
+    }
 
     if (has_pp_) {
       integrand[index_ct_pp_] = correlation(transfer_ic1[p], transfer_ic2[p]);

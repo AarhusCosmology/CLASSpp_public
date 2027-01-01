@@ -49,6 +49,11 @@ class ThermodynamicsModule : public BaseModule {
                            const double* pvecback,
                            double* pvecthermo) const;
   double thermodynamics_onthespot_energy_injection(double z) const;
+  /** Its two parts, from the annihilation and from the decay of dark matter. */
+  double AnnihilationInjection(double z) const;
+  double DecayInjection(double z) const;
+  /** Energy density in J/m^3 of the cold matter other than the baryons. */
+  double DarkMatterEnergyToday() const;
 
   double tau_ini_ =
       0.0; /**< initial conformal time at which thermodynamical variables have been be integrated */

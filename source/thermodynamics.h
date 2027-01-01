@@ -188,6 +188,9 @@ struct thermo {
       true; /**< flag to specify if we want to use the on-the-spot approximation **/
 
   double decay = 0.; /**< parameter describing CDM decay (f/tau, see e.g. 1109.6322)*/
+  double decay_lifetime =
+      0.; /**< tau in s of the fraction f that decays: its density goes as exp(-t/tau). 0: for ever. The
+           loss of matter is neglected */
 
   double annihilation_variation = 0.; /**< if this parameter is non-zero,
 				     the function F(z)=(f <sigma*v> /

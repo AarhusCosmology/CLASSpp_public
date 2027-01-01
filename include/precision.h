@@ -239,8 +239,13 @@ struct precision {
   double sd_z_min               = 1.02e3; /**< last redshift at which heat counts */
   /** The same for the anisotropies, where the heat ends smoothly over the last e-fold. */
   double sd_z_min_anisotropies = 100.;
-  double sd_z_max              = 5.e6; /**< first one; heat from before it only changes T_cmb */
-  int sd_z_size                = 1000; /**< number of redshifts, uniform in ln(1+z) */
+  /** perturb_sampling_stepsize while there is heat, for the anisotropies. */
+  double sd_sampling_stepsize = 0.02;
+  /** Last multipole of the distortions. They are followed while there is heat, also when the photons
+   *  stream freely, where l_max_g = 12 would be too few. */
+  int sd_l_max           = 25;
+  double sd_z_max        = 5.e6; /**< first one; heat from before it only changes T_cmb */
+  int sd_z_size          = 1000; /**< number of redshifts, uniform in ln(1+z) */
   double k_min_acc_diss  = 0.12; /**< smallest k of the acoustic waves that dissipate, 1/Mpc */
   double k_max_acc_diss  = 2.e5; /**< largest one; k_D at sd_z_max is 4e4 */
   double sd_k_per_decade = 50.;  /**< steps of the integral over k */

@@ -775,6 +775,12 @@ FILE* OutputModule::output_open_cl_file(const std::string& name,
                      "potential.\n");
     }
 
+    if (spectra_module_->has_sd_) {
+      fprintf(clfile,
+              "# -> for the spectral distortions (mu, y), nothing is lensed%s.\n",
+              camb ? ", and those with T and E are in muK" : "");
+    }
+
     if (spectra_module_->has_ll_) {
       fprintf(clfile,
               "# -> for galaxy lensing (lens[i]), these are C_l^phi-phi for the lensing "
@@ -810,6 +816,14 @@ FILE* OutputModule::output_open_cl_file(const std::string& name,
     }
 
     /** - Next deal with entries that are independent of format type */
+
+    class_fprintf_columntitle(clfile, "Tmu", spectra_module_->index_ct_tmu_ >= 0, colnum);
+    class_fprintf_columntitle(clfile, "Ty", spectra_module_->index_ct_ty_ >= 0, colnum);
+    class_fprintf_columntitle(clfile, "Emu", spectra_module_->index_ct_emu_ >= 0, colnum);
+    class_fprintf_columntitle(clfile, "Ey", spectra_module_->index_ct_ey_ >= 0, colnum);
+    class_fprintf_columntitle(clfile, "mumu", spectra_module_->index_ct_mumu_ >= 0, colnum);
+    class_fprintf_columntitle(clfile, "muy", spectra_module_->index_ct_muy_ >= 0, colnum);
+    class_fprintf_columntitle(clfile, "yy", spectra_module_->index_ct_yy_ >= 0, colnum);
 
     for (const std::string& title : spectra_module_->binned_cl_names()) {
       class_fprintf_columntitle(clfile, title.c_str(), true, colnum);
@@ -857,6 +871,16 @@ void OutputModule::output_one_line_of_cl(
     write(spectra.index_ct_pp_, lcmb_factor);
     write(spectra.index_ct_tp_, cross_factor);
     write(spectra.index_ct_ep_, cross_factor);
+    /* mu and y have no unit */
+    for (const int index : {spectra.index_ct_tmu_,
+                            spectra.index_ct_ty_,
+                            spectra.index_ct_emu_,
+                            spectra.index_ct_ey_}) {
+      write(index, factor * pba->T_cmb * 1.e6);
+    }
+    for (const int index : {spectra.index_ct_mumu_, spectra.index_ct_muy_, spectra.index_ct_yy_}) {
+      write(index, factor);
+    }
 
     /* the remaining (if any) entries follow the CMB types */
     index_ct = spectra.ct_size_ - static_cast<int>(spectra.binned_cl_names().size());

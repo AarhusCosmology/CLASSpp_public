@@ -27,7 +27,8 @@ constexpr std::array kSplined = {&Driver::lnz,
                                  &Driver::metric_euler,
                                  &Driver::metric_shear,
                                  &Driver::expansion,
-                                 &Driver::delta_dark};
+                                 &Driver::delta_dark,
+                                 &Driver::time_dark};
 
 class SplinedDrivers {
  public:
@@ -48,16 +49,20 @@ class SplinedDrivers {
                              second_.data(),
                              _SPLINE_EST_DERIV_);
   }
-  /** At the fraction b of the interval after driver i. */
-  Driver At(size_t i, double b) const {
+  /** At the time tau, in the interval after driver i or a later one. */
+  Driver At(size_t i, double tau) const {
+    while (i + 2 < drivers_.size() && tau > drivers_[i + 1].tau) {
+      i++;
+    }
     const Driver& from = drivers_[i];
     const Driver& to   = drivers_[i + 1];
     const double h     = to.tau - from.tau;
+    const double b     = (tau - from.tau) / h;
     const double a     = 1. - b;
     const double c     = (a * a * a - a) * h * h / 6.;
     const double d     = (b * b * b - b) * h * h / 6.;
     Driver result;
-    result.tau = from.tau + b * h;
+    result.tau = tau;
     for (size_t j = 0; j < kSplined.size(); j++) {
       result.*kSplined[j] = a * from.*kSplined[j] + b * to.*kSplined[j] +
                             c * second_[i * kSplined.size() + j] +
@@ -213,7 +218,8 @@ DistortionHierarchy::DistortionHierarchy(FrequencyHierarchy basis,
   class_test_severe(l_max < 4, "the distortions need l_max >= 4, not %d", l_max);
   class_test_severe(average_.amplitudes.size() < 2 ||
                         average_.heat.size() != average_.amplitudes.size() ||
-                        average_.heat_dark.size() != average_.amplitudes.size(),
+                        average_.heat_dark.size() != average_.amplitudes.size() ||
+                        average_.heat_time.size() != average_.amplitudes.size(),
                     "the average distortion needs amplitudes and heat at two or more times");
   const int n                    = size_;
   const std::vector<double>& M_B = basis_.Boost();
@@ -292,15 +298,60 @@ DistortionHierarchy::Heat DistortionHierarchy::Interpolate(double lnz,
   };
   return {.average = a * average_.heat[from] + b * average_.heat[from + 1],
           .slope   = a * slope(from) + b * slope(from + 1),
-          .dark    = a * average_.heat_dark[from] + b * average_.heat_dark[from + 1]};
+          .dark    = a * average_.heat_dark[from] + b * average_.heat_dark[from + 1],
+          .time    = a * average_.heat_time[from] + b * average_.heat_time[from + 1]};
+}
+
+std::vector<double> DistortionHierarchy::FinalResponse() const {
+  std::vector<double> final(size_);
+  for (int i = 0; i < size_; i++) {
+    final[i] = table_[table_.size() - size_ + i].boosted;
+  }
+  return final;
+}
+
+std::array<std::vector<double>, 3> DistortionHierarchy::Gains(double k,
+                                                              double s_2,
+                                                              const Driver& at,
+                                                              const std::vector<Response>& response,
+                                                              const Heat& average_heat) const {
+  const double heat = average_heat.average * at.aH;
+  /* Per proper time and volume the heat goes as rho_g H times `average`. The dark matter changes it
+     by its density and by its clock, and the temperature by Theta_0 times what is left of its
+     derivative: an adiabatic shift in time changes ln rho_dark by three times as much as ln T. */
+  const double heat_1 =
+      at.aH * (at.delta_dark * average_heat.dark - at.aH * at.time_dark * average_heat.time +
+               at.theta_0 * ((4. + at.expansion) * average_heat.average + average_heat.slope -
+                             3. * average_heat.dark - average_heat.time));
+  const double scattering = at.dkappa * average_.theta_0 * exp(at.lnz);
+  const double psi        = at.metric_euler / (k * k);
+  const double beta       = at.theta_b / k;
+  /* density of free electrons: that of the baryons, and the ionisation as a function of the
+     local temperature (arXiv:2210.15308 leaves it out, far from recombination) */
+  const double electrons = at.delta_b + at.theta_0 * at.ionisation;
+
+  std::array<std::vector<double>, 3> gains;
+  std::ranges::fill(gains, std::vector<double>(size_));
+  for (int i = 0; i < size_; i++) {
+    const Response& r = response[i];
+    gains[0][i]       = -at.metric_continuity / 3. * r.boosted +
+                        scattering * ((electrons + psi) * r.thermal + at.theta_0 * r.thermal_shift);
+    gains[1][i]       = at.metric_euler / (3. * k) * r.boosted -
+                        beta / 3. * (scattering * r.dipole + heat_dipole_[i] * heat * per_heat_);
+    gains[2][i]       = 2. / 15. * s_2 * at.metric_shear * r.boosted;
+  }
+  /* the heat of the patch, which goes into the Y of its own temperature */
+  const int Y      = FrequencyHierarchy::index_Y;
+  gains[0][Y]     += (heat_1 + psi * heat) * per_heat_ - at.theta_0 * heat;
+  gains[0][Y + 1] += at.theta_0 * heat;
+  return gains;
 }
 
 std::vector<DistortionHierarchy::Multipoles> DistortionHierarchy::Evolve(
-    double k, double theta_1, const std::vector<Driver>& drivers) const {
+    double k, double theta_1, const std::vector<Driver>& drivers, int drivers_per_step) const {
   class_test_severe(drivers.size() < 3, "the distortions need drivers at three or more times");
-  const int n   = size_;
-  const int Y   = FrequencyHierarchy::index_Y;
-  const int Y_1 = Y + 1;
+  const int n = size_;
+  const int Y = FrequencyHierarchy::index_Y;
   const SplinedDrivers splined(drivers);
   StreamingOperator streaming(l_max_, n, k, K_);
   const int unknowns = streaming.size() * n;
@@ -324,16 +375,40 @@ std::vector<DistortionHierarchy::Multipoles> DistortionHierarchy::Evolve(
 
   std::vector<Multipoles> history;
   history.reserve(drivers.size());
-  auto store = [&] {
-    Multipoles at{.monopole     = {now.begin(), now.begin() + n},
-                  .dipole       = {now.begin() + n, now.begin() + 2 * n},
-                  .polarisation = std::vector<double>(n)};
+  const std::vector<double> final = FinalResponse();
+  auto store                      = [&](const Driver& at, const std::vector<double>& state) {
+    Multipoles result{.monopole     = {state.begin(), state.begin() + n},
+                      .dipole       = {state.begin() + n, state.begin() + 2 * n},
+                      .polarisation = std::vector<double>(n),
+                      .remainder    = {}};
     for (int i = 0; i < n; i++) {
-      at.polarisation[i] = streaming.Pi(now, i);
+      result.polarisation[i] = streaming.Pi(state, i);
     }
-    history.push_back(std::move(at));
+
+    const Heat heat               = Interpolate(at.lnz, response);
+    result.remainder              = Gains(k, streaming.s(2), at, response, heat);
+    const double theta_z          = average_.theta_0 * exp(at.lnz);
+    const double scattering       = at.dkappa * theta_z;
+    const std::vector<double> M_T = basis_.Thermalisation(theta_z);
+    /* the first amplitude is the temperature, from the same numerical solution */
+    const double temperature  = state[FrequencyHierarchy::index_G];
+    const double polarisation = result.polarisation[FrequencyHierarchy::index_G];
+    auto& [s0, s1, s2]        = result.remainder;
+    for (int i = 0; i < n; i++) {
+      double thermalisation = 0.;
+      for (int j = 0; j < n; j++) {
+        thermalisation += M_T[i * n + j] * state[j];
+      }
+      s0[i] += scattering * thermalisation + final[i] * at.metric_continuity / 3. +
+               at.dkappa * (state[i] - final[i] * temperature);
+      s1[i]  = 3. * (s1[i] - final[i] * at.metric_euler / (3. * k)) +
+               at.dkappa * at.theta_b / k * (response[i].boosted - final[i]);
+      s2[i]  = 5. * (s2[i] - final[i] * 2. / 15. * streaming.s(2) * at.metric_shear) +
+               at.dkappa * (result.polarisation[i] - final[i] * polarisation);
+    }
+    history.push_back(std::move(result));
   };
-  store();
+  store(first, now);
 
   std::array<std::vector<double>, kStages> slopes;
   std::ranges::fill(slopes, std::vector<double>(unknowns));
@@ -342,30 +417,31 @@ std::vector<DistortionHierarchy::Multipoles> DistortionHierarchy::Evolve(
   std::vector<double> mixed(n);
   DenseLu<double> lu(n);
 
-  for (size_t interval = 0; interval + 1 < drivers.size(); interval++) {
-    const double width = drivers[interval + 1].tau - drivers[interval].tau;
-    const int steps    = std::max(1, static_cast<int>(ceil(k * width / kMaxPhase)));
+  std::vector<double> before;
+  std::vector<double> slope_before; /* at the start of a step: none at the first */
+  size_t interval = 0;
+  while (interval + 1 < drivers.size()) {
+    /* one step over several drivers, as far as the phase and the expansion allow */
+    const double from = drivers[interval].tau;
+    const double most = std::min(kMaxPhase / k, kMaxGrowth * from) * (1. + 1e-6);
+    size_t end        = interval + 1;
+    while (!slope_before.empty() && end + 1 < drivers.size() &&
+           end - interval < static_cast<size_t>(drivers_per_step) &&
+           drivers[end + 1].tau - from <= most) {
+      end++;
+    }
+    const double width = drivers[end].tau - from;
+    const int steps    = std::max(1, static_cast<int>(ceil(k * width / (kMaxPhase * (1. + 1e-6)))));
     const double h     = width / steps;
     const double c     = h * kGamma;
+    before             = now;
     for (int step = 0; step < steps; step++) {
       for (int stage = 0; stage < kStages; stage++) {
-        const Driver at         = splined.At(interval, (step + kNodes[stage]) / steps);
+        const Driver at         = splined.At(interval, from + (step + kNodes[stage]) * h);
         const Heat average_heat = Interpolate(at.lnz, response);
-        const double heat       = average_heat.average * at.aH;
-        /* Per proper time and volume the heat goes as rho_g H times `average`. The dark matter
-           density changes it by delta_dark, and the temperature by Theta_0 times what is left of
-           its derivative: an adiabatic shift in time changes ln rho_dark by three times as
-           much as ln T. */
-        const double heat_1  = at.aH * (at.delta_dark * average_heat.dark +
-                                        at.theta_0 * ((4. + at.expansion) * average_heat.average +
-                                                      average_heat.slope - 3. * average_heat.dark));
-        const double theta_z = average_.theta_0 * exp(at.lnz);
+        const double theta_z    = average_.theta_0 * exp(at.lnz);
         const double scattering = at.dkappa * theta_z;
-        const double psi        = at.metric_euler / (k * k);
-        const double beta       = at.theta_b / k;
-        /* density of free electrons: that of the baryons, and the ionisation as a function of the
-           local temperature (arXiv:2210.15308 leaves it out, far from recombination) */
-        const double electrons = at.delta_b + at.theta_0 * at.ionisation;
+        const auto gains        = Gains(k, streaming.s(2), at, response, average_heat);
 
         start = now;
         for (int earlier = 0; earlier < stage; earlier++) {
@@ -376,22 +452,13 @@ std::vector<DistortionHierarchy::Multipoles> DistortionHierarchy::Evolve(
           }
         }
 
-        /* what the average, the metric and the baryons do to l = 0, 1 and 2 */
         next = start;
         for (int i = 0; i < n; i++) {
-          const Response& r        = response[i];
-          const double heat_dipole = heat_dipole_[i] * heat * per_heat_;
-          next[i] += c *
-                     (-at.metric_continuity / 3. * r.boosted +
-                      scattering * ((electrons + psi) * r.thermal + at.theta_0 * r.thermal_shift));
-          next[n + i] += c * (at.metric_euler / (3. * k) * r.boosted +
-                              beta / 3. *
-                                  (at.dkappa * r.boosted - scattering * r.dipole - heat_dipole));
-          next[2 * n + i] += c * 2. / 15. * streaming.s(2) * at.metric_shear * r.boosted;
+          next[i]     += c * gains[0][i];
+          next[n + i] += c *
+                         (gains[1][i] + at.dkappa * at.theta_b / (3. * k) * response[i].boosted);
+          next[2 * n + i] += c * gains[2][i];
         }
-        /* the heat of the patch, which goes into the Y of its own temperature */
-        next[Y]   += c * ((heat_1 + psi * heat) * per_heat_ - at.theta_0 * heat);
-        next[Y_1] += c * at.theta_0 * heat;
 
         streaming.Prepare(c, at.tau, at.dkappa);
         streaming.Solve(next);
@@ -421,7 +488,20 @@ std::vector<DistortionHierarchy::Multipoles> DistortionHierarchy::Evolve(
       }
       now = next; /* the last stage is the end of the step */
     }
-    store();
+    /* in between: the cubic through the states and the slopes at both ends */
+    const std::vector<double>& slope_after = slopes[kStages - 1];
+    for (size_t at = interval + 1; at < end; at++) {
+      const double b = (drivers[at].tau - from) / width;
+      const double a = 1. - b;
+      for (int j = 0; j < unknowns; j++) {
+        next[j] = a * a * (1. + 2. * b) * before[j] + b * b * (1. + 2. * a) * now[j] +
+                  width * a * b * (a * slope_before[j] - b * slope_after[j]);
+      }
+      store(drivers[at], next);
+    }
+    store(drivers[end], now);
+    slope_before = slope_after;
+    interval     = end;
   }
   return history;
 }

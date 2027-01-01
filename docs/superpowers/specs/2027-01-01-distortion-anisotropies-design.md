@@ -1,7 +1,7 @@
 # Anisotropies of the spectral distortions: the frequency hierarchy (2027-01-01)
 
-**Status 2027-01-01:** steps A to C are built (A and B in #613). The average distortion they start from is #612.
-Steps D and E are designed here and not built. This is stage 4 of `2027-01-01-spectral-distortions-design.md`, done before
+**Status 2027-01-01:** steps A to D are built (A and B in #613, C in #614). The average distortion they start from is #612.
+Step E is designed here and not built. This is stage 4 of `2027-01-01-spectral-distortions-design.md`, done before
 stage 3: the better acoustic heat mostly changes y [?], and nothing here waits for it. Evidence tags: [M] measured here,
 [C] the code says so, [P] the literature says so, [?] not checked.
 
@@ -146,9 +146,49 @@ column of the table is the exact form. It matters for heat before
 z ~ 3e5 only. The authors argue for a coefficient of 1 (paper II, appendix C.3; paper IV, section 4) and have not seen ours [?]. Their check, a
 uniform temperature shift without distortions, cannot see the difference: no photons are produced in it.
 
-**Line of sight.** Each observable amplitude gets the sources of the temperature with b0 in place of 1, in the transfer
-types T0, T1 and T2, plus the thermalisation terms in T0 and T1. The amplitudes are first projected onto mu and y over the
-channels of the instrument, as in stage 1, so two or three new types suffice, not 17.
+**Line of sight.** mu and y are fits over the channels of the instrument, as in stage 1, so each is a sum over the amplitudes with fixed
+shares. Long after the heat the average does not change, and an amplitude is b0 times the temperature. So the sources of mu and y are
+
+    b0 x (T0, T1, T2 of the temperature) + e^-kappa x remainder,
+
+where the remainder holds the distortions less b0 times the temperature of the same numerical solution, the change of b0 times the metric
+terms, the thermalisation and the heat. The late ISW effect and the partial integrations of the temperature come for free. Two transfer
+types and seven spectra follow: Tmu, Ty, Emu, Ey, mumu, muy, yy. They are not lensed.
+
+Heat after the last scattering is a source far from it. It needs smaller steps in time (`sd_sampling_stepsize`), and the wavenumbers that
+`transfer_neglect_delta_k_S_*` drops for the temperature: without them mu x T of slow decays was wrong by 58% [M].
+
+**Decays with a lifetime.** `decay_lifetime` lets the density of what decays fall as exp(-t/lifetime). In the synchronous gauge, where CDM is at
+rest, delta_X = delta_cdm. In the Newtonian gauge the clock of the dark matter is ahead by theta_cdm/k^2 in conformal time, and
+delta_X = delta_cdm - a Gamma theta_cdm/k^2.
+
+**Papers III and IV leave the last term out.** They give the equation for delta_X, with its term -a Gamma Psi, and then take delta_X = delta_cdm.
+At t = lifetime the term is -0.60 outside the horizon, where delta_cdm + Psi, which they keep, is -0.31 [M: integrated from their
+equation; it equals ours to 1e-3]. Figure "CMB power spectra for a decaying particle scenario" of paper IV (Gamma = 1e-10/s), read from the
+figure, over our spectra without the term: within 7% for l = 50 to 1740, and 11 to 16% off in mu x T at l = 2 to 10 [M]. This checks the line of sight and the projection. With
+the term, mu x T is 4 times larger at l = 5 to 10 and 20% smaller at the first peak. We scaled our spectra to a heat of 1e-5, a factor 11.3, since their
+f_dm = 1e-5 gives 8.8e-7 and does not fit the curves [?]. Their curves have no reionization.
+
+The clearest argument is a conservation law: outside the horizon a patch ends with the same heat per photon as the average, so the mean
+of delta_X + Psi - 4 Theta_0, weighted with the heat, must vanish. It is below 1e-3 with the term, and 0.9 without it, for Psi = 0.60 [M, in review]. And
+the `dcdm` species of CLASS, which solves the full equation, gives the same -0.584 at one lifetime [M, in review].
+
+Paper III's own figure (lifetimes of 1e8 to 1e12 s) we do not reproduce: without the term T y has its shape up to 1e11 s, at 0.77 to 0.88 of
+its size, but T mu is off by factors of 0.3 to 1.5 [M]. Paper IV reports a factor 4 missing in the code of paper III, and the curve that it shows
+for paper III's method does not have the high second peak of paper III's figure. The cause is not known [?].
+
+**The heat of the acoustic waves inside the horizon** is the same function of the local temperature as outside, a guess. Two others that agree with it outside:
+a function of the baryon density changes T mu by less than 1e-4 and T y by 2%; a function of the time of the dark matter, 3% and 17%, and yy by 43% [M]. So mu x T is
+safe, and y x T is not known better than that. y from after reionization is larger anyway. A second-order calculation would settle it.
+
+**Length of the hierarchy.** The photons need only l_max_g = 12, because they change to the streaming approximation. The distortions are followed
+on while there is heat, and need more: with 12, T mu was 6% low at l = 400 for decays that go on. `sd_l_max` = 25 [M].
+
+**The end of the heat** matters for dark matter that still decays at z = 100: T mu is 5 times larger with z = 50, if the decay goes on for ever, and 17%
+for a lifetime of 1e14 s. Up to 1e13 s, and for LambdaCDM, it does not [M, in review]. Later heat goes into gas that no longer shares it with the photons at once, and
+then into an ionised gas: y from that time is left out, as that of reionization.
+
+**Cost.** LambdaCDM to l = 2500 takes 1.0 s with 6 threads (M3 Pro), against 0.06 s without the anisotropies [M].
 
 ## Steps
 
@@ -157,7 +197,7 @@ channels of the instrument, as in stage 1, so two or three new types suffice, no
 | A (built) | the matrices, and the average distortion as 18 equations | the spectrum of stage 1 from the same heat: 0.4% for LambdaCDM, 0.5% for annihilating and 0.1% for decaying dark matter; energy to 1e-12 [M] |
 | B (built) | the module order above | every existing output unchanged: byte-identical in nine runs (lensing and halofit, tensors, vectors, isocurvature, curvature, number counts, idm-idr, inflation, sigma8) [M] |
 | C (built) | the hierarchies for the distortion amplitudes, at the `k_output_values` (`sd_anisotropies = yes`) | the solution outside the horizon through bursts of heat at z = 3e4 to 2e6: 3e-5, and 3e-7 with finer steps and the exact derivative of the heat; the temperature amplitude against the photons; the two gauges [M]. Not yet: paper III's transfer functions |
-| D | sources for all k, transfer types, C_l | paper III's mu x T and y x T for single injections and decays |
+| D (built) | sources for all k, transfer types, C_l, decays with a lifetime | the two gauges: 1e-4 for LambdaCDM, annihilation and decays with a lifetime of 1e10 s, up to 2% for decays that go on; paper IV's spectra, see above [M] |
 | E | mu x T from primordial non-Gaussianity | the Sachs-Wolfe limit in the literature |
 
 Left out, as in the papers: polarised thermalisation [P], and the distortions' effect on the baryons and the metric [P].
