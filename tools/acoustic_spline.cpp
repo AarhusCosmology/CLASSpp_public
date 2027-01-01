@@ -209,7 +209,7 @@ double AcousticSpline::Envelope(double l) const {
 
 double AcousticSpline::operator()(double l) const {
   const int n     = static_cast<int>(l_.size());
-  int i           = static_cast<int>(std::upper_bound(l_.begin(), l_.end(), l) - l_.begin()) - 1;
+  int i           = static_cast<int>(std::ranges::upper_bound(l_, l) - l_.begin()) - 1;
   i               = std::clamp(i, 0, n - 2);
   const double h  = l_[i + 1] - l_[i];
   const double a  = l_[i + 1] - l;

@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <exception>
 #include <map>
 #include <mutex>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -57,33 +59,8 @@ struct StageKey {
   int exact_samples   = 0;
   double kernel_reuse = 0.0;
   std::vector<double> other; /* R at fixed scale factors across the stage */
-  bool operator==(const StageKey& o) const {
-    return reheating == o.reheating && rtol == o.rtol && x_start == o.x_start && T_cmb == o.T_cmb &&
-           y_max == o.y_max && dm31 == o.dm31 && momenta == o.momenta &&
-           exact_samples == o.exact_samples && kernel_reuse == o.kernel_reuse && other == o.other;
-  }
   /* A strict weak ordering only when Finite(): a NaN compares false both ways. */
-  bool operator<(const StageKey& o) const {
-    return std::tie(reheating,
-                    rtol,
-                    x_start,
-                    T_cmb,
-                    y_max,
-                    dm31,
-                    momenta,
-                    exact_samples,
-                    kernel_reuse,
-                    other) < std::tie(o.reheating,
-                                      o.rtol,
-                                      o.x_start,
-                                      o.T_cmb,
-                                      o.y_max,
-                                      o.dm31,
-                                      o.momenta,
-                                      o.exact_samples,
-                                      o.kernel_reuse,
-                                      o.other);
-  }
+  auto operator<=>(const StageKey&) const = default;
   /* Whether every number is finite, which nothing has made sure of here: the stage checks some
      of the input's numbers only when it is solved, and the other species' radiation is whatever
      their densities give. */
@@ -118,11 +95,10 @@ std::shared_ptr<const NeutrinoMatricesResult> SolveRemembered(const NeutrinoMatr
      structure, the machine or a bug, and bad_alloc is not even a property of the key. */
   static std::map<StageKey, std::string> failed;
   const std::scoped_lock lock(mutex);
-  for (std::size_t i = 0; i < remembered.size(); ++i) {
-    if (remembered[i].key == key) {
-      std::rotate(remembered.begin(), remembered.begin() + i, remembered.begin() + i + 1);
-      return remembered.front().result;
-    }
+  if (const auto found = std::ranges::find(remembered, key, &Solve::key);
+      found != remembered.end()) {
+    std::ranges::rotate(remembered.begin(), found, found + 1);
+    return remembered.front().result;
   }
   const bool finite = key.Finite();
   if (finite) {
@@ -161,8 +137,9 @@ std::vector<double> BbnNeutrinoSectorData::Spectrum(int i) const {
     return stage->f_mass[i];
   }
   std::vector<double> mean(stage->y.size(), 0.0);
-  for (std::size_t m = 0; m < mean.size(); ++m) {
-    mean[m] = (stage->f_mass[0][m] + stage->f_mass[1][m] + stage->f_mass[2][m]) / 3.0;
+  for (auto [m, f1, f2, f3] :
+       std::views::zip(mean, stage->f_mass[0], stage->f_mass[1], stage->f_mass[2])) {
+    m = (f1 + f2 + f3) / 3.0;
   }
   return mean;
 }
@@ -230,10 +207,7 @@ BbnNeutrinoEigenstate::BbnNeutrinoEigenstate(FileContent* pfc,
   temperature_ = std::cbrt(4.0 / 11.0) * stage.z_end;
 
   /* ln r at the nodes, f floored as in the stage. */
-  double largest = 0.0;
-  for (double v : f) {
-    largest = std::max(largest, v);
-  }
+  const double largest = std::ranges::max(f);
   class_test_severe(!(largest > 0.0),
                     "bbn_neutrinos: mass eigenstate %d has no neutrinos at the end of the stage",
                     eigenstate + 1);

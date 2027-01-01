@@ -53,6 +53,13 @@ pip install .
 
 ## Building
 
+CLASS is written in C++23. The oldest compiler we test is GCC 13; the wheels are built with
+GCC 14, Apple clang 21 and Visual Studio 2026. On a cluster, load a compiler module and pass it
+on, since CMake may otherwise pick the system's compiler. It keeps the first one it finds, so
+start from a clean build directory:
+
+    make clean && CC=gcc CXX=g++ make class
+
 CLASS uses CMake. Quick start:
 
     make class          # CLI binary ./class (thin shim around CMake)

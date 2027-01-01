@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <ranges>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -100,9 +101,8 @@ const std::vector<SingleInstanceSpec>& SingleInstanceTable() {
 bool AsksForNewtonianGauge(const FileContent& fc) {
   const std::string gauge = fc.get<std::string>("gauge").value_or("");
   auto names              = [&gauge](std::initializer_list<const char*> spellings) {
-    return std::any_of(spellings.begin(), spellings.end(), [&gauge](const char* spelling) {
-      return gauge.find(spelling) != std::string::npos;
-    });
+    return std::ranges::any_of(spellings,
+                               [&gauge](const char* spelling) { return gauge.contains(spelling); });
   };
   return names({"newtonian", "Newtonian", "new"}) && !names({"synchronous", "Synchronous", "sync"});
 }
@@ -134,19 +134,17 @@ std::vector<std::string> CollectInstanceFieldValues(FileContent* pfc,
                                                     const std::vector<std::string>& instances,
                                                     const std::string& field) {
   std::vector<std::string> values(instances.size());
-  for (size_t i = 0; i < instances.size(); ++i) {
-    SpeciesInput input(pfc, instances[i]);
+  for (auto [instance, value] : std::views::zip(instances, values)) {
+    SpeciesInput input(pfc, instance);
     if (auto v = input.get<std::string>(field)) {
-      values[i] = *v;
+      value = *v;
     }
   }
   return values;
 }
 
 bool AnyInstanceFieldValue(const std::vector<std::string>& values) {
-  return std::any_of(values.begin(), values.end(), [](const std::string& value) {
-    return !value.empty();
-  });
+  return std::ranges::any_of(values, [](const std::string& value) { return !value.empty(); });
 }
 
 bool SynthesiseIdenticalScalarField(FileContent* pfc,
@@ -236,9 +234,7 @@ void TranslateSingleInstanceDotSyntax(FileContent* pfc) {
 namespace {
 
 bool IsSpeciesType(const std::string& name) {
-  return std::any_of(kAllSpeciesFactories.begin(),
-                     kAllSpeciesFactories.end(),
-                     [&name](const auto& entry) { return entry.name == name; });
+  return std::ranges::contains(kAllSpeciesFactories, name, &SpeciesFactoryEntry::name);
 }
 
 std::string SpeciesTypeList() {
@@ -299,11 +295,9 @@ void RejectUnbuiltSpeciesInstances(const FileContent& fc) {
                            "with its legacy input keys (see explanatory.ini)");
       }
     }
-    else if (declared.count(e.instance) == 0) {
-      auto it = orphans.begin();
-      while (it != orphans.end() && it->first != e.instance) {
-        ++it;
-      }
+    else if (!declared.contains(e.instance)) {
+      const auto it =
+          std::ranges::find(orphans, e.instance, &std::pair<std::string, std::string>::first);
       if (it == orphans.end()) {
         orphans.emplace_back(e.instance, "'" + e.key + "'");
       }

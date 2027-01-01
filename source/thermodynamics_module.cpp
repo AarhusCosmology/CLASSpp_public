@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <ranges>
 #include <utility>
 
 #include "../species/bbn_neutrino_sector.h"
@@ -2229,11 +2230,10 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
        input. It will add an initial and final value for (z,xe).
        First, fill all entries except the first and the last */
 
-    for (int bin = 1; bin < preio->reio_num_z - 1; bin++) {
-      preio->reionization_parameters[preio->index_reio_first_z + bin] = pth->binned_reio_z[bin - 1];
-      preio->reionization_parameters[preio->index_reio_first_xe + bin] =
-          pth->binned_reio_xe[bin - 1];
-    }
+    std::ranges::copy(pth->binned_reio_z,
+                      preio->reionization_parameters.begin() + preio->index_reio_first_z + 1);
+    std::ranges::copy(pth->binned_reio_xe,
+                      preio->reionization_parameters.begin() + preio->index_reio_first_xe + 1);
 
     /* find largest value of z in the array. We choose to define it as
        z_(i_max) + 2*(the distance between z_(i_max) and z_(i_max-1)). E.g. if
@@ -2588,7 +2588,9 @@ void ThermodynamicsModule::thermodynamics_reionization_sample(recombination* pre
   /** - (g) copy the buffer into it in the opposite order, so that the redshift grows as in the recombination table */
   for (int i = 0; i < preio->rt_size; i++) {
     const auto row = reio_buffer.begin() + (preio->rt_size - i - 1) * preio->re_size;
-    std::copy(row, row + preio->re_size, preio->reionization_table.begin() + i * preio->re_size);
+    std::ranges::copy_n(row,
+                        preio->re_size,
+                        preio->reionization_table.begin() + i * preio->re_size);
   }
 
   /** - (h) another loop on z, to integrate equation for Tb and to compute cb2 */
@@ -3589,15 +3591,15 @@ OutputTable ThermodynamicsModule::GetBbnNeutrinosOutputTable() const {
       "The neutrino density matrices through decoupling (bbn_neutrinos = density_matrix), from "
       "the photons' hottest sample on. 'a T_g' and 'a T_nu' are FortEPiaNO's z and w: a is the "
       "stage's, so that a neutrino that decoupled early and was never heated has a T_nu = 1.");
-  for (std::size_t i = 0; i < s.ln_a.size(); ++i) {
-    const double a     = std::exp(s.ln_a[i]);
-    const double z4    = std::pow(s.z[i], 4);
+  for (const auto& [ln_a, z, w, rho_nu] : std::views::zip(s.ln_a, s.z, s.w, s.rho_nu)) {
+    const double a     = std::exp(ln_a);
+    const double z4    = std::pow(z, 4);
     const double a_cls = a * T_cmb_mev / r.z_end;
     table.Set("z", 1. / a_cls - 1.);
-    table.Set("T_g [MeV]", s.z[i] / a);
-    table.Set("a T_g", s.z[i]);
-    table.Set("a T_nu", s.w[i]);
-    table.Set("rho_nu/rho_g", s.rho_nu[i] / (_PI_ * _PI_ / 15. * z4));
+    table.Set("T_g [MeV]", z / a);
+    table.Set("a T_g", z);
+    table.Set("a T_nu", w);
+    table.Set("rho_nu/rho_g", rho_nu / (_PI_ * _PI_ / 15. * z4));
     table.EndRow();
   }
   return table;

@@ -303,7 +303,7 @@ void array_spline_integration_weights(
     h[i] = x[i + 1] - x[i];
   }
   std::vector<double> c(n, 0.);
-  std::fill(w, w + n, 0.);
+  std::ranges::fill_n(w, n, 0.);
   for (int i = 0; i < n - 1; i++) {
     w[i]     += h[i] / 2.;
     w[i + 1] += h[i] / 2.;

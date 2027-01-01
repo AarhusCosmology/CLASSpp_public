@@ -40,19 +40,17 @@ template <class R, class... Args>
 class FunctionRef<R(Args...)> {
  public:
   /** A free function, which is its own context. Must not be null. */
-  template <
-      class F,
-      std::enable_if_t<std::is_function_v<F> && std::is_invocable_r_v<R, F&, Args...>, int> = 0>
-  FunctionRef(F* function) noexcept : bound_(function), forward_(&ForwardFunction<F>) {}
+  template <class F>
+  FunctionRef(F* function) noexcept
+    requires(std::is_function_v<F> && std::is_invocable_r_v<R, F&, Args...>)
+      : bound_(function), forward_(&ForwardFunction<F>) {}
 
   /** Any other callable, by reference. Lvalues only: see the file comment. */
-  template <
-      class F,
-      std::enable_if_t<!std::is_same_v<std::remove_cv_t<F>, FunctionRef> &&
-                           !std::is_function_v<F> && !std::is_pointer_v<F> &&
-                           !std::is_member_pointer_v<F> && std::is_invocable_r_v<R, F&, Args...>,
-                       int> = 0>
+  template <class F>
   FunctionRef(F& callable) noexcept
+    requires(!std::is_same_v<std::remove_cv_t<F>, FunctionRef> && !std::is_function_v<F> &&
+             !std::is_pointer_v<F> && !std::is_member_pointer_v<F> &&
+             std::is_invocable_r_v<R, F&, Args...>)
       : bound_(std::addressof(callable)), forward_(&ForwardObject<F>) {}
 
   FunctionRef(const FunctionRef&) noexcept = default;
@@ -61,9 +59,10 @@ class FunctionRef<R(Args...)> {
 
   /** As in std::function_ref, assigning a callable is an error, since nothing would keep
    *  it alive; assign a FunctionRef or a function pointer instead. */
-  template <class T,
-            std::enable_if_t<!std::is_same_v<T, FunctionRef> && !std::is_pointer_v<T>, int> = 0>
-  FunctionRef& operator=(T) = delete;
+  template <class T>
+  FunctionRef& operator=(T)
+    requires(!std::is_same_v<T, FunctionRef> && !std::is_pointer_v<T>)
+  = delete;
 
   R operator()(Args... args) const {
     return forward_(bound_, std::forward<Args>(args)...);

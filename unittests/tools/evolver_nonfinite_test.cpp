@@ -109,8 +109,8 @@ void test_evolver_aborts_on_nonfinite() {
   assert(threw);  // must ERROR, not hang and not silently return garbage
   // The message has to name the variable, or the next person is back to bisecting
   // a 1000-entry state vector by hand.
-  assert(msg.find("non-finite") != std::string::npos);
-  assert(msg.find("y[0]") != std::string::npos);
+  assert(msg.contains("non-finite"));
+  assert(msg.contains("y[0]"));
   std::printf("nonfinite: evolver aborted as required: %s\n", msg.c_str());
 }
 
@@ -161,8 +161,8 @@ void test_ndf15_aborts_on_nonfinite() {
     msg   = e.what();
   }
   assert(threw);
-  assert(msg.find("non-finite") != std::string::npos);
-  assert(msg.find("y[0]") != std::string::npos);
+  assert(msg.contains("non-finite"));
+  assert(msg.contains("y[0]"));
   std::printf("nonfinite: ndf15 aborted as required: %s\n", msg.c_str());
 }
 
@@ -199,8 +199,8 @@ void test_numerical_jacobian_aborts_on_nonfinite_column() {
     msg   = e.what();
   }
   assert(threw);
-  assert(msg.find("non-finite") != std::string::npos);
-  assert(msg.find("y[0]") != std::string::npos);
+  assert(msg.contains("non-finite"));
+  assert(msg.contains("y[0]"));
   std::printf("nonfinite: numerical Jacobian aborted as required: %s\n", msg.c_str());
 }
 

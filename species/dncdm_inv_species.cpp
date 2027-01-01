@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <future>
 #include <memory>
+#include <ranges>
 #include <set>
 #include <string>
 #include <tuple>
@@ -425,14 +426,8 @@ void DNCDMInvSpecies::ApplyKernelBackgroundDerivs(double a,
   for (int i = 0; i < Np; ++i) {
     dy[parent_->bi_f_parent_index() + i] = df_H_[i] / kappa;
   }
-  const int Nf = fermion_->q_size_bg();
-  for (int i = 0; i < Nf; ++i) {
-    dy[fermion_->bi_f_index() + i] = df_l_[i];
-  }
-  const int Nb = boson_->q_size_bg();
-  for (int i = 0; i < Nb; ++i) {
-    dy[boson_->bi_f_index() + i] = df_phi_[i];
-  }
+  std::ranges::copy(df_l_, dy + fermion_->bi_f_index());
+  std::ranges::copy(df_phi_, dy + boson_->bi_f_index());
 }
 
 void DNCDMInvSpecies::BackgroundDerivs(const double* y, double* dy, const double* pvecback) {
@@ -444,9 +439,9 @@ void DNCDMInvSpecies::BackgroundDerivs(const double* y, double* dy, const double
                                              DNCDMSpecies::kFScale;
     }
     for (const DrPsdSpecies* daughter : {fermion_, boson_}) {
-      for (int i = 0; i < daughter->q_size_bg(); ++i) {
-        dy[daughter->bi_f_index() + i] = pvecback[daughter->bg_dfdtau_index() + i];
-      }
+      std::ranges::copy_n(pvecback + daughter->bg_dfdtau_index(),
+                          daughter->q_size_bg(),
+                          dy + daughter->bi_f_index());
     }
     return;
   }
@@ -470,8 +465,8 @@ void DNCDMInvSpecies::FinalizeBackground(double a,
   for (size_t i = 0; i < df_H_.size(); ++i) {
     pvecback[parent_->bg_dfdtau_index() + i] = df_H_[i] / kappa;
   }
-  std::copy(df_l_.begin(), df_l_.end(), pvecback + fermion_->bg_dfdtau_index());
-  std::copy(df_phi_.begin(), df_phi_.end(), pvecback + boson_->bg_dfdtau_index());
+  std::ranges::copy(df_l_, pvecback + fermion_->bg_dfdtau_index());
+  std::ranges::copy(df_phi_, pvecback + boson_->bg_dfdtau_index());
 }
 
 void DNCDMInvSpecies::BackgroundDerivsDiagonal(const double* y,
@@ -1023,7 +1018,7 @@ void DNCDMInvSpecies::ApplyKernelPerturbDerivs(double a,
           scratch.red_z[Np + j]                    = y[f_lay.index_per_q[j] + l];
           scratch.red_z[Np + reduced_moments_ + j] = y[b_lay.index_per_q[j] + l];
         }
-        std::fill(scratch.red_dz.begin(), scratch.red_dz.begin() + S, 0.);
+        std::ranges::fill_n(scratch.red_dz.begin(), S, 0.);
         reduced_table_.Apply(a, l, scratch.red_z.data(), scratch.red_dz.data());
         for (int i = 0; i < Np; ++i) {
           dy[p_lay.index_per_q[i] + l] += scratch.red_dz[i] / kappa;
@@ -1409,10 +1404,7 @@ void DNCDMInvSpecies::AddBackgroundOutput(OutputTable& row, const double* pvecba
   // columns, and its dependence on dr_q_min is the whole q_min-convergence question.
   const double* f_phi = pvecback + boson_->bg_f_index();
   const int N         = boson_->q_size_bg();
-  double f_max        = f_phi[0];
-  for (int i = 1; i < N; ++i) {
-    f_max = std::max(f_max, f_phi[i]);
-  }
+  const double f_max  = *std::ranges::max_element(f_phi, f_phi + N);
   row.Set("bose_occupancy_" + name(), f_max);
 }
 
@@ -1583,11 +1575,11 @@ void DNCDMInvSpecies::AddPerturbationOutput(OutputTable& row,
     // its parent (SetCollisionOwned(true) in this constructor).
     double num = 0.;
     double den = 0.;
-    for (int i = 0; i < parent_->q_size(); ++i) {
-      const double q    = parent_->GetQ()[i];
+    for (const auto& [q, dq, index] :
+         std::views::zip(parent_->GetQ(), parent_->dq(), p_lay.index_per_q)) {
       const double eps  = std::sqrt(q * q + a * a * parent_->GetMass() * parent_->GetMass());
-      const double wq   = parent_->dq()[i] * q * q * q * q / eps;
-      const int i2      = p_lay.index_per_q[i] + 2;
+      const double wq   = dq * q * q * q * q / eps;
+      const int i2      = index + 2;
       num              += wq * dyc[i2];
       den              += wq * y[i2];  // the vector pi_H was contracted from
     }
@@ -1671,10 +1663,9 @@ void DNCDMInvSpecies::AddPerturbationOutput(OutputTable& row,
           return 0.;
         }
         double sum = 0.;
-        for (int i = 0; i < L.lay->q_size && i < static_cast<int>(L.q->size()); ++i) {
-          const double q    = (*L.q)[i];
+        for (const auto& [q, dq, index] : std::views::zip(*L.q, *L.dq, L.lay->index_per_q)) {
           const double eps  = std::sqrt(q * q + L.a2m2);
-          sum              += (*L.dq)[i] * q * q * q * q / eps * vec[L.lay->index_per_q[i] + l];
+          sum              += dq * q * q * q * q / eps * vec[index + l];
         }
         return sum;
       };

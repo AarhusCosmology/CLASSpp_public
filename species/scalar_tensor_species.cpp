@@ -682,9 +682,8 @@ void ScalarTensorSpecies::RefuseUnsupportedSetups(const SpeciesBuildContext& ctx
     if (!value) {
       return false;
     }
-    return std::any_of(needles.begin(), needles.end(), [&value](const char* needle) {
-      return value->find(needle) != std::string::npos;
-    });
+    return std::ranges::any_of(needles,
+                               [&value](const char* needle) { return value->contains(needle); });
   };
   class_test_severe(key_has("modes", {"t", "T", "v", "V"}),
                     "%s is implemented for scalar modes only (its tensor modes would need the "

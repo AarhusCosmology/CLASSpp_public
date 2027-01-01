@@ -89,10 +89,7 @@ class SpeciesCollection {
    *  container being sorted. Asserted in debug builds. */
   std::size_t index_of(const std::string& key) const {
     assert(frozen_);
-    auto it = std::lower_bound(species_.begin(),
-                               species_.end(),
-                               key,
-                               [](const Entry& e, const std::string& k) { return e.key < k; });
+    auto it = std::ranges::lower_bound(species_, key, {}, &Entry::key);
     if (it == species_.end() || it->key != key) {
       return species_.size();
     }
@@ -142,27 +139,6 @@ class SpeciesCollection {
 
   std::size_t size() const {
     return species_.size();
-  }
-
-  /** Index-based access for parallel-vector dispatch (e.g. with
-   *  perturb_vector::species_layouts). i must be < size(). */
-  BaseSpecies* operator[](std::size_t i) {
-    assert(i < species_.size());
-    return species_[i].species.get();
-  }
-  const BaseSpecies* operator[](std::size_t i) const {
-    assert(i < species_.size());
-    return species_[i].species.get();
-  }
-
-  /** Indexed access whose constness does NOT propagate to the pointee, exactly like
-   *  Entry::get() above (and like `const std::unique_ptr<T>&` iteration). Lets a const
-   *  member function drive a mutating per-species hook -- registration, IC application --
-   *  by index, so the species/species_layouts pairing stays in one expression instead of
-   *  a counter walked alongside a range-for. */
-  BaseSpecies* get(std::size_t i) const {
-    assert(i < species_.size());
-    return species_[i].species.get();
   }
 
  private:

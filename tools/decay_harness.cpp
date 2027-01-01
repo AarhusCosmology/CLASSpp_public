@@ -199,7 +199,7 @@ void DecayNetwork::Derivs(double lna, const double* y, double* dy) const {
   // Each kernel returns a df/dt (it works in conformal time) with K = a^2 m Gamma, so
   // with a in MeV^-1, m in MeV and Gamma in s^-1 the result is in MeV^-1 s^-1. Every
   // kernel overwrites its outputs, hence the per-channel scratch and the sum.
-  std::fill(dy, dy + n_occ_, 0.);
+  std::ranges::fill_n(dy, n_occ_, 0.);
   for (size_t c = 0; c < kernels_.size(); ++c) {
     const Channel& ch = setup_.channels[c];
     const int nP      = static_cast<int>(grid(ch.parent).q.size());
@@ -256,7 +256,7 @@ void DecayNetwork::Run(const std::vector<std::vector<double>>& f_ini,
                       s,
                       static_cast<int>(f_ini[s].size()),
                       static_cast<int>(grid(s).q.size()));
-    std::copy(f_ini[s].begin(), f_ini[s].end(), y.begin() + offset_[s]);
+    std::ranges::copy(f_ini[s], y.begin() + offset_[s]);
   }
   y[iT_] = setup_.T_start_mev;
 
@@ -280,14 +280,13 @@ void DecayNetwork::Run(const std::vector<std::vector<double>>& f_ini,
     xs.push_back(std::log(1. / T));
   }
   xs.push_back(lna_en);
-  std::sort(xs.begin(), xs.end());
-  xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
+  std::ranges::sort(xs);
+  const auto repeated = std::ranges::unique(xs);
+  xs.erase(repeated.begin(), repeated.end());
   if (xs.front() > lna_in) {
     xs.insert(xs.begin(), lna_in);  // the evolvers want two points, the first at x_ini
   }
-  const bool first_is_start = (T_nu_samples.end() != std::find(T_nu_samples.begin(),
-                                                               T_nu_samples.end(),
-                                                               setup_.T_start_mev));
+  const bool first_is_start = std::ranges::contains(T_nu_samples, setup_.T_start_mev);
 
   const std::vector<int> used(ny_, 1);
   const auto derivs = [this](double x, double* yy, double* dyy) { Derivs(x, yy, dyy); };
@@ -494,10 +493,8 @@ void DecayCascade::Run(const std::vector<double>& T_nu_samples,
   });
 
   const auto& d = net_->diagnostics();
-  for (int i = 0; i < kNumSpecies; ++i) {
-    diag_.N_ini[i] = d.N_ini[i];
-    diag_.N_end[i] = d.N_end[i];
-  }
+  std::ranges::copy(d.N_ini, diag_.N_ini);
+  std::ranges::copy(d.N_end, diag_.N_end);
   const auto fermion = [](const double* N) { return 2. * N[kTau] + 2. * N[kMu] + 2. * N[kE]; };
   const auto phi_leg = [](const double* N) { return N[kPhi] + 2. * N[kTau] - 2. * N[kE]; };
   const double scale = fermion(diag_.N_ini);

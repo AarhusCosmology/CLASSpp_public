@@ -28,9 +28,7 @@ constexpr std::array kFluidApproximationConsumers = {
 };
 
 bool ConsumesFluidApproximation(std::string_view type) {
-  return std::find(kFluidApproximationConsumers.begin(),
-                   kFluidApproximationConsumers.end(),
-                   type) != kFluidApproximationConsumers.end();
+  return std::ranges::contains(kFluidApproximationConsumers, type);
 }
 
 }  // namespace
@@ -47,8 +45,7 @@ void SynthesiseNcdmFluidApproximation(FileContent* pfc) {
   constexpr std::string_view kSuffix = ".fluid_approximation";
   std::vector<std::string> fa_keys;
   pfc->for_each([&](const std::string& name, const std::string& /*value*/, bool /*read*/) {
-    if ((name.size() > kSuffix.size()) &&
-        (name.compare(name.size() - kSuffix.size(), kSuffix.size(), kSuffix) == 0)) {
+    if ((name.size() > kSuffix.size()) && (name.ends_with(kSuffix))) {
       fa_keys.push_back(name);
     }
   });

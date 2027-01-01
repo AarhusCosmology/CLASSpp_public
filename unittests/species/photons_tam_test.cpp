@@ -277,8 +277,7 @@ void test_hierarchy_key() {
   bad.set("hierarchy", "tma");
   const std::string message = BuiltBasis(bad);
   std::printf("hierarchy = tma: %s\n", message.c_str());
-  assert(message.find("hierarchy") != std::string::npos &&
-         message.find("tma") != std::string::npos);
+  assert(message.contains("hierarchy") && message.contains("tma"));
 }
 
 }  // namespace

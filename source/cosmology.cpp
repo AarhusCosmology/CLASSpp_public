@@ -167,12 +167,11 @@ const DerivedParameterTable<background>& InputParameters() {
 bool IsHScaledDistance(const std::string& name) {
   static const std::set<std::string> names =
       {"rs_rec_h", "ds_rec_h", "ra_rec_h", "da_rec_h", "ds_d_h", "rs_d_h"};
-  return names.count(name) > 0;
+  return names.contains(name);
 }
 
 template <class Module>
-auto FindReader(const std::string& name) -> const
-    typename DerivedParameterTable<Module>::mapped_type* {
+auto FindReader(const std::string& name) -> const DerivedParameterTable<Module>::mapped_type* {
   const auto& table = Module::DerivedParameters();
   const auto it     = table.find(name);
   return it == table.end() ? nullptr : &it->second;

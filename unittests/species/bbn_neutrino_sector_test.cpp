@@ -73,7 +73,7 @@ Outcome Run(FileContent fc) {
 }
 
 bool SaysFailedBefore(const Outcome& outcome) {
-  return outcome.message.find("failed before") != std::string::npos;
+  return outcome.message.contains("failed before");
 }
 
 }  // namespace
@@ -226,7 +226,7 @@ int main() {
   std::printf("tolerance 1e-30, again: %s\n", tight_again.message.c_str());
   assert(tight_first.thrown && tight_first.computation && !SaysFailedBefore(tight_first));
   assert(tight_again.thrown && tight_again.computation && SaysFailedBefore(tight_again));
-  assert(tight_again.message.find(tight_first.message) != std::string::npos);
+  assert(tight_again.message.contains(tight_first.message));
 
   /* A severe error is not remembered: it is the input's structure, the machine or a bug. A start
      after the stage's end is refused inside the stage, twice alike. */

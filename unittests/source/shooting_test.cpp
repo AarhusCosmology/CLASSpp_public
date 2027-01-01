@@ -181,7 +181,7 @@ void integrated_representation_refuses_two_grids() {
     cosmology.GetBackgroundModule();
   }
   catch (const std::invalid_argument& e) {
-    refused = std::string(e.what()).find("q_size") != std::string::npos;
+    refused = std::string(e.what()).contains("q_size");
     std::printf("  refused: %s\n", e.what());
   }
   expect(refused, "refused");
@@ -211,7 +211,7 @@ void dcdm_targets_in_both_spellings() {
   const double h2 = 0.685 * 0.685;
   for (const char* Gamma : {"1", "10"}) {
     for (const char* key : {"omega_dcdmdr", "Omega_dcdmdr", "omega_ini_dcdm", "Omega_ini_dcdm"}) {
-      const bool today   = std::string(key).find("ini") == std::string::npos;
+      const bool today   = !std::string(key).contains("ini");
       const double omega = today ? 0.1 : 0.108;
       FileContent fc     = dcdm_sector(key, omega, Gamma);
       Cosmology cosmology{fc};

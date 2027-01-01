@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ranges>
 #include <stdexcept>
 #include <vector>
 
@@ -245,14 +246,12 @@ void GreyBodyNCDMSpecies::GreyBodyMoments(double& M2, double& M3, double& M4) co
   // Report the moments of the *actual* sampled distribution (q_bg_/w_bg_, whose
   // weights already fold in f0), not the analytic ones: this reflects
   // what the background integration used, including quadrature resolution.
-  const std::vector<double>& qv = q_bg_;
-  const std::vector<double>& wv = w_bg_;
   M2 = M3 = M4 = 0.;
-  for (size_t i = 0; i < qv.size(); ++i) {
-    double q2  = qv[i] * qv[i];
-    M2        += q2 * wv[i];
-    M3        += q2 * qv[i] * wv[i];
-    M4        += q2 * q2 * wv[i];
+  for (const auto& [q, w] : std::views::zip(q_bg_, w_bg_)) {
+    const double q2  = q * q;
+    M2              += q2 * w;
+    M3              += q2 * q * w;
+    M4              += q2 * q2 * w;
   }
   double pref  = 0.5 * std::pow(2. * _PI_, 3);
   M2          *= pref;

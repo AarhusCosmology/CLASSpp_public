@@ -1,5 +1,6 @@
 #include "idm_dr_idr_species.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <optional>
 #include <string>
@@ -354,15 +355,11 @@ std::vector<Named> IDM_DR_IDR_Species::CreateAll(const SpeciesBuildContext& ctx)
 
       if (auto nature_opt = ctx.pfc->get<std::string>("idr_nature")) {
         const std::string& nature = *nature_opt;
-        if (nature.find("free_streaming") != std::string::npos ||
-            nature.find("Free_Streaming") != std::string::npos ||
-            nature.find("Free_streaming") != std::string::npos ||
-            nature.find("FREE_STREAMING") != std::string::npos) {
+        if (nature.contains("free_streaming") || nature.contains("Free_Streaming") ||
+            nature.contains("Free_streaming") || nature.contains("FREE_STREAMING")) {
           idr_nature = idr_free_streaming;
         }
-        if (nature.find("fluid") != std::string::npos ||
-            nature.find("Fluid") != std::string::npos ||
-            nature.find("FLUID") != std::string::npos) {
+        if (nature.contains("fluid") || nature.contains("Fluid") || nature.contains("FLUID")) {
           idr_nature = idr_fluid;
         }
       }
@@ -421,7 +418,5 @@ void IDM_DR_IDR_Species::MarkUsedInSources(const BaseSpecies::PerturbLayout& bas
     return;
   }
 
-  for (int idx = idr_lay.idx_l3; idx <= idr_lay.idx_delta + idr_lay.l_max; ++idx) {
-    used_in_sources[idx] = 0;
-  }
+  std::ranges::fill_n(used_in_sources + idr_lay.idx_l3, idr_lay.l_max - 2, 0);
 }

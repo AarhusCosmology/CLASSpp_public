@@ -81,21 +81,7 @@ class FileContent {
   template <class E>
   void read_choice(const std::string& name,
                    E& choice,
-                   std::initializer_list<std::pair<const char*, E>> spellings) const {
-    const auto value = get<std::string>(name);
-    if (!value) {
-      return;
-    }
-    std::string allowed;
-    for (const auto& [spelling, option] : spellings) {
-      if (*value == spelling) {
-        choice = option;
-        return;
-      }
-      allowed += (allowed.empty() ? "'" : ", '") + std::string(spelling) + "'";
-    }
-    class_stop_severe("%s = '%s' is not one of %s", name.c_str(), value->c_str(), allowed.c_str());
-  }
+                   std::initializer_list<std::pair<const char*, E>> spellings) const;
 
   /** Mark every parameter as unread (used before a shooting iteration). */
   void mark_all_unread() const {
@@ -104,7 +90,7 @@ class FileContent {
 
   /** Return true if @p name has been marked as read. */
   bool was_read(const std::string& name) const {
-    return read_params_.count(name) > 0;
+    return read_params_.contains(name);
   }
 
   /** Legacy-NCDM transmutation state.
@@ -188,5 +174,25 @@ std::optional<std::vector<int>> FileContent::get<std::vector<int>>(const std::st
 template <>
 std::optional<std::vector<std::string>> FileContent::get<std::vector<std::string>>(
     const std::string& name) const;
+
+// Defined after the specializations, since it uses get<std::string>.
+template <class E>
+void FileContent::read_choice(const std::string& name,
+                              E& choice,
+                              std::initializer_list<std::pair<const char*, E>> spellings) const {
+  const auto value = get<std::string>(name);
+  if (!value) {
+    return;
+  }
+  std::string allowed;
+  for (const auto& [spelling, option] : spellings) {
+    if (*value == spelling) {
+      choice = option;
+      return;
+    }
+    allowed += (allowed.empty() ? "'" : ", '") + std::string(spelling) + "'";
+  }
+  class_stop_severe("%s = '%s' is not one of %s", name.c_str(), value->c_str(), allowed.c_str());
+}
 
 #endif

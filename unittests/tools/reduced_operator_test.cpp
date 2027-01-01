@@ -227,7 +227,7 @@ void q1_projection_identity() {
     std::vector<double> df(std::max(s.F.q.size(), s.B.q.size()));
     for (int d = 0; d < 2; ++d) {
       for (int j = 0; j < nm; ++j) {
-        std::fill(c.begin(), c.end(), 0.);
+        std::ranges::fill(c, 0.);
         c[j] = 1.;
         R.Reconstruct(d, c.data(), df.data());
         R.Project(d, df.data(), c2.data());
@@ -974,8 +974,8 @@ void q8_analytic_kernel_oracle() {
     s.cfg.inverse_decays     = false;
     s.cfg.quantum_statistics = false;
     Background bg            = AnalyticBackground(s.P, s.F, s.B, kA, kMass);
-    std::fill(bg.fl.begin(), bg.fl.end(), 0.);      // no daughters: nothing to inverse-decay,
-    std::fill(bg.fphi.begin(), bg.fphi.end(), 0.);  // and nothing to block or enhance
+    std::ranges::fill(bg.fl, 0.);    // no daughters: nothing to inverse-decay,
+    std::ranges::fill(bg.fphi, 0.);  // and nothing to block or enhance
 
     DecayTransitionKernel kern(View(s.P),
                                View(s.F),
@@ -1003,9 +1003,9 @@ void q8_analytic_kernel_oracle() {
     for (int b = 0; b < Np; ++b) {
       const double x = s.P.q[b] / std::sqrt(s.P.q[b] * s.P.q[b] + kA * kA * kMass * kMass);
 
-      std::fill(FH.begin(), FH.end(), 0.);
-      std::fill(Fl.begin(), Fl.end(), 0.);
-      std::fill(Fp.begin(), Fp.end(), 0.);
+      std::ranges::fill(FH, 0.);
+      std::ranges::fill(Fl, 0.);
+      std::ranges::fill(Fp, 0.);
       for (int l = 0; l <= kLMax; ++l) {
         FH[static_cast<size_t>(b) * L1 + l] = 1.;  // one parent bin, the same amplitude at every l
       }

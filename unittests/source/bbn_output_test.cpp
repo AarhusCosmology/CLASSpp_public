@@ -61,7 +61,7 @@ int main() {
   std::string titles;
   std::size_t rows = 0;
   while (std::getline(file, line)) {
-    if (line.rfind('#', 0) == 0) {
+    if (line.starts_with('#')) {
       titles = line;
       continue;
     }
@@ -75,9 +75,9 @@ int main() {
     ++rows;
   }
   assert(rows == 400);
-  assert(titles.find("1:z") != std::string::npos);
-  assert(titles.find("4:T_nu/T_g") != std::string::npos);
-  assert(titles.find("14:Y_Be7") != std::string::npos);
+  assert(titles.contains("1:z"));
+  assert(titles.contains("4:T_nu/T_g"));
+  assert(titles.contains("14:Y_Be7"));
 
   // The sBBN table has no history, and says so before anything is computed.
   FileContent table = Input("BBN", root + "table_");
@@ -86,7 +86,7 @@ int main() {
     WriteBbn(table);
   }
   catch (const std::exception& e) {
-    refused = std::string(e.what()).find("'write bbn' needs 'YHe = network'") != std::string::npos;
+    refused = std::string(e.what()).contains("'write bbn' needs 'YHe = network'");
   }
   assert(refused);
   assert(!std::filesystem::exists(root + "table_bbn.dat"));

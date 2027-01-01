@@ -76,7 +76,7 @@ void test_factory(const background& pba) {
 
     // Every dot key the fields use was read.
     for (const auto& key : fc.unread_parameters()) {
-      assert(key.rfind("q.", 0) != 0 && key.rfind("ax.", 0) != 0);
+      assert(!key.starts_with("q.") && !key.starts_with("ax."));
     }
   }
 
@@ -216,7 +216,7 @@ void test_input_module() {
     assert(input.all_species_.contains("q"));
     assert(input.all_species_.contains("ScalarField"));
     double omega_sum = 0.;
-    for (const auto& [key, sp] : input.all_species_) {
+    for (const auto& sp : input.all_species_) {
       omega_sum += sp->GetOmega0();
     }
     assert(std::fabs(omega_sum + input.background_.Omega0_k - 1.) < 1e-12);

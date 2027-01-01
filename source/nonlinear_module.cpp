@@ -232,10 +232,12 @@ void NonlinearModule::nonlinear_pk_at_z(
   const std::vector<double>& ln_pk = is_linear ? ln_pk_l_[index_pk] : ln_pk_nl_[index_pk];
 
   if (index_tau_copy >= 0) {
-    std::copy_n(ln_pk.begin() + index_tau_copy * k_size_, k_size_, out_pk);
+    std::ranges::copy_n(ln_pk.begin() + index_tau_copy * k_size_, k_size_, out_pk);
     if (do_ic) {
       const int row_size = k_size_ * ic_ic_size_;
-      std::copy_n(ln_pk_ic_l_[index_pk].begin() + index_tau_copy * row_size, row_size, out_pk_ic);
+      std::ranges::copy_n(ln_pk_ic_l_[index_pk].begin() + index_tau_copy * row_size,
+                          row_size,
+                          out_pk_ic);
     }
   }
   else {
@@ -378,9 +380,7 @@ void NonlinearModule::nonlinear_pk_at_k_and_z(enum pk_outputs pk_output,
     *out_pk = 0.;
 
     if (do_ic) {
-      for (int index_ic_ic = 0; index_ic_ic < ic_ic_size_; index_ic_ic++) {
-        out_pk_ic[index_ic_ic] = 0.;
-      }
+      std::ranges::fill_n(out_pk_ic, ic_ic_size_, 0.);
     }
   }
 
@@ -460,9 +460,7 @@ void NonlinearModule::nonlinear_pk_at_k_and_z(enum pk_outputs pk_output,
       *out_pk = out_pk_at_z[0];
 
       if (do_ic) {
-        for (int index_ic_ic = 0; index_ic_ic < ic_ic_size_; index_ic_ic++) {
-          out_pk_ic[index_ic_ic] = out_pk_ic_at_z[index_ic_ic];
-        }
+        std::ranges::copy_n(out_pk_ic_at_z.begin(), ic_ic_size_, out_pk_ic);
       }
 
       /* compute P_primordial(k) */
@@ -561,7 +559,7 @@ void NonlinearModule::nonlinear_pk_at_kvec_and_zvec(
 
   /** - Outside [kmin,kmax], P is zero (if needed, one could add some extrapolation here) */
 
-  std::fill_n(out_pk, kvec_size * zvec_size, 0.);
+  std::ranges::fill_n(out_pk, kvec_size * zvec_size, 0.);
 
   std::vector<double> ln_kvec(kvec_size);
   for (int index_kvec = 0; index_kvec < kvec_size; index_kvec++) {
@@ -669,10 +667,7 @@ void NonlinearModule::GetPkGrid(enum pk_outputs pk_output,
     }
   }
 
-  k.resize(k_size_);
-  for (int index_k = 0; index_k < k_size_; index_k++) {
-    k[index_k] = k_[index_k];
-  }
+  k.assign(k_.begin(), k_.begin() + k_size_);
 
   const std::vector<double>& ln_pk = (pk_output == pk_linear) ? ln_pk_l_[index_pk]
                                                               : ln_pk_nl_[index_pk];
@@ -1085,7 +1080,9 @@ void NonlinearModule::nonlinear_init() {
           for (int index_pk = 0; index_pk < pk_size_; index_pk++) {
             /* the correction was not computable for a previous P(k) type at this time */
             if (nl_corr_not_computable_at_this_k) {
-              std::fill_n(nl_corr_density_[index_pk].begin() + index_tau * k_size_, k_size_, 1.);
+              std::ranges::fill_n(nl_corr_density_[index_pk].begin() + index_tau * k_size_,
+                                  k_size_,
+                                  1.);
               continue;
             }
 
@@ -1171,7 +1168,9 @@ void NonlinearModule::nonlinear_init() {
 
             /* otherwise store R_NL=1 for that time, and remember it if it is the latest such time */
             else {
-              std::fill_n(nl_corr_density_[index_pk].begin() + index_tau * k_size_, k_size_, 1.);
+              std::ranges::fill_n(nl_corr_density_[index_pk].begin() + index_tau * k_size_,
+                                  k_size_,
+                                  1.);
               raise_to(index_tau_not_computable, index_tau);
               raise_to(index_tau_stop, index_tau);
             }
@@ -1219,11 +1218,11 @@ void NonlinearModule::nonlinear_init() {
       index_tau_min_nl_ = std::min(tau_size_ - 1, index_tau_failed + 1);
 
       for (index_pk = 0; index_pk < pk_size_; index_pk++) {
-        std::fill_n(nl_corr_density_[index_pk].begin(), index_tau_failed * k_size_, 1.);
-        std::fill_n(nl_corr_density_extra_[index_pk].begin(),
-                    index_tau_failed * (k_size_nl_ - k_size_),
-                    1.);
-        std::fill_n(k_nl_[index_pk].begin(), index_tau_failed, 0.);
+        std::ranges::fill_n(nl_corr_density_[index_pk].begin(), index_tau_failed * k_size_, 1.);
+        std::ranges::fill_n(nl_corr_density_extra_[index_pk].begin(),
+                            index_tau_failed * (k_size_nl_ - k_size_),
+                            1.);
+        std::ranges::fill_n(k_nl_[index_pk].begin(), index_tau_failed, 0.);
       }
 
       /* send a warning to inform user about the corresponding value of redshift */
@@ -1504,22 +1503,13 @@ void NonlinearModule::nonlinear_get_tau_list() {
   ln_tau_size_ = perturbations_module_->ln_tau_size_;
 
   if (perturbations_module_->ln_tau_size_ > 1) {
-    ln_tau_.resize(ln_tau_size_);
-
-    for (int index_tau = 0; index_tau < ln_tau_size_; index_tau++) {
-      ln_tau_[index_tau] = perturbations_module_->ln_tau_[index_tau];
-    }
+    ln_tau_ = perturbations_module_->ln_tau_;
   }
 
   /** -> for non-linear calculations: we wills store a correction factor for all times */
   if (pnl->method > nl_none) {
     tau_size_ = perturbations_module_->tau_size_;
-
-    tau_.resize(tau_size_);
-
-    for (int index_tau = 0; index_tau < tau_size_; index_tau++) {
-      tau_[index_tau] = perturbations_module_->tau_sampling_[index_tau];
-    }
+    tau_      = perturbations_module_->tau_sampling_;
   }
 }
 
@@ -3038,7 +3028,7 @@ void NonlinearModule::nonlinear_hmcode_noradiation_growth(struct nonlinear_works
   /* the cosmology without radiation has matter, Lambda and the fluid only: refuse other
      dark energy, and fields that do not cluster (class_public refuses scalar fields) */
   double Omega_other = fabs(background_module_->Omega0_de_ - Omega_v - Omega_w);
-  for (const auto& [name, sp] : all_species_) {
+  for (const auto& sp : all_species_) {
     Omega_other += sp->NonClusteringOmega0();
   }
   class_test(Omega_other > 1.e-4,

@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <initializer_list>
+#include <ranges>
 #include <sstream>
 #include <vector>
 
@@ -13,11 +14,7 @@
 
 double ParseFortranDouble(const std::string& token) {
   std::string text = token;
-  for (char& c : text) {
-    if (c == 'D' || c == 'd') {
-      c = 'E';
-    }
-  }
+  std::ranges::replace_if(text, [](char c) { return c == 'D' || c == 'd'; }, 'E');
   /* A sign after the first character that does not follow an E is an exponent
      whose letter Fortran dropped. */
   for (std::size_t i = 1; i < text.size(); ++i) {
@@ -63,7 +60,7 @@ std::vector<std::vector<double>> ReadTable(const std::string& path,
     if (row.empty()) {
       continue;
     }
-    const bool known = std::find(allowed.begin(), allowed.end(), row.size()) != allowed.end();
+    const bool known = std::ranges::contains(allowed, row.size());
     const bool same  = rows.empty() || row.size() == rows.front().size();
     class_test_severe(!known || !same,
                       "'%s', row %zu, has %zu numbers, which is not the number FortEPiaNO "
@@ -125,12 +122,8 @@ BbnStageSamples ReadFortepianoBbnOutput(const std::string& folder) {
 
   /* The rows from the maximum of T_gamma = z m_e / x on: before it the scalar is
      still heating the photons. */
-  std::size_t first = 0;
-  for (std::size_t i = 1; i < bbn.size(); ++i) {
-    if (bbn[i][1] / bbn[i][0] > bbn[first][1] / bbn[first][0]) {
-      first = i;
-    }
-  }
+  const auto t_gamma      = [](const std::vector<double>& row) { return row[1] / row[0]; };
+  const std::size_t first = std::ranges::max_element(bbn, {}, t_gamma) - bbn.begin();
 
   BbnStageSamples s;
   for (const auto& row : y_rows) {
@@ -152,10 +145,11 @@ BbnStageSamples ReadFortepianoBbnOutput(const std::string& folder) {
     s.w.push_back(bbn[i][2]);
     s.rho_nu.push_back(bbn[i][3]);
     s.rho_rad.push_back(tot[i][tot_columns - 1]);
-    const double largest = *std::max_element(diag[i].begin() + 2, diag[i].end());
-    for (auto it = diag[i].begin() + 2; it != diag[i].end(); ++it) {
-      const bool rounding = *it < 0.0 && -*it <= kNegativeRounding * largest;
-      s.f_nue.push_back(rounding ? 0.0 : *it);
+    const auto f_nue     = diag[i] | std::views::drop(2);
+    const double largest = std::ranges::max(f_nue);
+    for (const double f : f_nue) {
+      const bool rounding = f < 0.0 && -f <= kNegativeRounding * largest;
+      s.f_nue.push_back(rounding ? 0.0 : f);
     }
   }
   return s;

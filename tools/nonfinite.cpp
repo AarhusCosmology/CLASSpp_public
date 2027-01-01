@@ -6,15 +6,13 @@
 
 #include "nonfinite.h"
 
+#include <bit>
 #include <cstdint>
-#include <cstring>
 
 bool IsNonFinite(double x) {
-  // memcpy is the standard-blessed type pun and compiles to a register move.
   // Exponent field all ones => Inf (zero mantissa) or NaN (non-zero mantissa);
   // both are wanted. Zero and denormals have a zero exponent => finite.
-  std::uint64_t bits = 0;
-  std::memcpy(&bits, &x, sizeof bits);
+  const auto bits = std::bit_cast<std::uint64_t>(x);
   return (bits & 0x7FF0000000000000ULL) == 0x7FF0000000000000ULL;
 }
 
@@ -24,9 +22,8 @@ int FirstNonFinite(const double* x, int n) {
   constexpr std::uint64_t kExponent = 0x7FF0000000000000ULL;
   std::uint64_t found               = 0;
   for (int i = 0; i < n; ++i) {
-    std::uint64_t bits = 0;
-    std::memcpy(&bits, x + i, sizeof bits);
-    found |= static_cast<std::uint64_t>((bits & kExponent) == kExponent);
+    const auto bits  = std::bit_cast<std::uint64_t>(x[i]);
+    found           |= static_cast<std::uint64_t>((bits & kExponent) == kExponent);
   }
   if (found == 0) {
     return -1;

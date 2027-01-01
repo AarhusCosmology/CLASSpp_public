@@ -36,7 +36,7 @@ struct Table {
     return data[static_cast<size_t>(r) * n_titles + it->second];
   }
   double get(int r, const std::string& name) const {  // 0 for a species that is absent
-    return col.count(name) ? at(r, name) : 0.;
+    return col.contains(name) ? at(r, name) : 0.;
   }
 };
 
@@ -84,7 +84,7 @@ Check Run(const std::map<std::string, std::string>& extra) {
     const double* pvecback = bgm->background_table_.data() + static_cast<size_t>(r) * bgm->bg_size_;
     const double rho_l     = t.get(r, "(.)rho_lambda");
     const double rho_f     = t.get(r, "(.)rho_fld");
-    const double w_f       = t.col.count("(.)w_fld") ? t.at(r, "(.)w_fld") : 0.;
+    const double w_f       = t.col.contains("(.)w_fld") ? t.at(r, "(.)w_fld") : 0.;
     const double rho_s     = t.get(r, "(.)rho_scf");
     const double p_s       = t.get(r, "(.)p_scf");
     double rho_de          = rho_l + rho_f;

@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <ranges>
 
 #include "background.h"
 #include "background_module.h"
@@ -99,9 +100,9 @@ WzdrThermoTable::Values WzdrThermoTable::Integrate(int sigma, double x) {
 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ == 14
 #pragma GCC novector
 #endif
-    for (size_t i = 0; i < kGLx.size(); ++i) {
-      add(mid - half * kGLx[i], half * kGLw[i]);
-      add(mid + half * kGLx[i], half * kGLw[i]);
+    for (const auto& [x, w] : std::views::zip(kGLx, kGLw)) {
+      add(mid - half * x, half * w);
+      add(mid + half * x, half * w);
     }
   };
   /* The integrands change on the scale x near q ~ x (through eps = sqrt(q^2 + x^2)), and on the

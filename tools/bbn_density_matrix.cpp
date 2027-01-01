@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <future>
 #include <memory>
+#include <ranges>
 #include <vector>
 
 #include "bbn_dolgov.h"
@@ -301,9 +302,9 @@ class Solver {
     n_ = static_cast<int>(y_.size());
     feq_.resize(n_);
     r4_floor_.resize(n_);
-    for (int m = 0; m < n_; ++m) {
-      feq_[m]      = FermiDirac(y_[m] / state_temperature_);
-      r4_floor_[m] = kR4OccupationFloor * FermiDirac(y_[m]);
+    for (auto [y, feq, r4_floor] : std::views::zip(y_, feq_, r4_floor_)) {
+      feq      = FermiDirac(y / state_temperature_);
+      r4_floor = kR4OccupationFloor * FermiDirac(y);
     }
     reheating_ = in.reheating_mev > 0.0;
     neq_       = kPerNode * n_ + 2 + (reheating_ ? 1 : 0);
@@ -334,9 +335,9 @@ class Solver {
        at most three pieces; without it the electron momentum is on the nodes. */
     if (in.annihilation_points > 0) {
       const QuadratureRule rule = GaussLegendre(in.annihilation_points, 1.0e-15);
-      for (int g = 0; g < in.annihilation_points; ++g) {
-        an_t_.push_back(0.5 * (rule.x[g] + 1.0));
-        an_w_.push_back(0.5 * rule.w[g]);
+      for (const auto& [x, w] : std::views::zip(rule.x, rule.w)) {
+        an_t_.push_back(0.5 * (x + 1.0));
+        an_w_.push_back(0.5 * w);
       }
       an_slots_ = 3 * in.annihilation_points;
     }
@@ -415,8 +416,8 @@ class Solver {
     const Plasma thermal = in_.qed ? PlasmaAt(r, qed.dme2 / (z * z)) : pl;
     potential(0, 0)      = ldf * (thermal.rho + thermal.pressure) * z4;
     Mat3 nu_density;
-    for (int m = 0; m < n_; ++m) {
-      AddScaled(&nu_density, w3_[m] / (kPi * kPi), rho_[m]);
+    for (const auto& [w3, rho] : std::views::zip(w3_, rho_)) {
+      AddScaled(&nu_density, w3 / (kPi * kPi), rho);
     }
     AddScaled(&potential, ldf * 4.0 / 3.0 * (1.0 - kSin2W), nu_density);
     nu_potential_ = ldf * 4.0 / 3.0 * (1.0 - kSin2W) / (kPi * kPi);
@@ -443,12 +444,11 @@ class Solver {
       dunnorm_[m]      = drho;
       drho             = norm * drho;
       const auto reals = Pack(drho, 1.0 / feq_[m]);
-      std::copy(reals.begin(), reals.end(), dstate + kPerNode * m);
+      std::ranges::copy(reals, dstate + kPerNode * m);
     });
     double nudrho = 0.0;
-    for (int m = 0; m < n_; ++m) {
-      const Mat3& d  = dunnorm_[m];
-      nudrho        += w3_[m] * norm * (d(0, 0).real() + d(1, 1).real() + d(2, 2).real());
+    for (const auto& [w3, d] : std::views::zip(w3_, dunnorm_)) {
+      nudrho += w3 * norm * (d(0, 0).real() + d(1, 1).real() + d(2, 2).real());
     }
     nudrho /= kPi * kPi;
 
@@ -482,7 +482,7 @@ class Solver {
     const auto n = static_cast<std::size_t>(neq_);
     std::vector<double> scratch(n);
     Derivs(x, state, scratch.data()); /* fills the caches at this point */
-    std::fill(jac, jac + n * n, 0.0);
+    std::ranges::fill_n(jac, n * n, 0.0);
     const double z          = state[iz_];
     const double commutator = x * x / (kMe * kMe * kMe);
     const double x4         = x * x * x * x;
@@ -620,8 +620,8 @@ class Solver {
     s->w.push_back(state[iw_]);
     s->rho_rad.push_back(rho_rad);
     s->rho_nu.push_back(rho_nu);
-    for (int m = 0; m < n_; ++m) {
-      s->f_nue.push_back(std::max(0.0, rho_[m](0, 0).real()));
+    for (const Mat3& rho : rho_) {
+      s->f_nue.push_back(std::max(0.0, rho(0, 0).real()));
     }
   }
 
@@ -757,8 +757,8 @@ class Solver {
   /** The neutrinos' comoving energy density, from the unpacked density matrices. */
   double RhoNu() const {
     double sum = 0.0;
-    for (int m = 0; m < n_; ++m) {
-      sum += w3_[m] * (rho_[m](0, 0).real() + rho_[m](1, 1).real() + rho_[m](2, 2).real());
+    for (const auto& [w3, rho] : std::views::zip(w3_, rho_)) {
+      sum += w3 * (rho(0, 0).real() + rho(1, 1).real() + rho(2, 2).real());
     }
     return sum / (kPi * kPi);
   }
@@ -999,20 +999,17 @@ class Solver {
     }
     const auto line = [t](double u, double v) { return u + t * (v - u); };
     kernels_.pairs.resize(a.pairs.size());
-    for (std::size_t p = 0; p < a.pairs.size(); ++p) {
-      const PairKernels& u = a.pairs[p];
-      const PairKernels& v = b.pairs[p];
-      PairKernels& between = kernels_.pairs[p];
-      between.sc_a_gain    = line(u.sc_a_gain, v.sc_a_gain);
-      between.sc_a_loss    = line(u.sc_a_loss, v.sc_a_loss);
-      between.sc_b_gain    = line(u.sc_b_gain, v.sc_b_gain);
-      between.sc_b_loss    = line(u.sc_b_loss, v.sc_b_loss);
-      between.ll_gain      = line(u.ll_gain, v.ll_gain);
-      between.ll_loss      = line(u.ll_loss, v.ll_loss);
-      between.rr_gain      = line(u.rr_gain, v.rr_gain);
-      between.rr_loss      = line(u.rr_loss, v.rr_loss);
-      between.lr_gain      = line(u.lr_gain, v.lr_gain);
-      between.lr_loss      = line(u.lr_loss, v.lr_loss);
+    for (auto [u, v, between] : std::views::zip(a.pairs, b.pairs, kernels_.pairs)) {
+      between.sc_a_gain = line(u.sc_a_gain, v.sc_a_gain);
+      between.sc_a_loss = line(u.sc_a_loss, v.sc_a_loss);
+      between.sc_b_gain = line(u.sc_b_gain, v.sc_b_gain);
+      between.sc_b_loss = line(u.sc_b_loss, v.sc_b_loss);
+      between.ll_gain   = line(u.ll_gain, v.ll_gain);
+      between.ll_loss   = line(u.ll_loss, v.ll_loss);
+      between.rr_gain   = line(u.rr_gain, v.rr_gain);
+      between.rr_loss   = line(u.rr_loss, v.rr_loss);
+      between.lr_gain   = line(u.lr_gain, v.lr_gain);
+      between.lr_loss   = line(u.lr_loss, v.lr_loss);
     }
     kernels_.x     = x;
     kernels_.z     = z;
@@ -1031,16 +1028,7 @@ class Solver {
       }
     }
     if (slot == nullptr) {
-      slot = kernel_slots_.data();
-      for (auto& s : kernel_slots_) {
-        if (s.count == 0) {
-          slot = &s;
-          break;
-        }
-        if (s.last_use < slot->last_use) {
-          slot = &s;
-        }
-      }
+      slot = &*std::ranges::min_element(kernel_slots_, {}, &KernelSlot::last_use); /* 0: unused */
       slot->x        = kernels_.x;
       slot->count    = 0;
       slot->last_use = kernel_clock_;
@@ -1062,9 +1050,9 @@ class Solver {
     const std::size_t n2 = static_cast<std::size_t>(n_) * n_;
     kernels_.pairs.resize(n2);
     /* The incoming electron's distribution depends on its own momentum only. */
-    std::vector<double> f_electron(n_);
-    for (int e = 0; e < n_; ++e) {
-      f_electron[e] = FermiDirac(std::sqrt(m2 + y_[e] * y_[e]) / z);
+    std::vector<double> f_electron;
+    for (const double y : y_) {
+      f_electron.push_back(FermiDirac(std::sqrt(m2 + y * y) / z));
     }
     ParallelFor(n_, [&](int row) {
       for (std::size_t p = static_cast<std::size_t>(row) * n_;
@@ -1577,12 +1565,8 @@ void NeutrinoMomentumGrid(int n_nodes,
      of its nodes lie below y_max: a count that never falls as n grows. */
   QuadratureRule rule;
   const auto nodes_below = [&rule, y_max](int n) {
-    rule      = GaussLaguerre(n, 3.0, true);
-    int below = 0;
-    while (below < n && rule.x[below] <= y_max) {
-      ++below;
-    }
-    return below;
+    rule = GaussLaguerre(n, 3.0, true);
+    return static_cast<int>(std::ranges::upper_bound(rule.x, y_max) - rule.x.begin());
   };
   /* The smallest n with n_nodes below y_max, as FortEPiaNO chooses it: doubling, then
      bisection. */
@@ -1763,9 +1747,8 @@ NeutrinoMatricesResult SolveNeutrinoMatrices(const NeutrinoMatricesInput& input)
              "species' radiation, did not settle in two solves (H off by %g)",
              h_error(result, z));
   /* The network's expansion: the other radiation at the final z_end exactly. */
-  for (std::size_t i = 0; i < result.stage.ln_a.size(); ++i) {
-    const double ln_a        = result.stage.ln_a[i];
-    result.stage.rho_rad[i] += OtherRhoAt(input, ln_a, result.z_end) - OtherRhoAt(input, ln_a, z);
+  for (auto [ln_a, rho_rad] : std::views::zip(result.stage.ln_a, result.stage.rho_rad)) {
+    rho_rad += OtherRhoAt(input, ln_a, result.z_end) - OtherRhoAt(input, ln_a, z);
   }
   result.solves = solves;
   return result;

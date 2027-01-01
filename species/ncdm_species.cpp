@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ranges>
 #include <stdexcept>
 
 #include "background_module.h"
@@ -94,7 +95,7 @@ constexpr LegacyFieldMap kLegacyStandardFields[] = {
 bool any_dot_key_with_prefix(const FileContent& pfc, const std::string& prefix) {
   bool found = false;
   pfc.for_each([&](const std::string& name, const std::string&, bool) {
-    if (name.rfind(prefix + ".", 0) == 0) {
+    if (name.starts_with(prefix + ".")) {
       found = true;
     }
   });
@@ -359,16 +360,9 @@ void NCDMSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
   }
 
   const double norm = InitialQuadratureNorm(ctx);
-  for (int index_q = 0; index_q < layout.q_size; ++index_q) {
-    const double q       = q_[index_q];
+  for (const auto& [q, dlnf0_dlnq, index] : std::views::zip(q_, dlnf0_dlnq_, layout.index_per_q)) {
     const double epsilon = std::sqrt(q * q + ctx.a * ctx.a * M_ * M_);
-    SeedMassless(q,
-                 epsilon,
-                 norm * dlnf0_dlnq_[index_q],
-                 ctx.delta_ur,
-                 ctx.theta_ur,
-                 ctx,
-                 y + layout.index_per_q[index_q]);
+    SeedMassless(q, epsilon, norm * dlnf0_dlnq, ctx.delta_ur, ctx.theta_ur, ctx, y + index);
   }
 }
 
@@ -382,9 +376,8 @@ void NCDMSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
    om*tau = 0.01 and 0.0005). For the other modes the Psi_l start at higher orders and the factor is negligible. */
 double NCDMSpecies::InitialQuadratureNorm(const PerturbIcContext& ctx) const {
   double sum = 0.;
-  for (size_t iq = 0; iq < q_.size(); ++iq) {
-    const double q  = q_[iq];
-    sum            += q * q * std::sqrt(q * q + ctx.a * ctx.a * M_ * M_) * w_[iq] * dlnf0_dlnq_[iq];
+  for (const auto& [q, w, dlnf0_dlnq] : std::views::zip(q_, w_, dlnf0_dlnq_)) {
+    sum += q * q * std::sqrt(q * q + ctx.a * ctx.a * M_ * M_) * w * dlnf0_dlnq;
   }
   const double rho_q = -0.25 * factor_ * std::pow(1. / ctx.a, 4) * sum;
   return Rho(ctx.ppw->pvecback.data()) / rho_q;
@@ -399,8 +392,7 @@ void NCDMSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout
     return;
   }
   const double norm = InitialQuadratureNorm(ctx);
-  for (int index_q = 0; index_q < layout.q_size; ++index_q) {
-    const int idx = layout.index_per_q[index_q];
+  for (const int idx : layout.index_per_q) {
     for (int l = 0; l <= std::min(layout.l_max, 3); ++l) {
       y[idx + l] *= norm;
     }
@@ -523,15 +515,13 @@ void NCDMSpecies::AddTensorPerturbationOutput(OutputTable& row,
   double rho_plus_p_shear_ncdm = 0.0;
   const double factor          = this->factor() * pow(1. / a, 4);
 
-  for (int index_q = 0; index_q < layout.q_size; index_q++) {
-    const int idx        = layout.index_per_q[index_q];
-    const double q       = this->q()[index_q];
+  for (const auto& [q, w, idx] : std::views::zip(q_, w_, layout.index_per_q)) {
     const double q2      = q * q;
     const double epsilon = sqrt(q2 + M() * M() * a2);
 
-    rho_delta_ncdm        += q2 * epsilon * w()[index_q] * y[idx];
-    rho_plus_p_theta_ncdm += q2 * q * w()[index_q] * y[idx + 1];
-    rho_plus_p_shear_ncdm += q2 * q2 / epsilon * w()[index_q] * y[idx + 2];
+    rho_delta_ncdm        += q2 * epsilon * w * y[idx];
+    rho_plus_p_theta_ncdm += q2 * q * w * y[idx + 1];
+    rho_plus_p_shear_ncdm += q2 * q2 / epsilon * w * y[idx + 2];
   }
 
   rho_delta_ncdm        *= factor;
@@ -636,17 +626,12 @@ void NCDMSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout
     const double factor_local = factor_ * std::pow(1. / a, 4);
 
     const int idx_new = new_l.index_per_q[0];
-    for (int l = 0; l <= 2; ++l) {
-      new_y[idx_new + l] = 0.0;
-    }
+    std::ranges::fill_n(new_y + idx_new, 3, 0.0);
 
     double delta = 0.;
     double theta = 0.;
     double shear = 0.;
-    for (int iq = 0; iq < old_l.q_size; ++iq) {
-      const int idx_old    = old_l.index_per_q[iq];
-      const double w0      = w_[iq];
-      const double q       = q_[iq];
+    for (const auto& [q, w0, idx_old] : std::views::zip(q_, w_, old_l.index_per_q)) {
       const double epsilon = std::sqrt(q * q + a * a * M_local * M_local);
 
       delta += w0 * std::pow(q, 2) * epsilon * old_y[idx_old];

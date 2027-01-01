@@ -548,8 +548,8 @@ int main() {
     row.EndRow();
     // Both statistics-specific density columns are present.
     const std::vector<std::string>& cols = row.names();
-    assert(std::find(cols.begin(), cols.end(), "(.)rho_dr_drx_l") != cols.end());
-    assert(std::find(cols.begin(), cols.end(), "(.)rho_dr_drx_phi") != cols.end());
+    assert(std::ranges::contains(cols, "(.)rho_dr_drx_l"));
+    assert(std::ranges::contains(cols, "(.)rho_dr_drx_phi"));
   }
 
   // ── Absolute normalization (#385) ────────────────────────────────────────────

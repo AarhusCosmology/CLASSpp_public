@@ -61,7 +61,7 @@ struct GalliSpline {
 };
 
 double clamp01(double v) {
-  return std::min(std::max(v, 0.), 1.);
+  return std::clamp(v, 0., 1.);
 }
 
 }  // namespace
@@ -97,7 +97,7 @@ EnergyDeposition energy_deposition_fractions(energy_deposition_function which, d
                            kChi,
                            spline.ddchi.data(),
                            kChannels,
-                           std::min(std::max(x, kX[0]), kX[kLines - 1]),
+                           std::clamp(x, kX[0], kX[kLines - 1]),
                            &last_index,
                            chi,
                            kChannels);

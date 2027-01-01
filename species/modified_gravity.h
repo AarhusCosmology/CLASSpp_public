@@ -88,7 +88,7 @@ class ModifiedGravity {
  *  is a statement about the input (severe), not about a point in parameter space. */
 inline const ModifiedGravity* FindModifiedGravity(const SpeciesCollection& all_species) {
   const ModifiedGravity* found = nullptr;
-  for (const auto& [name, sp] : all_species) {
+  for (const auto& sp : all_species) {
     if (const auto* gravity = dynamic_cast<const ModifiedGravity*>(sp.get())) {
       class_test_severe(found != nullptr, "at most one species may modify gravity");
       found = gravity;

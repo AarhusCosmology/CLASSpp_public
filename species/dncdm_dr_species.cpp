@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ranges>
 #include <vector>
 
 #include "background_module.h"
@@ -146,10 +147,9 @@ void DNCDM_DR_Species::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbL
   // species runs only in Psi-space: the F-space representation belongs to the
   // inverse-decay composite, whose species shift themselves.
   const auto& dncdm_lay = dncdm_layout(base);
-  for (int iq = 0; iq < dncdm_lay.q_size; ++iq) {
-    const double q                = dncdm_->GetQ()[iq];
-    const double epsilon          = std::sqrt(q * q + ctx.a * ctx.a * M_ncdm * M_ncdm);
-    y[dncdm_lay.index_per_q[iq]] -= ctx.alpha * ctx.a * ctx.a * M_ncdm * Gamma / epsilon;
+  for (const auto& [q, index] : std::views::zip(dncdm_->GetQ(), dncdm_lay.index_per_q)) {
+    const double epsilon  = std::sqrt(q * q + ctx.a * ctx.a * M_ncdm * M_ncdm);
+    y[index]             -= ctx.alpha * ctx.a * ctx.a * M_ncdm * Gamma / epsilon;
   }
 
   dr_sp_->PerturbSynchronousToNewtonian(*my.child_layouts[kDr], y, ctx);

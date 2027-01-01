@@ -11,7 +11,7 @@
 namespace {
 
 bool Honours(std::initializer_list<EvolverFeature> honoured, EvolverFeature feature) {
-  return std::find(honoured.begin(), honoured.end(), feature) != honoured.end();
+  return std::ranges::contains(honoured, feature);
 }
 
 }  // namespace

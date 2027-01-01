@@ -168,7 +168,7 @@ void evolver_erk_run(EvolverDerivs derivs,
   double* f_prev = y_prev + neq;
   double t_prev  = 0.0;
   bool have_prev = false;
-  std::copy(y, y + neq, ycur);
+  std::ranges::copy_n(y, neq, ycur);
 
   double t = x_ini;
 
@@ -577,7 +577,7 @@ void evolver_erk_run(EvolverDerivs derivs,
     std::swap(k[0], k[idx_end]);
     t = tnew;
   }
-  std::copy(ycur, ycur + neq, y);
+  std::ranges::copy_n(ycur, neq, y);
 
   if (options.stats != nullptr) {
     *options.stats = counters;

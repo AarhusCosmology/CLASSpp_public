@@ -9,6 +9,7 @@
 #include <cassert>
 #include <iterator>
 #include <optional>
+#include <ranges>
 #include <utility>
 
 #include "../species/baryons.h"
@@ -42,7 +43,7 @@ PerturbationsModule::PerturbationsModule(InputModulePtr input_module,
     : BaseModule(std::move(input_module)), background_module_(std::move(background_module)),
       thermodynamics_module_(std::move(thermodynamics_module)) {
   /* Wire ThermodynamicsModule and perturbs on all species (defaults are no-ops) */
-  for (const auto& [name, sp] : all_species_) {
+  for (const auto& sp : all_species_) {
     sp->SetThermodynamicsModule(thermodynamics_module_.get());
     sp->SetPerturbs(ppt);
   }
@@ -60,7 +61,7 @@ void PerturbationsModule::ResolveSpecies() {
   /* Every massless species built on UltraRelativisticSpecies follows the module's ur
      approximations (ufa, rsa, the tensor hierarchy); their flags do not depend on
      which one it is. */
-  for (const auto& [name, sp] : all_species_) {
+  for (const auto& sp : all_species_) {
     if (dynamic_cast<const UltraRelativisticSpecies*>(sp.get())) {
       resolved_.ur.push_back(sp.get());
     }
@@ -310,7 +311,7 @@ std::vector<OutputTable> PerturbationsModule::TransferTables(file_format output_
       }
       else if (output_format == file_format::class_format) {
         if (ppt->has_density_transfers) {
-          for (const auto& [name, sp] : all_species_) {
+          for (const auto& sp : all_species_) {
             sp->AddTransferOutput(row,
                                   tk,
                                   *this,
@@ -357,7 +358,7 @@ std::vector<OutputTable> PerturbationsModule::TransferTables(file_format output_
           }
         }
         if (ppt->has_velocity_transfers) {
-          for (const auto& [name, sp] : all_species_) {
+          for (const auto& sp : all_species_) {
             sp->AddTransferOutput(row,
                                   tk,
                                   *this,
@@ -371,7 +372,7 @@ std::vector<OutputTable> PerturbationsModule::TransferTables(file_format output_
       }
       else if (output_format == file_format::camb_format) {
         /* rescale and reorder the matter transfer functions following the CMBFAST/CAMB convention */
-        for (const auto& [name, sp] : all_species_) {
+        for (const auto& sp : all_species_) {
           sp->AddTransferOutput(row,
                                 tk,
                                 *this,
@@ -1050,14 +1051,10 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
       // drives the per-pv source_species list and hence the per-sample FillSources
       // dispatch, so source-less species are never dispatched.
       species_emits_source_.assign(all_species_.size(), 0);
-      {
-        size_t isp = 0;
-        for (const auto& sp : all_species_) {
-          const int before = index_type;
-          sp->RegisterTransferSourceIndices(index_type, src_ctx);
-          species_emits_source_[isp] = (index_type > before) ? 1 : 0;
-          ++isp;
-        }
+      for (auto [species, emits_source] : std::views::zip(all_species_, species_emits_source_)) {
+        const int before = index_type;
+        species->RegisterTransferSourceIndices(index_type, src_ctx);
+        emits_source = (index_type > before) ? 1 : 0;
       }
       class_define_index(index_tp_phi_, has_source_phi_, index_type, 1);
       class_define_index(index_tp_phi_prime_, has_source_phi_prime_, index_type, 1);
@@ -1302,7 +1299,7 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
 
     /* a species whose contribution to the sources varies faster (an oscillating field) */
     double rate_species = 0.;
-    for (const auto& [name, sp] : all_species_) {
+    for (const auto& sp : all_species_) {
       rate_species = std::max(rate_species, sp->SourceSamplingRate(pvecback.data()));
     }
     timescale_source = sqrt(timescale_source * timescale_source + rate_species * rate_species);
@@ -1339,7 +1336,7 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
   tau_breaks_.clear();
   const double ln_a_table_start = log(
       background_module_->background_table_[background_module_->index_bg_a_]);
-  for (const auto& [name, sp] : all_species_) {
+  for (const auto& sp : all_species_) {
     for (const double ln_a : sp->PerturbationBreaks()) {
       if (ln_a > ln_a_table_start && ln_a < -kMinBreakDistance) {
         double tau_break;
@@ -1348,7 +1345,7 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
       }
     }
   }
-  std::sort(tau_breaks_.begin(), tau_breaks_.end());
+  std::ranges::sort(tau_breaks_);
 
   /** - check the maximum redshift z_max_pk at which the Fourier
       transfer functions \f$ T_i(k,z)\f$ should be computable by
@@ -1710,7 +1707,7 @@ void PerturbationsModule::perturb_get_k_list() {
     const auto& list = k_[index_md];
     const int k_size = static_cast<int>(list.size());
     auto size_up_to  = [&](double k_limit) {
-      const auto end = std::upper_bound(list.begin(), list.end(), k_limit);
+      const auto end = std::ranges::upper_bound(list, k_limit);
       return std::min(static_cast<int>(std::distance(list.begin(), end)) + 1, k_size);
     };
     k_size_[index_md]     = k_size;
@@ -1725,12 +1722,12 @@ void PerturbationsModule::perturb_get_k_list() {
 
   if (ppt->has_scalars) {
     std::vector<double>& list = k_[index_md_scalars_];
-    for (const auto& [name, sp] : all_species_) {
+    for (const auto& sp : all_species_) {
       const double k_resonance = sp->ResonantWavenumber();
       if (k_resonance <= list.front() || k_resonance >= list.back()) {
         continue;
       }
-      const auto above     = std::upper_bound(list.begin(), list.end(), k_resonance);
+      const auto above     = std::ranges::upper_bound(list, k_resonance);
       const auto below     = above - 1;
       const double quarter = 0.25 * (*above - *below);
       if (k_resonance - *below < quarter) {
@@ -1801,7 +1798,6 @@ void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace
 
   int index_mt = 0;
   int index_ap;
-  int l;
 
   /** - per-species per-k working memory. This workspace is a stack local of the
       per-k task, so one allocation here is one private copy per k-mode for the
@@ -1850,10 +1846,7 @@ void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace
 
   /** - Allocate \f$ s_l\f$[ ] array for freestreaming of multipoles (see arXiv:1305.3261) and initialize
       to 1.0, which is the K=0 value. */
-  ppw->s_l.resize(ppw->max_l_max + 1);
-  for (l = 0; l <= ppw->max_l_max; l++) {
-    ppw->s_l[l] = 1.0;
-  }
+  ppw->s_l.assign(ppw->max_l_max + 1, 1.0);
   ppw->streaming.Set(ppw->s_l);
 
   /** - define indices of metric perturbations obeying constraint
@@ -1920,10 +1913,10 @@ void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace
 
     /* Approximations owned by species, after the module's own. */
     ppw->species_approx_index.assign(all_species_.size(), -1);
-    for (size_t i = 0; i < all_species_.size(); ++i) {
-      if (const int count = all_species_[i]->ApproximationCount(); count > 0) {
-        ppw->species_approx_index[i]  = index_ap;
-        index_ap                     += count;
+    for (auto [species, approx_index] : std::views::zip(all_species_, ppw->species_approx_index)) {
+      if (const int count = species->ApproximationCount(); count > 0) {
+        approx_index  = index_ap;
+        index_ap     += count;
       }
     }
   }
@@ -1993,7 +1986,6 @@ void PerturbationsModule::perturb_solve(int index_md,
   std::vector<std::vector<int>> interval_approx;
 
   /* index running over approximations */
-  int index_ap;
 
   /* approximation scheme within previous interval: previous_approx[index_ap] */
   int* previous_approx;
@@ -2106,8 +2098,6 @@ void PerturbationsModule::perturb_solve(int index_md,
   tau_mid = 0.5 * (tau_lower + tau_upper);
 
   while ((tau_upper - tau_lower) / tau_lower > ppr->tol_tau_approx) {
-    is_early_enough = true;
-
     background_module_->background_at_tau(tau_mid,
                                           pba->normal_info,
                                           pba->inter_normal,
@@ -2116,11 +2106,9 @@ void PerturbationsModule::perturb_solve(int index_md,
 
     /* if there are non-cold relics or a stepped dark radiation, check that they are
        relativistic enough */
-    for (const auto& sp : all_species_) {
-      if (!(sp->DeviationFromRadiation(ppw->pvecback.data()) <= ppr->tol_ncdm_initial_w)) {
-        is_early_enough = false;
-      }
-    }
+    is_early_enough = std::ranges::all_of(all_species_, [&](const auto& sp) {
+      return sp->DeviationFromRadiation(ppw->pvecback.data()) <= ppr->tol_ncdm_initial_w;
+    });
 
     /* also check that the two conditions on (aH/kappa') and (aH/k) are fulfilled */
     if (is_early_enough) {
@@ -2188,10 +2176,7 @@ void PerturbationsModule::perturb_solve(int index_md,
 
   interval_limit.resize(interval_number + 1);
 
-  interval_approx.resize(interval_number);
-  for (index_interval = 0; index_interval < interval_number; index_interval++) {
-    interval_approx[index_interval].resize(ppw->ap_size);
-  }
+  interval_approx.assign(interval_number, std::vector<int>(ppw->ap_size));
 
   {
     std::vector<int*> interval_approx_ptrs(interval_number);
@@ -2251,9 +2236,7 @@ void PerturbationsModule::perturb_solve(int index_md,
   for (index_interval = 0; index_interval < interval_number; index_interval++) {
     /** - --> (a) fix the approximation scheme */
 
-    for (index_ap = 0; index_ap < ppw->ap_size; index_ap++) {
-      ppw->approx[index_ap] = interval_approx[index_interval][index_ap];
-    }
+    ppw->approx = interval_approx[index_interval];
 
     /** - --> (b) get the previous approximation scheme. If the current
         interval starts from the initial time tau_ini, the previous
@@ -2512,9 +2495,7 @@ void PerturbationsModule::perturb_find_approximation_switches(
 
   perturb_approximations(index_md, k, tau_ini, ppw);
 
-  for (index_ap = 0; index_ap < ppw->ap_size; index_ap++) {
-    interval_approx[0][index_ap] = ppw->approx[index_ap];
-  }
+  std::ranges::copy(ppw->approx, interval_approx[0]);
 
   /** - if there are no approximation switches, just write final time and return */
 
@@ -2560,8 +2541,8 @@ void PerturbationsModule::perturb_find_approximation_switches(
 
     /** - now sort interval limits in correct order */
 
-    std::sort(tau_switch.begin(), tau_switch.end());
-    std::copy(tau_switch.begin(), tau_switch.end(), interval_limit + 1);
+    std::ranges::sort(tau_switch);
+    std::ranges::copy(tau_switch, interval_limit + 1);
     interval_limit[interval_number] = tau_end;
 
     /** - store each approximation in chronological order */
@@ -2626,13 +2607,14 @@ void PerturbationsModule::perturb_find_approximation_switches(
         }
 
         if (_scalars_) {
-          for (size_t i = 0; i < all_species_.size(); ++i) {
-            for (int which = 0; which < all_species_[i]->ApproximationCount(); ++which) {
-              const int slot = ppw->species_approx_index[i] + which;
+          for (const auto& [species, approx_index] :
+               std::views::zip(all_species_, ppw->species_approx_index)) {
+            for (int which = 0; which < species->ApproximationCount(); ++which) {
+              const int slot = approx_index + which;
               if (interval_approx[index_switch][slot] != interval_approx[index_switch - 1][slot]) {
                 printf("Mode k=%e: %s will switch its approximation %d to regime %d at tau=%e\n",
                        k,
-                       all_species_[i]->name().c_str(),
+                       species->name().c_str(),
                        which,
                        interval_approx[index_switch][slot],
                        interval_limit[index_switch]);
@@ -2700,8 +2682,8 @@ void PerturbationsModule::perturb_vector_init(
 
   // Create per-species layouts, one per all_species_ entry, in iteration order.
   ppv->species_layouts.reserve(all_species_.size());
-  for (size_t i = 0; i < all_species_.size(); ++i) {
-    ppv->species_layouts.push_back(all_species_[i]->CreatePerturbLayout());
+  for (const auto& species : all_species_) {
+    ppv->species_layouts.push_back(species->CreatePerturbLayout());
   }
 
   // Hot-path: resolve the always-present photon/baryon layouts once per pv
@@ -2723,16 +2705,16 @@ void PerturbationsModule::perturb_vector_init(
        Composites (IDM_DR_IDR, IDM_DRMD_IDR_DRMD, DCDM_DR, DNCDM_DR) register
        all children at their lex position in all_species_. */
     {
-      for (size_t i = 0; i < all_species_.size(); ++i) {
+      for (const auto& [species, layout] : std::views::zip(all_species_, ppv->species_layouts)) {
         const int before = index_pt;
-        all_species_.get(i)->RegisterPerturbationIndices(*ppv->species_layouts[i],
-                                                         ppv.get(),
-                                                         ppr,
-                                                         index_pt,
-                                                         ppw,
-                                                         static_cast<int>(ppt->gauge));
+        species->RegisterPerturbationIndices(*layout,
+                                             ppv.get(),
+                                             ppr,
+                                             index_pt,
+                                             ppw,
+                                             static_cast<int>(ppt->gauge));
         if (index_pt > before) {
-          ppv->active_species.push_back({all_species_[i], ppv->species_layouts[i].get()});
+          ppv->active_species.push_back({species.get(), layout.get()});
         }
       }
     }
@@ -2741,9 +2723,10 @@ void PerturbationsModule::perturb_vector_init(
        (k-independent membership precomputed in species_emits_source_), paired
        with this pv's layouts. Empty without dTk/mTk/k_output. */
     {
-      for (size_t i = 0; i < all_species_.size(); ++i) {
-        if (species_emits_source_[i]) {
-          ppv->source_species.push_back({all_species_[i], ppv->species_layouts[i].get()});
+      for (const auto& [emits_source, species, layout] :
+           std::views::zip(species_emits_source_, all_species_, ppv->species_layouts)) {
+        if (emits_source) {
+          ppv->source_species.push_back({species.get(), layout.get()});
         }
       }
     }
@@ -2772,16 +2755,16 @@ void PerturbationsModule::perturb_vector_init(
   if (_vectors_) {
     /* Per-species vector-mode registration. */
     {
-      for (size_t i = 0; i < all_species_.size(); ++i) {
+      for (const auto& [species, layout] : std::views::zip(all_species_, ppv->species_layouts)) {
         const int before = index_pt;
-        all_species_.get(i)->RegisterVectorPerturbationIndices(*ppv->species_layouts[i],
-                                                               ppv.get(),
-                                                               ppr,
-                                                               index_pt,
-                                                               ppw,
-                                                               static_cast<int>(ppt->gauge));
+        species->RegisterVectorPerturbationIndices(*layout,
+                                                   ppv.get(),
+                                                   ppr,
+                                                   index_pt,
+                                                   ppw,
+                                                   static_cast<int>(ppt->gauge));
         if (index_pt > before) {
-          ppv->active_species.push_back({all_species_[i], ppv->species_layouts[i].get()});
+          ppv->active_species.push_back({species.get(), layout.get()});
         }
       }
     }
@@ -2807,16 +2790,16 @@ void PerturbationsModule::perturb_vector_init(
        early-returns when ppt_->tensor_method != tm_exact, so no module-side
        type check is needed. */
     {
-      for (size_t i = 0; i < all_species_.size(); ++i) {
+      for (const auto& [species, layout] : std::views::zip(all_species_, ppv->species_layouts)) {
         const int before = index_pt;
-        all_species_.get(i)->RegisterTensorPerturbationIndices(*ppv->species_layouts[i],
-                                                               ppv.get(),
-                                                               ppr,
-                                                               index_pt,
-                                                               ppw,
-                                                               static_cast<int>(ppt->gauge));
+        species->RegisterTensorPerturbationIndices(*layout,
+                                                   ppv.get(),
+                                                   ppr,
+                                                   index_pt,
+                                                   ppw,
+                                                   static_cast<int>(ppt->gauge));
         if (index_pt > before) {
-          ppv->active_species.push_back({all_species_[i], ppv->species_layouts[i].get()});
+          ppv->active_species.push_back({species.get(), layout.get()});
         }
       }
     }
@@ -2853,32 +2836,25 @@ void PerturbationsModule::perturb_vector_init(
 
   ppv->y.assign(ppv->pt_size, 0.0);
   ppv->dy.resize(ppv->pt_size);
-  ppv->used_in_sources.resize(ppv->pt_size);
 
   /** - specify which perturbations are needed in the evaluation of source terms */
 
   /* take all of them by default */
-  for (index_pt = 0; index_pt < ppv->pt_size; index_pt++) {
-    ppv->used_in_sources[index_pt] = 1;
-  }
+  ppv->used_in_sources.assign(ppv->pt_size, 1);
 
   /* Per-species MarkUsedInSources: each species marks its approximation-irrelevant
      slots as false (omitting perturbations in this list does not change results,
      it only saves evaluation time). Scalar mode only — tensor/vector masking is
      handled by the _tensors_ / _vectors_ blocks below. */
   if (_scalars_) {
-    for (size_t i = 0; i < all_species_.size(); ++i) {
-      all_species_[i]->MarkUsedInSources(*ppv->species_layouts[i],
-                                         ppw,
-                                         ppv->used_in_sources.data());
+    for (const auto& [species, layout] : std::views::zip(all_species_, ppv->species_layouts)) {
+      species->MarkUsedInSources(*layout, ppw, ppv->used_in_sources.data());
     }
   }
 
   if (_tensors_) {
-    for (size_t i = 0; i < all_species_.size(); ++i) {
-      all_species_[i]->MarkTensorUsedInSources(*ppv->species_layouts[i],
-                                               ppw,
-                                               ppv->used_in_sources.data());
+    for (const auto& [species, layout] : std::views::zip(all_species_, ppv->species_layouts)) {
+      species->MarkTensorUsedInSources(*layout, ppw, ppv->used_in_sources.data());
     }
     /* gw is a metric slot, not a species — module-owned. */
     ppv->used_in_sources[ppv->index_pt_gw] = 0;
@@ -2959,12 +2935,13 @@ void PerturbationsModule::perturb_vector_init(
       switch_ctx.ppw        = ppw;
       switch_ctx.old_approx = pa_old;
       switch_ctx.phi_step   = &phi_step;
-      for (size_t i = 0; i < all_species_.size(); ++i) {
-        all_species_[i]->CopyPerturbationsAcrossSwitch(*ppw->pv->species_layouts[i],
-                                                       *ppv->species_layouts[i],
-                                                       ppw->pv->y.data(),
-                                                       ppv->y.data(),
-                                                       switch_ctx);
+      for (const auto& [species, old_layout, new_layout] :
+           std::views::zip(all_species_, ppw->pv->species_layouts, ppv->species_layouts)) {
+        species->CopyPerturbationsAcrossSwitch(*old_layout,
+                                               *new_layout,
+                                               ppw->pv->y.data(),
+                                               ppv->y.data(),
+                                               switch_ctx);
       }
     }
 
@@ -3092,9 +3069,9 @@ void PerturbationsModule::perturb_vector_init(
       const auto& ur_old = ppw->pv->vector_ur_layout;
       const auto& ur_new = ppv->vector_ur_layout;
       if ((ur_old.idx >= 0) && (ur_new.idx >= 0)) {
-        for (int i = 0; i < ur_new.size; i++) {
-          ppv->y[ur_new.idx + i] = ppw->pv->y[ur_old.idx + i];
-        }
+        std::ranges::copy_n(ppw->pv->y.begin() + ur_old.idx,
+                            ur_new.size,
+                            ppv->y.begin() + ur_new.idx);
       }
 
       /* -- case of switching off tight coupling approximation. Under tight coupling the baryon
@@ -3152,10 +3129,9 @@ void PerturbationsModule::perturb_vector_init(
         ppv->y[new_ur_lay.idx_delta] = ppw->pv->y[old_ur_lay.idx_delta];
         ppv->y[new_ur_lay.idx_theta] = ppw->pv->y[old_ur_lay.idx_theta];
         ppv->y[new_ur_lay.idx_shear] = ppw->pv->y[old_ur_lay.idx_shear];
-        ppv->y[new_ur_lay.idx_l3]    = ppw->pv->y[old_ur_lay.idx_l3];
-        for (int l = 4; l <= new_ur_lay.l_max; l++) {
-          ppv->y[new_ur_lay.idx_delta + l] = ppw->pv->y[old_ur_lay.idx_delta + l];
-        }
+        std::ranges::copy_n(ppw->pv->y.begin() + old_ur_lay.idx_l3,
+                            new_ur_lay.l_max - 2,
+                            ppv->y.begin() + new_ur_lay.idx_l3);
       }
 
       /* -- case of switching off tight coupling
@@ -3214,8 +3190,8 @@ void PerturbationsModule::StepNewtonianPhi(double tau, double phi_step, perturb_
     species->PerturbDerivs(*layout, tau, pv->y.data(), with.data(), ppaw);
   }
   ctx.metric_continuity = at_the_switch;
-  for (size_t i = 0; i < pv->y.size(); ++i) {
-    pv->y[i] += phi_step * (with[i] - without[i]);
+  for (auto [y, dy_with, dy_without] : std::views::zip(pv->y, with, without)) {
+    y += phi_step * (dy_with - dy_without);
   }
   pv->y[pv->index_pt_phi] += phi_step;
   if (pv->index_pt_perturbed_recombination_delta_temp >= 0) {
@@ -3234,7 +3210,7 @@ void PerturbationsModule::StepNewtonianPhi(double tau, double phi_step, perturb_
 PerturbationsModule::EarlyDensities PerturbationsModule::early_densities(
     const double* pvecback) const {
   EarlyDensities d{all_species_.baryons().Rho(pvecback), all_species_.photons().Rho(pvecback), 0.};
-  for (const auto& [name, sp] : all_species_) {
+  for (const auto& sp : all_species_) {
     if (sp.get() == &all_species_.photons() || sp.get() == &all_species_.baryons()) {
       continue;
     }
@@ -3422,12 +3398,9 @@ void PerturbationsModule::perturb_initial_conditions(
 
     auto dispatch_species_ic = [&]() {
       eta = ic_ctx.eta;
-      {
-        for (size_t i = 0; i < all_species_.size(); ++i) {
-          all_species_.get(i)->ApplyInitialConditions(*ppw->pv->species_layouts[i],
-                                                      ppw->pv->y.data(),
-                                                      ic_ctx);
-        }
+      for (const auto& [species, layout] :
+           std::views::zip(all_species_, ppw->pv->species_layouts)) {
+        species->ApplyInitialConditions(*layout, ppw->pv->y.data(), ic_ctx);
       }
     };
 
@@ -3603,14 +3576,16 @@ void PerturbationsModule::perturb_initial_conditions(
       double delta_rho_ic        = 0.;
       double rho_plus_p_theta_ic = 0.;
       {
-        for (size_t i = 0; i < all_species_.size(); ++i) {
-          const BaseSpecies* sp = all_species_[i];
-          if (sp->energy_type() == BaseSpecies::EnergyType::DarkEnergy) {
+        for (const auto& [species, layout] :
+             std::views::zip(all_species_, ppw->pv->species_layouts)) {
+          if (species->energy_type() == BaseSpecies::EnergyType::DarkEnergy) {
             continue;
           }
-          const auto& layout = *ppw->pv->species_layouts[i];
-          const auto se =
-              sp->StressEnergy(layout, ppw->pv.get(), ppw->pv->y.data(), ppw->pvecback.data(), ppw);
+          const auto se        = species->StressEnergy(*layout,
+                                                       ppw->pv.get(),
+                                                       ppw->pv->y.data(),
+                                                       ppw->pvecback.data(),
+                                                       ppw);
           delta_rho_ic        += se.delta_rho;
           rho_plus_p_theta_ic += se.rho_plus_p_theta;
         }
@@ -3635,14 +3610,9 @@ void PerturbationsModule::perturb_initial_conditions(
           the former inline per-species shift blocks and the relativistic re-seed
           in former section (e). */
       ic_ctx.alpha = alpha;
-      {
-        size_t sp_idx = 0;
-        for (const auto& sp : all_species_) {
-          sp->PerturbSynchronousToNewtonian(*ppw->pv->species_layouts[sp_idx],
-                                            ppw->pv->y.data(),
-                                            ic_ctx);
-          ++sp_idx;
-        }
+      for (const auto& [species, layout] :
+           std::views::zip(all_species_, ppw->pv->species_layouts)) {
+        species->PerturbSynchronousToNewtonian(*layout, ppw->pv->y.data(), ic_ctx);
       }
     } /* end of gauge transformation to newtonian gauge */
   }
@@ -4127,10 +4097,11 @@ void PerturbationsModule::perturb_approximations(int index_md,
     }
 
     /* approximations owned by species */
-    for (size_t i = 0; i < all_species_.size(); ++i) {
-      for (int which = 0; which < all_species_[i]->ApproximationCount(); ++which) {
-        ppw->approx[ppw->species_approx_index[i] + which] =
-            all_species_[i]->ApproximationRegimeAt(which, k, ppw->pvecback.data());
+    for (const auto& [species, approx_index] :
+         std::views::zip(all_species_, ppw->species_approx_index)) {
+      for (int which = 0; which < species->ApproximationCount(); ++which) {
+        ppw->approx[approx_index + which] =
+            species->ApproximationRegimeAt(which, k, ppw->pvecback.data());
       }
     }
   }
@@ -5058,10 +5029,8 @@ void PerturbationsModule::perturb_print_variables(double tau,
 
     row.Set("tau [Mpc]", tau);
     row.Set("a", pvecback[background_module_->index_bg_a_]);
-    // Indexed, not a counter alongside a range-for: species_layouts is parallel to
-    // all_species_, and SpeciesCollection::operator[] exists for exactly this pairing.
-    for (size_t i = 0; i < all_species_.size(); ++i) {
-      all_species_[i]->AddPerturbationOutput(row, *ppw->pv->species_layouts[i], tau, y, *this, ppw);
+    for (const auto& [species, layout] : std::views::zip(all_species_, ppw->pv->species_layouts)) {
+      species->AddPerturbationOutput(row, *layout, tau, y, *this, ppw);
     }
     row.Set("psi", psi);
     row.Set("phi", phi);
@@ -5164,9 +5133,9 @@ void PerturbationsModule::perturb_print_variables(double tau,
     /* Non-cold Dark Matter. Decaying NCDM with tensor modes is rejected in perturb_init
        (the guard where evolve_tensor_ncdm_ is set). */
     if (evolve_tensor_ncdm_) {
-      for (size_t i = 0; i < all_species_.size(); ++i) {
-        all_species_[i]
-            ->AddTensorPerturbationOutput(row, *ppw->pv->species_layouts[i], k, a, y, pvecback);
+      for (const auto& [species, layout] :
+           std::views::zip(all_species_, ppw->pv->species_layouts)) {
+        species->AddTensorPerturbationOutput(row, *layout, k, a, y, pvecback);
       }
     }
     row.EndRow();
@@ -5214,7 +5183,7 @@ void PerturbationsModule::perturb_derivs_diagonal(double tau,
                                                   perturb_parameters_and_workspace* pppaw) {
   perturb_workspace* ppw = pppaw->ppw;
 
-  std::fill(diag, diag + ppw->pv->pt_size, 0.);
+  std::ranges::fill_n(diag, ppw->pv->pt_size, 0.);
 
   /* Asks for the tables at its own tau rather than reading whatever the last RHS left behind: a
      diagonal paired with a DIFFERENT state than the RHS it linearises is the failure mode that

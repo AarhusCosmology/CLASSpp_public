@@ -43,7 +43,7 @@ void OutputTable::SetOutOfOrder(std::string_view name, double value) {
                     what_.c_str());
   if (expected_ != kOutOfOrder) {
     // The row leaves the order here: the columns before it got their values in order.
-    std::fill_n(last_row_set_.begin(), expected_, row);
+    std::ranges::fill_n(last_row_set_.begin(), expected_, row);
     expected_ = kOutOfOrder;
   }
   const std::size_t column = found->second;
@@ -95,7 +95,7 @@ void OutputTable::Grow(std::size_t capacity) {
   const std::size_t keep = std::min(rows_ + 1, capacity_);
   std::vector<double> data(columns_ * capacity, 0.);
   for (std::size_t column = 0; column < columns_; ++column) {
-    std::copy_n(data_.begin() + column * capacity_, keep, data.begin() + column * capacity);
+    std::ranges::copy_n(data_.begin() + column * capacity_, keep, data.begin() + column * capacity);
   }
   data_.swap(data);
   capacity_ = capacity;
@@ -138,9 +138,9 @@ void OutputTable::Append(const OutputTable& other) {
       Grow(rows_ + other.rows_);
     }
     for (std::size_t column = 0; column < columns_; ++column) {
-      std::copy_n(other.data_.begin() + column * other.capacity_,
-                  other.rows_,
-                  data_.begin() + column * capacity_ + rows_);
+      std::ranges::copy_n(other.data_.begin() + column * other.capacity_,
+                          other.rows_,
+                          data_.begin() + column * capacity_ + rows_);
     }
     rows_ += other.rows_;
     StartRow();
@@ -151,7 +151,7 @@ void OutputTable::Append(const OutputTable& other) {
 }
 
 void OutputTable::AddNote(std::string_view note) {
-  if (std::find(notes_.begin(), notes_.end(), note) == notes_.end()) {
+  if (!std::ranges::contains(notes_, note)) {
     notes_.emplace_back(note);
   }
 }

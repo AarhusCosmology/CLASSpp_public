@@ -1,5 +1,7 @@
 #include "photons_optimal.h"
 
+#include <algorithm>
+
 #include "baryons.h"
 #include "output_table.h"
 #include "perturbations.h"
@@ -337,20 +339,14 @@ void PhotonsOptimalSpecies::CopyPerturbationsAcrossSwitch(
   if (old_l.idx_shear >= 0 && new_l.idx_shear >= 0) {
     new_y[new_l.idx_shear] = old_y[old_l.idx_shear];
     if (old_l.idx_l3 >= 0 && new_l.idx_l3 >= 0) {
-      new_y[new_l.idx_l3] = old_y[old_l.idx_l3];
-      for (int l = 4; l <= new_l.l_max; ++l) {
-        new_y[new_l.idx_delta + l] = old_y[old_l.idx_delta + l];
-      }
+      std::ranges::copy_n(old_y + old_l.idx_l3, new_l.l_max - 2, new_y + new_l.idx_l3);
     }
     if (new_l.idx_pol0 >= 0 && old_l.idx_pol0 >= 0) {
       new_y[new_l.idx_pol0] = old_y[old_l.idx_pol0];
       new_y[new_l.idx_pol1] = old_y[old_l.idx_pol1];
       new_y[new_l.idx_pol2] = old_y[old_l.idx_pol2];
       if (old_l.idx_pol3 >= 0 && new_l.idx_pol3 >= 0) {
-        new_y[new_l.idx_pol3] = old_y[old_l.idx_pol3];
-        for (int l = 4; l <= new_l.l_max_pol; ++l) {
-          new_y[new_l.idx_pol0 + l] = old_y[old_l.idx_pol0 + l];
-        }
+        std::ranges::copy_n(old_y + old_l.idx_pol3, new_l.l_max_pol - 2, new_y + new_l.idx_pol3);
       }
     }
   }
@@ -371,14 +367,10 @@ void PhotonsOptimalSpecies::MarkUsedInSources(const BaseSpecies::PerturbLayout& 
     return;
   }
 
-  for (int idx = g_lay.idx_l3; idx <= g_lay.idx_delta + g_lay.l_max; ++idx) {
-    used_in_sources[idx] = 0;
-  }
+  std::ranges::fill_n(used_in_sources + g_lay.idx_l3, g_lay.l_max - 2, 0);
 
   used_in_sources[g_lay.idx_pol1] = 0;
-  for (int idx = g_lay.idx_pol3; idx <= g_lay.idx_pol0 + g_lay.l_max_pol; ++idx) {
-    used_in_sources[idx] = 0;
-  }
+  std::ranges::fill_n(used_in_sources + g_lay.idx_pol3, g_lay.l_max_pol - 2, 0);
 }
 
 // ── MarkTensorUsedInSources ────────────────────────────────────────────────────
@@ -398,15 +390,11 @@ void PhotonsOptimalSpecies::MarkTensorUsedInSources(const BaseSpecies::PerturbLa
 
   used_in_sources[g_lay.idx_theta] = 0;
   used_in_sources[g_lay.idx_l3]    = 0;
-  for (int idx = g_lay.idx_delta + 5; idx <= g_lay.idx_delta + g_lay.l_max; ++idx) {
-    used_in_sources[idx] = 0;
-  }
+  std::ranges::fill_n(used_in_sources + g_lay.idx_delta + 5, g_lay.l_max - 4, 0);
 
   used_in_sources[g_lay.idx_pol1] = 0;
   used_in_sources[g_lay.idx_pol3] = 0;
-  for (int idx = g_lay.idx_pol0 + 5; idx <= g_lay.idx_pol0 + g_lay.l_max_pol; ++idx) {
-    used_in_sources[idx] = 0;
-  }
+  std::ranges::fill_n(used_in_sources + g_lay.idx_pol0 + 5, g_lay.l_max_pol - 4, 0);
 }
 
 // ── Hooks the perturbations module calls ──────────────────────────────────────
@@ -557,9 +545,7 @@ void PhotonsOptimalSpecies::StartVectorFreeStreaming(double* y, int size, const 
                        -2. * _SQRT2_ / _SQRT3_ * N[2] + 2. / _SQRT5_ * N[4],
                        -2. / _SQRT3_ * N[3],
                        -2. / _SQRT5_ * N[4]};
-  for (int l = 0; l < 4 && l < size; l++) {
-    y[l] = F[l];
-  }
+  std::ranges::copy_n(F, std::min(4, size), y);
 }
 
 void PhotonsOptimalSpecies::VectorFreeStreamingDerivs(

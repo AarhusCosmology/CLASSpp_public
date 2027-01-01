@@ -293,7 +293,7 @@ Fig1Run RunFig1(double tau_s, const double* paper) {
     }
     for (int k = 0; k < kNQ; ++k) {
       const double x = kQ[k];
-      const auto it  = std::upper_bound(q.begin(), q.end(), x);
+      const auto it  = std::ranges::upper_bound(q, x);
       assert(it != q.begin() && it != q.end());
       const size_t hi = static_cast<size_t>(it - q.begin());
       const size_t lo = hi - 1;

@@ -221,15 +221,13 @@ std::vector<Named> FluidSpecies::CreateAll(const SpeciesBuildContext& ctx) {
   equation_of_state fluid_eos = CLP;
   if (auto eos_opt = ctx.pfc->get<std::string>("fluid_equation_of_state")) {
     const std::string& eos_str = *eos_opt;
-    if (eos_str.find("pheno_axion") != std::string::npos ||
-        eos_str.find("PhenoAxion") != std::string::npos) {
+    if (eos_str.contains("pheno_axion") || eos_str.contains("PhenoAxion")) {
       return CreatePhenoAxion(ctx);
     }
-    if (eos_str.find("CLP") != std::string::npos || eos_str.find("clp") != std::string::npos) {
+    if (eos_str.contains("CLP") || eos_str.contains("clp")) {
       fluid_eos = CLP;
     }
-    else if (eos_str.find("PEDE") != std::string::npos ||
-             eos_str.find("pede") != std::string::npos) {
+    else if (eos_str.contains("PEDE") || eos_str.contains("pede")) {
       fluid_eos = PEDE;
     }
     else {

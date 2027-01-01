@@ -50,13 +50,8 @@ void DCDM_WDM_Species::BackgroundDerivs(const double* y, double* dy, const doubl
 
   const double a = pvecback[bgm_->index_bg_a_];
   wdm_->FillInjection(a, dcdm_->Rho(pvecback), scratch_J_.data(), scratch_dJ_.data());
-  const int N    = wdm_->q_size();
-  const int bi_f = wdm_->bi_f_index();
-  const int bi_g = wdm_->bi_dfdlnq_index();
-  for (int i = 0; i < N; ++i) {
-    dy[bi_f + i] = scratch_J_[i];
-    dy[bi_g + i] = scratch_dJ_[i];
-  }
+  std::ranges::copy(scratch_J_, dy + wdm_->bi_f_index());
+  std::ranges::copy(scratch_dJ_, dy + wdm_->bi_dfdlnq_index());
 }
 
 void DCDM_WDM_Species::AddBackgroundOutput(OutputTable& row, const double* pvecback) const {

@@ -42,7 +42,7 @@ int main() {
                                                                      : 0.05) {
     x.push_back(value);
   }
-  std::sort(x.begin(), x.end(), std::greater<>());
+  std::ranges::sort(x, std::greater<>());
   const int n = static_cast<int>(x.size());
   std::vector<double> reversed(x.rbegin(), x.rend());
 

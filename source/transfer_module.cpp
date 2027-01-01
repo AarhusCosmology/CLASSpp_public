@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <functional>
+#include <ranges>
 
 #include "background_module.h"
 #include "bisection.h"
@@ -527,18 +528,9 @@ void TransferModule::transfer_get_l_list() {
                  l_max,
                  l_[l_size_max_ - 1]);
 
-      index_l = 0;
-      while (l_[index_l] < l_max) {
-        index_l++;
-      }
-      l_size_tt_[index_md][index_tt] = index_l + 1;
-
-      if (l_size_tt_[index_md][index_tt] < l_size_max_) {
-        l_size_tt_[index_md][index_tt]++;
-      }
-      if (l_size_tt_[index_md][index_tt] < l_size_max_) {
-        l_size_tt_[index_md][index_tt]++;
-      }
+      /* up to l_max, and two more points where there are any */
+      index_l = static_cast<int>(std::ranges::lower_bound(l_, l_max) - l_.begin());
+      l_size_tt_[index_md][index_tt] = std::min(index_l + 3, l_size_max_);
 
       l_size_[index_md] = std::max(l_size_[index_md], l_size_tt_[index_md][index_tt]);
 
@@ -546,14 +538,13 @@ void TransferModule::transfer_get_l_list() {
       TransferType& type = types_[index_md][index_tt];
       type.delta_k_neglect.assign(type.parts.size(), std::vector<double>(l_size_max_));
       type.late_source_cut = true;
-      for (size_t index_part = 0; index_part < type.parts.size(); index_part++) {
-        const TransferPart& part = type.parts[index_part];
+      for (auto [part, delta_k_neglect] : std::views::zip(type.parts, type.delta_k_neglect)) {
         for (index_l = 0; index_l < l_size_max_; index_l++) {
-          const double l                            = static_cast<double>(l_[index_l]);
-          type.delta_k_neglect[index_part][index_l] = (part.l_half_neglect > 0.)
-                                                          ? part.delta_k_neglect *
-                                                                sqrt(l / (l + part.l_half_neglect))
-                                                          : part.delta_k_neglect;
+          const double l           = static_cast<double>(l_[index_l]);
+          delta_k_neglect[index_l] = (part.l_half_neglect > 0.)
+                                         ? part.delta_k_neglect *
+                                               sqrt(l / (l + part.l_half_neglect))
+                                         : part.delta_k_neglect;
         }
         type.late_source_cut = type.late_source_cut && part.late_source_cut;
       }
@@ -730,12 +721,8 @@ void TransferModule::transfer_get_q_list(double q_period, double K, int sgnK) {
   if (sgnK != 0) {
     q_approximation = ppr->hyper_flat_approximation_nu * sqrt(sgnK * K);
     if (q_approximation < q_[q_size_ - 1]) {
-      for (index_q_flat_approximation_ = 0; index_q_flat_approximation_ < q_size_ - 1;
-           index_q_flat_approximation_++) {
-        if (q_[index_q_flat_approximation_] > q_approximation) {
-          break;
-        }
-      }
+      index_q_flat_approximation_ = static_cast<int>(std::ranges::upper_bound(q_, q_approximation) -
+                                                     q_.begin());
       if (ptr->transfer_verbose > 1) {
         printf(
             "Flat bessel approximation spares hyperspherical bessel computations for %d "
@@ -1138,10 +1125,10 @@ void TransferModule::transfer_type_properties() {
         }
       }
 
-      class_test(type.parts.empty() ||
-                     std::any_of(type.parts.begin(),
-                                 type.parts.end(),
-                                 [](const TransferPart& part) { return part.index_tp < 0; }),
+      class_test(type.parts.empty() || std::ranges::any_of(type.parts,
+                                                           [](const TransferPart& part) {
+                                                             return part.index_tp < 0;
+                                                           }),
                  "no perturbation source associated to transfer type %d of mode %d",
                  index_tt,
                  index_md);
@@ -1219,10 +1206,7 @@ void TransferModule::transfer_time_samplings(double tau_rec) {
     double tau_max;
     int tau_size;
     double log_step;
-    bool operator==(const Spec& o) const {
-      return kind == o.kind && tau_min == o.tau_min && tau_max == o.tau_max &&
-             tau_size == o.tau_size && log_step == o.log_step;
-    }
+    bool operator==(const Spec&) const = default;
   };
 
   class_test(ppr->selection_sampling_bessel_min <= 0.,
@@ -1316,12 +1300,12 @@ void TransferModule::transfer_time_samplings(double tau_rec) {
       }
 
       if (spec.kind == TransferSampling::from_perturbations) {
-        spec.tau_size = static_cast<int>(
-            tau_pt.end() - std::upper_bound(tau_pt.begin(), tau_pt.end(), spec.tau_min));
+        spec.tau_size = static_cast<int>(tau_pt.end() -
+                                         std::ranges::upper_bound(tau_pt, spec.tau_min));
       }
 
       /* reuse the sampling of a previous type if identical */
-      auto found    = std::find(specs.begin(), specs.end(), spec);
+      auto found    = std::ranges::find(specs, spec);
       type.index_ts = static_cast<int>(found - specs.begin());
       if (found == specs.end()) {
         specs.push_back(spec);
@@ -1331,10 +1315,8 @@ void TransferModule::transfer_time_samplings(double tau_rec) {
     /* fill each sampling */
     samplings_[index_md].resize(specs.size());
 
-    for (size_t index_ts = 0; index_ts < specs.size(); index_ts++) {
-      const Spec& spec               = specs[index_ts];
-      TransferTimeSampling& sampling = samplings_[index_md][index_ts];
-      std::vector<double>& t0mt      = sampling.tau0_minus_tau;
+    for (auto [spec, sampling] : std::views::zip(specs, samplings_[index_md])) {
+      std::vector<double>& t0mt = sampling.tau0_minus_tau;
 
       switch (spec.kind) {
         /* a subset of the perturbation times: no interpolation needed */
@@ -1371,8 +1353,8 @@ void TransferModule::transfer_time_samplings(double tau_rec) {
       /* bracketing perturbation times by bisection */
       const int tau_size = static_cast<int>(t0mt.size());
       if (spec.kind != TransferSampling::from_perturbations) {
-        for (int index_tau = 0; index_tau < tau_size; index_tau++) {
-          const double tau = tau0 - t0mt[index_tau];
+        for (const double tau0_minus_tau : t0mt) {
+          const double tau = tau0 - tau0_minus_tau;
           int inf;
           array_search_bisect(tau_size_pt, tau_pt.data(), tau, &inf);
           sampling.index_tau_pt.push_back(inf);
@@ -1399,7 +1381,7 @@ void TransferModule::transfer_time_samplings(double tau_rec) {
       sampling.w_tau.resize(tau_size);
       if (spec.kind == TransferSampling::from_perturbations) {
         std::vector<double> minus_t0mt(tau_size);
-        std::transform(t0mt.begin(), t0mt.end(), minus_t0mt.begin(), std::negate<>());
+        std::ranges::transform(t0mt, minus_t0mt.begin(), std::negate<>());
         array_spline_integration_weights(minus_t0mt.data(),
                                          tau_size - 1,
                                          0,
@@ -1447,8 +1429,7 @@ std::vector<double> TransferModule::transfer_logarithmic_sampling(double tau_min
   std::vector<double> tau0_minus_tau;
 
   /* throw away times before tau_min */
-  int index_tau_pt = static_cast<int>(std::upper_bound(tau_pt.begin(), tau_pt.end(), tau_min) -
-                                      tau_pt.begin());
+  int index_tau_pt = static_cast<int>(std::ranges::upper_bound(tau_pt, tau_min) - tau_pt.begin());
   class_test((index_tau_pt < 1) || (index_tau_pt >= tau_size_pt),
              "the perturbation sources should be sampled on both sides of tau=%e (index %d of %d)",
              tau_min,
@@ -1542,7 +1523,7 @@ void TransferModule::transfer_compute_for_each_q(int index_q,
 
     /** - interpolate at k all the perturbation sources needed by this mode */
 
-    std::fill(ptw->is_interpolated.begin(), ptw->is_interpolated.end(), 0);
+    std::ranges::fill(ptw->is_interpolated, 0);
     for (int index_ic = 0; index_ic < ic_size; index_ic++) {
       for (int index_tt = 0; index_tt < tt_size_[index_md]; index_tt++) {
         if (!computed(index_tt)) {
@@ -1578,7 +1559,7 @@ void TransferModule::transfer_compute_for_each_q(int index_q,
 
     for (const TransferTimeSampling& sampling : samplings_[index_md]) {
       const int tt_size_ts = static_cast<int>(sampling.types.size());
-      if (std::none_of(sampling.types.begin(), sampling.types.end(), computed)) {
+      if (std::ranges::none_of(sampling.types, computed)) {
         continue;
       }
 
@@ -1594,18 +1575,17 @@ void TransferModule::transfer_compute_for_each_q(int index_q,
       if (!use_full_limber) {
         transfer_radial_coordinates(ptw, tau0_minus_tau.data(), tau_size, k);
         /* tau0_minus_tau decreases with the index */
-        const auto after_cut =
-            std::partition_point(tau0_minus_tau.begin(), tau0_minus_tau.end(), [ptw](double v) {
-              return v >= ptw->tau0_minus_tau_cut;
-            });
-        ptw->index_tau_cut = static_cast<int>(after_cut - tau0_minus_tau.begin()) - 1;
+        const auto after_cut = std::ranges::partition_point(tau0_minus_tau, [ptw](double v) {
+          return v >= ptw->tau0_minus_tau_cut;
+        });
+        ptw->index_tau_cut   = static_cast<int>(after_cut - tau0_minus_tau.begin()) - 1;
         if (project) {
           const int early_size = ptw->index_tau_cut + 1;
           ptw->bessel_nodes[0].Locate(*ptw->pBIS, ptw->chi.data(), early_size);
           ptw->bessel_nodes[1].Locate(*ptw->pBIS,
                                       ptw->chi.data() + early_size,
                                       tau_size - early_size);
-          std::fill(ptw->is_projected.begin(), ptw->is_projected.end(), 0);
+          std::ranges::fill(ptw->is_projected, 0);
         }
         if (ptw->sgnK == 0) {
           q_max_bessel = bessel_x_max_ / tau0_minus_tau[0];
@@ -3072,13 +3052,13 @@ void TransferModule::transfer_global_selection_read() {
   /* for selection=tabulated, spline the selection function of each bin (read in the input module) */
   if (ppt->selection == tabulated) {
     selection_file_ddNdz_.assign(ptr->selection_file_dNdz.size(), {});
-    for (size_t bin = 0; bin < ptr->selection_file_dNdz.size(); bin++) {
-      selection_file_ddNdz_[bin].resize(ptr->selection_file_z.size());
+    for (auto [dNdz, ddNdz] : std::views::zip(ptr->selection_file_dNdz, selection_file_ddNdz_)) {
+      ddNdz.resize(ptr->selection_file_z.size());
       array_spline_table_lines(ptr->selection_file_z.data(),
                                static_cast<int>(ptr->selection_file_z.size()),
-                               ptr->selection_file_dNdz[bin].data(),
+                               dNdz.data(),
                                1,
-                               selection_file_ddNdz_[bin].data(),
+                               ddNdz.data(),
                                _SPLINE_EST_DERIV_);
     }
   }
@@ -3212,9 +3192,7 @@ void TransferModule::transfer_update_HIS(struct transfer_workspace* ptw, int ind
     /* find the highest value of l such that x_nonzero < xmax = sqrt(|K|) tau0. That will be l_max. */
     l_size_max = l_size_max_;
     if (ptw->sgnK == 1) {
-      while (static_cast<double>(l_[l_size_max - 1]) >= nu) {
-        l_size_max--;
-      }
+      l_size_max = static_cast<int>(std::ranges::lower_bound(l_, nu) - l_.begin());
     }
 
     if (ptw->sgnK == -1) {

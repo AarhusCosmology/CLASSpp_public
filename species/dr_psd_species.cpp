@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ranges>
 
 #include "arrays.h"
 #include "background_module.h"
@@ -320,7 +321,7 @@ void DrPsdSpecies::RegisterIntegrationIndices(int& index_bi) {
 
 void DrPsdSpecies::SetBackgroundInitialConditions(const BackgroundICContext& ctx) {
   f_seed_.resize(N_q_bg_);
-  for (int i = 0; i < N_q_bg_; ++i) {
+  for (auto [q, f_seed] : std::views::zip(q_bg_, f_seed_)) {
     // Seed at the positivity floor (not a large subtracted offset): the per-bin f̄
     // feeds ∂f̄/∂lnq, the kernel's band factor / (1±f) coefficients and ρ,p, so f̄
     // must be the TRUE occupation, not `bi_f − kFSeed`. A large seed (kFSeed=1e-10)
@@ -328,11 +329,11 @@ void DrPsdSpecies::SetBackgroundInitialConditions(const BackgroundICContext& ctx
     // below ulp(seed) ≈2e-26 (high-q daughter bins), leaving f̄ as rounding noise.
     // Floored directly, no subtraction.
     // f_ini_ is the paper's per-daughter amplitude A (0 = starts empty).
-    const double f0 = (f_ini_ > 0.) ? f_ini_ * ThermalF0(q_bg_[i]) : 0.;
-    f_seed_[i]      = f0 + kFFloor;
+    const double f0 = (f_ini_ > 0.) ? f_ini_ * ThermalF0(q) : 0.;
+    f_seed          = f0 + kFFloor;
   }
   if (!free_) {
-    std::copy(f_seed_.begin(), f_seed_.end(), ctx.pvecback_integration + index_bi_f_);
+    std::ranges::copy(f_seed_, ctx.pvecback_integration + index_bi_f_);
   }
 }
 
@@ -342,9 +343,8 @@ double DrPsdSpecies::InitialRadiationOmega0(double H0) const {
   }
   // ComputeMomenta's sum at a = 1 with epsilon = q (massless), on the seeded occupation.
   double sum = 0.;
-  for (int i = 0; i < N_q_bg_; ++i) {
-    const double q  = q_bg_[i];
-    sum            += q * q * q * f_ini_ * ThermalF0(q) * dq_bg_[i];
+  for (const auto& [q, dq] : std::views::zip(q_bg_, dq_bg_)) {
+    sum += q * q * q * f_ini_ * ThermalF0(q) * dq;
   }
   return factor_ * sum / (H0 * H0);
 }
@@ -374,11 +374,8 @@ void DrPsdSpecies::ComputeBackground(double a, const double* pvecback_B, double*
       // a bin at -1e-3 of the peak is the non-Metzler loss actually running the
       // state negative. Reporting only "a negative occurred" cannot tell those apart,
       // and the difference is the whole positivity question (see LumpTheta).
-      double peak = 0.;
-      for (int j = 0; j < N; ++j) {
-        peak = std::max(peak, f_state[j]);
-      }
-      const double rel = (peak > 0.) ? -f_raw / peak : 0.;
+      const double peak = std::max(0., *std::ranges::max_element(f_state, f_state + N));
+      const double rel  = (peak > 0.) ? -f_raw / peak : 0.;
       if (rel > worst_negative_rel_) {
         worst_negative_rel_ = rel;
         // Announce only once per DECADE of severity, so a run that merely grazes
@@ -425,21 +422,20 @@ void DrPsdSpecies::ComputeBackground(double a, const double* pvecback_B, double*
      and the metric's driver, and the neutrino isocurvature modes need it to cancel against the
      photons: with 14 linear bins TT at l = 2 was off by 1e4 in Newtonian gauge. Without
      collisions f is constant, and so is this factor. */
-  double norm = 1.;
   if (free_ && f_ini_ > 0.) {
-    double sum_f  = 0.;
-    double sum_df = 0.;
-    for (int i = 0; i < N; ++i) {
-      sum_f += dq_bg_[i] * std::pow(q_bg_[i], 3) * f_df[i];
+    double sum_f = 0.;
+    for (const auto [dq, q, f] : std::views::zip(dq_bg_, q_bg_, f_df)) {
+      sum_f += dq * std::pow(q, 3) * f;
     }
+    double sum_df = 0.;
     for (int iq = 0; iq < q_size(); ++iq) {
       sum_df += dq_[iq] * std::pow(q_[iq], 3) * f_df[N + bg_index(iq)];
     }
-    norm = -4. * sum_f / sum_df;
+    for (double& df : f_df | std::views::drop(N)) {
+      df *= -4. * sum_f / sum_df;
+    }
   }
-  for (int i = 0; i < N; ++i) {
-    pvecback[index_bg_dfdlnq_ + i] = norm * f_df[N + i];
-  }
+  std::ranges::copy_n(f_df.begin() + N, N, pvecback + index_bg_dfdlnq_);
   NCDMBaseSpecies::ComputeBackground(a, pvecback_B, pvecback);
 }
 
@@ -490,9 +486,7 @@ void DrPsdSpecies::ReducedColumn(const double* column, double* D) const {
   // BACKGROUND grid through bg_index, exactly as the q-resolved path does -- the exact
   // integer subsample guarantees the mapped column is the value AT q_[iq].
   const int nq = q_size();
-  for (int j = 0; j < reduced_moments_; ++j) {
-    D[j] = 0.;
-  }
+  std::ranges::fill_n(D, reduced_moments_, 0.);
   for (int iq = 0; iq < nq; ++iq) {
     const double base = dq_[iq] * q_[iq] * q_[iq] * column[bg_index(iq)];
     for (int j = 0; j < reduced_moments_; ++j) {

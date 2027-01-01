@@ -1,5 +1,8 @@
 #include "composite_species.h"
 
+#include <algorithm>
+#include <ranges>
+
 #include "perturbations.h"  // perturb_vector, perturb_workspace, contexts, precision
 
 void CompositeSpecies::RegisterBackgroundIndices(int& index_bg) {
@@ -126,8 +129,8 @@ void CompositeSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& b
                                                    const perturb_workspace* ppw,
                                                    int gauge) {
   auto& my = static_cast<PerturbLayout&>(base);
-  for (size_t i = 0; i < children_.size(); ++i) {
-    children_[i]->RegisterPerturbationIndices(*my.child_layouts[i], pv, ppr, index_pt, ppw, gauge);
+  for (const auto& [child, layout] : std::views::zip(children_, my.child_layouts)) {
+    child->RegisterPerturbationIndices(*layout, pv, ppr, index_pt, ppw, gauge);
   }
 }
 
@@ -135,8 +138,8 @@ void CompositeSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayout& 
                                               double* y,
                                               const PerturbIcContext& ctx) {
   const auto& my = static_cast<const PerturbLayout&>(base);
-  for (size_t i = 0; i < children_.size(); ++i) {
-    children_[i]->ApplyInitialConditions(*my.child_layouts[i], y, ctx);
+  for (const auto& [child, layout] : std::views::zip(children_, my.child_layouts)) {
+    child->ApplyInitialConditions(*layout, y, ctx);
   }
 }
 
@@ -148,8 +151,8 @@ BaseSpecies::StressEnergyContribution CompositeSpecies::StressEnergy(
     const perturb_workspace* ppw) const {
   const auto& my = static_cast<const PerturbLayout&>(base);
   StressEnergyContribution se;
-  for (size_t i = 0; i < children_.size(); ++i) {
-    se += children_[i]->StressEnergy(*my.child_layouts[i], pv, y, pvecback, ppw);
+  for (const auto& [child, layout] : std::views::zip(children_, my.child_layouts)) {
+    se += child->StressEnergy(*layout, pv, y, pvecback, ppw);
   }
   return se;
 }
@@ -163,15 +166,8 @@ void CompositeSpecies::DelegateTally(const BaseSpecies::PerturbLayout& base,
                                      StressEnergyContribution& total_cold,
                                      StressEnergyContribution& total_warm) const {
   const auto& my = static_cast<const PerturbLayout&>(base);
-  for (size_t i = 0; i < children_.size(); ++i) {
-    children_[i]->TallyStressEnergy(*my.child_layouts[i],
-                                    pv,
-                                    y,
-                                    pvecback,
-                                    ppw,
-                                    total,
-                                    total_cold,
-                                    total_warm);
+  for (const auto& [child, layout] : std::views::zip(children_, my.child_layouts)) {
+    child->TallyStressEnergy(*layout, pv, y, pvecback, ppw, total, total_cold, total_warm);
   }
 }
 
@@ -181,8 +177,8 @@ void CompositeSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                                      double* dy,
                                      const perturb_parameters_and_workspace& ppaw) const {
   const auto& my = static_cast<const PerturbLayout&>(base);
-  for (size_t i = 0; i < children_.size(); ++i) {
-    children_[i]->PerturbDerivs(*my.child_layouts[i], tau, y, dy, ppaw);
+  for (const auto& [child, layout] : std::views::zip(children_, my.child_layouts)) {
+    child->PerturbDerivs(*layout, tau, y, dy, ppaw);
   }
   AddCouplingDerivs(tau, y, dy, ppaw);  // two-phase contract: children first, then coupling
 }
@@ -193,8 +189,8 @@ void CompositeSpecies::PerturbDerivsDiagonal(const BaseSpecies::PerturbLayout& b
                                              double* diag,
                                              const perturb_parameters_and_workspace& ppaw) const {
   const auto& my = static_cast<const PerturbLayout&>(base);
-  for (size_t i = 0; i < children_.size(); ++i) {
-    children_[i]->PerturbDerivsDiagonal(*my.child_layouts[i], tau, y, diag, ppaw);
+  for (const auto& [child, layout] : std::views::zip(children_, my.child_layouts)) {
+    child->PerturbDerivsDiagonal(*layout, tau, y, diag, ppaw);
   }
   /* No coupling phase here, unlike PerturbDerivs: a composite whose coupling has a
      diagonal overrides this outright (dncdm_inv does), and the base class has no
@@ -206,8 +202,8 @@ void CompositeSpecies::FillSources(const BaseSpecies::PerturbLayout& base,
                                    const double* dy,
                                    PerturbSourceContext& ctx) const {
   const auto& my = static_cast<const PerturbLayout&>(base);
-  for (size_t i = 0; i < children_.size(); ++i) {
-    children_[i]->FillSources(*my.child_layouts[i], y, dy, ctx);
+  for (const auto& [child, layout] : std::views::zip(children_, my.child_layouts)) {
+    child->FillSources(*layout, y, dy, ctx);
   }
 }
 
@@ -228,8 +224,8 @@ void CompositeSpecies::AddPerturbationOutput(OutputTable& row,
                                              const PerturbationsModule& mod,
                                              const perturb_workspace* ppw) const {
   const auto& my = static_cast<const PerturbLayout&>(base);
-  for (size_t i = 0; i < children_.size(); ++i) {
-    children_[i]->AddPerturbationOutput(row, *my.child_layouts[i], tau, y, mod, ppw);
+  for (const auto& [child, layout] : std::views::zip(children_, my.child_layouts)) {
+    child->AddPerturbationOutput(row, *layout, tau, y, mod, ppw);
   }
 }
 
@@ -237,8 +233,8 @@ void CompositeSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbL
                                                      double* y,
                                                      const PerturbIcContext& ctx) {
   const auto& my = static_cast<const PerturbLayout&>(base);
-  for (size_t i = 0; i < children_.size(); ++i) {
-    children_[i]->PerturbSynchronousToNewtonian(*my.child_layouts[i], y, ctx);
+  for (const auto& [child, layout] : std::views::zip(children_, my.child_layouts)) {
+    child->PerturbSynchronousToNewtonian(*layout, y, ctx);
   }
 }
 
@@ -249,12 +245,9 @@ void CompositeSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbL
                                                      const PerturbSwitchContext& ctx) const {
   const auto& old_l = static_cast<const PerturbLayout&>(old_base);
   const auto& new_l = static_cast<const PerturbLayout&>(new_base);
-  for (size_t i = 0; i < children_.size(); ++i) {
-    children_[i]->CopyPerturbationsAcrossSwitch(*old_l.child_layouts[i],
-                                                *new_l.child_layouts[i],
-                                                old_y,
-                                                new_y,
-                                                ctx);
+  for (const auto& [child, old_layout, new_layout] :
+       std::views::zip(children_, old_l.child_layouts, new_l.child_layouts)) {
+    child->CopyPerturbationsAcrossSwitch(*old_layout, *new_layout, old_y, new_y, ctx);
   }
 }
 
@@ -264,32 +257,17 @@ void CompositeSpecies::AddCouplingDerivs(double /*tau*/,
                                          const perturb_parameters_and_workspace& /*ppaw*/) const {}
 
 bool CompositeSpecies::ClustersAsMatter() const {
-  for (const auto& child : children_) {
-    if (child->ClustersAsMatter()) {
-      return true;
-    }
-  }
-  return false;
+  return std::ranges::any_of(children_, &BaseSpecies::ClustersAsMatter);
 }
 
 bool CompositeSpecies::IsColdMatterSpecies() const {
-  for (const auto& child : children_) {
-    if (child->IsColdMatterSpecies()) {
-      return true;
-    }
-  }
-  return false;
+  return std::ranges::any_of(children_, &BaseSpecies::IsColdMatterSpecies);
 }
 
 bool CompositeSpecies::HasWarmMatter() const {
   // Per-child scan: the composite's own OR-ed predicates can't answer this
   // (a cold parent + warm daughter would read ClustersAsMatter && IsCold).
-  for (const auto& child : children_) {
-    if (child->HasWarmMatter()) {
-      return true;
-    }
-  }
-  return false;
+  return std::ranges::any_of(children_, &BaseSpecies::HasWarmMatter);
 }
 
 double CompositeSpecies::NonClusteringOmega0() const {

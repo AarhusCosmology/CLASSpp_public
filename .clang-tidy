@@ -38,6 +38,10 @@ Checks:
   - '-readability-identifier-naming'                              # can't tell class from struct members; physics names
                                                                   # have capitals (STYLE.md section 4)
   - '-modernize-avoid-variadic-functions'                         # ThrowFormatted, behind class_test, is the error API
+  - '-modernize-use-std-print'                                    # std::print needs macOS 13.3; the wheels start at 11
+  - '-modernize-use-std-numbers'                                  # _PI_ and the others in include/constants.h
+  - '-modernize-use-designated-initializers'                      # tables of factories and budget lines read by position
+  - '-modernize-use-integer-sign-comparison'                      # std::cmp_less(i, n) is harder to read than i < n
   - '-readability-avoid-nested-conditional-operator'              # the if/else it wants can't initialise a const
   - '-cppcoreguidelines-prefer-member-initializer'                # its fix-its run assignments before the checks guarding
                                                                   # them and read members the body sets later

@@ -32,7 +32,7 @@
     if (!parse_line(line, name, value)) {
       continue;
     }
-    if (fc.params_.count(name)) {
+    if (fc.params_.contains(name)) {
       throw std::invalid_argument("Multiple entries of parameter '" + name + "' in file '" +
                                   filename + "'");
     }
@@ -46,7 +46,7 @@
 }
 
 void FileContent::set(const std::string& name, const std::string& value) {
-  if (!params_.count(name)) {
+  if (!params_.contains(name)) {
     keys_.push_back(name);
   }
   params_[name] = value;
@@ -55,7 +55,7 @@ void FileContent::set(const std::string& name, const std::string& value) {
 
 FileContent& FileContent::operator+=(const FileContent& other) {
   for (const auto& key : other.keys_) {
-    if (params_.count(key)) {
+    if (params_.contains(key)) {
       throw std::invalid_argument("Multiple entries of parameter '" + key + "' in files '" +
                                   filename_ + "' and '" + other.filename_ + "'");
     }
@@ -76,21 +76,11 @@ std::vector<std::string> FileContent::instances_with(const std::string& field,
   std::vector<std::string> out;
   const std::string suffix = "." + field;
   for (const std::string& key : keys_) {
-    if (key.size() <= suffix.size()) {
-      continue;
-    }
-    if (key.compare(key.size() - suffix.size(), suffix.size(), suffix) != 0) {
+    if (!key.ends_with(suffix)) {
       continue;
     }
     const std::string name = key.substr(0, key.size() - suffix.size());
-    if (!is_instance_name(name)) {
-      continue;
-    }
-    auto it = params_.find(key);
-    if (it == params_.end()) {
-      continue;
-    }
-    if (it->second == value) {
+    if (is_instance_name(name) && params_.at(key) == value) {
       out.push_back(name);
     }
   }
@@ -105,7 +95,7 @@ std::vector<std::string> FileContent::instances_with(const std::string& field,
   if (!(std::isalpha(static_cast<unsigned char>(c0)) || c0 == '_')) {
     return false;
   }
-  return std::all_of(name.begin(), name.end(), [](char c) {
+  return std::ranges::all_of(name, [](char c) {
     return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
   });
 }
@@ -113,7 +103,7 @@ std::vector<std::string> FileContent::instances_with(const std::string& field,
 std::vector<std::string> FileContent::unread_parameters() const {
   std::vector<std::string> unread;
   for (const auto& key : keys_) {
-    if (!read_params_.count(key)) {
+    if (!read_params_.contains(key)) {
       unread.push_back(key);
     }
   }
@@ -123,7 +113,7 @@ std::vector<std::string> FileContent::unread_parameters() const {
 void FileContent::for_each(
     const std::function<void(const std::string&, const std::string&, bool)>& fn) const {
   for (const auto& key : keys_) {
-    fn(key, params_.at(key), read_params_.count(key) > 0);
+    fn(key, params_.at(key), read_params_.contains(key));
   }
 }
 

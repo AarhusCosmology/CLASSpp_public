@@ -355,12 +355,8 @@ void DecayTransitionKernel::PrepareTransitions(double a,
       node_cnt_[i] = 0;
       df_bg_H_[i]  = 0.;
     }
-    for (int j = 0; j < fermion_.n; ++j) {
-      df_bg_l_[j] = 0.;
-    }
-    for (int k = 0; k < boson_.n; ++k) {
-      df_bg_phi_[k] = 0.;
-    }
+    std::ranges::fill(df_bg_l_, 0.);
+    std::ranges::fill(df_bg_phi_, 0.);
     return;
   }
 
@@ -675,15 +671,9 @@ void DecayTransitionKernel::PrepareTransitions(double a,
 
   // Background scatter into df_bg_* (cached here so ComputeBackgroundDerivs copies
   // it out AND the perturbation operator reuses the SAME rates for -f-dot/f).
-  for (int i = 0; i < parent_.n; ++i) {
-    df_bg_H_[i] = 0.;
-  }
-  for (int j = 0; j < fermion_.n; ++j) {
-    df_bg_l_[j] = 0.;
-  }
-  for (int k = 0; k < boson_.n; ++k) {
-    df_bg_phi_[k] = 0.;
-  }
+  std::ranges::fill(df_bg_H_, 0.);
+  std::ranges::fill(df_bg_l_, 0.);
+  std::ranges::fill(df_bg_phi_, 0.);
 
   // LUMPED DAUGHTER LOSS (positivity). Lambda is linear in each daughter's own
   // occupation, so split it per leg as
@@ -918,19 +908,13 @@ void DecayTransitionKernel::ApplyPerturbationOperatorAllL(int l_max,
   EnsureGatherWeights();
 
   for (int i = 0; i < parent_.n; ++i) {
-    for (int l = 0; l <= l_max; ++l) {
-      dF_H[static_cast<size_t>(i) * stride + l] = 0.;
-    }
+    std::ranges::fill_n(dF_H + static_cast<size_t>(i) * stride, l_max + 1, 0.);
   }
   for (int j = 0; j < fermion_.n; ++j) {
-    for (int l = 0; l <= l_max; ++l) {
-      dF_l[static_cast<size_t>(j) * stride + l] = 0.;
-    }
+    std::ranges::fill_n(dF_l + static_cast<size_t>(j) * stride, l_max + 1, 0.);
   }
   for (int k = 0; k < boson_.n; ++k) {
-    for (int l = 0; l <= l_max; ++l) {
-      dF_phi[static_cast<size_t>(k) * stride + l] = 0.;
-    }
+    std::ranges::fill_n(dF_phi + static_cast<size_t>(k) * stride, l_max + 1, 0.);
   }
 
   // Booked into locals and added once at the end, so the accumulation order within each
@@ -1207,15 +1191,9 @@ void DecayTransitionKernel::ApplyPerturbationOperatorAllL(int l_max,
 void DecayTransitionKernel::CollisionDiagonal(double* diag_H,
                                               double* diag_l,
                                               double* diag_phi) const {
-  for (int i = 0; i < parent_.n; ++i) {
-    diag_H[i] = 0.;
-  }
-  for (int j = 0; j < fermion_.n; ++j) {
-    diag_l[j] = 0.;
-  }
-  for (int k = 0; k < boson_.n; ++k) {
-    diag_phi[k] = 0.;
-  }
+  std::ranges::fill_n(diag_H, parent_.n, 0.);
+  std::ranges::fill_n(diag_l, fermion_.n, 0.);
+  std::ranges::fill_n(diag_phi, boson_.n, 0.);
 
   // The BACKGROUND kernel forms its chain factor only here -- it never calls the
   // perturbation operator, so EnsureGatherWeights never runs on it -- and this is the
@@ -1326,15 +1304,9 @@ void DecayTransitionKernel::ComputeBackgroundDerivs(double a,
                                                     double* df_phi,
                                                     double a_prime_over_a) const {
   PrepareTransitions(a, m, Gamma, f_H, f_l, f_phi, a_prime_over_a);
-  for (int i = 0; i < parent_.n; ++i) {
-    df_H[i] = df_bg_H_[i];
-  }
-  for (int j = 0; j < fermion_.n; ++j) {
-    df_l[j] = df_bg_l_[j];
-  }
-  for (int k = 0; k < boson_.n; ++k) {
-    df_phi[k] = df_bg_phi_[k];
-  }
+  std::ranges::copy(df_bg_H_, df_H);
+  std::ranges::copy(df_bg_l_, df_l);
+  std::ranges::copy(df_bg_phi_, df_phi);
 }
 
 DecayTransitionKernel::Moments DecayTransitionKernel::ComputeMoments(
@@ -1428,15 +1400,9 @@ void DecayTransitionKernel::ApplyPerturbationOperator(int l,
   const double* const QF = (l == 0) ? fermion_e_.q : fermion_.q;
   const double* const QB = (l == 0) ? boson_e_.q : boson_.q;
 
-  for (int i = 0; i < parent_.n; ++i) {
-    dF_H[i] = 0.;
-  }
-  for (int j = 0; j < fermion_.n; ++j) {
-    dF_l[j] = 0.;
-  }
-  for (int k = 0; k < boson_.n; ++k) {
-    dF_phi[k] = 0.;
-  }
+  std::ranges::fill_n(dF_H, parent_.n, 0.);
+  std::ranges::fill_n(dF_l, fermion_.n, 0.);
+  std::ranges::fill_n(dF_phi, boson_.n, 0.);
 
   for (int i = 0; i < parent_.n; ++i) {
     const double q1   = parent_.q[i];

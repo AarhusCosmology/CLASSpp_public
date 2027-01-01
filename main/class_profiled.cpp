@@ -45,7 +45,7 @@ Stats summarize(std::vector<double> v) {
   if (v.empty()) {
     return s;
   }
-  std::sort(v.begin(), v.end());
+  std::ranges::sort(v);
   s.min          = v.front();
   const size_t n = v.size();
   s.median       = (n % 2 == 1) ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);

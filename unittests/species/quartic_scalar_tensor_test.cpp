@@ -104,7 +104,7 @@ void CheckResonanceRefused() {
     assert(false && "a resonant point is a computation error, not an input error");
   }
   catch (const std::runtime_error& e) {
-    refused = std::string(e.what()).find("parametric resonance") != std::string::npos;
+    refused = std::string(e.what()).contains("parametric resonance");
     std::printf("refused: %.120s...\n", e.what());
   }
   assert(refused);
@@ -125,7 +125,7 @@ void CheckRefusalIndependentOfOutput() {
         cosmo.GetPerturbationsModule();
       }
       catch (const std::runtime_error& e) {
-        refused = std::string(e.what()).find("parametric resonance") != std::string::npos;
+        refused = std::string(e.what()).contains("parametric resonance");
         assert(refused && "another error");
       }
       std::printf("lambda_st = %s, output = %s: %s\n",

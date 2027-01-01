@@ -129,12 +129,7 @@ class CompositeSpecies : public BaseSpecies {
    *  HasNcdm() this DOES scan children: the question is about the stiffness of
    *  the merged system, to which each child contributes its own equations. */
   bool SupportsExplicitPerturbationEvolver() const override {
-    for (const auto& c : children_) {
-      if (!c->SupportsExplicitPerturbationEvolver()) {
-        return false;
-      }
-    }
-    return true;
+    return std::ranges::all_of(children_, &BaseSpecies::SupportsExplicitPerturbationEvolver);
   }
 
   /** s_l must cover the deepest hierarchy anywhere in the subtree, so this DOES
@@ -152,24 +147,14 @@ class CompositeSpecies : public BaseSpecies {
    *  is chosen for the whole system, so one stiff diagonal in the subtree is
    *  enough to make it worth taking. */
   bool PrefersExponentialPerturbationEvolver() const override {
-    for (const auto& c : children_) {
-      if (c->PrefersExponentialPerturbationEvolver()) {
-        return true;
-      }
-    }
-    return false;
+    return std::ranges::any_of(children_, &BaseSpecies::PrefersExponentialPerturbationEvolver);
   }
 
   /** ...but it is only SAFE under etd if EVERY child is, which is why this
    *  scans rather than combining the two answers above; see
    *  BaseSpecies::SupportsExponentialPerturbationEvolver(). */
   bool SupportsExponentialPerturbationEvolver() const override {
-    for (const auto& c : children_) {
-      if (!c->SupportsExponentialPerturbationEvolver()) {
-        return false;
-      }
-    }
-    return true;
+    return std::ranges::all_of(children_, &BaseSpecies::SupportsExponentialPerturbationEvolver);
   }
 
   /** Sums GetRadiationOmega0() over all children (dark-radiation children

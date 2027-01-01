@@ -20,9 +20,9 @@ static void test_class_test_type_and_message() {
   catch (const std::runtime_error& e) {
     threw                 = true;
     const std::string msg = e.what();
-    assert(msg.find("test_class_test_type_and_message") != std::string::npos);
-    assert(msg.find("condition (q > 0.) is true") != std::string::npos);
-    assert(msg.find("1.5e-12") != std::string::npos);
+    assert(msg.contains("test_class_test_type_and_message"));
+    assert(msg.contains("condition (q > 0.) is true"));
+    assert(msg.contains("1.5e-12"));
   }
   assert(threw);
 }
@@ -36,8 +36,8 @@ static void test_class_test_severe_type_and_message() {
   catch (const std::invalid_argument& e) {
     threw                 = true;
     const std::string msg = e.what();
-    assert(msg.find("condition (1 == 1) is true") != std::string::npos);
-    assert(msg.find("keys 'a' and 'b' are mutually exclusive") != std::string::npos);
+    assert(msg.contains("condition (1 == 1) is true"));
+    assert(msg.contains("keys 'a' and 'b' are mutually exclusive"));
   }
   assert(threw);
 }
@@ -66,7 +66,7 @@ static void test_class_stop_and_stop_severe() {
   }
   catch (const std::runtime_error& e) {
     threw = true;
-    assert(std::string(e.what()).find("error; gave up after 20 iterations") != std::string::npos);
+    assert(std::string(e.what()).contains("error; gave up after 20 iterations"));
   }
   assert(threw);
 
@@ -76,7 +76,7 @@ static void test_class_stop_and_stop_severe() {
   }
   catch (const std::invalid_argument& e) {
     threw = true;
-    assert(std::string(e.what()).find("error; incomprehensible input 'spam'") != std::string::npos);
+    assert(std::string(e.what()).contains("error; incomprehensible input 'spam'"));
   }
   assert(threw);
 }

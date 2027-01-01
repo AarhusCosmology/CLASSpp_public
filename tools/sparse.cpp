@@ -164,15 +164,9 @@ bool sp_ludcmp(sp_num* N, sp_mat* A, double pivtol) {
   x    = N->w.data();
   pinv = N->pinv.data();
   pvec = N->p.data();
-  for (i = 0; i < n; i++) {
-    x[i] = 0;
-  }
-  for (i = 0; i < n; i++) {
-    pinv[i] = -1;
-  }
-  for (k = 0; k <= n; k++) {
-    Lp[k] = 0;
-  }
+  std::ranges::fill_n(x, n, 0.);
+  std::ranges::fill_n(pinv, n, -1);
+  std::ranges::fill_n(Lp, n + 1, 0);
 
   for (k = 0; k < n; k++) {
     /* Triangular solve: */
@@ -272,9 +266,7 @@ void sp_lusolve(sp_num* N, const double* b, double* x) {
   if (!N->q.empty()) {
     /* We must permute once more..*/
     w = N->w.data();
-    for (j = 0; j < n; j++) {
-      w[j] = x[j];
-    }
+    std::ranges::copy_n(x, n, w);
     for (j = 0; j < n; j++) {
       x[N->q[j]] = w[j];
     }
@@ -316,12 +308,8 @@ bool sp_refactor(sp_num* N, sp_mat* A, double pivtol) {
   x    = N->w.data();
   pinv = N->pinv.data();
   pvec = N->p.data();
-  for (i = 0; i < n; i++) {
-    x[i] = 0;
-  }
-  for (k = 0; k <= n; k++) {
-    Lp[k] = 0;
-  }
+  std::ranges::fill_n(x, n, 0.);
+  std::ranges::fill_n(Lp, n + 1, 0);
   for (k = 0; k < n; k++) {
     /* Triangular solve: */
     Lp[k] = lnz;
@@ -698,9 +686,7 @@ void sp_amd(int* Cp, int* Ci, int n, int nzmax, int* P, int* W) {
   for (i = 0; i < n; i++) {
     Cp[i] = SPFLIP(Cp[i]);
   }
-  for (j = 0; j <= n; j++) {
-    head[j] = -1;
-  }
+  std::ranges::fill_n(head, n + 1, -1);
   for (j = n; j >= 0; j--) {
     if (nv[j] > 0) {
       continue;

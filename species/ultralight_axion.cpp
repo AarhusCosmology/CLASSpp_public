@@ -35,7 +35,7 @@ double Hermite(double x0, double x1, double y0, double y1, double d0, double d1,
 
 /** The node interval [i - 1, i] of an ascending table that holds x (clamped to the ends). */
 std::size_t Bracket(const std::vector<double>& nodes, double x) {
-  const auto it   = std::upper_bound(nodes.begin(), nodes.end(), x);
+  const auto it   = std::ranges::upper_bound(nodes, x);
   std::size_t idx = static_cast<std::size_t>(it - nodes.begin());
   return std::clamp<std::size_t>(idx, 1, nodes.size() - 1);
 }

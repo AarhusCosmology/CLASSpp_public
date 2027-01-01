@@ -88,7 +88,7 @@ double NbodyDifference(const Result& s, const Result& n, std::string* worst) {
   const OutputColumn m  = ts.column("d_m");
   double d              = 0.;
   for (const std::string& name : ts.names()) {
-    if (name.rfind("d_", 0) != 0) {
+    if (!name.starts_with("d_")) {
       continue;
     }
     const OutputColumn xs = ts.column(name);

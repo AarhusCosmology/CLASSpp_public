@@ -378,7 +378,7 @@ void CheckScalarFieldClosing() {
     cosmo.GetBackgroundModule();
   }
   catch (const std::exception& e) {
-    refused = std::string(e.what()).find("cannot give its density") != std::string::npos;
+    refused = std::string(e.what()).contains("cannot give its density");
     std::printf("4. beside a closing scalar field: %s\n", e.what());
   }
   assert(refused);

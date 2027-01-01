@@ -168,6 +168,35 @@ Do not manually format code—run the formatter.
 
 ---
 
+## 5.1 Loops and ranges
+
+The code is C++23, as far as the compilers of the wheels and of CI support it: GCC 13 and 14,
+Apple clang 21 and MSVC 14.52. `std::views::enumerate`, `std::format`, `std::print` and
+`std::mdspan` are missing in at least one of them.
+
+* Containers that belong together are walked with `std::views::zip`, not with an index:
+
+```cpp
+for (const auto& [child, layout] : std::views::zip(children_, my.child_layouts)) {
+  child->FillSources(*layout, y, dy, ctx);
+}
+```
+
+* A question about a whole range is an algorithm, with a projection instead of a lambda where
+  that is enough: `std::ranges::any_of(children_, &BaseSpecies::HasWarmMatter)`.
+* Algorithms are taken from `std::ranges`: `std::ranges::fill(v, 0.)` for a whole container, and
+  `std::ranges::fill_n(p, n, 0.)` or `copy_n` for a raw pointer or a part of an array. The count of
+  `copy_n` must not be negative: unlike a loop, it then crashes with libc++.
+* An index stays where it is a quantity of its own (a multipole, a stride, an offset into `y`)
+  and over raw pointers.
+* An index also stays in arithmetic that runs at every step of an integration or over long arrays.
+  GCC (14 and 15) does not vectorise a loop over `zip`, and `zip` gives references, which must be
+  read again after every write to a `double*`.
+* At most one view adaptor on a range, as in `x | std::views::drop(1)`. Longer pipelines are
+  harder to read next to an equation, and to step through, than the loop they replace.
+
+---
+
 # 6. Variables and Scope
 
 ## 6.1 Rules

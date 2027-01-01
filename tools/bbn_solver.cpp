@@ -1,5 +1,6 @@
 #include "bbn_solver.h"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -626,9 +627,7 @@ BbnResult SolveBbn(const BbnInput& input, const BbnNeutrinoStage& stage) {
   auto output = [&ws](double x, double* y_x, double* /*dy*/, int index) {
     double* row = &ws.history[static_cast<std::size_t>(index) * kHistoryStride];
     row[0]      = x;
-    for (int i = 0; i < kNetNeq; ++i) {
-      row[1 + i] = y_x[i];
-    }
+    std::ranges::copy_n(y_x, kNetNeq, row + 1);
   };
 
   EvolverOptions options;
@@ -684,9 +683,7 @@ BbnResult SolveBbn(const BbnInput& input, const BbnNeutrinoStage& stage) {
   result.eta_final = eta_target;
 
   /* --- report -------------------------------------------------------------- */
-  for (int i = 0; i < kBbnNumNuclides; ++i) {
-    result.abundances[i] = y[kNetY + i];
-  }
+  std::ranges::copy_n(y.begin() + kNetY, kBbnNumNuclides, result.abundances.begin());
 
   const double Y_p   = y[kNetY + kNucP];
   const double Y_he4 = y[kNetY + kNucHe4];

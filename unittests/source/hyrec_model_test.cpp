@@ -70,8 +70,8 @@ const EnergyDeposition kNoInjection = {0., 0., 0., 0., 0.};
 /* The vendored tables load, and the model reports which code and mode it is. */
 void test_tables_load() {
   HyrecModel model = MakeModel();
-  assert(std::string(model.Name()).find("HYREC-2") != std::string::npos);
-  assert(std::string(model.Name()).find("SWIFT") != std::string::npos);
+  assert(std::string(model.Name()).contains("HYREC-2"));
+  assert(std::string(model.Name()).contains("SWIFT"));
 }
 
 /* HYREC-2 builds its file names by strcat-ing onto hyrec_path, so a directory
@@ -87,7 +87,7 @@ void test_hyrec_path_without_trailing_separator_still_loads() {
   assert(ppr.hyrec_path == DefaultPath());
 
   HyrecModel model = MakeModel(ppr.hyrec_path);
-  assert(std::string(model.Name()).find("HYREC-2") != std::string::npos);
+  assert(std::string(model.Name()).contains("HYREC-2"));
 }
 
 /* A missing data directory must surface as a CLASS exception, never as the
@@ -119,7 +119,7 @@ void test_missing_tables_under_a_long_path_throw() {
       HyrecModel bad = MakeModel(path);
     }
     catch (const std::exception& e) {
-      named = std::string(e.what()).find(path) != std::string::npos;
+      named = std::string(e.what()).contains(path);
     }
     assert(named);
   }
@@ -145,7 +145,7 @@ void test_truncated_tables_under_a_long_path_throw() {
     HyrecModel bad = MakeModel(path);
   }
   catch (const std::exception& e) {
-    named = std::string(e.what()).find(path) != std::string::npos;
+    named = std::string(e.what()).contains(path);
   }
   fs::remove_all(top);
   assert(named);

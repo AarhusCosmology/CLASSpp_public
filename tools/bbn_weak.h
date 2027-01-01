@@ -32,6 +32,7 @@
  */
 
 #include <functional>
+#include <ranges>
 #include <vector>
 
 class BbnWeakTable;
@@ -140,8 +141,8 @@ class BbnWeakRates {
   template <typename F>
   double Integrate(double a, double b, const F& f) const {
     double sum = 0.0;
-    for (std::size_t i = 0; i < x_.size(); ++i) {
-      sum += w_[i] * f(a + (b - a) * x_[i]);
+    for (const auto& [x, w] : std::views::zip(x_, w_)) {
+      sum += w * f(a + (b - a) * x);
     }
     return sum * (b - a);
   }

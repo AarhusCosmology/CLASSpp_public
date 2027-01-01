@@ -36,7 +36,7 @@ inline SpeciesBuildContext MakeCtx(FileContent& fc, const background& pba) {
 }
 
 inline bool Contains(const std::string& text, const std::string& part) {
-  return text.find(part) != std::string::npos;
+  return text.contains(part);
 }
 
 /** True if f() throws an E; any other exception passes through. */

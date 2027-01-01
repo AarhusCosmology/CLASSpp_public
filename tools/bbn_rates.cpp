@@ -1,7 +1,9 @@
 #include "bbn_rates.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <ranges>
 #include <sstream>
 
 #include "arrays.h"
@@ -75,14 +77,9 @@ BbnRates::BbnRates(const std::string& rates_file) : source_file_(rates_file) {
        numbers for reactions the code knows about, and nothing else. An unknown
        name is far more likely to be a typo silently disabling a real rate than a
        deliberate extension, so it is fatal rather than ignored. */
-    int reaction = -1;
-    for (int r = 0; r < kBbnNumReactions; ++r) {
-      if (name == kReactions[r].name) {
-        reaction = r;
-        break;
-      }
-    }
-    class_test_severe(reaction < 0,
+    const auto reaction = std::ranges::find(kReactions, name, &BbnReaction::name) -
+                          std::begin(kReactions);
+    class_test_severe(reaction == kBbnNumReactions,
                       "BBN rate file '%s' line %d names reaction '%s', which is not in "
                       "the network defined by tools/bbn_reactions.h",
                       rates_file.c_str(),
@@ -162,10 +159,7 @@ BbnRates::BbnRates(const std::string& rates_file) : source_file_(rates_file) {
      What survives is degeneracies, thermal scales and the Q-value -- and only the
      last two carry any temperature dependence. */
   balance_.resize(kBbnNumReactions);
-  for (int r = 0; r < kBbnNumReactions; ++r) {
-    const BbnReaction& rxn = kReactions[r];
-    DetailedBalance& db    = balance_[r];
-
+  for (auto [rxn, db] : std::views::zip(kReactions, balance_)) {
     db.constant = ReactionPrefactor(rxn.reactants, rxn.n_reactants) /
                   ReactionPrefactor(rxn.products, rxn.n_products);
     for (int i = 0; i < rxn.n_reactants; ++i) {

@@ -1633,7 +1633,7 @@ void PrimordialModule::primordial_external_spectrum_init() {
   /* Prepare the command */
   /* If the command is just a "cat", no arguments need to be passed */
   std::string arguments;
-  if (ppm->command.rfind("cat ", 0) == 0) {
+  if (ppm->command.starts_with("cat ")) {
     arguments = " ";
   }
   /* otherwise pass the list of arguments */

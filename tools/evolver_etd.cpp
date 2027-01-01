@@ -206,7 +206,7 @@ void evolver_etd(EvolverDerivs derivs,
       (*derivs_diagonal)(t, y, diag.data());
     }
     else {
-      std::fill(diag.begin(), diag.end(), 0.);
+      std::ranges::fill(diag, 0.);
     }
 
     /* One ETDRK4 step of size hh from state `yin` (whose RHS is `fin`) into `yout`.
@@ -393,10 +393,8 @@ void evolver_etd(EvolverDerivs derivs,
            std::max(hmin,
                     std::fabs(h) *
                         std::max(0.1, std::min(kMaxGrowth, 0.8 * pow(rtol / errmax, pow_grow))));
-    for (int k = 0; k < neq; k++) {
-      y[k]  = ynew[k];
-      f0[k] = fnew[k];
-    }
+    std::ranges::copy(ynew, y);
+    std::ranges::copy(fnew, f0.begin());
     t = tnew;
   }
 

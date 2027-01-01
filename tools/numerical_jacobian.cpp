@@ -77,7 +77,7 @@ long long NextRevision() {
 
 /** Appends row to rows[0..count-1] unless it is already there. */
 void AppendIfAbsent(int row, int* rows, int& count) {
-  if (std::find(rows, rows + count, row) == rows + count) {
+  if (!std::ranges::contains(rows, rows + count, row)) {
     rows[count++] = row;
   }
 }
@@ -164,7 +164,7 @@ double JacobianMatrix::operator()(int row, int col) const {
 }
 
 void JacobianMatrix::Multiply(const double* v, double* out) const {
-  std::fill(out, out + n_, 0.0);
+  std::ranges::fill_n(out, n_, 0.0);
   if (is_sparse()) {
     for (int col = 0; col < n_; ++col) {
       for (int k = sparse_->Ap[col]; k < sparse_->Ap[col + 1]; ++k) {
@@ -195,7 +195,7 @@ int NumericalJacobian::Evaluate(EvolverDerivs derivs,
   StopIfNonFinite(f, n_, x, "dy");
 
   int evaluations = 0;
-  std::copy(y, y + n_, y_moved_.begin());
+  std::ranges::copy_n(y, n_, y_moved_.begin());
 
   /* Evaluates the function at y + del e_j. The increment points into the region. */
   const auto probe = [&](int j, double del) {
@@ -310,8 +310,8 @@ void IterationMatrix::FactoriseSparse(const sp_mat& jacobian, bool new_jacobian,
   }
   if (new_jacobian) {
     const int nz = jacobian.Ap[n_];
-    std::copy(jacobian.Ap.begin(), jacobian.Ap.end(), matrix_->Ap.begin());
-    std::copy(jacobian.Ai.begin(), jacobian.Ai.begin() + nz, matrix_->Ai.begin());
+    std::ranges::copy(jacobian.Ap, matrix_->Ap.begin());
+    std::ranges::copy_n(jacobian.Ai.begin(), nz, matrix_->Ai.begin());
   }
   for (int col = 0; col < n_; ++col) {
     for (int k = matrix_->Ap[col]; k < matrix_->Ap[col + 1]; ++k) {
@@ -339,7 +339,7 @@ void IterationMatrix::OrderColumns() {
   /* The rows of each column are collected in xi, which the factorisation only fills afterwards.
      At first, Cp[j+1] is the number of rows in column j. */
   std::vector<int*>& rows = sparse_lu_->xi;
-  std::fill(Cp, Cp + n_ + 1, 0);
+  std::ranges::fill_n(Cp, n_ + 1, 0);
   for (int j = 0; j < n_; ++j) {
     for (int k = Ap[j]; k < Ap[j + 1]; ++k) {
       if (Ai[k] != j) {
@@ -368,6 +368,6 @@ void IterationMatrix::Solve(const double* b, double* x) {
     sp_lusolve(sparse_lu_.get(), b, x);
     return;
   }
-  std::copy(b, b + n_, x);
+  std::ranges::copy_n(b, n_, x);
   dense_lu_.Solve(x);
 }

@@ -1124,7 +1124,7 @@ void test_collision_diagonal(bool balanced = false, int n_parent = 1, int n_daug
   std::vector<double> offsum(N);
   std::vector<double> numeric(N);
   auto central_differences = [&]() {
-    std::fill(offsum.begin(), offsum.end(), 0.);
+    std::ranges::fill(offsum, 0.);
     for (int c = 0; c < N; ++c) {
       const double h          = std::fmax(1e-7 * std::fabs(y[c]), 1e-13);
       std::vector<double> yp  = y;
@@ -1175,7 +1175,7 @@ void test_collision_diagonal(bool balanced = false, int n_parent = 1, int n_daug
   analytic = CollisionDiagonal(K, Np, Nd);
   central_differences();
   const Deviation extinct = MaxDeviation(analytic, numeric);
-  const double Offmax     = *std::max_element(offsum.begin(), offsum.end());
+  const double Offmax     = *std::ranges::max_element(offsum);
   std::printf(
       "   extinct parent, physical daughter profile: max|J_ii| = %.3e, "
       "max row off-diagonal = %.3e (ratio %.2e -- reported, not asserted); "
@@ -1307,9 +1307,9 @@ void test_perturbation_diagonal(bool balanced = false) {
   for (int l = 0; l <= LMAX; ++l) {
     for (int c = 0; c < N; ++c) {
       K.PrepareTransitions(a, m, Gamma, fH.data(), fl.data(), fphi.data());
-      std::fill(FH.begin(), FH.end(), 0.);
-      std::fill(Fl.begin(), Fl.end(), 0.);
-      std::fill(Fphi.begin(), Fphi.end(), 0.);
+      std::ranges::fill(FH, 0.);
+      std::ranges::fill(Fl, 0.);
+      std::ranges::fill(Fphi, 0.);
       if (c < Np) {
         FH[c] = 1.;
       }

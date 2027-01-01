@@ -380,9 +380,7 @@ class PyCosmology {
     fc_ = FileContent();
     // The C++ default class_dir is the source tree this module was built from, which a wheel
     // need not have.
-    if (std::none_of(input_.begin(), input_.end(), [](const auto& line) {
-          return line.first == "class_dir";
-        })) {
+    if (std::ranges::none_of(input_, [](const auto& line) { return line.first == "class_dir"; })) {
       fc_.set("class_dir", data_dir);
     }
     for (const auto& [name, value] : input_) {

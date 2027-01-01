@@ -54,8 +54,8 @@ void expect_severe(FileContent fc, const char* named_parameter) {
     threw                 = true;
     const std::string msg = e.what();
     // The message must name the parameters, or there is nothing to act on.
-    assert(msg.find("start_small_k_at_tau_c_over_tau_h") != std::string::npos);
-    assert(msg.find(named_parameter) != std::string::npos);
+    assert(msg.contains("start_small_k_at_tau_c_over_tau_h"));
+    assert(msg.contains(named_parameter));
   }
   assert(threw && "misordered tight-coupling knobs must raise a SEVERE error");
 }

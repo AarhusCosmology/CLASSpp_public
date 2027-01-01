@@ -339,11 +339,9 @@ void WdmDecayProductSpecies::FillInjection(double a,
   const double u_cut = std::log(a * kQKick);
 
   auto zero_all = [&]() {
-    for (int i = 0; i < N; ++i) {
-      J[i] = 0.;
-      if (dJdlnq != nullptr) {
-        dJdlnq[i] = 0.;
-      }
+    std::ranges::fill_n(J, N, 0.);
+    if (dJdlnq != nullptr) {
+      std::ranges::fill_n(dJdlnq, N, 0.);
     }
   };
   if (rho_dcdm <= 0. || Gamma_ == 0.) {
@@ -463,13 +461,11 @@ void WdmDecayProductSpecies::RegisterIntegrationIndices(int& index_bi) {
 }
 
 void WdmDecayProductSpecies::SetBackgroundInitialConditions(const BackgroundICContext& ctx) {
-  for (int i = 0; i < n_bins_; ++i) {
-    // f starts at kFSeed, not exactly 0 (see the kFSeed doc comment: ndf15's
-    // error-weight floor makes exactly-zero components force micro-steps at
-    // each bin's injection onset). Subtracted again in ComputeBackground.
-    ctx.pvecback_integration[index_bi_f_ + i]      = kFSeed;
-    ctx.pvecback_integration[index_bi_dfdlnq_ + i] = 0.;
-  }
+  // f starts at kFSeed, not exactly 0 (see the kFSeed doc comment: ndf15's
+  // error-weight floor makes exactly-zero components force micro-steps at
+  // each bin's injection onset). Subtracted again in ComputeBackground.
+  std::ranges::fill_n(ctx.pvecback_integration + index_bi_f_, n_bins_, kFSeed);
+  std::ranges::fill_n(ctx.pvecback_integration + index_bi_dfdlnq_, n_bins_, 0.);
 }
 
 void WdmDecayProductSpecies::ComputeBackground(double a,

@@ -200,9 +200,7 @@ void DarkRadiationSpecies::CopyPerturbationsAcrossSwitch(
   if (o.idx_F0 < 0 || n.idx_F0 < 0) {
     return;
   }
-  for (int l = 0; l <= n.l_max; ++l) {
-    new_y[n.idx_F0 + l] = old_y[o.idx_F0 + l];
-  }
+  std::ranges::copy_n(old_y + o.idx_F0, n.l_max + 1, new_y + n.idx_F0);
 }
 
 // ── Output ────────────────────────────────────────────────────────────────────

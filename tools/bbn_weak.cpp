@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ranges>
 
 #include "arrays.h"
 #include "bbn_nuclides.h"
@@ -400,11 +401,11 @@ std::vector<double> ThermalRates(const BbnWeakRates& exact,
                     T_gamma.size(),
                     T_nu.size());
   std::vector<double> rates(T_gamma.size());
-  for (std::size_t i = 0; i < T_gamma.size(); ++i) {
+  for (auto [T_g, T_n, rate] : std::views::zip(T_gamma, T_nu, rates)) {
     double np = 0.;
     double pn = 0.;
-    exact.Rates(T_gamma[i], T_nu[i], &np, &pn);
-    rates[i] = n_to_p ? np : pn;
+    exact.Rates(T_g, T_n, &np, &pn);
+    rate = n_to_p ? np : pn;
   }
   return rates;
 }

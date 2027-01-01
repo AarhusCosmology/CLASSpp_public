@@ -6,6 +6,7 @@
 #include "spectra_module.h"
 
 #include <algorithm>
+#include <ranges>
 
 #include "errors.h"
 #include "nonlinear_module.h"
@@ -277,6 +278,9 @@ void SpectraModule::spectra_indices() {
   class_define_index(index_ct_dl_, has_dl_, index_ct, num_ordered_pairs);
 
   ct_size_ = index_ct;
+  class_test(ct_size_ == 0,
+             "you asked for C_l's, but none of them exists for the modes you asked for: number "
+             "count and galaxy lensing C_l's need scalar modes");
 
   /* infer from input quantities the l_max for each mode and type,
      l_max_ct[index_md][index_type].  Maximize it over index_ct, and
@@ -290,8 +294,8 @@ void SpectraModule::spectra_indices() {
 
   /* `number` types from index_ct on; an absent type has index -1 */
   auto set_l_max = [this](int index_md, int index_ct, int number, int l_max) {
-    for (int i = 0; (index_ct >= 0) && (i < number); i++) {
-      l_max_ct_[index_md][index_ct + i] = l_max;
+    if (index_ct >= 0) {
+      std::ranges::fill_n(l_max_ct_[index_md].begin() + index_ct, number, l_max);
     }
   };
   if (ppt->has_scalars) {
@@ -315,14 +319,10 @@ void SpectraModule::spectra_indices() {
   }
 
   /* maximizations */
-  l_max_tot_ = 0.;
-  for (int index_md = 0; index_md < md_size_; index_md++) {
-    l_max_[index_md] = 0.;
-    for (index_ct = 0.; index_ct < ct_size_; index_ct++) {
-      l_max_[index_md] = std::max(l_max_[index_md], l_max_ct_[index_md][index_ct]);
-    }
-    l_max_tot_ = std::max(l_max_tot_, l_max_[index_md]);
+  for (auto [l_max, l_max_ct] : std::views::zip(l_max_, l_max_ct_)) {
+    l_max = std::ranges::max(l_max_ct);
   }
+  l_max_tot_ = std::ranges::max(l_max_);
 }
 
 /**
@@ -339,7 +339,6 @@ void SpectraModule::spectra_cls() {
   int index_ic1;
   int index_ic2;
   int index_ic1_ic2;
-  int index_ct;
   int cl_integrand_num_columns;
 
   /** - allocate pointers to arrays where results will be stored */
@@ -355,12 +354,9 @@ void SpectraModule::spectra_cls() {
   }
 
   l_size_max_ = transfer_module_->l_size_max_;
-  l_.resize(l_size_max_);
 
   /** - store values of l */
-  for (int index_l = 0; index_l < l_size_max_; index_l++) {
-    l_[index_l] = static_cast<double>(transfer_module_->l_[index_l]);
-  }
+  l_.assign(transfer_module_->l_.begin(), transfer_module_->l_.end());
 
   Tools::TaskSystem task_system(pba->number_of_threads);
   std::vector<std::future<void>> future_output;
@@ -457,10 +453,10 @@ void SpectraModule::spectra_cls() {
           /* set non-diagonal coefficients to zero if pair of ic's uncorrelated */
 
           for (int index_l = 0; index_l < transfer_module_->l_size_[index_md]; index_l++) {
-            for (index_ct = 0; index_ct < ct_size_; index_ct++) {
-              cl_[index_md]
-                 [(index_l * ic_ic_size_[index_md] + index_ic1_ic2) * ct_size_ + index_ct] = 0.;
-            }
+            std::ranges::fill_n(cl_[index_md].begin() +
+                                    (index_l * ic_ic_size_[index_md] + index_ic1_ic2) * ct_size_,
+                                ct_size_,
+                                0.);
           }
         }
       }

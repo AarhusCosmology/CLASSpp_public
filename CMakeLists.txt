@@ -206,7 +206,7 @@ source_group(TREE ${PROJECT_SOURCE_DIR} FILES
   ${CLASS_HYREC_FILES}
   ${CLASS_HEADER_FILES}
 )
-target_compile_features(classpp PUBLIC cxx_std_17)
+target_compile_features(classpp PUBLIC cxx_std_23)
 if(CLASS_FAST_MATH)
   if(MSVC)
     target_compile_options(classpp PRIVATE /fp:fast)

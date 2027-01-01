@@ -380,7 +380,7 @@ void BackgroundModule::background_functions(
 
   /* Compute background for all species. Each species writes its own pvecback
      slots; the Fluid computes its own w(a) in ComputeBackground. */
-  for (const auto& [name, sp] : all_species_) {
+  for (const auto& sp : all_species_) {
     sp->ComputeBackground(a, pvecback_B, pvecback);
     rho_tot += sp->Rho(pvecback);
     p_tot   += sp->P(pvecback);
@@ -415,7 +415,7 @@ void BackgroundModule::background_functions(
      the a*H*dp/dlna form). FinalizeBackground writes any H-dependent owned slot
      (e.g. scf p_prime_scf). */
   double p_tot_prime = 0.;
-  for (const auto& [name, sp] : all_species_) {
+  for (const auto& sp : all_species_) {
     sp->FinalizeBackground(a, H, pvecback_B, pvecback);
     p_tot_prime += sp->PPrime(a, H, pvecback_B, pvecback);
   }
@@ -489,7 +489,7 @@ void BackgroundModule::background_init() {
     /* below we want to inform the user about ncdm species and/or the total N_eff */
     /* Every UltraRelativisticSpecies, at its early-time density. */
     double Omega0_ur = 0.;
-    for (const auto& [name, sp] : all_species_) {
+    for (const auto& sp : all_species_) {
       if (dynamic_cast<const UltraRelativisticSpecies*>(sp.get())) {
         Omega0_ur += sp->GetRadiationOmega0();
       }
@@ -580,7 +580,7 @@ void BackgroundModule::background_indices() {
   bg_size_short_ = index_bg;
 
   // ── Every species registers its own background indices (flat loop) ──────────
-  for (const auto& [name, sp] : all_species_) {
+  for (const auto& sp : all_species_) {
     sp->RegisterBackgroundIndices(index_bg);
   }
 
@@ -654,7 +654,7 @@ void BackgroundModule::background_indices() {
   class_define_index(index_bi_tau_, true, index_bi, 1);
 
   /* -> integration indices for all species (each species owns its own offsets) */
-  for (const auto& [name, sp] : all_species_) {
+  for (const auto& sp : all_species_) {
     sp->RegisterIntegrationIndices(index_bi);
   }
 
@@ -674,7 +674,7 @@ void BackgroundModule::background_indices() {
   bi_size_ = index_bi;
 
   /* Set BackgroundModule pointer on all active species (default is no-op) */
-  for (const auto& [name, sp] : all_species_) {
+  for (const auto& sp : all_species_) {
     sp->SetBackgroundModule(this);
   }
 
@@ -764,7 +764,7 @@ void BackgroundModule::background_solve_evolver() {
   double table_step = ppr->back_integration_stepsize;
   for (int i = 0; i < bt_size_; i++) {
     const double* row = background_table_.data() + i * bg_size_;
-    for (const auto& [name, sp] : all_species_) {
+    for (const auto& sp : all_species_) {
       const double step = sp->BackgroundTableStep(row);
       if ((step > 0.) && (step < table_step)) {
         table_step = step;
@@ -812,7 +812,7 @@ void BackgroundModule::background_solve_evolver() {
 
   /* Let species run table-scope analysis now that the full background table is
      filled (e.g. DRMD decoupling redshift). */
-  for (const auto& [name, sp] : all_species_) {
+  for (const auto& sp : all_species_) {
     sp->ProcessBackgroundTable(background_table_.data(), bt_size_, bg_size_, z_table_.data());
   }
 
@@ -885,7 +885,7 @@ void BackgroundModule::background_solve_evolver() {
     // background table: pvecback is the evolver's workspace, last filled at
     // whatever time the evolver evaluated last (it printed Omega_scf = inf).
     const double* bg_today = background_table_.data() + (bt_size_ - 1) * bg_size_;
-    for (const auto& [key, sp] : all_species_) {
+    for (const auto& sp : all_species_) {
       sp->PrintBackgroundDetails(bg_today, bg_today[index_bg_rho_crit_]);
     }
   }
@@ -900,7 +900,7 @@ void BackgroundModule::background_solve_evolver() {
      stays 0, dropping it from fnu (GetOmega0NcdmTot) and the budget-print neutrino line.
      The DNCDM density is not an evolved bi_ variable, so read it from the today table row. */
   const double* bg_today = background_table_.data() + (bt_size_ - 1) * bg_size_;
-  for (const auto& [key, sp] : all_species_) {
+  for (const auto& sp : all_species_) {
     if (auto* sector = dynamic_cast<DNCDMSector*>(sp.get())) {
       sector->parent().BackfillOmega0FromToday(bg_today, pba->H0, pba->h);
     }
@@ -929,13 +929,13 @@ double BackgroundModule::background_initial_conditions(
   /** Allow any species to pull the integration start earlier than the default
       (e.g. NCDM must be relativistic at a_ini; relevant for some WDM models). */
 
-  for (const auto& [name, sp] : all_species_) {
+  for (const auto& sp : all_species_) {
     a = sp->BackgroundAIni(a, ppr->tol_ncdm_initial_w);
   }
 
   /* Set initial values of {B} variables: */
   double Omega_rad = pba->Omega0_g;
-  for (const auto& [name, sp] : all_species_) {
+  for (const auto& sp : all_species_) {
     Omega_rad += sp->GetRadiationOmega0();
   }
   double rho_rad = Omega_rad * pow(pba->H0, 2) / pow(a, 4);
@@ -946,7 +946,7 @@ double BackgroundModule::background_initial_conditions(
   ic.a_ini                = a;
   ic.rho_rad              = rho_rad;
   ic.pvecback_integration = pvecback_integration;
-  for (const auto& [name, sp] : all_species_) {
+  for (const auto& sp : all_species_) {
     sp->SetBackgroundInitialConditions(ic);
   }
 
@@ -1071,7 +1071,7 @@ OutputTable BackgroundModule::GetOutputTable() const {
 
     // A species titles its columns after its instance name (phi_<N>, (.)rho_<N>), so an
     // instance called b or tot would repeat (.)rho_b or (.)rho_tot: the table refuses it.
-    for (const auto& [name, sp] : all_species_) {
+    for (const auto& sp : all_species_) {
       sp->AddBackgroundOutput(table, pvecback);
     }
 
@@ -1175,14 +1175,7 @@ void BackgroundModule::background_output_budget() {
 
   double totals[4] = {0., 0., 0., 0.};
   for (const auto& section : kSections) {
-    bool any = false;
-    for (const auto& l : lines) {
-      if (l.bucket == section.bucket) {
-        any = true;
-        break;
-      }
-    }
-    if (!any) {
+    if (!std::ranges::contains(lines, section.bucket, &BudgetLine::bucket)) {
       continue;
     }
     printf("%s\n", section.header);
@@ -1263,7 +1256,7 @@ void BackgroundModule::background_derivs_loga(double loga,
   dy[index_bi_D_prime_] = -a * H * y[index_bi_D_prime_] + 1.5 * a * a * rho_M * y[index_bi_D_];
 
   /* Species background ODE contributions (including DCDM_DR and DNCDM_DR composites). */
-  for (const auto& [name, sp] : all_species_) {
+  for (const auto& sp : all_species_) {
     sp->BackgroundDerivs(y, dy, pvecback);  // default is no-op
   }
 
@@ -1288,8 +1281,8 @@ void BackgroundModule::background_derivs_diagonal_loga(double loga,
   // Only species with a stiff self-coupling contribute; the default is a no-op, so
   // the standard sector correctly reports zero and the exponential step reduces to
   // its explicit counterpart there.
-  std::fill_n(diag, bi_size_, 0.);
-  for (const auto& [name, sp] : all_species_) {
+  std::ranges::fill_n(diag, bi_size_, 0.);
+  for (const auto& sp : all_species_) {
     sp->BackgroundDerivsDiagonal(y, diag, pvecback);
   }
 

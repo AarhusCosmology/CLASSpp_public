@@ -276,7 +276,7 @@ void evolver_radau5(EvolverDerivs derivs,
     while (!have_y_new) {
       /* The starting guess: the previous step's collocation polynomial, extrapolated. */
       if (first_step) {
-        std::fill(Z.begin(), Z.end(), 0.0);
+        std::ranges::fill(Z, 0.0);
       }
       else {
         for (int k = 0; k < 3; ++k) {
@@ -490,7 +490,7 @@ void evolver_radau5(EvolverDerivs derivs,
     }
   }
 
-  std::copy(y0.begin(), y0.end(), y_inout);
+  std::ranges::copy(y0, y_inout);
   if (options.stats != nullptr) {
     *options.stats = counters;
   }

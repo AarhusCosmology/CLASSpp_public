@@ -1,7 +1,9 @@
 #include "scalar_field.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -698,9 +700,7 @@ std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx)
                         name.c_str());
       const InputKeys keys = InputKeys::Instance(name);
       if (ctx.pfc->get<double>(keys.f_peak).has_value()) {
-        for (auto& e : CreateAxionFromPeak(ctx, keys)) {
-          result.push_back(std::move(e));
-        }
+        std::ranges::move(CreateAxionFromPeak(ctx, keys), std::back_inserter(result));
         continue;
       }
       const double omega0_scf = input.require<double>("Omega");
@@ -712,9 +712,7 @@ std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx)
       if (omega0_scf == 0.) {
         continue;  // as for the legacy field, Omega = 0 builds no field
       }
-      for (auto& e : CreateConfigured(ctx, keys, omega0_scf)) {
-        result.push_back(std::move(e));
-      }
+      std::ranges::move(CreateConfigured(ctx, keys, omega0_scf), std::back_inserter(result));
     }
   }
 
@@ -729,9 +727,7 @@ std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx)
   // built in Pass 1 like any other species.
   const InputKeys legacy = InputKeys::Legacy();
   if (ctx.pfc->get<double>(legacy.f_peak).has_value()) {
-    for (auto& e : CreateAxionFromPeak(ctx, legacy)) {
-      result.push_back(std::move(e));
-    }
+    std::ranges::move(CreateAxionFromPeak(ctx, legacy), std::back_inserter(result));
     return result;
   }
 
@@ -740,9 +736,7 @@ std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx)
     return result;
   }
 
-  for (auto& e : CreateConfigured(ctx, legacy, omega0_scf)) {
-    result.push_back(std::move(e));
-  }
+  std::ranges::move(CreateConfigured(ctx, legacy, omega0_scf), std::back_inserter(result));
   return result;
 }
 

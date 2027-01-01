@@ -9,7 +9,7 @@
 /** The interval [x[lo], x[lo + 1]] that holds v, for strictly increasing x of size n,
  *  clamped to the first and last intervals. */
 inline int SplineInterval(const std::vector<double>& x, double v) {
-  const auto it = std::upper_bound(x.begin(), x.end(), v);
+  const auto it = std::ranges::upper_bound(x, v);
   int lo        = static_cast<int>(it - x.begin()) - 1;
   return std::clamp(lo, 0, static_cast<int>(x.size()) - 2);
 }

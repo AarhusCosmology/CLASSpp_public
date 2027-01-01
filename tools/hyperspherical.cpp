@@ -542,7 +542,7 @@ double TurningPoint(int K, double beta, int l) {
  *  the index is clamped to [0, nx]. */
 int ForwardsStart(int K, double beta, double xmin, double deltax, int l_recurrence_max, int nx) {
   const int xfwdidx = static_cast<int>((TurningPoint(K, beta, l_recurrence_max) - xmin) / deltax);
-  return std::min(std::max(xfwdidx, 0), nx);
+  return std::clamp(xfwdidx, 0, nx);
 }
 
 }  // namespace
@@ -621,7 +621,6 @@ HypersphericalInterpolationStructure::HypersphericalInterpolationStructure(int K
   this->K       = K;
   //Set pointervalues in pHIS:
 
-  this->l.resize(nl);
   this->chi_at_phimin.resize(nl);
   this->x.resize(nx);
   this->sinK.resize(nx);
@@ -630,9 +629,7 @@ HypersphericalInterpolationStructure::HypersphericalInterpolationStructure(int K
   this->dphi.resize(nx * nl);
 
   //Copy lvector:
-  for (j = 0; j < nl; j++) {
-    this->l[j] = lvec[j];
-  }
+  this->l.assign(lvec, lvec + nl);
   //Allocate sqrtK, and PhiL:
   std::vector<double> sqrtK(lmax + 3);
   std::vector<double> one_over_sqrtK(lmax + 3);

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <ranges>
 #include <string>
 
 #include "background_module.h"
@@ -756,8 +757,8 @@ std::vector<double> DNCDMProxySpecies::InitialDaughterOccupation(bool boson) con
   const double amplitude = boson ? f_ini_phi_ : f_ini_l_;
   std::vector<double> f(q_d_.size(), 0.);
   if (amplitude > 0.) {
-    for (size_t i = 0; i < q_d_.size(); ++i) {
-      f[i] = amplitude / (boson ? std::expm1(q_d_[i]) : std::exp(q_d_[i]) + 1.);
+    for (auto [q, f_q] : std::views::zip(q_d_, f)) {
+      f_q = amplitude / (boson ? std::expm1(q) : std::exp(q) + 1.);
     }
   }
   return f;
@@ -944,10 +945,8 @@ void DNCDMProxySpecies::ApplyKernelBackgroundDerivs(double a,
   for (int i = 0; i < Np; ++i) {
     dy[parent_->bi_f_parent_index() + i] = df_H_[i] / kappa;
   }
-  for (int i = 0; i < Nd; ++i) {
-    dy[index_bi_f_l_ + i]   = df_l_[i];
-    dy[index_bi_f_phi_ + i] = df_phi_[i];
-  }
+  std::ranges::copy(df_l_, dy + index_bi_f_l_);
+  std::ranges::copy(df_phi_, dy + index_bi_f_phi_);
 
   // The daughters' DR energy slots, driven from the SAME transitions, so the
   // sector's energy budget closes to integrator accuracy rather than by
@@ -1050,8 +1049,8 @@ void DNCDMProxySpecies::PerturbDerivsDiagonal(const BaseSpecies::PerturbLayout& 
     diag[f_lay.idx_F0 + l] += -(nu_l + GT);
     diag[b_lay.idx_F0 + l] += -(nu_phi + GT);
     if (nu_H > 0. || GT > 0.) {
-      for (int iq = 0; iq < Np; ++iq) {
-        diag[p_lay.index_per_q[iq] + l] += -(nu_H + GT);
+      for (const int index : p_lay.index_per_q) {
+        diag[index + l] += -(nu_H + GT);
       }
     }
   }

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <numeric>
+#include <ranges>
 
 #include "errors.h"
 #include "quadrature.h"
@@ -44,10 +45,10 @@ std::map<std::string, std::vector<double>> LensingModule::cl_output(int lmax) co
                     lmax,
                     l_lensed_max_);
   std::vector<int> l_values(std::max(lmax - 1, 0));
-  std::iota(l_values.begin(), l_values.end(), 2);
+  std::ranges::iota(l_values, 2);
   auto output = cl_output_at_l_values(l_values);
   if (lmax == 0) {
-    for (auto& [name, values] : output) {
+    for (auto& values : output | std::views::values) {
       values.resize(1); /* the columns always start with l = 0 and 1 */
     }
   }
@@ -55,15 +56,7 @@ std::map<std::string, std::vector<double>> LensingModule::cl_output(int lmax) co
 }
 
 std::map<std::string, std::vector<double>> LensingModule::cl_output_computed() const {
-  std::vector<int> l_values;
-  for (int index_l = 0; index_l < l_size_; ++index_l) {
-    double ell = l_[index_l];
-    if (ell > l_lensed_max_) {
-      break;
-    }
-    l_values.push_back(ell);
-  }
-  return cl_output_at_l_values(l_values);
+  return cl_output_at_l_values({l_.begin(), std::ranges::upper_bound(l_, l_lensed_max_)});
 }
 
 std::map<std::string, std::vector<double>> LensingModule::cl_output_at_l_values(
@@ -105,15 +98,15 @@ std::map<std::string, std::vector<double>> LensingModule::cl_output_at_l_values(
   std::vector<double> cl_lensed(lt_size_);
   for (int index_l = 0; index_l < l_values.size(); ++index_l) {
     lensing_cl_at_l(l_values[index_l], cl_lensed.data());
-    for (int i = 0; i < data_vectors.size(); ++i) {
-      data_vectors[i][index_l + 2] = cl_lensed[indices[i]];
+    for (auto [column, index] : std::views::zip(data_vectors, indices)) {
+      column[index_l + 2] = cl_lensed[index];
     }
   }
   // Now move vectors into map. We could have created the vectors inside the map directly, but that would
   // lead to many unnecessary map-lookups in the l-loop above.
   std::map<std::string, std::vector<double>> output;
-  for (int i = 0; i < data_vectors.size(); ++i) {
-    output[keys[i]] = std::move(data_vectors[i]);
+  for (auto [key, column] : std::views::zip(keys, data_vectors)) {
+    output[key] = std::move(column);
   }
   std::vector<double> ell = {0.0, 1.0};
   ell.insert(ell.end(), l_values.begin(), l_values.end());
@@ -205,7 +198,7 @@ void LensingModule::lensing_init() {
 
   if (ppr->accurate_lensing) {
     QuadratureRule rule = GaussLegendre(num_mu - 1, ppr->tol_gauss_legendre);
-    std::copy(rule.x.begin(), rule.x.end(), mu.begin());
+    std::ranges::copy(rule.x, mu.begin());
     w8 = std::move(rule.w);
   }
   else {
@@ -659,21 +652,13 @@ void LensingModule::lensing_indices() {
 
   l_lensed_max_ = l_unlensed_max_ - ppr->delta_l_max;
 
-  int index_l;
-  for (index_l = 0;
-       (index_l < spectra_module_->l_size_max_) && (spectra_module_->l_[index_l] <= l_lensed_max_);
-       index_l++) {
-    ;
-  }
+  const std::vector<double>& l_unlensed = spectra_module_->l_;
+  const auto above                      = std::ranges::upper_bound(l_unlensed, l_lensed_max_);
 
   /* two more points where there are any, in order to be able to interpolate till l_lensed_max_ */
-  l_size_ = std::min(index_l + 2, spectra_module_->l_size_max_);
-
-  l_.resize(l_size_);
-
-  for (index_l = 0; index_l < l_size_; index_l++) {
-    l_[index_l] = spectra_module_->l_[index_l];
-  }
+  l_size_ = std::min(static_cast<int>(above - l_unlensed.begin()) + 2,
+                     spectra_module_->l_size_max_);
+  l_.assign(l_unlensed.begin(), l_unlensed.begin() + l_size_);
 
   /* allocate table where results will be stored */
 
@@ -684,9 +669,9 @@ void LensingModule::lensing_indices() {
   /* fill with unlensed cls */
 
   SpectraModule::ClAtL cl_at_l;
-  for (index_l = 0; index_l < l_size_; index_l++) {
+  for (int index_l = 0; index_l < l_size_; index_l++) {
     spectra_module_->spectra_cl_at_l(l_[index_l], cl_at_l);
-    std::copy(cl_at_l.total.begin(), cl_at_l.total.end(), cl_lens_.begin() + index_l * lt_size_);
+    std::ranges::copy(cl_at_l.total, cl_lens_.begin() + index_l * lt_size_);
   }
 
   /* we want to output Cl_lensed up to the same l_max as Cl_unlensed

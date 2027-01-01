@@ -13,7 +13,9 @@
 #include <initializer_list>
 #include <iomanip>
 #include <mutex>
+#include <ranges>
 #include <sstream>
+#include <string_view>
 
 #include "background_module.h"
 #include "cosmology.h"
@@ -54,11 +56,8 @@ int n_present(const Opt&... opts) {
 
 // True if the text contains one of the spellings.
 bool contains_any(const std::string& text, std::initializer_list<const char*> spellings) {
-  bool found = false;
-  for (const char* spelling : spellings) {
-    found = found || (text.find(spelling) != std::string::npos);
-  }
-  return found;
+  return std::ranges::any_of(spellings,
+                             [&text](const char* spelling) { return text.contains(spelling); });
 }
 
 // Value of whichever of two names is present; error if BOTH present; nullopt if neither.
@@ -203,7 +202,7 @@ void read_selection_file(const std::string& name,
                       name.c_str(),
                       line.c_str());
     /* strtod accepts nan, inf and overflowing literals such as 1e999 (read as inf) */
-    class_test_severe(std::any_of(values.begin(), values.end(), IsNonFinite),
+    class_test_severe(std::ranges::any_of(values, IsNonFinite),
                       "In file %s, the line '%s' contains a value that is not a finite number",
                       name.c_str(),
                       line.c_str());
@@ -312,7 +311,6 @@ void InputModule::file_content_from_arguments(int argc, char** argv, FileContent
   std::string input_file;
   std::string precision_file;
   std::string root;
-  std::string extension;
   std::string inifilename;
   bool root_set = false;
 
@@ -327,17 +325,14 @@ void InputModule::file_content_from_arguments(int argc, char** argv, FileContent
 
   if (argc > 1) {
     for (int i = 1; i < argc; i++) {
-      {
-        size_t arglen = strlen(argv[i]);
-        extension     = (arglen >= 4) ? std::string(argv[i] + arglen - 4) : std::string(argv[i]);
-      }
-      if (extension == ".ini") {
+      const std::string_view arg(argv[i]);
+      if (arg.ends_with(".ini")) {
         class_test_severe(!input_file.empty(),
                           "You have passed more than one input file with extension '.ini', choose "
                           "one.");
         input_file = argv[i];
       }
-      else if (extension == ".pre") {
+      else if (arg.ends_with(".pre")) {
         class_test_severe(!precision_file.empty(),
                           "You have passed more than one precision with extension '.pre', choose "
                           "one.");
@@ -454,17 +449,8 @@ void InputModule::SelectPerturbationEvolver() {
      Jacobian DIAGONAL that etd integrates exactly -- so "wants etd" and "is safe
      under an explicit method" are asked separately, and etd is taken only when
      something actually benefits AND nothing else in the content would suffer. */
-  bool any_prefers_exponential = false;
-  bool all_support_explicit    = true;
-  bool all_support_exponential = true;
-  for (const auto& [key, species] : all_species_) {
-    (void) key;
-    any_prefers_exponential |= species->PrefersExponentialPerturbationEvolver();
-    all_support_explicit    &= species->SupportsExplicitPerturbationEvolver();
-    all_support_exponential &= species->SupportsExponentialPerturbationEvolver();
-  }
-
-  if (any_prefers_exponential && all_support_exponential) {
+  if (std::ranges::any_of(all_species_, &BaseSpecies::PrefersExponentialPerturbationEvolver) &&
+      std::ranges::all_of(all_species_, &BaseSpecies::SupportsExponentialPerturbationEvolver)) {
     precision_.evolver_perturbations = evolver_type::etd;
     if (perturbations_.perturbations_verbose > 0) {
       printf(
@@ -474,7 +460,7 @@ void InputModule::SelectPerturbationEvolver() {
     return;
   }
 
-  if (!all_support_explicit) {
+  if (!std::ranges::all_of(all_species_, &BaseSpecies::SupportsExplicitPerturbationEvolver)) {
     return;
   }
 
@@ -1269,7 +1255,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
        that falls through here is parsed as a NUMBER, so the mistake surfaces as a
        parse error about a helium fraction rather than as an unrecognised mode. */
     std::string mode = *YHe;
-    std::transform(mode.begin(), mode.end(), mode.begin(), [](unsigned char c) {
+    std::ranges::transform(mode, mode.begin(), [](unsigned char c) {
       return static_cast<char>(std::tolower(c));
     });
 
@@ -2071,7 +2057,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                                                                         {"Vparam2", &ppm->V2},
                                                                         {"Vparam3", &ppm->V3},
                                                                         {"Vparam4", &ppm->V4}}};
-    const bool any_given = std::any_of(parameters.begin(), parameters.end(), [&](const auto& p) {
+    const bool any_given = std::ranges::any_of(parameters, [&](const auto& p) {
       return pfc->get<double>(p.first).has_value();
     });
     if (any_given) {
@@ -2236,9 +2222,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                         "increase _Z_PK_NUM_MAX_ in include/output.h to at least this number",
                         n_list);
       pop->z_pk_num = n_list;
-      for (i = 0; i < n_list; i++) {
-        pop->z_pk[i] = (*z_pk)[i];
-      }
+      std::ranges::copy(*z_pk, pop->z_pk);
     }
   }
 
@@ -2306,14 +2290,14 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
         /* redshift range where dN/dz is non-zero, with one more point on each side (the
            interpolated function is non-zero between the last zero and the first non-zero value) */
         auto positive = [](double value) { return value > 0.; };
-        auto first    = std::find_if(dNdz.begin(), dNdz.end(), positive);
+        auto first    = std::ranges::find_if(dNdz, positive);
         class_test_severe(first == dNdz.end(),
                           "In file %s, the selection function of bin %d vanishes everywhere",
                           file->c_str(),
                           bin);
-        const int index_first = static_cast<int>(first - dNdz.begin());
-        const int index_last =
-            static_cast<int>(dNdz.rend() - std::find_if(dNdz.rbegin(), dNdz.rend(), positive)) - 1;
+        const int index_first     = static_cast<int>(first - dNdz.begin());
+        const auto last           = std::ranges::find_last_if(dNdz, positive);
+        const int index_last      = static_cast<int>(last.begin() - dNdz.begin());
         ptr->selection_z_min[bin] = z[std::max(index_first - 1, 0)];
         ptr->selection_z_max[bin] = z[std::min(index_last + 1, z_size - 1)];
 
@@ -2794,8 +2778,8 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
     ppt->k_output_values_num = n_list;
 
     /* k_output_values ascending */
-    std::sort(k_output_values->begin(), k_output_values->end());
-    std::copy(k_output_values->begin(), k_output_values->end(), ppt->k_output_values);
+    std::ranges::sort(*k_output_values);
+    std::ranges::copy(*k_output_values, ppt->k_output_values);
 
     pop->write_perturbations = true;
   }
@@ -3187,10 +3171,9 @@ void precision::parse(const FileContent& fc) {
     evolver_type* per_module_slots[] = {&evolver_background,
                                         &evolver_thermodynamics,
                                         &evolver_perturbations};
-    bool has_per_module              = false;
-    for (const char* n : per_module_names) {
-      has_per_module = has_per_module || fc.get<int>(n).has_value();
-    }
+    const bool has_per_module        = std::ranges::any_of(per_module_names, [&fc](const char* n) {
+      return fc.get<int>(n).has_value();
+    });
 
     class_test_severe(has_blanket && has_per_module,
                       "specify either 'evolver' (applies to every module) or the per-module "
@@ -3419,14 +3402,8 @@ void InputModule::ShootingResidual(const double* x,
   const double* bg_today   = bgm->background_table_.data() + (bgm->bt_size_ - 1) * bgm->bg_size_;
   const InputModulePtr& im = cosmology->GetInputModule();
 
-  bool need_thermo = false;
-  for (const auto& t : w->targets) {
-    if (t.target_name == "100*theta_s") {
-      need_thermo = true;
-    }
-  }
   ThermodynamicsModulePtr thm;
-  if (need_thermo) {
+  if (std::ranges::contains(w->targets, "100*theta_s", &ShootingTarget::target_name)) {
     thm = cosmology->GetThermodynamicsModule();
   }
 
@@ -3494,11 +3471,11 @@ ShootingResult InputModule::DoShooting(const InputModulePtr& input_module) {
                              " shooting target(s) but " + std::to_string(g.size()) +
                              " guess(es) / " + std::to_string(d.size()) + " Jacobian seed(s)");
     }
-    for (size_t j = 0; j < tgts.size(); ++j) {
-      w.targets.push_back(tgts[j]);
+    for (const auto& [target, guess, slope] : std::views::zip(tgts, g, d)) {
+      w.targets.push_back(target);
       w.target_species_keys.push_back(key);
-      xguess.push_back(g[j]);
-      dxdF.push_back(d[j]);
+      xguess.push_back(guess);
+      dxdF.push_back(slope);
     }
   }
 
@@ -3509,11 +3486,11 @@ ShootingResult InputModule::DoShooting(const InputModulePtr& input_module) {
   // Solve for each unknown in units of its seed's magnitude, so tol_shooting_deltax is relative
   // for every target. dxdF, the seed's inverse slope, scales with the unknown (the residuals
   // are already in their natural units): Newton uses it for its first Jacobian probe.
-  for (size_t i = 0; i < xguess.size(); ++i) {
-    const double scale = (xguess[i] != 0.) ? std::fabs(xguess[i]) : 1.;
+  for (auto [x, slope] : std::views::zip(xguess, dxdF)) {
+    const double scale = (x != 0.) ? std::fabs(x) : 1.;
     w.unknown_scale.push_back(scale);
-    xguess[i] /= scale;
-    dxdF[i]   /= scale;
+    x     /= scale;
+    slope /= scale;
   }
 
   // Solve, writing the solution back into xguess. One unknown (100*theta_s alone, or one

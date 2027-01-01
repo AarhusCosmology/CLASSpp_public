@@ -1,5 +1,6 @@
 #include "photons_tam.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "baryons.h"
@@ -263,12 +264,8 @@ void PhotonsTamSpecies::MarkUsedInSources(const BaseSpecies::PerturbLayout& base
       ppw->approx[ppw->index_ap_tca] != static_cast<int>(tca_off)) {
     return;
   }
-  for (int idx = layout.idx_l3; idx <= layout.idx_delta + layout.l_max; ++idx) {
-    used_in_sources[idx] = 0;
-  }
-  for (int idx = layout.idx_e2 + 1; idx <= layout.idx_e2 + layout.l_max_pol - 2; ++idx) {
-    used_in_sources[idx] = 0;
-  }
+  std::ranges::fill_n(used_in_sources + layout.idx_l3, layout.l_max - 2, 0);
+  std::ranges::fill_n(used_in_sources + layout.idx_e2 + 1, layout.l_max_pol - 2, 0);
 }
 
 // ── The polarisation of vector (m = 1) and tensor (m = 2) modes ───────────────
@@ -493,9 +490,7 @@ int PhotonsTamSpecies::VectorFreeStreamingSize(int l_max) const {
 }
 
 void PhotonsTamSpecies::StartVectorFreeStreaming(double* y, int size, const double* N) const {
-  for (int l = 1; l <= 4 && l <= size; l++) {
-    y[l - 1] = N[l];
-  }
+  std::ranges::copy_n(N + 1, std::min(4, size), y);
 }
 
 void PhotonsTamSpecies::VectorFreeStreamingDerivs(
@@ -547,15 +542,9 @@ void PhotonsTamSpecies::MarkTensorUsedInSources(const BaseSpecies::PerturbLayout
       ppw->approx[ppw->index_ap_tca] != static_cast<int>(tca_off)) {
     return;
   }
-  for (int idx = layout.idx_t2 + 1; idx <= layout.idx_t2 + layout.l_max - 2; ++idx) {
-    used_in_sources[idx] = 0;
-  }
-  for (int idx = layout.idx_e2 + 1; idx <= layout.idx_e2 + layout.l_max_pol - 2; ++idx) {
-    used_in_sources[idx] = 0;
-  }
-  for (int idx = layout.idx_b2; idx <= layout.idx_b2 + layout.l_max_pol - 2; ++idx) {
-    used_in_sources[idx] = 0;
-  }
+  std::ranges::fill_n(used_in_sources + layout.idx_t2 + 1, layout.l_max - 2, 0);
+  std::ranges::fill_n(used_in_sources + layout.idx_e2 + 1, layout.l_max_pol - 2, 0);
+  std::ranges::fill_n(used_in_sources + layout.idx_b2, layout.l_max_pol - 1, 0);
 }
 
 // ── Switch-copy hook ──────────────────────────────────────────────────────────
@@ -570,25 +559,17 @@ void PhotonsTamSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::Perturb
 
   /* Vector modes: Theta_1.., E_2.., B_2.. when both vectors evolve them */
   if (o.idx_t1 >= 0 && n.idx_t1 >= 0) {
-    for (int l = 1; l <= n.l_max; ++l) {
-      new_y[n.idx_t1 + l - 1] = old_y[o.idx_t1 + l - 1];
-    }
-    for (int l = 2; l <= n.l_max_pol; ++l) {
-      new_y[n.idx_e2 + l - 2] = old_y[o.idx_e2 + l - 2];
-      new_y[n.idx_b2 + l - 2] = old_y[o.idx_b2 + l - 2];
-    }
+    std::ranges::copy_n(old_y + o.idx_t1, n.l_max, new_y + n.idx_t1);
+    std::ranges::copy_n(old_y + o.idx_e2, n.l_max_pol - 1, new_y + n.idx_e2);
+    std::ranges::copy_n(old_y + o.idx_b2, n.l_max_pol - 1, new_y + n.idx_b2);
     return;
   }
 
   /* Tensor modes: Theta_2.., E_2.., B_2.. when both vectors evolve them */
   if (o.idx_t2 >= 0 && n.idx_t2 >= 0) {
-    for (int l = 2; l <= n.l_max; ++l) {
-      new_y[n.idx_t2 + l - 2] = old_y[o.idx_t2 + l - 2];
-    }
-    for (int l = 2; l <= n.l_max_pol; ++l) {
-      new_y[n.idx_e2 + l - 2] = old_y[o.idx_e2 + l - 2];
-      new_y[n.idx_b2 + l - 2] = old_y[o.idx_b2 + l - 2];
-    }
+    std::ranges::copy_n(old_y + o.idx_t2, n.l_max - 1, new_y + n.idx_t2);
+    std::ranges::copy_n(old_y + o.idx_e2, n.l_max_pol - 1, new_y + n.idx_e2);
+    std::ranges::copy_n(old_y + o.idx_b2, n.l_max_pol - 1, new_y + n.idx_b2);
     return;
   }
 
@@ -599,12 +580,7 @@ void PhotonsTamSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::Perturb
   new_y[n.idx_delta] = old_y[o.idx_delta];
   new_y[n.idx_theta] = old_y[o.idx_theta];
   if (o.idx_shear >= 0 && n.idx_shear >= 0) {
-    new_y[n.idx_shear] = old_y[o.idx_shear];
-    for (int l = 3; l <= n.l_max; ++l) {
-      new_y[n.idx_delta + l] = old_y[o.idx_delta + l];
-    }
-    for (int l = 2; l <= n.l_max_pol; ++l) {
-      new_y[n.idx_e2 + l - 2] = old_y[o.idx_e2 + l - 2];
-    }
+    std::ranges::copy_n(old_y + o.idx_shear, n.l_max - 1, new_y + n.idx_shear);
+    std::ranges::copy_n(old_y + o.idx_e2, n.l_max_pol - 1, new_y + n.idx_e2);
   }
 }

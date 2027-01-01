@@ -349,7 +349,7 @@ void CheckRefusals() {
     assert(false);
   }
   catch (const std::invalid_argument& e) {
-    assert(std::string(e.what()).find("only adiabatic initial conditions") != std::string::npos);
+    assert(std::string(e.what()).contains("only adiabatic initial conditions"));
   }
   /* N_wzdr = 0 switches the sector off and still reads the other keys */
   FileContent off = Sector();
@@ -358,7 +358,7 @@ void CheckRefusals() {
   off.set("output", "");
   Cosmology cosmo(off);
   const auto& names = cosmo.GetBackgroundModule()->GetOutputTable().names();
-  assert(std::find(names.begin(), names.end(), "(.)rho_wzdr") == names.end());
+  assert(!std::ranges::contains(names, "(.)rho_wzdr"));
   std::printf("8. refusals: ok\n");
 }
 

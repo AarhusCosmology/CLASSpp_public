@@ -132,18 +132,10 @@ std::vector<double> MetricTransform(const double* M, const std::vector<double>& 
   }
 
   // Mhat = A L^-T, i.e. Mhat L^T = A, i.e. L Mhat^T = A^T: forward-solve each row.
-  std::vector<double> Mhat(static_cast<size_t>(n) * n, 0.);
-  std::vector<double> row(n);
   for (int i = 0; i < n; ++i) {
-    for (int j = 0; j < n; ++j) {
-      row[j] = A[static_cast<size_t>(i) * n + j];
-    }
-    ForwardSolve(L, n, row.data());
-    for (int j = 0; j < n; ++j) {
-      Mhat[static_cast<size_t>(i) * n + j] = row[j];
-    }
+    ForwardSolve(L, n, &A[static_cast<size_t>(i) * n]);
   }
-  return Mhat;
+  return A;
 }
 
 double NumericalRangeBound(const double* M, const std::vector<double>& S, int n) {
@@ -286,9 +278,7 @@ void ReducedCollisionOperator::SetBackground(
     }
     B.psi.assign(static_cast<size_t>(nm) * ng, 0.);
     B.gnorm.assign(nm, 0.);
-    for (int k = 0; k < ng; ++k) {
-      B.psi[k] = 1.;
-    }
+    std::ranges::fill_n(B.psi.begin(), ng, 1.);
     for (int k = 0; k < ng; ++k) {
       B.gnorm[0] += dmu[k];
     }
@@ -380,9 +370,7 @@ void ReducedCollisionOperator::Project(int daughter, const double* df, double* c
   const GridView& g = (daughter == 0) ? fermion_ : boson_;
   const int nm      = cfg_.n_moments;
 
-  for (int j = 0; j < nm; ++j) {
-    coeff[j] = 0.;
-  }
+  std::ranges::fill_n(coeff, nm, 0.);
   for (int k = 0; k < g.n; ++k) {
     const double base = g.dq[k] * g.q[k] * g.q[k] * df[k];
     for (int j = 0; j < nm; ++j) {
@@ -412,31 +400,27 @@ void ReducedCollisionOperator::Assemble(int l_max, std::vector<double>& out) con
   std::vector<double> coeff(nm);
 
   for (int col = 0; col < S; ++col) {
-    std::fill(FH.begin(), FH.end(), 0.);
-    std::fill(Fl.begin(), Fl.end(), 0.);
-    std::fill(Fp.begin(), Fp.end(), 0.);
+    std::ranges::fill(FH, 0.);
+    std::ranges::fill(Fl, 0.);
+    std::ranges::fill(Fp, 0.);
 
     // The operator is block diagonal in l, so placing the SAME basis vector in every
     // multipole slot returns column `col` of M_l for every l in a single sweep --
     // which is what makes the whole assembly cost ~S operator applications rather
     // than S*(l_max+1).
     if (col < Np) {
-      for (int l = 0; l <= l_max; ++l) {
-        FH[static_cast<size_t>(col) * stride + l] = 1.;
-      }
+      std::ranges::fill_n(FH.begin() + static_cast<size_t>(col) * stride, stride, 1.);
     }
     else {
       const int d = (col - Np) < nm ? 0 : 1;
       const int j = (col - Np) - d * nm;
-      std::fill(coeff.begin(), coeff.end(), 0.);
+      std::ranges::fill(coeff, 0.);
       coeff[j] = 1.;
       Reconstruct(d, coeff.data(), recon.data());
       double* F        = (d == 0) ? Fl.data() : Fp.data();
       const int n_grid = (d == 0) ? fermion_.n : boson_.n;
       for (int k = 0; k < n_grid; ++k) {
-        for (int l = 0; l <= l_max; ++l) {
-          F[static_cast<size_t>(k) * stride + l] = recon[k];
-        }
+        std::ranges::fill_n(F + static_cast<size_t>(k) * stride, stride, recon[k]);
       }
     }
 
@@ -486,14 +470,12 @@ void ReducedCollisionOperator::AssembleExact(int l_max, std::vector<double>& out
   std::vector<double> dp(static_cast<size_t>(Nb) * stride);
 
   for (int col = 0; col < N; ++col) {
-    std::fill(FH.begin(), FH.end(), 0.);
-    std::fill(Fl.begin(), Fl.end(), 0.);
-    std::fill(Fp.begin(), Fp.end(), 0.);
+    std::ranges::fill(FH, 0.);
+    std::ranges::fill(Fl, 0.);
+    std::ranges::fill(Fp, 0.);
     double* F     = (col < Np) ? FH.data() : (col < Np + Nf ? Fl.data() : Fp.data());
     const int idx = (col < Np) ? col : (col < Np + Nf ? col - Np : col - Np - Nf);
-    for (int l = 0; l <= l_max; ++l) {
-      F[static_cast<size_t>(idx) * stride + l] = 1.;
-    }
+    std::ranges::fill_n(F + static_cast<size_t>(idx) * stride, stride, 1.);
 
     kernel_->ResetMultipoleRecurrence();
     kernel_->ApplyPerturbationOperatorAllL(l_max,
@@ -573,7 +555,7 @@ ReducedCollisionOperator::ConservationResidual ReducedCollisionOperator::Conserv
   out.number_fermion = LeftNullResidual(w, M_l, S);
 
   // 2 N_H + N_phi = 0 : the boson leg carries the folded 2 dof.
-  std::fill(w.begin(), w.end(), 0.);
+  std::ranges::fill(w, 0.);
   parent_weight(w, 2., 0);
   w[Np + nm]       = 1.;
   out.number_boson = LeftNullResidual(w, M_l, S);
@@ -589,7 +571,7 @@ ReducedCollisionOperator::ConservationResidual ReducedCollisionOperator::Conserv
       v[base]        += deg * basis_[d].q_ref * basis_[d].alpha0;
       v[base + 1]    += deg * basis_[d].q_ref;
     };
-    std::fill(w.begin(), w.end(), 0.);
+    std::ranges::fill(w, 0.);
     parent_weight(w, 2., 1);
     daughter_energy(w, 0, 2.);
     daughter_energy(w, 1, 1.);
@@ -598,7 +580,7 @@ ReducedCollisionOperator::ConservationResidual ReducedCollisionOperator::Conserv
     // Momentum, the l = 1 channel: the parent's weight is q rather than eps, the
     // daughters' is unchanged. This is the identity whose discrete violation owns the
     // spurious positive eigenvalue of the shipped operator.
-    std::fill(w.begin(), w.end(), 0.);
+    std::ranges::fill(w, 0.);
     parent_weight(w, 2., 2);
     daughter_energy(w, 0, 2.);
     daughter_energy(w, 1, 1.);
@@ -615,7 +597,7 @@ ReducedCollisionOperator::ConservationResidual ReducedCollisionOperator::Conserv
   ConservationResidual out;
 
   auto fill = [&](std::vector<double>& w, double gH, int power, double gf, double gb) {
-    std::fill(w.begin(), w.end(), 0.);
+    std::ranges::fill(w, 0.);
     for (int b = 0; b < Np; ++b) {
       const double base = gH * parent_.dq[b] * parent_.q[b] * parent_.q[b];
       w[b]              = (power == 0) ? base : (power == 1 ? base * eps_[b] : base * parent_.q[b]);
@@ -717,9 +699,7 @@ void ReducedCollisionOperator::EquilibriumNullVectors(std::vector<double>& out) 
       df[k] = basis_[d].w[k] * (linear ? g.q[k] : 1.);
     }
     Project(d, df.data(), mom.data());
-    for (int j = 0; j < nm; ++j) {
-      out[static_cast<size_t>(vec) * S + Np + d * nm + j] = mom[j];
-    }
+    std::ranges::copy(mom, out.begin() + static_cast<size_t>(vec) * S + Np + d * nm);
   };
   auto put_parent = [&](int vec, bool linear) {
     for (int b = 0; b < Np; ++b) {
@@ -870,9 +850,7 @@ void ReducedOperatorTable::Apply(double a, int l, const double* z, double* dz) c
 }
 
 void ReducedOperatorTable::Diagonal(double a, int l, double* out) const {
-  for (int r = 0; r < size_; ++r) {
-    out[r] = 0.;
-  }
+  std::ranges::fill_n(out, size_, 0.);
   if (a_.empty() || l < 0 || l > l_max_ || a < a_.front() || a > a_.back()) {
     return;
   }

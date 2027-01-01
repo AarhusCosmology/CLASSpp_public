@@ -279,7 +279,7 @@ void evolver_ndf15(EvolverDerivs derivs,
      perturbations is 1e-2 off instead of 1e-4 at the default tolerance. Returns whether any
      component was let off. */
   const double relaxed_floor = std::max(abstol, kEvolverDefaultAbsTol / rtol);
-  std::fill(floor_wt + 1, floor_wt + neqp, abstol);
+  std::ranges::fill_n(floor_wt + 1, neq, abstol);
   const auto relax_weights = [&](double error_constant) {
     bool relaxed = false;
     for (int j = 1; j <= neq; j++) {
@@ -604,7 +604,7 @@ void evolver_ndf15(EvolverDerivs derivs,
     }
     /* Advance the integration one step. */
     t = tnew;
-    std::copy(ynew + 1, ynew + neqp, y + 1);
+    std::ranges::copy_n(ynew + 1, neq, y + 1);
     for (int j = 1; j <= neq; j++) {
       if (fabs(y[j]) >= relaxed_floor) {
         floor_wt[j] = abstol;
@@ -792,10 +792,7 @@ void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
       }
     }
     /** Compute the jacobian of F: */
-    std::vector<double> x_inout_backup;
-    for (int j = 0; j < x_size; ++j) {
-      x_inout_backup.push_back(x_inout[j]);
-    }
+    const std::vector<double> x_inout_backup(x_inout, x_inout + x_size);
     for (i = 1; i <= x_size; i++) {
       bool func_succeeded = false;
       for (int func_iter = 0; func_iter < 10; ++func_iter) {

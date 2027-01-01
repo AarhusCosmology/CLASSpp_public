@@ -484,7 +484,7 @@ void OutputModule::output_tk() {
 
   if (pop->output_format == file_format::camb_format) {
     int n_ncdm_family = 0;
-    for (const auto& [name, sp] : all_species_) {
+    for (const auto& sp : all_species_) {
       if (dynamic_cast<NCDMBaseSpecies*>(sp.get()) || dynamic_cast<DNCDM_DR_Species*>(sp.get())) {
         ++n_ncdm_family;
       }

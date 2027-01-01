@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 
 #include "../species/idm_dr.h"
@@ -243,10 +244,7 @@ void IDRSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout&
     new_y[new_l.idx_shear] = old_y[old_l.idx_shear];
   }
   if (old_l.idx_l3 >= 0 && new_l.idx_l3 >= 0 && old_l.l_max >= 3 && new_l.l_max >= 3) {
-    new_y[new_l.idx_l3] = old_y[old_l.idx_l3];
-    for (int l = 4; l <= new_l.l_max; ++l) {
-      new_y[new_l.idx_delta + l] = old_y[old_l.idx_delta + l];
-    }
+    std::ranges::copy_n(old_y + old_l.idx_l3, new_l.l_max - 2, new_y + new_l.idx_l3);
   }
 }
 

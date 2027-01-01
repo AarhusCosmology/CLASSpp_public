@@ -1,7 +1,9 @@
 #include "dncdm_species.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ranges>
 #include <utility>
 #include <vector>
 
@@ -376,11 +378,9 @@ void DNCDMSpecies::ComputeBackground(double a, const double* pvecback_B, double*
                              ddlnf.data(),
                              _SPLINE_EST_DERIV_);
     array_derive_spline(lnq.data(), q_sz, lnf_dlnf.data(), ddlnf.data(), 1, 0, q_sz);
-    for (int i = 0; i < q_sz; i++) {
-      pvecback[index_bg_lnf_decay_dr1_ + i]  = lnf_dlnf[i];
-      pvecback[index_bg_dlnfdlnq_decay_ + i] = lnf_dlnf[q_sz + i];
-      pvecback[index_bg_dlnfdlnq_sep_ + i]   = 0.;
-    }
+    std::ranges::copy_n(lnf_dlnf.begin(), q_sz, pvecback + index_bg_lnf_decay_dr1_);
+    std::ranges::copy_n(lnf_dlnf.begin() + q_sz, q_sz, pvecback + index_bg_dlnfdlnq_decay_);
+    std::ranges::fill_n(pvecback + index_bg_dlnfdlnq_sep_, q_sz, 0.);
     NCDMBaseSpecies::ComputeBackground(a, pvecback_B, pvecback);
     return;
   }
@@ -610,10 +610,9 @@ void DNCDMSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
   // instruction sequence above is untouched (see the comment on the two loops).
   if (ppaw.perturbations_module->GetPerturbs()->gauge == possible_gauges::newtonian) {
     const double psi = metric_euler / (k * k);
-    for (int iq = 0; iq < layout.q_size; ++iq) {
-      const double q              = q_[iq];
-      const double epsilon        = std::sqrt(q * q + a2 * M_ncdm * M_ncdm);
-      dy[layout.index_per_q[iq]] -= a2 * M_ncdm * Gamma_ / epsilon * psi;
+    for (const auto& [q, index] : std::views::zip(q_, layout.index_per_q)) {
+      const double epsilon  = std::sqrt(q * q + a2 * M_ncdm * M_ncdm);
+      dy[index]            -= a2 * M_ncdm * Gamma_ / epsilon * psi;
     }
   }
 }

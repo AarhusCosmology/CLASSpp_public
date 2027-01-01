@@ -24,7 +24,7 @@ namespace wigner {
    runs outside and the nodes inside: they fill the vector lanes and the pipeline, and the table
    is written contiguously. */
 void D(int m, int mp, const Nodes& mu, int lmax, double* d) {
-  std::fill(d, d + static_cast<std::size_t>(m) * kChunk, 0.);
+  std::ranges::fill_n(d, static_cast<std::size_t>(m) * kChunk, 0.);
 
   double binomial = 1.; /* (2m)! / ((m+m')! (m-m')!) */
   for (int k = 1; k <= m - mp; k++) {

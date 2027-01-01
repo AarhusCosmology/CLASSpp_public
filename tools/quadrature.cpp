@@ -10,6 +10,7 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <ranges>
 #include <vector>
 
 #include "nonfinite.h"
@@ -162,7 +163,7 @@ std::vector<double> TridiagonalEigenvalues(std::vector<double> diagonal, std::ve
       off[m]       = 0.;
     }
   }
-  std::sort(diagonal.begin(), diagonal.end());
+  std::ranges::sort(diagonal);
   return diagonal;
 }
 
@@ -349,7 +350,7 @@ OrthogonalPolynomials::OrthogonalPolynomials(std::vector<double> t, const std::v
     : t_(std::move(t)), norm_(std::accumulate(mu.begin(), mu.end(), 0.)) {
   class_test(!(norm_ > 0.) || IsNonFinite(norm_), "a Gauss rule needs a weight with an integral");
   std::vector<double> v(mu.size());
-  std::transform(mu.begin(), mu.end(), v.begin(), [&](double m) { return std::sqrt(m / norm_); });
+  std::ranges::transform(mu, v.begin(), [&](double m) { return std::sqrt(m / norm_); });
   basis_.push_back(std::move(v));
 }
 
@@ -416,10 +417,10 @@ void OrthogonalPolynomials::GaussRule(int n, std::vector<double>& t, std::vector
   mu.resize(n);
   std::vector<double> p;
   std::vector<double> dp;
-  for (int i = 0; i < n; ++i) {
+  for (auto [t_i, mu_i] : std::views::zip(t, mu)) {
     /* 1 / sum_j p_j(t_i)^2: small weights keep their relative accuracy. */
-    Evaluate(n, t[i], p, dp);
-    mu[i] = 1. / std::inner_product(p.begin(), p.end(), p.begin(), 0.);
+    Evaluate(n, t_i, p, dp);
+    mu_i = 1. / std::inner_product(p.begin(), p.end(), p.begin(), 0.);
   }
 }
 
@@ -564,9 +565,8 @@ PsdQuadrature::PsdQuadrature(QuadratureFunction f0, const std::vector<double>& k
   number_       = std::accumulate(weight_->mu().begin(), weight_->mu().end(), 0.);
   double fourth = 0.; /* integral q^4 f0, the highest moment that enters */
   double beyond = 0.; /* its part from q > 1e9 */
-  for (size_t i = 0; i < weight_->q().size(); ++i) {
-    const double q     = weight_->q()[i];
-    const double part  = weight_->mu()[i] * q * q;
+  for (const auto& [q, mu] : std::views::zip(weight_->q(), weight_->mu())) {
+    const double part  = mu * q * q;
     fourth            += part;
     beyond            += (q > 1.e9) ? part : 0.;
   }
@@ -632,15 +632,15 @@ double PsdQuadrature::Error(const PsdRule& rule, Use use) {
   if (!reference_) {
     reference_ = std::make_unique<TestIntegrals>(Integrate(weight_->q(), weight_->mu(), {}));
   }
-  std::vector<double> mu(rule.q.size());
-  for (size_t i = 0; i < mu.size(); ++i) {
-    mu[i] = rule.q[i] * rule.q[i] * rule.w[i];
+  std::vector<double> mu;
+  for (const auto& [q, w] : std::views::zip(rule.q, rule.w)) {
+    mu.push_back(q * q * w);
   }
   const TestIntegrals sums = Integrate(rule.q, mu, rule.dlnf0_dlnq);
   double error             = 0.;
   const auto compare       = [&error](const std::vector<double>& a, const std::vector<double>& b) {
-    for (size_t i = 0; i < a.size(); ++i) {
-      error = std::max(error, std::abs(a[i] / b[i] - 1.));
+    for (const auto& [value, reference] : std::views::zip(a, b)) {
+      error = std::max(error, std::abs(value / reference - 1.));
     }
   };
   if (use != Use::Perturbations) {
@@ -651,8 +651,8 @@ double PsdQuadrature::Error(const PsdRule& rule, Use use) {
   }
   compare(sums.perturbations, reference_->perturbations);
   /* In units of the matter that clusters fully, - 3 times the number density. */
-  for (size_t i = 0; i < sums.response.size(); ++i) {
-    error = std::max(error, std::abs(sums.response[i] - reference_->response[i]) / (3. * number_));
+  for (const auto& [response, reference] : std::views::zip(sums.response, reference_->response)) {
+    error = std::max(error, std::abs(response - reference) / (3. * number_));
   }
   return error;
 }
@@ -669,12 +669,12 @@ void PsdQuadrature::Prepare(int n) {
   std::vector<double> norm(n, 0.);
   std::vector<double> p;
   std::vector<double> dp;
-  for (size_t i = 0; i < t.size(); ++i) {
-    polynomials.Evaluate(n, t[i], p, dp);
-    const double slope = PolynomialVariableSlope(t[i]);
+  for (const auto& [t_i, mu_i] : std::views::zip(t, mu)) {
+    polynomials.Evaluate(n, t_i, p, dp);
+    const double slope = PolynomialVariableSlope(t_i);
     for (int j = 0; j < n; ++j) {
-      derivative_[j] -= mu[i] * (3. * p[j] + slope * dp[j]);
-      norm[j]        += mu[i] * p[j] * p[j];
+      derivative_[j] -= mu_i * (3. * p[j] + slope * dp[j]);
+      norm[j]        += mu_i * p[j] * p[j];
     }
   }
   /* The points are fine enough, so this is rounding in the recurrence. */
@@ -697,11 +697,11 @@ PsdRule PsdQuadrature::FixedRule(int n) {
   PsdRule rule;
   std::vector<double> p;
   std::vector<double> dp;
-  for (int i = 0; i < n; ++i) {
-    const double q = MomentumOf(t[i], weight_->mean());
-    polynomials.Evaluate(n, t[i], p, dp);
+  for (const auto& [t_i, mu_i] : std::views::zip(t, mu)) {
+    const double q = MomentumOf(t_i, weight_->mean());
+    polynomials.Evaluate(n, t_i, p, dp);
     rule.q.push_back(q);
-    rule.w.push_back(mu[i] / (q * q));
+    rule.w.push_back(mu_i / (q * q));
     rule.dlnf0_dlnq.push_back(std::inner_product(p.begin(), p.end(), derivative_.begin(), 0.));
   }
   return rule;
@@ -734,13 +734,13 @@ QuadratureRule ManualRule(quadrature_method method, int n, double qmax, const GB
       return GaussLaguerre(n, 0., true);
     case qm_FermiDirac:
       rule = GaussFermiDirac(n);
-      for (int i = 0; i < n; ++i) {
-        const double weight = FermiDirac(rule.x[i]);
-        class_test(!(weight > 0.) || !(rule.w[i] > 0.),
+      for (auto [x, w] : std::views::zip(rule.x, rule.w)) {
+        const double weight = FermiDirac(x);
+        class_test(!(weight > 0.) || !(w > 0.),
                    "qm_FermiDirac: with %d momentum bins the last lie where the Fermi-Dirac weight "
                    "is not representable",
                    n);
-        rule.w[i] /= weight;
+        w /= weight;
       }
       return rule;
     case qm_GB_Laguerre: {
@@ -755,9 +755,9 @@ QuadratureRule ManualRule(quadrature_method method, int n, double qmax, const GB
                  "selected for a species that did not provide them");
       rule                 = GaussLaguerre(n, gb.alpha + 1., true);
       const double scaling = 1. / gb.x_times_alpha;
-      for (int i = 0; i < n; ++i) {
-        rule.w[i] *= pow(rule.x[i], -(gb.alpha + 1.)) * scaling;  // bare weight (original node)
-        rule.x[i] *= scaling;                                     // node onto the alpha*x grid
+      for (auto [x, w] : std::views::zip(rule.x, rule.w)) {
+        w *= pow(x, -(gb.alpha + 1.)) * scaling;  // bare weight (original node)
+        x *= scaling;                             // node onto the alpha*x grid
       }
       return rule;
     }

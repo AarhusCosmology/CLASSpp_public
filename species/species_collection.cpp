@@ -10,10 +10,8 @@ void SpeciesCollection::insert(std::string key, Ptr species) {
   if (!species) {
     throw std::invalid_argument("SpeciesCollection::insert: null species");
   }
-  for (const auto& e : species_) {
-    if (e.key == key) {
-      throw std::invalid_argument("SpeciesCollection::insert: duplicate key '" + key + "'");
-    }
+  if (contains(key)) {
+    throw std::invalid_argument("SpeciesCollection::insert: duplicate key '" + key + "'");
   }
   species_.push_back(Entry{std::move(key), std::move(species)});
 }
@@ -22,9 +20,7 @@ void SpeciesCollection::freeze() {
   if (frozen_) {
     throw std::logic_error("SpeciesCollection::freeze: called twice");
   }
-  std::sort(species_.begin(), species_.end(), [](const Entry& a, const Entry& b) {
-    return a.key < b.key;
-  });
+  std::ranges::sort(species_, {}, &Entry::key);
   /* Stamp each species with its sorted index so AddPerturbationOutput can look up
      its own layout in ppw->pv->species_layouts[collection_index_]. */
   for (std::size_t i = 0; i < species_.size(); ++i) {
@@ -43,23 +39,13 @@ void SpeciesCollection::freeze() {
   if (!baryons_slot) {
     throw std::logic_error("SpeciesCollection::freeze: Baryons species missing");
   }
-  photons_ = photons_slot->get();
-  baryons_ = baryons_slot->get();
-  for (std::size_t i = 0; i < species_.size(); ++i) {
-    if (species_[i].key == "Photons") {
-      photons_index_ = i;
-    }
-    if (species_[i].key == "Baryons") {
-      baryons_index_ = i;
-    }
-    if (species_[i]->HasNcdm()) {
-      has_ncdm_ = true;
-    }
-    if (species_[i]->HasWarmMatter()) {
-      has_warm_matter_ = true;
-    }
-  }
-  frozen_ = true;
+  photons_         = photons_slot->get();
+  baryons_         = baryons_slot->get();
+  has_ncdm_        = std::ranges::any_of(species_, &BaseSpecies::HasNcdm);
+  has_warm_matter_ = std::ranges::any_of(species_, &BaseSpecies::HasWarmMatter);
+  frozen_          = true;
+  photons_index_   = index_of("Photons");
+  baryons_index_   = index_of("Baryons");
 }
 
 bool SpeciesCollection::contains(const std::string& key) const {
@@ -67,12 +53,8 @@ bool SpeciesCollection::contains(const std::string& key) const {
 }
 
 const std::unique_ptr<BaseSpecies>* SpeciesCollection::find(const std::string& key) const {
-  for (const auto& e : species_) {
-    if (e.key == key) {
-      return &e.species;
-    }
-  }
-  return nullptr;
+  const auto it = std::ranges::find(species_, key, &Entry::key);
+  return it == species_.end() ? nullptr : &it->species;
 }
 
 const std::unique_ptr<BaseSpecies>& SpeciesCollection::at(const std::string& key) const {

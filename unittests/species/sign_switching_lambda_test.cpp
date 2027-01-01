@@ -262,8 +262,7 @@ int main() {
     cosmo.GetPerturbationsModule();  // the modules are built on demand
   }
   catch (const std::exception& e) {
-    refused = std::string(e.what()).find("both use the PPF closure, but at most one") !=
-              std::string::npos;
+    refused = std::string(e.what()).contains("both use the PPF closure, but at most one");
   }
   assert(refused);
 

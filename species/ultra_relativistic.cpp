@@ -282,10 +282,7 @@ void UltraRelativisticSpecies::CopyPerturbationsAcrossSwitch(
 
   /* l3+ only present when ufa is off (full hierarchy on both sides) */
   if (old_l.l_max >= 3 && new_l.l_max >= 3 && old_l.idx_l3 >= 0 && new_l.idx_l3 >= 0) {
-    new_y[new_l.idx_l3] = old_y[old_l.idx_l3];
-    for (int l = 4; l <= new_l.l_max; ++l) {
-      new_y[new_l.idx_delta + l] = old_y[old_l.idx_delta + l];
-    }
+    std::ranges::copy_n(old_y + old_l.idx_l3, new_l.l_max - 2, new_y + new_l.idx_l3);
   }
 }
 
@@ -352,9 +349,7 @@ void UltraRelativisticSpecies::MarkUsedInSources(const BaseSpecies::PerturbLayou
     return;
   }
 
-  for (int idx = ur_lay.idx_l3; idx <= ur_lay.idx_delta + ur_lay.l_max; ++idx) {
-    used_in_sources[idx] = 0;
-  }
+  std::ranges::fill_n(used_in_sources + ur_lay.idx_l3, ur_lay.l_max - 2, 0);
 }
 
 // ── Factory ───────────────────────────────────────────────────────────────────

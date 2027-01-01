@@ -4,6 +4,7 @@
 #include <cfloat>  // DBL_EPSILON, DBL_MAX
 #include <cmath>
 #include <cstring>
+#include <ranges>
 
 #include "background_module.h"
 #include "errors.h"
@@ -240,10 +241,10 @@ void NCDMBaseSpecies::InitQuadrature(const NcdmSettings& settings) {
     q                    = std::move(rule.x);
     w                    = std::move(rule.w);
     const double last_dq = w.back();
-    for (int i = 0; i < n; ++i) {
+    for (auto [node, weight] : std::views::zip(q, w)) {
       double f0;
-      DistributionFunction(&pbadist, q[i], &f0);
-      w[i] *= f0;
+      DistributionFunction(&pbadist, node, &f0);
+      weight *= f0;
     }
     return last_dq;
   };
@@ -505,12 +506,12 @@ std::vector<double> NCDMBaseSpecies::ComputeDq() const {
   pbadist.tablesize = 0;
   // (file-based PSD would need re-reading; DNCDM always uses Fermi-Dirac so tablesize==0)
 
-  const int qsize = static_cast<int>(q_bg_.size());
-  std::vector<double> dq(qsize);
-  for (int i = 0; i < qsize; i++) {
+  std::vector<double> dq;
+  dq.reserve(q_bg_.size());
+  for (const auto& [q, w] : std::views::zip(q_bg_, w_bg_)) {
     double f0 = 0.;
-    DistributionFunction(&pbadist, q_bg_[i], &f0);
-    dq[i] = (f0 != 0.) ? w_bg_[i] / f0 : 0.;
+    DistributionFunction(&pbadist, q, &f0);
+    dq.push_back((f0 != 0.) ? w / f0 : 0.);
   }
   return dq;
 }
@@ -622,9 +623,9 @@ void NCDMBaseSpecies::PerturbLayout::Assign(int l_max_in, int q_size_in, int& in
   l_max  = l_max_in;
   q_size = q_size_in;
   index_per_q.resize(q_size);
-  for (int iq = 0; iq < q_size; ++iq) {
-    index_per_q[iq]  = index_pt;
-    index_pt        += l_max + 1;
+  for (int& index : index_per_q) {
+    index     = index_pt;
+    index_pt += l_max + 1;
   }
 }
 
@@ -666,13 +667,8 @@ void NCDMBaseSpecies::MarkUsedInSources(const BaseSpecies::PerturbLayout& base,
   if (layout.q_size < 0) {
     return;
   }
-  for (int iq = 0; iq < layout.q_size; ++iq) {
-    const int b = layout.index_per_q[iq];
-    for (int l = 0; l <= layout.l_max; ++l) {
-      if (l > 2) {
-        used_in_sources[b + l] = 0;
-      }
-    }
+  for (const int b : layout.index_per_q) {
+    std::ranges::fill_n(used_in_sources + b + 3, layout.l_max - 2, 0);
   }
 }
 
@@ -739,12 +735,8 @@ void NCDMBaseSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLa
   if (old_l.q_size < 0 || new_l.q_size < 0) {
     return;
   }
-  for (int iq = 0; iq < new_l.q_size; ++iq) {
-    const int old_idx = old_l.index_per_q[iq];
-    const int new_idx = new_l.index_per_q[iq];
-    for (int l = 0; l <= new_l.l_max; ++l) {
-      new_y[new_idx + l] = old_y[old_idx + l];
-    }
+  for (const auto& [old_idx, new_idx] : std::views::zip(old_l.index_per_q, new_l.index_per_q)) {
+    std::ranges::copy_n(old_y + old_idx, new_l.l_max + 1, new_y + new_idx);
   }
 }
 
