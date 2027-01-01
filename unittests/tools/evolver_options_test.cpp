@@ -18,6 +18,7 @@
 
 #include "evolver_etd.h"
 #include "evolver_ndf15.h"
+#include "test_util.h"
 
 namespace {
 
@@ -48,13 +49,7 @@ bool Rejects(const EvolverOptions& options,
              const char* name,
              std::initializer_list<EvolverFeature> honoured,
              double x_ini = 0.0) {
-  try {
-    EvolverOptionsCheck(options, name, x_ini, honoured);
-  }
-  catch (const std::exception&) {
-    return true;
-  }
-  return false;
+  return Throws([&]() { EvolverOptionsCheck(options, name, x_ini, honoured); });
 }
 
 /* Every evolver requires these, so they are checked centrally rather than five
@@ -148,13 +143,7 @@ void test_real_evolvers_reject_what_they_ignore() {
 
   const auto throws = [&](const EvolverOptions& options, auto evolver) {
     double state = 1.0;
-    try {
-      evolver(decay_derivs, 0.0, 1.0, &state, 1, options);
-    }
-    catch (const std::exception&) {
-      return true;
-    }
-    return false;
+    return Throws([&]() { evolver(decay_derivs, 0.0, 1.0, &state, 1, options); });
   };
 
   EvolverOptions diagonal  = Baseline(sampling);
@@ -277,14 +266,7 @@ void test_histograms() {
   EvolverOptions wrong = Baseline(sampling);
   wrong.histograms     = &histograms;
   double y_wrong       = 1.0;
-  bool threw           = false;
-  try {
-    evolver_ndf15(decay_derivs, 0.0, 1.0, &y_wrong, 1, wrong);
-  }
-  catch (const std::exception&) {
-    threw = true;
-  }
-  assert(threw);
+  assert(Throws([&]() { evolver_ndf15(decay_derivs, 0.0, 1.0, &y_wrong, 1, wrong); }));
 }
 
 /** abstol must actually reach EVERY evolver, not just ndf15.

@@ -24,9 +24,9 @@ sparse_matrix::sparse_matrix(int ncols, int nrows, int maxnz)
 }
 
 sparse_numerical::sparse_numerical(int n) : n(n) {
-  int maxnz = n * (n + 1) / 2;
-  L         = std::make_unique<sp_mat>(n, n, maxnz);
-  U         = std::make_unique<sp_mat>(n, n, maxnz);
+  const int maxnz = n * (n + 1) / 2;
+  L               = std::make_unique<sp_mat>(n, n, maxnz);
+  U               = std::make_unique<sp_mat>(n, n, maxnz);
   xi.resize(n);
   xi_data.resize(n * n);
   for (int k = 0; k < n; k++) {
@@ -41,45 +41,34 @@ sparse_numerical::sparse_numerical(int n) : n(n) {
 }
 
 int reachr(sp_mat* G, sp_mat* B, int k, int* xik, int* pinv) {
-  int p;
-  int n;
-  int top;
-  int* Bp;
-  int* Bi;
-  int* Gp;
-  n   = G->ncols;
-  Bp  = B->Ap.data();
-  Bi  = B->Ai.data();
-  Gp  = G->Ap.data();
-  top = n;
-  for (p = Bp[k]; p < Bp[k + 1]; p++) { /* For each entry in the k'th column of B */
-    if (!SPMARKED(Gp, Bi[p])) {         /* If node is not marked... */
-      dfsr(Bi[p], G, &top, xik, pinv);  /* ...start a depth first search at this entry.*/
+  const int n   = G->ncols;
+  const int* Bp = B->Ap.data();
+  const int* Bi = B->Ai.data();
+  int* Gp       = G->Ap.data();
+  int top       = n;
+  for (int p = Bp[k]; p < Bp[k + 1]; p++) { /* For each entry in the k'th column of B */
+    if (!SPMARKED(Gp, Bi[p])) {             /* If node is not marked... */
+      dfsr(Bi[p], G, &top, xik, pinv);      /* ...start a depth first search at this entry.*/
     }
   }
-  for (p = top; p < n; p++) {
+  for (int p = top; p < n; p++) {
     SPMARK(Gp, xik[p]);
   }
   return top;
 }
 
 void dfsr(int j, sp_mat* G, int* top, int* xik, int* pinv) {
-  int i;
-  int p;
-  int p1;
-  int p2;
-  int jnew;
-  int* Gp = G->Ap.data();
-  int* Gi = G->Ai.data();
-  jnew    = pinv[j];
+  int* Gp        = G->Ap.data();
+  const int* Gi  = G->Ai.data();
+  const int jnew = pinv[j];
   SPMARK(Gp, j);
-  if (jnew >= 0) {           /*We should consider the jnew column.*/
-    p1 = SPUNFLIP(Gp[jnew]); /*Get true column pointers of neighbours:*/
-    p2 = SPUNFLIP(Gp[jnew + 1]);
-    for (p = p1; p < p2; p++) { /* Iterate over neighboors */
-      i = Gi[p];
-      if (!SPMARKED(Gp, i)) {       /* If any unmarked neighboors are found... */
-        dfsr(i, G, top, xik, pinv); /*... do depth first search from that node. */
+  if (jnew >= 0) { /*We should consider the jnew column.*/
+    /*Get true column pointers of neighbours:*/
+    const int p1 = SPUNFLIP(Gp[jnew]);
+    const int p2 = SPUNFLIP(Gp[jnew + 1]);
+    for (int p = p1; p < p2; p++) {     /* Iterate over neighboors */
+      if (!SPMARKED(Gp, Gi[p])) {       /* If any unmarked neighboors are found... */
+        dfsr(Gi[p], G, top, xik, pinv); /*... do depth first search from that node. */
       }
     }
   }
@@ -87,103 +76,66 @@ void dfsr(int j, sp_mat* G, int* top, int* xik, int* pinv) {
 }
 
 void sp_splsolve(sp_mat* G, sp_mat* B, int k, const int* xik, int top, double* x, const int* pinv) {
-  int j;
-  int J;
-  int p;
-  int q;
-  int px;
-  int n;
-  int* Gp;
-  int* Gi;
-  int* Bp;
-  int* Bi;
-  double* Gx;
-  double* Bx;
-  Gp = G->Ap.data();
-  Gi = G->Ai.data();
-  Gx = G->Ax.data();
-  Bp = B->Ap.data();
-  Bi = B->Ai.data();
-  Bx = B->Ax.data();
-  n  = G->ncols;
+  const int* Gp    = G->Ap.data();
+  const int* Gi    = G->Ai.data();
+  const double* Gx = G->Ax.data();
+  const int* Bp    = B->Ap.data();
+  const int* Bi    = B->Ai.data();
+  const double* Bx = B->Ax.data();
+  const int n      = G->ncols;
 
-  for (p = top; p < n; p++) {
+  for (int p = top; p < n; p++) {
     x[xik[p]] = 0;
   }
-  for (p = Bp[k]; p < Bp[k + 1]; p++) {
+  for (int p = Bp[k]; p < Bp[k + 1]; p++) {
     x[Bi[p]] = Bx[p];
   }
-  for (px = top; px < n; px++) {
-    j = xik[px];
-    J = pinv[j];
+  for (int px = top; px < n; px++) {
+    const int j = xik[px];
+    const int J = pinv[j];
     if (J < 0) {
       continue;
     }
     x[j] /= Gx[Gp[J]];
-    p     = Gp[J] + 1;
-    q     = Gp[J + 1];
-    for (; p < q; p++) {
+    for (int p = Gp[J] + 1; p < Gp[J + 1]; p++) {
       x[Gi[p]] -= Gx[p] * x[j];
     }
   }
 }
 
 bool sp_ludcmp(sp_num* N, sp_mat* A, double pivtol) {
-  double pivot;
-  double* Lx;
-  double* Ux;
-  double* x;
-  double a;
-  double t;
-  int* Lp;
-  int* Li;
-  int* Up;
-  int* Ui;
-  int* pinv;
-  int* pvec;
-  int* q;
-  int n;
-  int ipiv;
-  int k;
-  int top;
-  int p;
-  int i;
-  int col;
-  int lnz;
-  int unz;
-  n    = A->ncols;
-  q    = N->q.data();
-  Li   = N->L->Ai.data();
-  Lp   = N->L->Ap.data();
-  Lx   = N->L->Ax.data();
-  Ui   = N->U->Ai.data();
-  Up   = N->U->Ap.data();
-  Ux   = N->U->Ax.data();
-  lnz  = 0;
-  unz  = 0;
-  x    = N->w.data();
-  pinv = N->pinv.data();
-  pvec = N->p.data();
+  const int n  = A->ncols;
+  const int* q = N->q.data();
+  int* Li      = N->L->Ai.data();
+  int* Lp      = N->L->Ap.data();
+  double* Lx   = N->L->Ax.data();
+  int* Ui      = N->U->Ai.data();
+  int* Up      = N->U->Ap.data();
+  double* Ux   = N->U->Ax.data();
+  double* x    = N->w.data();
+  int* pinv    = N->pinv.data();
+  int lnz      = 0;
+  int unz      = 0;
   std::ranges::fill_n(x, n, 0.);
   std::ranges::fill_n(pinv, n, -1);
   std::ranges::fill_n(Lp, n + 1, 0);
 
-  for (k = 0; k < n; k++) {
+  for (int k = 0; k < n; k++) {
     /* Triangular solve: */
-    Lp[k] = lnz;
-    Up[k] = unz;
-    col   = q ? (q[k]) : k;
+    Lp[k]         = lnz;
+    Up[k]         = unz;
+    const int col = q[k];
 
-    top          = reachr(N->L.get(), A, col, N->xi[k], pinv);
-    N->topvec[k] = top;
+    const int top = reachr(N->L.get(), A, col, N->xi[k], pinv);
+    N->topvec[k]  = top;
     sp_splsolve(N->L.get(), A, col, N->xi[k], top, x, pinv);
     /* Find pivot: */
-    ipiv = -1;
-    a    = -1;
-    for (p = top; p < n; p++) {
-      i = N->xi[k][p];
+    int ipiv = -1;
+    double a = -1;
+    for (int p = top; p < n; p++) {
+      const int i = N->xi[k][p];
       if (pinv[i] < 0) {
-        t = fabs(x[i]);
+        const double t = fabs(x[i]);
         if (t > a) {
           a    = t;
           ipiv = i;
@@ -202,17 +154,17 @@ bool sp_ludcmp(sp_num* N, sp_mat* A, double pivtol) {
       ipiv = col;
     }
     /* Divide by pivot: */
-    pivot   = x[ipiv];
-    Ui[unz] = k;
-    Ux[unz] = pivot;
+    const double pivot = x[ipiv];
+    Ui[unz]            = k;
+    Ux[unz]            = pivot;
     unz++;
     pinv[ipiv] = k;
-    pvec[k]    = ipiv;
+    N->p[k]    = ipiv;
     Li[lnz]    = ipiv;
     Lx[lnz]    = 1.0;
     lnz++;
-    for (p = top; p < n; p++) {
-      i = N->xi[k][p];
+    for (int p = top; p < n; p++) {
+      const int i = N->xi[k][p];
       if (pinv[i] < 0) {
         Li[lnz] = i;
         Lx[lnz] = x[i] / pivot;
@@ -224,32 +176,25 @@ bool sp_ludcmp(sp_num* N, sp_mat* A, double pivtol) {
   /* Finalize: */
   Lp[n] = lnz;
   Up[n] = unz;
-  for (p = 0; p < lnz; p++) {
+  for (int p = 0; p < lnz; p++) {
     Li[p] = pinv[Li[p]];
   }
   return true;
 }
 
 void sp_lusolve(sp_num* N, const double* b, double* x) {
-  int p;
-  int j;
-  int n;
-  int* Ap;
-  int* Ai;
-  double* Ax;
-  double* w;
-  n = N->n;
+  const int n = N->n;
   /* permute b and initialize x:*/
-  for (j = 0; j < n; j++) {
+  for (int j = 0; j < n; j++) {
     x[N->pinv[j]] = b[j];
   }
   /* lower solve: */
-  Ap = N->L->Ap.data();
-  Ai = N->L->Ai.data();
-  Ax = N->L->Ax.data();
-  for (j = 0; j < n; j++) {
+  const int* Ap    = N->L->Ap.data();
+  const int* Ai    = N->L->Ai.data();
+  const double* Ax = N->L->Ax.data();
+  for (int j = 0; j < n; j++) {
     x[j] /= Ax[Ap[j]];
-    for (p = Ap[j] + 1; p < Ap[j + 1]; p++) {
+    for (int p = Ap[j] + 1; p < Ap[j + 1]; p++) {
       x[Ai[p]] -= Ax[p] * x[j];
     }
   }
@@ -257,76 +202,50 @@ void sp_lusolve(sp_num* N, const double* b, double* x) {
   Ap = N->U->Ap.data();
   Ai = N->U->Ai.data();
   Ax = N->U->Ax.data();
-  for (j = n - 1; j >= 0; j--) {
+  for (int j = n - 1; j >= 0; j--) {
     x[j] /= Ax[Ap[j + 1] - 1];
-    for (p = Ap[j]; p < Ap[j + 1] - 1; p++) {
+    for (int p = Ap[j]; p < Ap[j + 1] - 1; p++) {
       x[Ai[p]] -= Ax[p] * x[j];
     }
   }
-  if (!N->q.empty()) {
-    /* We must permute once more..*/
-    w = N->w.data();
-    std::ranges::copy_n(x, n, w);
-    for (j = 0; j < n; j++) {
-      x[N->q[j]] = w[j];
-    }
+  /* We must permute once more..*/
+  double* w = N->w.data();
+  std::ranges::copy_n(x, n, w);
+  for (int j = 0; j < n; j++) {
+    x[N->q[j]] = w[j];
   }
 }
 
 bool sp_refactor(sp_num* N, sp_mat* A, double pivtol) {
-  double pivot;
-  double largest; /* below the pivot, in its column */
-  double* Lx;
-  double* Ux;
-  double* x;
-  int* Lp;
-  int* Li;
-  int* Up;
-  int* Ui;
-  int* pinv;
-  int* pvec;
-  int* q;
-  int n;
-  int ipiv;
-  int k;
-  int top;
-  int p;
-  int i;
-  int col;
-  int lnz;
-  int unz;
-  n    = A->ncols;
-  Li   = N->L->Ai.data();
-  Lp   = N->L->Ap.data();
-  Lx   = N->L->Ax.data();
-  Ui   = N->U->Ai.data();
-  Up   = N->U->Ap.data();
-  Ux   = N->U->Ax.data();
-  q    = N->q.data();
-  lnz  = 0;
-  unz  = 0;
-  x    = N->w.data();
-  pinv = N->pinv.data();
-  pvec = N->p.data();
+  const int n     = A->ncols;
+  int* Li         = N->L->Ai.data();
+  int* Lp         = N->L->Ap.data();
+  double* Lx      = N->L->Ax.data();
+  int* Ui         = N->U->Ai.data();
+  int* Up         = N->U->Ap.data();
+  double* Ux      = N->U->Ax.data();
+  double* x       = N->w.data();
+  const int* pinv = N->pinv.data();
+  int lnz         = 0;
+  int unz         = 0;
   std::ranges::fill_n(x, n, 0.);
   std::ranges::fill_n(Lp, n + 1, 0);
-  for (k = 0; k < n; k++) {
+  for (int k = 0; k < n; k++) {
     /* Triangular solve: */
     Lp[k] = lnz;
     Up[k] = unz;
-    col   = q ? (q[k]) : k;
 
-    top = N->topvec[k];
-    sp_splsolve(N->L.get(), A, col, N->xi[k], top, x, pinv);
+    const int top = N->topvec[k];
+    sp_splsolve(N->L.get(), A, N->q[k], N->xi[k], top, x, pinv);
     /* Assign values to U and L: */
-    ipiv    = pvec[k];
-    pivot   = x[ipiv];
-    largest = 0;
-    Li[lnz] = ipiv;
-    Lx[lnz] = 1;
+    const int ipiv     = N->p[k];
+    const double pivot = x[ipiv];
+    Li[lnz]            = ipiv;
+    Lx[lnz]            = 1;
+    double largest     = 0; /* below the pivot, in its column */
     lnz++;
-    for (p = top; p < n; p++) {
-      i = N->xi[k][p];
+    for (int p = top; p < n; p++) {
+      const int i = N->xi[k][p];
       if (pinv[i] < k) {
         Ui[unz] = pinv[i];
         Ux[unz] = x[i];
@@ -349,7 +268,7 @@ bool sp_refactor(sp_num* N, sp_mat* A, double pivtol) {
   }
   Lp[n] = lnz;
   Up[n] = unz;
-  for (p = 0; p < lnz; p++) {
+  for (int p = 0; p < lnz; p++) {
     Li[p] = pinv[Li[p]];
   }
   return true;
@@ -711,9 +630,8 @@ void sp_amd(int* Cp, int* Ci, int n, int nzmax, int* P, int* W) {
 }
 
 int sp_wclear(int mark, int lemax, int* w, int n) {
-  int k;
   if (mark < 2 || (mark + lemax < 0)) {
-    for (k = 0; k < n; k++) {
+    for (int k = 0; k < n; k++) {
       if (w[k] != 0) {
         w[k] = 1;
       }
@@ -724,13 +642,11 @@ int sp_wclear(int mark, int lemax, int* w, int n) {
 }
 
 int sp_tdfs(int j, int k, int* head, const int* next, int* post, int* stack) {
-  int i;
-  int p;
   int top  = 0;
   stack[0] = j;
   while (top >= 0) {
-    p = stack[top];
-    i = head[p];
+    const int p = stack[top];
+    const int i = head[p];
     if (i == -1) {
       top--;
       post[k++] = p;

@@ -13,6 +13,7 @@
 #include "errors.h"
 #include "parser.h"
 #include "precision.h"
+#include "test_util.h"
 
 static precision parsed(const FileContent& fc) {
   precision ppr;
@@ -122,14 +123,7 @@ static void test_unknown_evolver_is_rejected() {
     for (const char* key : {"evolver", "evolver_perturbations"}) {
       FileContent fc;
       fc.set(key, value);
-      bool rejected = false;
-      try {
-        parsed(fc);
-      }
-      catch (const std::invalid_argument&) {
-        rejected = true;
-      }
-      assert(rejected);
+      assert(Throws<std::invalid_argument>([&]() { parsed(fc); }));
     }
   }
 }

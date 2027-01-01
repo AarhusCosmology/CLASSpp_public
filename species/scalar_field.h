@@ -149,7 +149,7 @@ class ScalarFieldSpecies : public BaseSpecies {
                                    const precision* ppr,
                                    int& index_pt,
                                    const perturb_workspace* ppw,
-                                   int gauge) override;
+                                   possible_gauges gauge) override;
   void PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                      double tau,
                      const double* y,
@@ -178,16 +178,15 @@ class ScalarFieldSpecies : public BaseSpecies {
   // Axion factory branch: scf_potential = axion. params = [m, f, n, Theta_ini],
   // frozen ICs (phi = Theta*f, phi' = 0), always shoots m (tuning index 0)
   // against Omega_scf / the closure value; m_axion is an optional Newton seed.
-  static std::vector<Named> CreateAxion(const SpeciesBuildContext& ctx,
-                                        const InputKeys& keys,
-                                        double omega0_scf);
+  static Named CreateAxion(const SpeciesBuildContext& ctx,
+                           const InputKeys& keys,
+                           double omega0_scf);
 
   // The axion field by its peak: f_peak and z_peak (or log10_z_peak) in place of
   // Omega and f. Shoots ln m, ln f and the field's density today, so that its peak
   // sits where asked and the budget closes. Design:
   // docs/superpowers/specs/2026-12-04-axion-field-peak-shooting-design.md
-  static std::vector<Named> CreateAxionFromPeak(const SpeciesBuildContext& ctx,
-                                                const InputKeys& keys);
+  static Named CreateAxionFromPeak(const SpeciesBuildContext& ctx, const InputKeys& keys);
 
   // Shared build body for both the standalone factory (beta = 0) and the Type3
   // composite (beta = scf_veta). Constructs the configured ScalarFieldSpecies with
@@ -262,9 +261,9 @@ class ScalarFieldSpecies : public BaseSpecies {
  private:
   // One field from its keys, Omega already resolved: the body CreateAll runs for
   // the legacy field and for each dot-syntax instance.
-  static std::vector<Named> CreateConfigured(const SpeciesBuildContext& ctx,
-                                             const InputKeys& keys,
-                                             double omega0_scf);
+  static Named CreateConfigured(const SpeciesBuildContext& ctx,
+                                const InputKeys& keys,
+                                double omega0_scf);
 
   /** omega/H of the oscillating field, 0 for a potential in which it does not oscillate. */
   double OscillationsOverH(double a, double H, double phi, double phi_prime) const;
@@ -274,6 +273,9 @@ class ScalarFieldSpecies : public BaseSpecies {
   void RefuseResonance(const PerturbLayout& layout,
                        const double* y,
                        const perturb_workspace* ppw) const;
+
+  /** The potential's guess of the parameter that is shot, written into scf_parameters_. */
+  void SeedShootingParameter();
 
   double V_scf(double phi) const;
   double dV_scf(double phi) const;

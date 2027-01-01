@@ -164,12 +164,8 @@ void PhotonsSpecies::AddPerturbationOutput(OutputTable& row,
   if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_off)) {
     delta_g = y[g_lay.idx_delta];
     theta_g = y[g_lay.idx_theta];
-    if (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_on)) {
-      shear_g = ppw->tca_shear_g;
-    }
-    else {
-      shear_g = y[g_lay.idx_shear];
-    }
+    shear_g = (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_on)) ? ppw->tca_shear_g
+                                                                           : y[g_lay.idx_shear];
   }
   else {
     // RSA on: use approximated values; shear/pol remain 0
@@ -231,10 +227,8 @@ bool PhotonsSpecies::DensityAndVelocityDerivs(const PerturbLayout& layout,
    The key is class_public's (v3.4.0), where it also switches ur; here the massless species
    keep the optimal basis, which is exact for unpolarised radiation even in curved space. */
 std::vector<Named> PhotonsSpecies::CreateAll(const SpeciesBuildContext& ctx) {
-  std::string hierarchy = "optimal";
-  if (ctx.pfc != nullptr) {
-    hierarchy = ctx.pfc->get<std::string>("hierarchy").value_or("optimal");
-  }
+  const std::string hierarchy = (ctx.pfc != nullptr) ? ctx.pfc->get_or("hierarchy", "optimal")
+                                                     : "optimal";
   std::vector<Named> result;
   if (hierarchy == "optimal") {
     result.push_back({"Photons", std::make_unique<PhotonsOptimalSpecies>(*ctx.pba)});

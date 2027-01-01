@@ -117,7 +117,7 @@ void DNCDM_DR_Species::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& b
                                                    const precision* ppr,
                                                    int& index_pt,
                                                    const perturb_workspace* ppw,
-                                                   int gauge) {
+                                                   possible_gauges gauge) {
   auto& my = static_cast<CompositeSpecies::PerturbLayout&>(base);
   /* DR child first, DNCDM child second — contiguous per composite.
      NOTE: differs from the legacy split layout (all-DR-of-all-composites
@@ -185,9 +185,9 @@ void DNCDM_DR_Species::AddCouplingDerivs(double /*tau*/,
   const int lmax = dr_lay.l_max;
 
   auto ComputeFl = [&](int index_q, std::vector<double>& output) {
-    double q       = dncdm_->GetQ()[index_q];
-    double epsilon = sqrt(q * q + a * a * M_ncdm * M_ncdm);
-    double x       = q / epsilon;
+    const double q       = dncdm_->GetQ()[index_q];
+    const double epsilon = sqrt(q * q + a * a * M_ncdm * M_ncdm);
+    const double x       = q / epsilon;
 
     if (x < 0.9999) {
       int km = 42 + lmax;
@@ -247,9 +247,9 @@ void DNCDM_DR_Species::AddCouplingDerivs(double /*tau*/,
     double integral_denom = 0.;
     bool must_rescale     = false;
     for (int index_q = 0; index_q < q_size; ++index_q) {
-      double dq = dncdm_->dq()[index_q];
-      double w0 = dq * exp(pvecback[dncdm_->bg_lnf_index() + index_q]);
-      double q  = dncdm_->GetQ()[index_q];
+      const double dq = dncdm_->dq()[index_q];
+      const double w0 = dq * exp(pvecback[dncdm_->bg_lnf_index() + index_q]);
+      const double q  = dncdm_->GetQ()[index_q];
 
       if (w0 == 0.) {
         must_rescale = true;
@@ -282,12 +282,8 @@ void DNCDM_DR_Species::AddCouplingDerivs(double /*tau*/,
   const int l_col = std::min(
       {ppr->l_max_dr_col >= 0 ? ppr->l_max_dr_col : lmax, lmax, dncdm_lay.l_max});
   const int base = dr_lay.idx_F0;
-  for (int l = 0; l <= lmax; ++l) {
-    double collision_term = 0.;
-    if ((l <= l_col) && (l < 800)) {
-      collision_term = compute_collision_integral(l);
-    }
-    dy[base + l] += collision_term;
+  for (int l = 0; l <= std::min(l_col, 799); ++l) {
+    dy[base + l] += compute_collision_integral(l);
   }
 
   // Newtonian gauge: the injection rate a Gamma M n runs on the parent's proper time,

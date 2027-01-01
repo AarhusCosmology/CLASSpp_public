@@ -1,6 +1,7 @@
 #ifndef __PARSER__
 #define __PARSER__
 
+#include <algorithm>
 #include <functional>
 #include <initializer_list>
 #include <map>
@@ -12,6 +13,18 @@
 #include <vector>
 
 #include "common.h"
+
+/** Number of the given optionals that hold a value. */
+template <class... T>
+int n_present(const std::optional<T>&... options) {
+  return (0 + ... + (options.has_value() ? 1 : 0));
+}
+
+/** True if the text contains one of the spellings. */
+inline bool contains_any(const std::string& text, std::initializer_list<const char*> spellings) {
+  return std::ranges::any_of(spellings,
+                             [&text](const char* spelling) { return text.contains(spelling); });
+}
 
 /**
  * Holds the parsed contents of one or more .ini/.pre files.
@@ -59,10 +72,7 @@ class FileContent {
   /** Read-with-default: get<T>(name) if present, else @p fallback. */
   template <class T>
   T get_or(const std::string& name, T fallback) const {
-    if (auto v = get<T>(name)) {
-      return *v;
-    }
-    return fallback;
+    return get<T>(name).value_or(std::move(fallback));
   }
   /** Overload so a string-literal fallback does not deduce T = const char*. */
   std::string get_or(const std::string& name, const char* fallback) const;

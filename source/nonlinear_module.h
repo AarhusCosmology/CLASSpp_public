@@ -97,12 +97,11 @@ class NonlinearModule : public BaseModule {
   void nonlinear_indices();
   void nonlinear_get_k_list();
   void nonlinear_get_tau_list();
-  void nonlinear_get_source(int index_k,
-                            int index_ic,
-                            int index_tp,
-                            int index_tau,
-                            const std::vector<std::vector<double>>& sources,
-                            double* source);
+  double nonlinear_get_source(int index_k,
+                              int index_ic,
+                              int index_tp,
+                              int index_tau,
+                              const std::vector<std::vector<double>>& sources) const;
   void nonlinear_pk_linear(int index_pk, int index_tau, int k_size, double* lnpk, double* lnpk_ic);
   void nonlinear_halofit(int index_pk,
                          double tau,
@@ -111,16 +110,17 @@ class NonlinearModule : public BaseModule {
                          double* ddlnpk_l,
                          double* k_nl,
                          bool* nl_corr_not_computable_at_this_k);
-  void nonlinear_halofit_integrate(const double* integrand_array,
-                                   int integrand_size,
-                                   int ia_size,
-                                   int index_ia_k,
-                                   int index_ia_pk,
-                                   const double* integration_weights,
-                                   double R,
-                                   double* sum1,
-                                   double* sum2,
-                                   double* sum3);
+  /** Integrals of the linear spectrum over k with a Gaussian window of radius R. */
+  struct HalofitIntegrals {
+    double sum1 = 0.; /**< with the window exp(-(kR)^2), sigma^2(R) */
+    double sum2 = 0.; /**< with that window times 2 (kR)^2, -sum1 d ln sigma^2 / d ln R */
+    double sum3 = 0.; /**< with that window times 4 (kR)^2 (1 - (kR)^2) */
+  };
+  static HalofitIntegrals nonlinear_halofit_integrate(
+      const std::vector<double>& k,
+      const std::vector<double>& pk,
+      const std::vector<double>& integration_weights,
+      double R);
   void nonlinear_hmcode(int index_pk,
                         double tau,
                         double* pk_nl,
@@ -152,9 +152,9 @@ class NonlinearModule : public BaseModule {
   void nonlinear_hmcode_baryonic_feedback();
   void nonlinear_hmcode_fill_sigtab(const nonlinear_workspace* pnw, nonlinear_time_workspace* pntw);
   void nonlinear_hmcode_fill_growtab(nonlinear_workspace* pnw);
-  void nonlinear_hmcode_growint(
-      double a, double w, double wa, double Omega_k, double Omega_de, double* growth);
-  void nonlinear_hmcode_halomassfunction(double nu, double* hmf);
+  double nonlinear_hmcode_growint(
+      double a, double w, double wa, double Omega_k, double Omega_de) const;
+  static double nonlinear_hmcode_halomassfunction(double nu);
   void prepare_pk_eq();
 
   BackgroundModulePtr background_module_;

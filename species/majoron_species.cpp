@@ -73,22 +73,18 @@ MajoronSpecies::MajoronSpecies(const background& pba, double m_phi, double Gamma
                     0.04227 * exp(-pow((4. * s - 1.) / 16.1314, 2));
 }
 
-void MajoronSpecies::Fit(double x, double* F, double* dF, double* d2F) const {
+MajoronSpecies::FitValues MajoronSpecies::Fit(double x) const {
   const double E   = exp(-(x - 1.) / alpha4_);
   const double D   = 1. + alpha3_ * (1. + x) * E;
   const double dD  = alpha3_ * E * (1. - (1. + x) / alpha4_);
   const double d2D = alpha3_ * E * ((1. + x) / alpha4_ - 2.) / alpha4_;
-  *F               = alpha1_ - ten_alpha2_ / D;
-  *dF              = ten_alpha2_ * dD / (D * D);
-  *d2F             = ten_alpha2_ * (d2D - 2. * dD * dD / D) / (D * D);
+  return {alpha1_ - ten_alpha2_ / D,
+          ten_alpha2_ * dD / (D * D),
+          ten_alpha2_ * (d2D - 2. * dD * dD / D) / (D * D)};
 }
 
 double MajoronSpecies::GetOmega0() const {
-  double F;
-  double dF;
-  double d2F;
-  Fit(x0_, &F, &dF, &d2F);
-  return Omega_nu_per_F_ * F;
+  return Omega_nu_per_F_ * Fit(x0_).F;
 }
 
 double MajoronSpecies::GetRadiationOmega0() const {
@@ -97,11 +93,7 @@ double MajoronSpecies::GetRadiationOmega0() const {
 }
 
 double MajoronSpecies::BackgroundDensityOverH0Sq(double a, double /*H0*/) const {
-  double F;
-  double dF;
-  double d2F;
-  Fit(x0_ / a, &F, &dF, &d2F);
-  return Omega_nu_per_F_ * F / (a * a * a * a);
+  return Omega_nu_per_F_ * Fit(x0_ / a).F / (a * a * a * a);
 }
 
 // ── Background ─────────────────────────────────────────────────────────────────
@@ -116,11 +108,8 @@ void MajoronSpecies::ComputeBackground(double a, const double* /*pvecback_B*/, d
   /* rho = rho_gamma F(x) / (pi^2/15), x = x0/a. With G = x F'/F, continuity gives
      d ln rho/d ln a = -4 - G and so p = (rho/3)(1 + G); with dG/d ln a = -x G' the adiabatic sound
      speed is c_s^2 = p'/rho' = [(4 + G)(1 + G) + x G']/[3 (4 + G)]. */
-  const double x = x0_ / a;
-  double F;
-  double dF;
-  double d2F;
-  Fit(x, &F, &dF, &d2F);
+  const double x          = x0_ / a;
+  const auto [F, dF, d2F] = Fit(x);
   const double rho        = Omega_nu_per_F_ * H0_ * H0_ / (a * a * a * a) * F;
   const double G          = x * dF / F;
   const double x_dG_dx    = G + x * x * d2F / F - G * G;

@@ -14,6 +14,7 @@
 
 #include "decay_test_grid.h"
 #include "decay_transition_kernel.h"
+#include "test_util.h"
 
 namespace {
 
@@ -963,8 +964,7 @@ void test_perturbation_operator(bool balanced = false) {
         out.insert(out.end(), dphi.begin(), dphi.end());
       }
       // Re-running an already-consumed l is equally rejected.
-      bool threw_repeat = false;
-      try {
+      assert(Throws<std::invalid_argument>([&]() {
         K.ApplyPerturbationOperator(LMAX,
                                     FH.data(),
                                     Fl.data(),
@@ -972,11 +972,7 @@ void test_perturbation_operator(bool balanced = false) {
                                     dH.data(),
                                     dl.data(),
                                     dphi.data());
-      }
-      catch (const std::invalid_argument&) {
-        threw_repeat = true;
-      }
-      assert(threw_repeat);
+      }));
     }
     assert(sweep1.size() == sweep2.size());
     bool identical = true;
@@ -2826,18 +2822,14 @@ void test_emission_gauss_range() {
   const auto refused = [&](int ng) {
     DecayTransitionKernel::Config cfg;
     cfg.emission_gauss = ng;
-    try {
+    return Throws<std::invalid_argument>([&]() {
       DecayTransitionKernel K(View(P),
                               View(F),
                               View(B),
                               Statistics::Fermion,
                               Statistics::Boson,
                               cfg);
-    }
-    catch (const std::invalid_argument&) {
-      return true;
-    }
-    return false;
+    });
   };
   assert(refused(0));
   assert(refused(-1));

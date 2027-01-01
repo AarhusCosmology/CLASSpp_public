@@ -7,6 +7,8 @@
 #include <exception>
 #include <vector>
 
+#include "test_util.h"
+
 namespace {
 
 constexpr std::array<double, 16> kFermiDiracPowerMoments = {
@@ -28,8 +30,8 @@ constexpr std::array<double, 16> kFermiDiracPowerMoments = {
     1.307654444554356358920468e12,
 };
 
-void fermi_dirac_distribution(double q, double* f0) {
-  *f0 = 1. / (std::exp(q) + 1.);
+double fermi_dirac_distribution(double q) {
+  return 1. / (std::exp(q) + 1.);
 }
 
 void check_power_moments(const std::vector<double>& x, const std::vector<double>& w) {
@@ -132,14 +134,7 @@ void test_manual_rules() {
   assert(trapezoid.w == (std::vector<double>{0.5, 0.5, 0.5, 0.25}));
 
   for (const quadrature_method method : {qm_auto, qm_PSD, qm_GB_Laguerre}) {
-    bool refused = false;
-    try {
-      ManualRule(method, 4, 2., none);
-    }
-    catch (const std::exception&) {
-      refused = true;
-    }
-    assert(refused);
+    assert(Throws([&]() { ManualRule(method, 4, 2., none); }));
   }
 }
 
@@ -194,7 +189,7 @@ double smeared_bose_einstein(double q, double sigma) {
  *  Bose-Einstein. */
 void test_exactness() {
   for (const double a : {1.5, 2., 5.}) {
-    const auto f0 = [a](double q, double* f) { *f = std::pow(q, a - 3.) * std::exp(-q); };
+    const auto f0 = [a](double q) { return std::pow(q, a - 3.) * std::exp(-q); };
     PsdQuadrature quadrature(f0);
     const PsdRule accurate = quadrature.FixedRule(40);
     for (const double power : {0., 0.5, 1., 2., 3.}) {
@@ -252,7 +247,7 @@ void test_adaptive_thermal() {
   assert(relative(moment(fine, 3.), 7. * std::pow(kPi, 4) / 120.) < 1.e-8);
 
   /* The grid does not depend on the normalisation of f0. */
-  const auto scaled = [](double q, double* f) { *f = 1.e12 / (std::exp(q) + 1.); };
+  const auto scaled = [](double q) { return 1.e12 / (std::exp(q) + 1.); };
   PsdQuadrature scaled_quadrature(scaled);
   const PsdRule same = scaled_quadrature.AdaptiveRule(3.4e-3, PsdQuadrature::Use::Perturbations);
   assert(same.q.size() == loose.q.size());
@@ -265,7 +260,7 @@ void test_adaptive_thermal() {
  *  momentum scale, and free streaming. Three nodes for Fermi-Dirac pass every other test, and P(k) of
  *  warm dark matter is then 3e-2 off; without the clustering sum, seven do for the wide one. */
 void test_response() {
-  const auto wide = [](double q, double* f) { *f = smeared_bose_einstein(q, 1.5); };
+  const auto wide = [](double q) { return smeared_bose_einstein(q, 1.5); };
   for (const QuadratureFunction f0 :
        {QuadratureFunction(fermi_dirac_distribution), QuadratureFunction(wide)}) {
     PsdQuadrature quadrature(f0);
@@ -304,7 +299,7 @@ void test_both_uses() {
 /** The adaptive grid took 260 nodes for the background and 155 for the perturbations here. */
 void test_smeared_bose_einstein() {
   constexpr double kSigma = 1.5;
-  const auto f0           = [](double q, double* f) { *f = smeared_bose_einstein(q, kSigma); };
+  const auto f0           = [](double q) { return smeared_bose_einstein(q, kSigma); };
   PsdQuadrature quadrature(f0);
   const PsdRule background  = quadrature.AdaptiveRule(1.e-5, PsdQuadrature::Use::Background);
   const PsdRule synchronous = quadrature.AdaptiveRule(3.4e-3, PsdQuadrature::Use::Perturbations);
@@ -321,10 +316,10 @@ void test_smeared_bose_einstein() {
 /** A narrow decay peak on a thermal distribution, and a distribution with a sharp edge: the
  *  driver sum with d ln f0/d ln q taken at the nodes is wrong by a factor of ten and by half. */
 void test_structure() {
-  const auto peak = [](double q, double* f) {
-    *f = 1. / (std::exp(q) + 1.) + 0.5 * std::exp(-0.5 * std::pow((q - 8.) / 0.05, 2));
+  const auto peak = [](double q) {
+    return 1. / (std::exp(q) + 1.) + 0.5 * std::exp(-0.5 * std::pow((q - 8.) / 0.05, 2));
   };
-  const auto edge = [](double q, double* f) { *f = q < 10. ? std::pow(q, -1.5) : 0.; };
+  const auto edge = [](double q) { return q < 10. ? std::pow(q, -1.5) : 0.; };
   for (const QuadratureFunction f0 : {QuadratureFunction(peak), QuadratureFunction(edge)}) {
     PsdQuadrature quadrature(f0);
     const PsdRule accurate = quadrature.FixedRule(40);
@@ -343,9 +338,9 @@ void test_structure() {
 void test_narrow_line() {
   for (const double q0 : {3., 3.05, 3.1, 3.15, 3.2, 3.25}) {
     long evaluations = 0;
-    const auto line  = [&](double q, double* f) {
+    const auto line  = [&](double q) {
       ++evaluations;
-      *f = std::exp(-0.5 * std::pow((q / q0 - 1.) / 1.e-3, 2));
+      return std::exp(-0.5 * std::pow((q / q0 - 1.) / 1.e-3, 2));
     };
     PsdQuadrature quadrature(line);
     const PsdRule rule = quadrature.AdaptiveRule(1.e-5, PsdQuadrature::Use::Background);
@@ -358,7 +353,7 @@ void test_narrow_line() {
 /** The points are refined for the polynomials of a rule with many nodes. On those of a rule with few,
  *  the driver sum was off by 1e13 at 250 nodes, and an edge needs the finest. */
 void test_many_nodes() {
-  const auto edge = [](double q, double* f) { *f = q < 10. ? std::pow(q, -1.5) : 0.; };
+  const auto edge = [](double q) { return q < 10. ? std::pow(q, -1.5) : 0.; };
   PsdQuadrature thermal(fermi_dirac_distribution);
   PsdQuadrature sharp(edge);
   const PsdRule accurate = thermal.FixedRule(40);
@@ -379,21 +374,14 @@ void test_fewer_points_than_nodes() {
 
 template <typename F>
 void check_refused(const F& f0) {
-  bool refused = false;
-  try {
-    const PsdQuadrature quadrature(f0);
-  }
-  catch (const std::exception&) {
-    refused = true;
-  }
-  assert(refused);
+  assert(Throws([&]() { const PsdQuadrature quadrature(f0); }));
 }
 
 /** Zero, without a finite pressure, and negative. */
 void test_refusals() {
-  check_refused([](double /*q*/, double* f) { *f = 0.; });
-  check_refused([](double q, double* f) { *f = 1. / (1. + q * q * q * q); });
-  check_refused([](double q, double* f) { *f = (1. - 0.5 * q) * std::exp(-q); });
+  check_refused([](double /*q*/) { return 0.; });
+  check_refused([](double q) { return 1. / (1. + q * q * q * q); });
+  check_refused([](double q) { return (1. - 0.5 * q) * std::exp(-q); });
 }
 
 }  // namespace

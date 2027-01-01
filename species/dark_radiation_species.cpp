@@ -45,7 +45,7 @@ void DarkRadiationSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayou
                                                        const precision* ppr,
                                                        int& index_pt,
                                                        const perturb_workspace* /*ppw*/,
-                                                       int /*gauge*/) {
+                                                       possible_gauges /*gauge*/) {
   auto& layout      = static_cast<PerturbLayout&>(base);
   layout.idx_F0     = index_pt;
   layout.l_max      = LMax(ppr);
@@ -209,8 +209,7 @@ void DarkRadiationSpecies::FillSources(const BaseSpecies::PerturbLayout& base,
                                        const double* y,
                                        const double* /*dy*/,
                                        PerturbSourceContext& ctx) const {
-  PerturbationsModule* p_mod = ctx.p_mod;
-  if (ctx.index_md != p_mod->index_md_scalars_) {
+  if (ctx.index_md != ctx.p_mod->index_md_scalars_) {
     return;
   }
 
@@ -226,44 +225,21 @@ void DarkRadiationSpecies::FillSources(const BaseSpecies::PerturbLayout& base,
                                          RhoPrimeOverRho(pvecback, ctx.a_prime_over_a) *
                                              ctx.theta_over_k2  // N-body gauge correction
                                    : 0.;
-    p_mod->SetSourceValue(ctx.index_md,
-                          ctx.index_ic,
-                          index_tp_delta_,
-                          ctx.index_tau,
-                          ctx.index_k,
-                          src);
+    ctx.SetSource(index_tp_delta_, src);
   }
 
   if (index_tp_theta_ >= 0) {
     const double src = (r_dr > 0.) ? 3. / 4. * ctx.k * y[layout.idx_F0 + 1] / r_dr +
                                          ctx.theta_shift  // N-body gauge correction
                                    : 0.;
-    p_mod->SetSourceValue(ctx.index_md,
-                          ctx.index_ic,
-                          index_tp_theta_,
-                          ctx.index_tau,
-                          ctx.index_k,
-                          src);
+    ctx.SetSource(index_tp_theta_, src);
   }
 }
 
 void DarkRadiationSpecies::AddTransferOutput(OutputTable& row,
                                              const double* tk,
-                                             const PerturbationsModule& mod,
+                                             const PerturbationsModule& /*mod*/,
                                              file_format fmt,
                                              BaseSpecies::TransferColumnSection section) const {
-  if (fmt != file_format::class_format) {
-    return;
-  }
-  const perturbs* ppt = mod.GetPerturbs();
-  if (section != TransferColumnSection::velocity && ppt->has_density_transfers) {
-    if (index_tp_delta_ >= 0) {
-      row.Set("d_" + name(), tk[index_tp_delta_]);
-    }
-  }
-  if (section != TransferColumnSection::density && ppt->has_velocity_transfers) {
-    if (index_tp_theta_ >= 0) {
-      row.Set("t_" + name(), tk[index_tp_theta_]);
-    }
-  }
+  AddDeltaThetaColumns(row, tk, fmt, section, index_tp_delta_, index_tp_theta_, name());
 }

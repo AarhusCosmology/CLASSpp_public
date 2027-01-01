@@ -34,9 +34,6 @@ class LensingModule : public BaseModule {
   bool has_ee_ = false; /**< do we want lensed \f$ C_l^{EE}\f$? (E = E-polarization) */
   bool has_te_ = false; /**< do we want lensed \f$ C_l^{TE}\f$? */
   bool has_bb_ = false; /**< do we want \f$ C_l^{BB}\f$? (B = B-polarization) */
-  bool has_pp_ =
-      false; /**< do we want \f$ C_l^{\phi\phi}\f$? (\f$ \phi \f$ = CMB lensing potential) */
-  bool has_tp_ = false; /**< do we want \f$ C_l^{T\phi}\f$? */
 
   int index_lt_tt_ = -1; /**< index for type \f$ C_l^{TT} \f$*/
   int index_lt_ee_ = -1; /**< index for type \f$ C_l^{EE} \f$*/

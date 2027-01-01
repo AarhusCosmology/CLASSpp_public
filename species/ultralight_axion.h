@@ -23,6 +23,25 @@ class BackgroundModule;
  */
 std::function<double(double a)> BuiltSpeciesH2(const SpeciesBuildContext& ctx, double Omega_target);
 
+/** H^2 and its derivative in ln a. */
+struct UlaExpansion {
+  double H2;
+  double dH2_dlna;
+};
+
+/** The field and u = dphi/dt. */
+struct UlaField {
+  double phi;
+  double u;
+};
+
+/** The effective fluid: ln rho, w and dw/dln a. */
+struct UlaFluid {
+  double ln_rho;
+  double w;
+  double dw;
+};
+
 /**
  * H^2/H0^2 without an ultra-light axion (BuiltSpeciesH2), tabulated once in ln a, as a cubic spline
  * in ln(H^2/H0^2), for the many private solves of a shooting.
@@ -34,7 +53,7 @@ class UlaOtherExpansion {
                     double ln_a_max);
 
   /** H^2/H0^2 at ln a, and its derivative in ln a. */
-  void At(double ln_a, double& H2, double& dH2_dlna) const;
+  UlaExpansion At(double ln_a) const;
 
   double ln_a_min() const {
     return ln_a_min_;
@@ -58,9 +77,9 @@ struct UlaProblem {
   double m_over_H_switch          = 10.;  ///< where it becomes Passaglia & Hu's effective fluid
   double H0                       = 0.;   ///< [1/Mpc]
   const UlaOtherExpansion* others = nullptr;
-  /** A density beside the others [1/Mpc^2, CLASS units] and its ln-a derivative: NEDE's fluid,
-   *  for its trigger. Empty for none. */
-  std::function<void(double ln_a, double& rho, double& drho_dlna)> extra;
+  /** What a density beside the others adds to H^2 [1/Mpc^2]: NEDE's fluid, for its trigger. Empty
+   *  for none. */
+  std::function<UlaExpansion(double ln_a)> extra;
   double ln_a_end = 0.05;  ///< tabulated to here, a little past today
 };
 
@@ -94,9 +113,9 @@ struct UlaSolution {
   }
 
   /** The field and u = dphi/dt before the switch (frozen before the first node). */
-  void FieldAt(double ln_a, double& phi, double& u) const;
+  UlaField FieldAt(double ln_a) const;
   /** The fluid's ln rho, w and dw/dln a after the switch (w constant past the last node). */
-  void FluidAt(double ln_a, double& ln_rho, double& w, double& dw) const;
+  UlaFluid FluidAt(double ln_a) const;
   /** The density at ln a: the field's before the switch, the fluid's after it. */
   double RhoAt(double ln_a) const;
 };
@@ -166,7 +185,11 @@ class UltraLightAxionSpecies : public BaseSpecies {
    *  perturbations read them here and not in the background table: the columns change from the
    *  field to the fluid at the switch, and the table's splines mix the two in the interval that
    *  holds it (0.01 in ln a). */
-  void FieldAt(double a, double& phi, double& phi_prime) const;
+  struct Field {
+    double phi;
+    double phi_prime;
+  };
+  Field FieldAt(double a) const;
 
   double GetOmega0() const override;
   /** phi_ini, and z_switch once it switches. */
@@ -226,7 +249,7 @@ class UltraLightAxionSpecies : public BaseSpecies {
                                    const precision* ppr,
                                    int& index_pt,
                                    const perturb_workspace* ppw,
-                                   int gauge) override;
+                                   possible_gauges gauge) override;
   void PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                      double tau,
                      const double* y,
@@ -271,13 +294,12 @@ class UltraLightAxionSpecies : public BaseSpecies {
   /** Passaglia & Hu's matching of the perturbations at the switch (their eqs. 3.6-3.8 with the
    *  constraints 3.15): from delta_phi and its conformal derivative, the metric's h' and the
    *  scale factor there, the fluid's delta and theta. Public for the unit test. */
-  void MatchPerturbations(double k,
-                          double a,
-                          double delta_phi,
-                          double delta_phi_prime,
-                          double h_prime,
-                          double& delta,
-                          double& theta) const;
+  struct DeltaTheta {
+    double delta;
+    double theta;
+  };
+  DeltaTheta MatchPerturbations(
+      double k, double a, double delta_phi, double delta_phi_prime, double h_prime) const;
 
  private:
   /** delta_phi' - phi'_bg psi in either gauge, before the switch (ScalarFieldSpecies::DeltaPhiDot). */
@@ -287,15 +309,17 @@ class UltraLightAxionSpecies : public BaseSpecies {
                      double phi_prime,
                      const perturb_workspace* ppw) const;
   /** The effective fluid's w and adiabatic c_a^2, from the private solution as FieldAt. */
-  void FluidAt(double a, double& w, double& ca2) const;
+  struct Fluid {
+    double w;
+    double ca2;
+  };
+  Fluid FluidAt(double a) const;
 
   /** The density contrast and velocity divergence in either regime (theta 0 where phi' = 0). */
-  void DeltaTheta(const PerturbLayout& layout,
-                  const double* y,
-                  const perturb_workspace* ppw,
-                  double k,
-                  double& delta,
-                  double& theta) const;
+  DeltaTheta DeltaThetaAt(const PerturbLayout& layout,
+                          const double* y,
+                          const perturb_workspace* ppw,
+                          double k) const;
 
   std::string label_;
   const background& pba_;

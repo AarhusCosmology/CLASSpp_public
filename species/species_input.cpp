@@ -32,11 +32,7 @@ double SpeciesInput::get_decay_rate() const {
   const auto lifetime      = get<double>("lifetime");
   const auto log10lifetime = get<double>("log10lifetime");
 
-  const int n_provided = static_cast<int>(Gamma.has_value()) +
-                         static_cast<int>(log10Gamma.has_value()) +
-                         static_cast<int>(lifetime.has_value()) +
-                         static_cast<int>(log10lifetime.has_value());
-  class_test_severe(n_provided != 1,
+  class_test_severe(n_present(Gamma, log10Gamma, lifetime, log10lifetime) != 1,
                     "species '%s': specify exactly one of Gamma, log10Gamma, lifetime, "
                     "log10lifetime",
                     instance_name_.c_str());
@@ -100,11 +96,8 @@ const std::vector<SingleInstanceSpec>& SingleInstanceTable() {
 
 bool AsksForNewtonianGauge(const FileContent& fc) {
   const std::string gauge = fc.get<std::string>("gauge").value_or("");
-  auto names              = [&gauge](std::initializer_list<const char*> spellings) {
-    return std::ranges::any_of(spellings,
-                               [&gauge](const char* spelling) { return gauge.contains(spelling); });
-  };
-  return names({"newtonian", "Newtonian", "new"}) && !names({"synchronous", "Synchronous", "sync"});
+  return contains_any(gauge, {"newtonian", "Newtonian", "new"}) &&
+         !contains_any(gauge, {"synchronous", "Synchronous", "sync"});
 }
 
 bool NeedsExchangeRates(const FileContent& fc) {

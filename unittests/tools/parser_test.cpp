@@ -31,6 +31,7 @@ static void test_instances_with_basic() {
 #include <string>
 
 #include "species/species_input.h"
+#include "test_util.h"
 
 static void test_species_input_prefixing() {
   FileContent fc;
@@ -109,25 +110,7 @@ static void test_get_typed() {
 static void test_get_parse_error_throws() {
   FileContent fc;
   fc.set("bad_int", "not_a_number");
-  bool threw = false;
-  try {
-    (void) fc.get<int>("bad_int");
-  }
-  catch (const std::exception&) {
-    threw = true;
-  }
-  assert(threw);
-}
-
-template <class F>
-static bool throws(F f) {
-  try {
-    f();
-  }
-  catch (const std::exception&) {
-    return true;
-  }
-  return false;
+  assert(Throws([&]() { (void) fc.get<int>("bad_int"); }));
 }
 
 static void test_yes_no_flags() {
@@ -141,7 +124,7 @@ static void test_yes_no_flags() {
   assert(fc.get_yes_no("a") == std::optional<bool>(true));
   assert(fc.get_yes_no("b") == std::optional<bool>(false));
   assert(!fc.get_yes_no("absent").has_value());
-  assert(throws([&] { (void) fc.get_yes_no("c"); }));
+  assert(Throws([&] { (void) fc.get_yes_no("c"); }));
 }
 
 static void test_read_choice() {
@@ -155,7 +138,7 @@ static void test_read_choice() {
   fc.read_choice("shape", shape, {{"round", Shape::round}, {"square", Shape::square}});
   assert(shape == Shape::square);
   assert(fc.was_read("shape"));
-  assert(throws([&] { fc.read_choice("bad", shape, {{"round", Shape::round}}); }));
+  assert(Throws([&] { fc.read_choice("bad", shape, {{"round", Shape::round}}); }));
 }
 
 static void test_dot_baryons_translation() {
@@ -213,14 +196,7 @@ static void test_dot_duplicate_instance_throws() {
   fc.set("a.Omega", "0.05");
   fc.set("b.type", "baryons");
   fc.set("b.Omega", "0.04");
-  bool threw = false;
-  try {
-    TranslateSingleInstanceDotSyntax(&fc);
-  }
-  catch (const std::invalid_argument&) {
-    threw = true;
-  }
-  assert(threw);
+  assert(Throws<std::invalid_argument>([&]() { TranslateSingleInstanceDotSyntax(&fc); }));
 }
 
 static void test_dot_conflict_with_legacy_throws() {
@@ -228,14 +204,7 @@ static void test_dot_conflict_with_legacy_throws() {
   fc.set("Omega_b", "0.04");
   fc.set("x.type", "baryons");
   fc.set("x.Omega", "0.05");
-  bool threw = false;
-  try {
-    TranslateSingleInstanceDotSyntax(&fc);
-  }
-  catch (const std::invalid_argument&) {
-    threw = true;
-  }
-  assert(threw);
+  assert(Throws<std::invalid_argument>([&]() { TranslateSingleInstanceDotSyntax(&fc); }));
 }
 
 static void test_dot_identical_legacy_ok() {
@@ -290,14 +259,7 @@ static void test_dot_conflict_still_caught_on_fresh_input() {
   fc.set("w0_fld", "-0.95");
   fc.set("f.type", "fluid");
   fc.set("f.w0", "-0.9");
-  bool threw = false;
-  try {
-    TranslateSingleInstanceDotSyntax(&fc);
-  }
-  catch (const std::invalid_argument&) {
-    threw = true;
-  }
-  assert(threw);
+  assert(Throws<std::invalid_argument>([&]() { TranslateSingleInstanceDotSyntax(&fc); }));
 }
 
 int main() {

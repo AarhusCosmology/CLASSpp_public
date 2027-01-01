@@ -83,7 +83,7 @@ void evolver_etd(EvolverDerivs derivs,
                       x_ini,
                       {EvolverFeature::Diagonal, EvolverFeature::Stats, EvolverFeature::AbsTol});
 
-  const double tolerance      = options.rtol;
+  const double rtol           = options.rtol;
   const double* x_sampling    = options.x_sampling;
   const int x_size            = options.x_sampling_size;
   const int* used_in_output   = options.used_in_output;
@@ -95,11 +95,7 @@ void evolver_etd(EvolverDerivs derivs,
      the end is all the caller asked for. */
   EvolverStats counters;
 
-  class_test(x_sampling == nullptr, "etd requires a non-null x_sampling array");
-  class_test(tolerance <= 0., "etd requires tolerance > 0 (got %e)", tolerance);
-
   const int neq          = y_size;
-  const double rtol      = tolerance;
   const double abstol    = options.abstol;
   const double threshold = abstol / rtol;
 
@@ -168,10 +164,8 @@ void evolver_etd(EvolverDerivs derivs,
   bool nofailed  = true;
 
   int idx = 0;
-  if ((t - x_end) * tdir < 0.0) {
-    for (idx = 0; (idx < x_size) && ((x_sampling[idx] - t) * tdir < 0.0); idx++) {
-      ;
-    }
+  while ((idx < x_size) && ((x_sampling[idx] - t) * tdir < 0.0)) {
+    idx++;
   }
 
   while ((t - x_end) * tdir < 0.0) {
@@ -269,14 +263,12 @@ void evolver_etd(EvolverDerivs derivs,
        stiff scalar relaxation stays exact and does not limit the step. */
     ++counters.derivs_evaluations;
     derivs(t + h, ynew.data(), fnew.data());
-    {
-      const double* N4 = scratch.data() + 3 * neq;
-      for (int k = 0; k < neq; k++) {
-        const auto [e0, p1, p2, p3] = PhiFuncs(h * diag[k]);
-        const double c4             = -p2 + 4. * p3;
-        const double N5             = fnew[k] - diag[k] * ynew[k];
-        err[k]                      = h * c4 * (N4[k] - N5);
-      }
+    const double* N4 = scratch.data() + 3 * neq;
+    for (int k = 0; k < neq; k++) {
+      const auto [e0, p1, p2, p3] = PhiFuncs(h * diag[k]);
+      const double c4             = -p2 + 4. * p3;
+      const double N5             = fnew[k] - diag[k] * ynew[k];
+      err[k]                      = h * c4 * (N4[k] - N5);
     }
 
     /* Tested before the error norm: std::max can pass over a NaN, which would leave errmax at 0
@@ -364,7 +356,6 @@ void evolver_etd(EvolverDerivs derivs,
         const double* N1 = scratch.data() + 0 * neq;
         const double* N2 = scratch.data() + 1 * neq;
         const double* N3 = scratch.data() + 2 * neq;
-        const double* N4 = scratch.data() + 3 * neq;
         for (int k = 0; k < neq; k++) {
           if (used_in_output[k] == 0) {
             continue;
@@ -391,8 +382,7 @@ void evolver_etd(EvolverDerivs derivs,
     constexpr double kMaxGrowth = 10.0;
     hnew = tdir *
            std::max(hmin,
-                    std::fabs(h) *
-                        std::max(0.1, std::min(kMaxGrowth, 0.8 * pow(rtol / errmax, pow_grow))));
+                    std::fabs(h) * std::clamp(0.8 * pow(rtol / errmax, pow_grow), 0.1, kMaxGrowth));
     std::ranges::copy(ynew, y);
     std::ranges::copy(fnew, f0.begin());
     t = tnew;

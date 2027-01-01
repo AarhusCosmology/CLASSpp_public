@@ -74,14 +74,10 @@ void array_integrate_spline_table_line_to_line(const double* x_array,
                                                int index_y,
                                                int index_ddy,
                                                int index_inty) {
-  int i;
-
-  double h;
-
   *(array + 0 * n_columns + index_inty) = 0.;
 
-  for (i = 0; i < n_lines - 1; i++) {
-    h = (x_array[i + 1] - x_array[i]);
+  for (int i = 0; i < n_lines - 1; i++) {
+    const double h = (x_array[i + 1] - x_array[i]);
 
     /* integral of the cubic spline on one interval: trapezoid minus a curvature correction (the
        sign was + until 2026-10, doubling the trapezoidal error instead of removing it; class_public
@@ -248,9 +244,6 @@ void array_integrate_all_trapzd_or_spline(const double* array,
                                           int index_y,
                                           int index_ddy,
                                           double* result) {
-  int i;
-  double h;
-
   class_test((index_start_spline < 0) || (index_start_spline >= n_lines),
              "index_start_spline outside of range");
 
@@ -258,16 +251,16 @@ void array_integrate_all_trapzd_or_spline(const double* array,
 
   /* trapezoidal integration till given index */
 
-  for (i = 0; i < index_start_spline; i++) {
-    h = (array[(i + 1) * n_columns + index_x] - array[i * n_columns + index_x]);
+  for (int i = 0; i < index_start_spline; i++) {
+    const double h = (array[(i + 1) * n_columns + index_x] - array[i * n_columns + index_x]);
 
     *result += (array[i * n_columns + index_y] + array[(i + 1) * n_columns + index_y]) * h / 2.;
   }
 
   /* then, spline integration */
 
-  for (i = index_start_spline; i < n_lines - 1; i++) {
-    h = (array[(i + 1) * n_columns + index_x] - array[i * n_columns + index_x]);
+  for (int i = index_start_spline; i < n_lines - 1; i++) {
+    const double h = (array[(i + 1) * n_columns + index_x] - array[i * n_columns + index_x]);
 
     /* integral of the cubic spline on one interval: trapezoid minus a curvature correction (the
        sign was + until 2026-10, doubling the trapezoidal error instead of removing it; class_public
@@ -513,10 +506,10 @@ void array_interpolate_spline(const double* x_array,
 }
 
 /**
-  * Get the y[i] for which y[i]>c
+  * Get the i for which c lies between y[i] and y[i+1]
   */
-void array_search_bisect(int n_lines, const double* array, double c, int* last_index) {
-  *last_index = array_search_bracket(array, 1, n_lines, c);
+int array_search_bisect(int n_lines, const double* array, double c) {
+  return array_search_bracket(array, 1, n_lines, c);
 }
 
 /**
@@ -681,20 +674,11 @@ void array_interpolate_two_arrays_one_column(
             weight * array_y[index_y * n_lines + sup];
 }
 
-void array_interpolate_parabola(double x1,
-                                double x2,
-                                double x3,
-                                double x,
-                                double y1,
-                                double y2,
-                                double y3,
-                                double* y,
-                                double* dy,
-                                double* ddy) {
-  double a;
-  double b;
-  double c;
-
+/**
+ * interpolate to get y(x) with the parabola a x**2 + b x + c through three points
+ */
+double array_interpolate_parabola(
+    double x1, double x2, double x3, double x, double y1, double y2, double y3) {
   /*
     a x_i**2 + b x_i + c = y_i
 
@@ -708,16 +692,14 @@ void array_interpolate_parabola(double x1,
 
   */
 
-  b = ((y1 - y2) * (x3 - x2) * (x3 + x2) - (y3 - y2) * (x1 - x2) * (x1 + x2)) / (x1 - x2) /
-      (x3 - x2) / (x3 - x1);
+  const double b = ((y1 - y2) * (x3 - x2) * (x3 + x2) - (y3 - y2) * (x1 - x2) * (x1 + x2)) /
+                   (x1 - x2) / (x3 - x2) / (x3 - x1);
 
-  a = (y1 - y2 - b * (x1 - x2)) / (x1 - x2) / (x1 + x2);
+  const double a = (y1 - y2 - b * (x1 - x2)) / (x1 - x2) / (x1 + x2);
 
-  c = y2 - b * x2 - a * x2 * x2;
+  const double c = y2 - b * x2 - a * x2 * x2;
 
-  *y   = a * x * x + b * x + c;
-  *dy  = 2. * a * x + b;
-  *ddy = 2. * a;
+  return a * x * x + b * x + c;
 }
 
 void array_smooth(double* array,
@@ -725,27 +707,18 @@ void array_smooth(double* array,
                   int n_lines,
                   int index, /** from 0 to (n_columns-1) */
                   int radius) {
-  std::vector<double> vec_smooth(n_lines);
-  double* smooth = vec_smooth.data();
-  int i;
-  int j;
-  int jmin;
-  int jmax;
-  double weigth;
+  std::vector<double> smooth(n_lines);
 
-  for (i = 0; i < n_lines; i++) {
-    smooth[i] = 0.;
-    weigth    = 0.;
-    jmin      = std::max(i - radius, 0);
-    jmax      = std::min(i + radius, n_lines - 1);
-    for (j = jmin; j <= jmax; j++) {
+  for (int i = 0; i < n_lines; i++) {
+    const int jmin = std::max(i - radius, 0);
+    const int jmax = std::min(i + radius, n_lines - 1);
+    for (int j = jmin; j <= jmax; j++) {
       smooth[i] += array[j * n_columns + index];
-      weigth    += 1.;
     }
-    smooth[i] /= weigth;
+    smooth[i] /= jmax - jmin + 1;
   }
 
-  for (i = 0; i < n_lines; i++) {
+  for (int i = 0; i < n_lines; i++) {
     array[i * n_columns + index] = smooth[i];
   }
 }
@@ -759,8 +732,6 @@ void array_smooth(double* array,
  */
 
 void array_trapezoidal_mweights(const double* x, int n, double* w_trapz) {
-  int i;
-
   /* Case with just one point. */
   if (n == 1) {
     w_trapz[0] = 1.0;
@@ -770,7 +741,7 @@ void array_trapezoidal_mweights(const double* x, int n, double* w_trapz) {
     w_trapz[0]     = 0.5 * (x[0] - x[1]);
     w_trapz[n - 1] = 0.5 * (x[n - 2] - x[n - 1]);
     //Set inner weights:
-    for (i = 1; i < (n - 1); i++) {
+    for (int i = 1; i < (n - 1); i++) {
       w_trapz[i] = 0.5 * (x[i - 1] - x[i + 1]);
     }
   }
@@ -782,16 +753,15 @@ void array_trapezoidal_mweights(const double* x, int n, double* w_trapz) {
  * @param integrand             Input: The function we are integrating.
  * @param n                     Input: Compute integral on grid [0;n-1].
  * @param w_trapz               Input: Weights of the trapezoidal method.
- * @param I                     Output: The integral.
+ * @return the integral
  */
 
-void array_trapezoidal_integral(const double* integrand, int n, const double* w_trapz, double* I) {
-  int i;
+double array_trapezoidal_integral(const double* integrand, int n, const double* w_trapz) {
   double res = 0.0;
-  for (i = 0; i < n; i++) {
+  for (int i = 0; i < n; i++) {
     res += integrand[i] * w_trapz[i];
   }
-  *I = res;
+  return res;
 }
 
 /**
@@ -801,15 +771,16 @@ void array_trapezoidal_integral(const double* integrand, int n, const double* w_
  * @param integrand2            Input: Function 2.
  * @param n                     Input: Compute integral on grid [0;n-1].
  * @param weights               Input: Weights of the integration rule, of any kind.
- * @param I                     Output: The integral.
+ * @return the integral
  */
 
-void array_weighted_convolution(
-    const double* integrand1, const double* integrand2, int n, const double* weights, double* I) {
-  int i;
+double array_weighted_convolution(const double* integrand1,
+                                  const double* integrand2,
+                                  int n,
+                                  const double* weights) {
   double res = 0.0;
-  for (i = 0; i < n; i++) {
+  for (int i = 0; i < n; i++) {
     res += integrand1[i] * integrand2[i] * weights[i];
   }
-  *I = res;
+  return res;
 }

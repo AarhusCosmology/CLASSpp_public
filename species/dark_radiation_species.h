@@ -90,7 +90,7 @@ class DarkRadiationSpecies : public BaseSpecies {
                                    const precision* ppr,
                                    int& index_pt,
                                    const perturb_workspace* ppw,
-                                   int gauge) override;
+                                   possible_gauges gauge) override;
 
   void PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                      double tau,

@@ -60,7 +60,7 @@ class PrimordialModule : public BaseModule {
   void primordial_indices();
   void primordial_get_lnk_list(double kmin, double kmax, double k_per_decade);
   void primordial_analytic_spectrum_init();
-  void primordial_analytic_spectrum(int index_md, int index_ic1_ic2, double k, double* pk) const;
+  double primordial_analytic_spectrum(int index_md, int index_ic1_ic2, double k) const;
 
   /** The inflaton potential and its derivatives with respect to the field. */
   struct InflatonPotential {

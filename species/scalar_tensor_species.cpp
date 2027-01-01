@@ -336,7 +336,7 @@ double ScalarTensorSpecies::DeltaPhiDot(const PerturbLayout& layout,
                                         const double* y,
                                         const double* pvecback,
                                         const perturb_workspace* ppw) const {
-  if (ppw->scalar_ctx.gauge == static_cast<int>(possible_gauges::synchronous)) {
+  if (ppw->scalar_ctx.gauge == possible_gauges::synchronous) {
     return y[layout.idx_phi_prime];
   }
   return y[layout.idx_phi_prime] + 3. * pvecback[index_bg_phi_prime_] * y[pv->index_pt_phi];
@@ -345,7 +345,7 @@ double ScalarTensorSpecies::DeltaPhiDot(const PerturbLayout& layout,
 double ScalarTensorSpecies::DeltaPhiPrime(const PerturbLayout& layout,
                                           const double* y,
                                           const perturb_workspace* ppw) const {
-  if (ppw->scalar_ctx.gauge == static_cast<int>(possible_gauges::synchronous)) {
+  if (ppw->scalar_ctx.gauge == possible_gauges::synchronous) {
     return y[layout.idx_phi_prime];
   }
   return y[layout.idx_phi_prime] +
@@ -410,7 +410,7 @@ double ScalarTensorSpecies::DeltaPhiPrimePrime(double k,
       *ppw->pv->species_layouts[collection_index_]);
   const double field = -2. * c.aH * y[layout.idx_phi_prime] - k * k * c.dphi -
                        a2 / C * (dS - C_phi * c.dphi * S / C);
-  if (ppw->scalar_ctx.gauge == static_cast<int>(possible_gauges::synchronous)) {
+  if (ppw->scalar_ctx.gauge == possible_gauges::synchronous) {
     return field - 0.5 * ppw->pvecmetric[ppw->index_mt_h_prime] * phi_prime;
   }
   return field - a2 * S / C * (ppw->pvecmetric[ppw->index_mt_psi] - 3. * y[ppw->pv->index_pt_phi]);
@@ -513,7 +513,7 @@ void ScalarTensorSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout
                                                       const precision* /*ppr*/,
                                                       int& index_pt,
                                                       const perturb_workspace* /*ppw*/,
-                                                      int /*gauge*/) {
+                                                      possible_gauges /*gauge*/) {
   auto& layout         = static_cast<PerturbLayout&>(base);
   layout.idx_phi       = index_pt++;
   layout.idx_phi_prime = index_pt++;
@@ -661,7 +661,7 @@ void ScalarTensorSpecies::AddPerturbationOutput(OutputTable& row,
   const double phi_prime = pvecback[index_bg_phi_prime_];
   double dphi            = y[layout.idx_phi];
   double dphi_prime      = DeltaPhiPrime(layout, y, ppw);
-  if (ppw->scalar_ctx.gauge == static_cast<int>(possible_gauges::synchronous)) {
+  if (ppw->scalar_ctx.gauge == possible_gauges::synchronous) {
     const double alpha  = ppw->pvecmetric[ppw->index_mt_alpha];
     dphi               += phi_prime * alpha;
     dphi_prime         += pvecback[index_bg_phi_prime_prime_] * alpha +
@@ -678,12 +678,7 @@ void ScalarTensorSpecies::RefuseUnsupportedSetups(const SpeciesBuildContext& ctx
      else would run GR's equations or unchecked ones. (N-body-gauge sources are refused by the
      perturbations module, which knows every route.) */
   auto key_has = [&](const char* key, std::initializer_list<const char*> needles) {
-    const auto value = ctx.pfc->get<std::string>(key);
-    if (!value) {
-      return false;
-    }
-    return std::ranges::any_of(needles,
-                               [&value](const char* needle) { return value->contains(needle); });
+    return contains_any(ctx.pfc->get_or(key, ""), needles);
   };
   class_test_severe(key_has("modes", {"t", "T", "v", "V"}),
                     "%s is implemented for scalar modes only (its tensor modes would need the "

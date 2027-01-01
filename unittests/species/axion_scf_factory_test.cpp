@@ -97,15 +97,8 @@ int main() {
     fc.set("f_axion", "0.5");
     fc.set("Theta_initial_scf", "2.0");
     mut(fc);
-    auto ctx   = MakeCtx(fc, pba);
-    bool threw = false;
-    try {
-      ScalarFieldSpecies::CreateAll(ctx);
-    }
-    catch (const std::invalid_argument&) {
-      threw = true;
-    }
-    assert(threw);
+    auto ctx = MakeCtx(fc, pba);
+    assert(Throws<std::invalid_argument>([&]() { ScalarFieldSpecies::CreateAll(ctx); }));
   };
   expect_throw([](FileContent& fc) { fc.set("attractor_ic_scf", "yes"); });
   expect_throw([](FileContent& fc) { fc.set("scf_parameters", "1.0, 2.0"); });
@@ -119,15 +112,8 @@ int main() {
     fc.set("f_axion", "0.5");
     fc.set("Theta_initial_scf", "2.0");
     mut(fc);
-    auto ctx   = MakeCtx(fc, pba);
-    bool threw = false;
-    try {
-      ScalarFieldSpecies::CreateAll(ctx);
-    }
-    catch (const std::runtime_error&) {
-      threw = true;
-    }
-    assert(threw);
+    auto ctx = MakeCtx(fc, pba);
+    assert(Throws<std::runtime_error>([&]() { ScalarFieldSpecies::CreateAll(ctx); }));
   };
   expect_throw_computation([](FileContent& fc) { fc.set("f_axion", "-0.5"); });
   expect_throw_computation([](FileContent& fc) { fc.set("n_axion", "0.5"); });
@@ -145,15 +131,8 @@ int main() {
     if (std::string(missing) != "Theta_initial_scf") {
       fc.set("Theta_initial_scf", "2.0");
     }
-    auto ctx   = MakeCtx(fc, pba);
-    bool threw = false;
-    try {
-      ScalarFieldSpecies::CreateAll(ctx);
-    }
-    catch (const std::invalid_argument&) {
-      threw = true;
-    }
-    assert(threw);
+    auto ctx = MakeCtx(fc, pba);
+    assert(Throws<std::invalid_argument>([&]() { ScalarFieldSpecies::CreateAll(ctx); }));
   }
 
   // ── Unknown scf_potential value still errors.
@@ -161,15 +140,8 @@ int main() {
     FileContent fc;
     fc.set("Omega_scf", "0.05");
     fc.set("scf_potential", "banana");
-    auto ctx   = MakeCtx(fc, pba);
-    bool threw = false;
-    try {
-      ScalarFieldSpecies::CreateAll(ctx);
-    }
-    catch (const std::invalid_argument&) {
-      threw = true;
-    }
-    assert(threw);
+    auto ctx = MakeCtx(fc, pba);
+    assert(Throws<std::invalid_argument>([&]() { ScalarFieldSpecies::CreateAll(ctx); }));
   }
 
   std::printf("axion scf factory tests passed\n");

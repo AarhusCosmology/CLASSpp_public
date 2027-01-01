@@ -140,13 +140,12 @@ DecayNetwork::DecayNetwork(Setup setup) : setup_(std::move(setup)) {
   ny_ = iT_ + 3;
 }
 
-void DecayNetwork::SectorEnergy(
-    double a, const double* y, double& rho, double& Ec, double& dEc) const {
+DecayNetwork::Sector DecayNetwork::SectorEnergy(double a, const double* y) const {
   // E_c = a^4 rho = Sum_i g_i/(2 pi^2) Sum q^2 dq eps_i f_i, all dimensionless, and its
   // expansion source d eps/dln a = (a m)^2 / eps per particle.
   const double inv2pi2 = 1. / (2. * _PI_ * _PI_);
-  Ec                   = 0.;
-  dEc                  = 0.;
+  double Ec            = 0.;
+  double dEc           = 0.;
   for (int s = 0; s < n_species(); ++s) {
     const Grid& g    = grid(s);
     const double* f  = y + offset_[s];
@@ -160,17 +159,13 @@ void DecayNetwork::SectorEnergy(
       dEc              += w * am2 / eps;
     }
   }
-  rho = Ec / (a * a * a * a);
+  return {Ec / (a * a * a * a), Ec, dEc};
 }
 
 double DecayNetwork::Hubble(double a, const double* y) const {
-  double rho_sector = 0.;
-  double Ec         = 0.;
-  double dEc        = 0.;
-  SectorEnergy(a, y, rho_sector, Ec, dEc);
   const BbnEmState em = plasma_.ElectromagneticState(y[iT_]);
   return BbnPlasma::HubbleFromRho(em.rho + BbnPlasma::RhoNeutrino(1. / a, setup_.n_eff_spectator) +
-                                  rho_sector);
+                                  SectorEnergy(a, y).rho);
 }
 
 double DecayNetwork::TnuAtTgamma(double T_gamma_mev) const {
@@ -186,15 +181,12 @@ double DecayNetwork::TnuAtTgamma(double T_gamma_mev) const {
 }
 
 void DecayNetwork::Derivs(double lna, const double* y, double* dy) const {
-  const double a = std::exp(lna);
-  double rho_sector;
-  double Ec;
-  double dEc;
-  SectorEnergy(a, y, rho_sector, Ec, dEc);
+  const double a      = std::exp(lna);
+  const Sector sector = SectorEnergy(a, y);
   const double T      = y[iT_];
   const BbnEmState em = plasma_.ElectromagneticState(T);
   const double H      = BbnPlasma::HubbleFromRho(
-      em.rho + BbnPlasma::RhoNeutrino(1. / a, setup_.n_eff_spectator) + rho_sector);
+      em.rho + BbnPlasma::RhoNeutrino(1. / a, setup_.n_eff_spectator) + sector.rho);
 
   // Each kernel returns a df/dt (it works in conformal time) with K = a^2 m Gamma, so
   // with a in MeV^-1, m in MeV and Gamma in s^-1 the result is in MeV^-1 s^-1. Every
@@ -233,7 +225,7 @@ void DecayNetwork::Derivs(double lna, const double* y, double* dy) const {
   // The plasma's own entropy: the decay sector never heats it.
   dy[iT_] = -3. * (em.rho + em.pressure) / em.drho_dT;
   dy[it_] = 1. / H;
-  dy[iW_] = dEc;
+  dy[iW_] = sector.dEc;
 }
 
 void DecayNetwork::Run(const std::vector<std::vector<double>>& f_ini,
@@ -266,9 +258,7 @@ void DecayNetwork::Run(const std::vector<std::vector<double>>& f_ini,
   for (int s = 0; s < ns; ++s) {
     diag_.N_ini[s] = BareNumber(s, y.data());
   }
-  double rho;
-  double dEc;
-  SectorEnergy(a_ini, y.data(), rho, diag_.Ec_ini, dEc);
+  diag_.Ec_ini = SectorEnergy(a_ini, y.data()).Ec;
 
   std::vector<double> xs;
   for (double T : T_nu_samples) {
@@ -316,7 +306,7 @@ void DecayNetwork::Run(const std::vector<std::vector<double>>& f_ini,
   for (int s = 0; s < ns; ++s) {
     diag_.N_end[s] = BareNumber(s, y.data());
   }
-  SectorEnergy(a_end, y.data(), rho, diag_.Ec_end, dEc);
+  diag_.Ec_end        = SectorEnergy(a_end, y.data()).Ec;
   diag_.W_end         = y[iW_];
   diag_.energy_defect = (diag_.Ec_end - diag_.Ec_ini - diag_.W_end) / diag_.Ec_ini;
 }

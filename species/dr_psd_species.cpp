@@ -500,7 +500,7 @@ void DrPsdSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
                                                const precision* ppr,
                                                int& index_pt,
                                                const perturb_workspace* /*ppw*/,
-                                               int /*gauge*/) {
+                                               possible_gauges /*gauge*/) {
   // In the reduced representation the "q" index counts MOMENTS, not grid points. That
   // is the whole cost saving, and it is safe because eps = q makes the free-streaming
   // coefficient q-independent, so every moment obeys the same hierarchy exactly.
@@ -740,21 +740,14 @@ BaseSpecies::StressEnergyContribution DrPsdSpecies::StressEnergy(
 
 void DrPsdSpecies::AddTransferOutput(OutputTable& row,
                                      const double* tk,
-                                     const PerturbationsModule& mod,
+                                     const PerturbationsModule& /*mod*/,
                                      file_format fmt,
                                      BaseSpecies::TransferColumnSection section) const {
-  if (fmt != file_format::class_format) {
-    return;
-  }
-  const perturbs* ppt = mod.GetPerturbs();
-  if (section != TransferColumnSection::velocity && ppt->has_density_transfers) {
-    if (index_tp_delta_ >= 0) {
-      row.Set("d_dr_" + ColumnLabel(), tk[index_tp_delta_]);
-    }
-  }
-  if (section != TransferColumnSection::density && ppt->has_velocity_transfers) {
-    if (index_tp_theta_ >= 0) {
-      row.Set("t_dr_" + ColumnLabel(), tk[index_tp_theta_]);
-    }
-  }
+  AddDeltaThetaColumns(row,
+                       tk,
+                       fmt,
+                       section,
+                       index_tp_delta_,
+                       index_tp_theta_,
+                       "dr_" + ColumnLabel());
 }

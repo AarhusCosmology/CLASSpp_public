@@ -72,11 +72,10 @@ using HyperInterpStruct = HypersphericalInterpolationStructure;
 bool hyperspherical_WKB(int K, int l, double beta, double y, double* Phi);
 void hyperspherical_bessel_direct_vector(
     int K, double beta, int* lvec, int nl, const double* xvec, int nx, double* Phi);
-void hyperspherical_get_xmin_from_Airy(
-    int K, int l, double beta, double xtol, double phiminabs, double* xmin, int* fevals);
-
-void hyperspherical_get_xmin_from_approx(
-    int K, int l, double nu, double ignore1, double phiminabs, double* xmin, int* ignore2);
+/** The x below which the function of multipole l is smaller than phiminabs: found with an accuracy
+    xtol on the WKB approximation, or estimated by a fit that ignores xtol. */
+double hyperspherical_get_xmin_from_Airy(int K, int l, double beta, double xtol, double phiminabs);
+double hyperspherical_get_xmin_from_approx(int K, int l, double nu, double xtol, double phiminabs);
 
 /** Hermite interpolation (order 4 or 6) of the hyperspherical Bessel function
     Phi and/or its first two derivatives, evaluated at the nxi points xinterp

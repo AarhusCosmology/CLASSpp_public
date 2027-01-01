@@ -19,6 +19,8 @@
 #include <stdexcept>
 #include <vector>
 
+#include "test_util.h"
+
 namespace {
 
 bool Close(double a, double b, double rtol) {
@@ -249,23 +251,9 @@ void test_frozen_continuation() {
                stage.Occupation(last, ln_last, y / std::exp(ln_last)),
                1.0e-14));
 
-  bool threw = false;
-  try {
-    stage.TGamma(stage.LnA(0) - 0.1);
-  }
-  catch (const std::exception&) {
-    threw = true;
-  }
-  assert(threw);
+  assert(Throws([&]() { stage.TGamma(stage.LnA(0) - 0.1); }));
 
-  threw = false;
-  try {
-    stage.LnAAt(1.01 * stage.TGamma(stage.LnA(0)));
-  }
-  catch (const std::exception&) {
-    threw = true;
-  }
-  assert(threw);
+  assert(Throws([&]() { stage.LnAAt(1.01 * stage.TGamma(stage.LnA(0))); }));
 }
 
 /** Outside the momentum grid the ratio is held, so the tail stays exponential at the
@@ -374,13 +362,7 @@ void test_refuses_unusable_samples() {
   const auto refused = [](const std::function<void(BbnStageSamples&)>& spoil) {
     BbnStageSamples s = ThermalSamples(20, 11, 20.0);
     spoil(s);
-    try {
-      BbnNeutrinoStage stage(s);
-    }
-    catch (const std::exception&) {
-      return true;
-    }
-    return false;
+    return Throws([&]() { BbnNeutrinoStage stage(s); });
   };
 
   assert(!refused([](BbnStageSamples&) {}));

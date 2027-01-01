@@ -1,6 +1,7 @@
 #include "dcdm_dr_species.h"
 
 #include <cmath>
+#include <string_view>
 
 #include "background_module.h"
 #include "errors.h"
@@ -85,8 +86,8 @@ void DCDM_DR_Species::AddCouplingDerivs(double /*tau*/,
 // ── Shooter hooks ─────────────────────────────────────────────────────────────
 
 std::vector<ShootingTarget> DCDM_DR_Species::GetShootingTargets() const {
-  if (needs_shooting_) {
-    return {shooting_target_};
+  if (shooting_target_) {
+    return {*shooting_target_};
   }
   return {};
 }
@@ -95,39 +96,32 @@ void DCDM_DR_Species::ComputeShootingGuess(const SpeciesBuildContext& ctx,
                                            std::vector<double>& guess,
                                            std::vector<double>& dxdy) const {
   const background& ba = *ctx.pba;
-  const std::string& t = shooting_target_.target_name;
-  const double tv      = shooting_target_.target_value;
+  const std::string& t = shooting_target_->target_name;
+  const double tv      = shooting_target_->target_value;
   // For Omega_M we need CDM / IDM_DR / DCDM_DR contributions, sourced from the
   // SpeciesOmegaBudget that InputModule fills before species construction.
   const SpeciesOmegaBudget* budget = ctx.omega_budget;
   const double Omega0_cdm_eff      = budget ? budget->cdm.value_or(0.) : 0.;
   const double Omega0_idm_dr_eff   = budget ? budget->idm_dr.value_or(0.) : 0.;
-  const double Omega0_dcdmdr_eff   = budget ? budget->dcdmdr.value_or(0.) : 0.;
+  // The sector today, or its initial density where that is the target.
+  double Omega0_dcdmdr = budget ? budget->dcdmdr.value_or(0.) : 0.;
+  if (t == "Omega_ini_dcdm") {
+    Omega0_dcdmdr = tv;
+  }
+  else if (t == "omega_ini_dcdm") {
+    Omega0_dcdmdr = tv / (ba.h * ba.h);
+  }
+  const double Omega_M = Omega0_cdm_eff + Omega0_idm_dr_eff + Omega0_dcdmdr + ba.Omega0_b;
+  const double gamma   = dcdm_->Gamma_dcdm() / ba.H0;
+  const double a_decay = (gamma > 1) ? pow(1 + (gamma * gamma - 1.) / Omega_M, -1. / 3.) : 1.0;
   if (t == "Omega_dcdmdr" || t == "omega_dcdmdr") {
-    double Omega_M = Omega0_cdm_eff + Omega0_idm_dr_eff + Omega0_dcdmdr_eff + ba.Omega0_b;
-    double gamma   = dcdm_->Gamma_dcdm() / ba.H0;
-    double a_decay = 1.0;
-    if (gamma > 1) {
-      a_decay = pow(1 + (gamma * gamma - 1.) / Omega_M, -1. / 3.);
-    }
-    double tgt = (t == "omega_dcdmdr") ? tv / ba.h / ba.h : tv;
+    const double tgt = (t == "omega_dcdmdr") ? tv / ba.h / ba.h : tv;
     guess.push_back(tgt / a_decay);
     dxdy.push_back((tgt / a_decay) / tv);
   }
   else {  // Omega_ini_dcdm / omega_ini_dcdm
-    double Omega0_dcdmdr_ini = (t == "omega_ini_dcdm") ? tv / (ba.h * ba.h) : tv;
-    double Omega_M           = Omega0_cdm_eff + Omega0_idm_dr_eff + Omega0_dcdmdr_ini + ba.Omega0_b;
-    double gamma             = dcdm_->Gamma_dcdm() / ba.H0;
-    double a_decay           = 1.0;
-    if (gamma > 1) {
-      a_decay = pow(1 + (gamma * gamma - 1.) / Omega_M, -1. / 3.);
-    }
     guess.push_back(tv * a_decay);
-    double d = a_decay;
-    if (gamma > 100) {
-      d *= gamma / 100;
-    }
-    dxdy.push_back(d);
+    dxdy.push_back((gamma > 100) ? a_decay * (gamma / 100) : a_decay);
   }
 }
 
@@ -158,46 +152,22 @@ std::vector<Named> DCDM_DR_Species::CreateAll(const SpeciesBuildContext& ctx) {
   // Existence detection: dcdm_dr exists iff the budget says so (parser block in
   // ReadCoupledOmegaBudget filled .dcdmdr from Omega_dcdmdr/omega_dcdmdr) OR a
   // shooter target (Omega_ini_dcdm/omega_ini_dcdm) is present in pfc.
-  const double omega0_dcdmdr_from_budget = (ctx.omega_budget ? ctx.omega_budget->dcdmdr.value_or(0.)
-                                                             : 0.);
-  double omega0_dcdmdr                   = omega0_dcdmdr_from_budget;
-  {
-    bool exists = (omega0_dcdmdr != 0.) || ctx.pfc->get<double>("Omega_ini_dcdm").has_value() ||
-                  ctx.pfc->get<double>("omega_ini_dcdm").has_value();
-    if (!exists) {
-      return result;
-    }
-  }
-
-  // ── Parse DCDM physics params (Gamma_dcdm + Omega_ini_dcdm) ────────────────
-  // Gamma_dcdm is read in km/(s·Mpc) and converted to Mpc^-1 (same as the
-  // original input_module code path).  Default 0 keeps the legacy semantics.
-  double Gamma_dcdm = 0.;
-  if (auto gamma_opt = ctx.pfc->get<double>("Gamma_dcdm")) {
-    Gamma_dcdm  = *gamma_opt;
-    Gamma_dcdm *= 1.e3 / _c_;
-  }
-
+  double omega0_dcdmdr = ctx.omega_budget ? ctx.omega_budget->dcdmdr.value_or(0.) : 0.;
   // Omega_ini_dcdm: direct (Omega_ini_dcdm) XOR rescaled (omega_ini_dcdm = Omega*h^2).
-  // The two are mutually exclusive (replicates ReadCoupledOmegaBudget's class_test).
-  double Omega_ini_dcdm     = 0.;
-  double omega_ini_dcdm_val = 0.;
-  auto omega_ini_opt        = ctx.pfc->get<double>("Omega_ini_dcdm");
-  auto omega_ini_small_opt  = ctx.pfc->get<double>("omega_ini_dcdm");
-  bool has_Omega_ini        = omega_ini_opt.has_value();
-  bool has_omega_ini        = omega_ini_small_opt.has_value();
-  if (has_Omega_ini) {
-    Omega_ini_dcdm = *omega_ini_opt;
+  const auto Omega_ini = ctx.pfc->get<double>("Omega_ini_dcdm");
+  const auto omega_ini = ctx.pfc->get<double>("omega_ini_dcdm");
+  if (omega0_dcdmdr == 0. && !Omega_ini && !omega_ini) {
+    return result;
   }
-  if (has_omega_ini) {
-    omega_ini_dcdm_val = *omega_ini_small_opt;
-  }
-  class_test_severe(has_Omega_ini && has_omega_ini,
+  class_test_severe(Omega_ini && omega_ini,
                     "In input file, you can only enter one of Omega_ini_dcdm or omega_ini_dcdm, "
                     "choose one");
-  if (has_omega_ini) {
-    Omega_ini_dcdm = omega_ini_dcdm_val / (ctx.pba->h * ctx.pba->h);
-  }
+  const double h2       = ctx.pba->h * ctx.pba->h;
+  double Omega_ini_dcdm = omega_ini ? *omega_ini / h2 : Omega_ini.value_or(0.);
+
+  // Gamma_dcdm is read in km/(s·Mpc) and converted to Mpc^-1 (same as the
+  // original input_module code path).  Default 0 keeps the legacy semantics.
+  const double Gamma_dcdm = ctx.pfc->get_or("Gamma_dcdm", 0.) * (1.e3 / _c_);
 
   // Detect guess-driven construction: target key present but the unknown absent, in either of
   // its spellings. Mapping: Omega_dcdmdr/omega_dcdmdr -> unknown Omega_ini_dcdm
@@ -212,72 +182,42 @@ std::vector<Named> DCDM_DR_Species::CreateAll(const SpeciesBuildContext& ctx) {
     const char* unknown_param;
     const char* unknown_alias;
   };
-  static const TargetSpec kTargets[] = {
+  static constexpr TargetSpec kTargets[] = {
       {"Omega_dcdmdr", "Omega_ini_dcdm", "omega_ini_dcdm"},
       {"omega_dcdmdr", "Omega_ini_dcdm", "omega_ini_dcdm"},
       {"Omega_ini_dcdm", "Omega_dcdmdr", "omega_dcdmdr"},
       {"omega_ini_dcdm", "omega_dcdmdr", "Omega_dcdmdr"},
   };
 
-  ShootingTarget shooting_target{};
-  bool needs_shooting = false;
-
+  std::optional<ShootingTarget> shooting_target;
   for (const auto& ts : kTargets) {
-    double target_val    = 0.;
-    auto target_opt      = ctx.pfc->get<double>(ts.target_name);
-    bool target_present  = target_opt.has_value();
-    bool unknown_present = ctx.pfc->get<double>(ts.unknown_param).has_value() ||
-                           ctx.pfc->get<double>(ts.unknown_alias).has_value();
-    if (target_present) {
-      target_val = *target_opt;
+    const auto target          = ctx.pfc->get<double>(ts.target_name);
+    const bool unknown_present = ctx.pfc->get<double>(ts.unknown_param).has_value() ||
+                                 ctx.pfc->get<double>(ts.unknown_alias).has_value();
+    if (!target || unknown_present) {
+      continue;
     }
-    if (target_present && !unknown_present) {
-      shooting_target = {ts.target_name, ts.unknown_param, target_val};
-      needs_shooting  = true;
+    shooting_target = {ts.target_name, ts.unknown_param, *target};
 
-      // Set the target's own value for use by the discovery build's
-      // ComputeShootingGuess (ini-form targets were not parsed above when
-      // Omega0_dcdmdr was 0 in the budget — pfc reads above only set
-      // Omega_ini_dcdm when the user gave it directly).
-      const std::string tname(ts.target_name);
-      if (tname == "Omega_ini_dcdm") {
-        Omega_ini_dcdm = target_val;
-      }
-      else if (tname == "omega_ini_dcdm") {
-        Omega_ini_dcdm = target_val / (ctx.pba->h * ctx.pba->h);
-      }
-      // Omega_dcdmdr/omega_dcdmdr: already accounted for in omega0_dcdmdr above.
+    // A temporary composite computes the shooting guess. The final composite is built below
+    // with the post-mutation omega0_dcdmdr / Omega_ini_dcdm.
+    DCDM_DR_Species discovery(ctx.pba, ctx.bgm, omega0_dcdmdr, Gamma_dcdm, Omega_ini_dcdm);
+    discovery.shooting_target_ = shooting_target;
+    std::vector<double> g;
+    std::vector<double> d;
+    discovery.ComputeShootingGuess(ctx, g, d);
 
-      // Build a temporary composite to compute the shooting guess; discard it
-      // once the guess has been applied. The final composite is built below
-      // with the post-mutation omega0_dcdmdr / Omega_ini_dcdm.
-      auto tmp_composite              = std::make_unique<DCDM_DR_Species>(ctx.pba,
-                                                                          ctx.bgm,
-                                                                          omega0_dcdmdr,
-                                                                          Gamma_dcdm,
-                                                                          Omega_ini_dcdm);
-      tmp_composite->shooting_target_ = shooting_target;
-      tmp_composite->needs_shooting_  = true;
-
-      std::vector<double> g;
-      std::vector<double> d;
-      tmp_composite->ComputeShootingGuess(ctx, g, d);
-
-      // Seed the guess into the UNKNOWN so this (discovery) build is valid.
-      // DoShooting later writes the *resolved* unknown back into the fc; the
-      // final build then re-parses it from there.
-      const std::string uname(ts.unknown_param);
-      if (uname == "Omega_ini_dcdm") {
-        Omega_ini_dcdm = g[0];
-      }
-      else if (uname == "Omega_dcdmdr") {
-        omega0_dcdmdr = g[0];
-      }
-      else if (uname == "omega_dcdmdr") {
-        omega0_dcdmdr = g[0] / (ctx.pba->h * ctx.pba->h);
-      }
-      break;
+    // Seed the guess into the UNKNOWN so this (discovery) build is valid.
+    // DoShooting later writes the *resolved* unknown back into the fc; the
+    // final build then re-parses it from there.
+    const std::string_view unknown = ts.unknown_param;
+    if (unknown == "Omega_ini_dcdm") {
+      Omega_ini_dcdm = g[0];
     }
+    else {
+      omega0_dcdmdr = (unknown == "omega_dcdmdr") ? g[0] / h2 : g[0];
+    }
+    break;
   }
 
   // Construct the final composite with the post-mutation omega0_dcdmdr and
@@ -288,7 +228,6 @@ std::vector<Named> DCDM_DR_Species::CreateAll(const SpeciesBuildContext& ctx) {
                                                                   Gamma_dcdm,
                                                                   Omega_ini_dcdm);
   composite->shooting_target_ = shooting_target;
-  composite->needs_shooting_  = needs_shooting;
 
   result.push_back({"DCDM_DR", std::move(composite)});
   return result;

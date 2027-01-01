@@ -9,6 +9,19 @@
 #include <sstream>
 #include <stdexcept>
 
+namespace {
+
+/** The text without the leading and trailing characters that are in chars. */
+std::string trim(const std::string& text, const char* chars) {
+  const auto first = text.find_first_not_of(chars);
+  if (first == std::string::npos) {
+    return {};
+  }
+  return text.substr(first, text.find_last_not_of(chars) - first + 1);
+}
+
+}  // namespace
+
 /*****************************************************************************
  * FileContent – C++ implementation
  *****************************************************************************/
@@ -88,11 +101,7 @@ std::vector<std::string> FileContent::instances_with(const std::string& field,
 }
 
 /* static */ bool FileContent::is_instance_name(const std::string& name) {
-  if (name.empty()) {
-    return false;
-  }
-  const char c0 = name[0];
-  if (!(std::isalpha(static_cast<unsigned char>(c0)) || c0 == '_')) {
+  if (name.empty() || std::isdigit(static_cast<unsigned char>(name[0]))) {
     return false;
   }
   return std::ranges::all_of(name, [](char c) {
@@ -122,36 +131,6 @@ void FileContent::for_each(
 // ---------------------------------------------------------------------------
 
 template <>
-std::optional<int> FileContent::get<int>(const std::string& name) const {
-  auto it = params_.find(name);
-  if (it == params_.end()) {
-    return std::nullopt;
-  }
-  int value;
-  if (std::sscanf(it->second.c_str(), "%d", &value) != 1) {
-    throw std::invalid_argument("Cannot read integer value of parameter '" + name + "' in file '" +
-                                filename_ + "'");
-  }
-  read_params_.insert(name);
-  return value;
-}
-
-template <>
-std::optional<double> FileContent::get<double>(const std::string& name) const {
-  auto it = params_.find(name);
-  if (it == params_.end()) {
-    return std::nullopt;
-  }
-  double value;
-  if (std::sscanf(it->second.c_str(), "%lg", &value) != 1) {
-    throw std::invalid_argument("Cannot read double value of parameter '" + name + "' in file '" +
-                                filename_ + "'");
-  }
-  read_params_.insert(name);
-  return value;
-}
-
-template <>
 std::optional<std::string> FileContent::get<std::string>(const std::string& name) const {
   auto it = params_.find(name);
   if (it == params_.end()) {
@@ -162,58 +141,78 @@ std::optional<std::string> FileContent::get<std::string>(const std::string& name
 }
 
 template <>
-std::optional<std::vector<double>> FileContent::get<std::vector<double>>(
+std::optional<std::vector<std::string>> FileContent::get<std::vector<std::string>>(
     const std::string& name) const {
-  auto it = params_.find(name);
-  if (it == params_.end()) {
+  const auto text = get<std::string>(name);
+  if (!text) {
     return std::nullopt;
   }
-  const auto parts = split_csv(it->second);
-  std::vector<double> values(parts.size());
-  for (std::size_t i = 0; i < parts.size(); ++i) {
-    if (std::sscanf(parts[i].c_str(), "%lg", &values[i]) != 1) {
+  return split_csv(*text);
+}
+
+template <>
+std::optional<int> FileContent::get<int>(const std::string& name) const {
+  const auto text = get<std::string>(name);
+  if (!text) {
+    return std::nullopt;
+  }
+  int value;
+  if (std::sscanf(text->c_str(), "%d", &value) != 1) {
+    throw std::invalid_argument("Cannot read integer value of parameter '" + name + "' in file '" +
+                                filename_ + "'");
+  }
+  return value;
+}
+
+template <>
+std::optional<double> FileContent::get<double>(const std::string& name) const {
+  const auto text = get<std::string>(name);
+  if (!text) {
+    return std::nullopt;
+  }
+  double value;
+  if (std::sscanf(text->c_str(), "%lg", &value) != 1) {
+    throw std::invalid_argument("Cannot read double value of parameter '" + name + "' in file '" +
+                                filename_ + "'");
+  }
+  return value;
+}
+
+template <>
+std::optional<std::vector<double>> FileContent::get<std::vector<double>>(
+    const std::string& name) const {
+  const auto parts = get<std::vector<std::string>>(name);
+  if (!parts) {
+    return std::nullopt;
+  }
+  std::vector<double> values(parts->size());
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    if (std::sscanf((*parts)[i].c_str(), "%lg", &values[i]) != 1) {
       throw std::invalid_argument("Cannot read double entry " + std::to_string(i + 1) +
                                   " of parameter '" + name + "' in file '" + filename_ + "'");
     }
   }
-  read_params_.insert(name);
   return values;
 }
 
 template <>
 std::optional<std::vector<int>> FileContent::get<std::vector<int>>(const std::string& name) const {
-  auto it = params_.find(name);
-  if (it == params_.end()) {
+  const auto parts = get<std::vector<std::string>>(name);
+  if (!parts) {
     return std::nullopt;
   }
-  const auto parts = split_csv(it->second);
-  std::vector<int> values(parts.size());
-  for (std::size_t i = 0; i < parts.size(); ++i) {
-    if (std::sscanf(parts[i].c_str(), "%d", &values[i]) != 1) {
+  std::vector<int> values(parts->size());
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    if (std::sscanf((*parts)[i].c_str(), "%d", &values[i]) != 1) {
       throw std::invalid_argument("Cannot read integer entry " + std::to_string(i + 1) +
                                   " of parameter '" + name + "' in file '" + filename_ + "'");
     }
   }
-  read_params_.insert(name);
   return values;
 }
 
-template <>
-std::optional<std::vector<std::string>> FileContent::get<std::vector<std::string>>(
-    const std::string& name) const {
-  auto it = params_.find(name);
-  if (it == params_.end()) {
-    return std::nullopt;
-  }
-  read_params_.insert(name);
-  return split_csv(it->second);
-}
-
 std::string FileContent::get_or(const std::string& name, const char* fallback) const {
-  if (auto v = get<std::string>(name)) {
-    return *v;
-  }
-  return {fallback};
+  return get<std::string>(name).value_or(fallback);
 }
 
 bool FileContent::get_yes(const std::string& name, bool fallback) const {
@@ -252,17 +251,7 @@ std::optional<bool> FileContent::get_yes_no(const std::string& name) const {
   }
 
   /* Extract the name: trim whitespace and optional surrounding quotes */
-  auto trim_quotes = [](std::string s) -> std::string {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\'' || s.front() == '"')) {
-      s.erase(s.begin());
-    }
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\'' || s.back() == '"')) {
-      s.pop_back();
-    }
-    return s;
-  };
-
-  name = trim_quotes(line.substr(0, eq_pos));
+  name = trim(line.substr(0, eq_pos), " '\"");
   if (name.empty()) {
     return false;
   }
@@ -276,11 +265,7 @@ std::optional<bool> FileContent::get_yes_no(const std::string& name) const {
     raw_value.pop_back();
   }
   /* Trim leading whitespace */
-  std::size_t start = 0;
-  while (start < raw_value.size() && raw_value[start] == ' ') {
-    ++start;
-  }
-  raw_value = raw_value.substr(start);
+  raw_value.erase(0, raw_value.find_first_not_of(' '));
 
   if (raw_value.empty()) {
     return false;
@@ -295,11 +280,9 @@ std::optional<bool> FileContent::get_yes_no(const std::string& name) const {
   std::istringstream ss(s);
   std::string token;
   while (std::getline(ss, token, ',')) {
-    /* trim whitespace */
-    std::size_t start = token.find_first_not_of(' ');
-    std::size_t end   = token.find_last_not_of(' ');
-    if (start != std::string::npos) {
-      parts.push_back(token.substr(start, end - start + 1));
+    token = trim(token, " ");
+    if (!token.empty()) {
+      parts.push_back(token);
     }
   }
   return parts;

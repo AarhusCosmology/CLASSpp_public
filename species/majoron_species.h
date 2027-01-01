@@ -71,7 +71,12 @@ class MajoronSpecies : public UltraRelativisticSpecies {
 
  private:
   /** rho/T_gamma^4 of the fit and its first two derivatives in x = T_gamma/m_phi. */
-  void Fit(double x, double* F, double* dF, double* d2F) const;
+  struct FitValues {
+    double F;
+    double dF;
+    double d2F;
+  };
+  FitValues Fit(double x) const;
   /** a Gamma in 1/Mpc. */
   double CollisionRate(double a) const;
 

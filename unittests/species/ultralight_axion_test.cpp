@@ -196,18 +196,16 @@ void CheckMatchingAgainstTriggerClass() {
                 4. * H * m * (hL_prime / a * (phi_c_p + phi_s) - 3. * H_p / a / m * dphi) +
                 3. * H * H * m *
                     (hL_prime / a / m * phi_c - hL_prime / a / m * phi_s_p + 8. * dphi_p / a / m)));
-      const double ddphi_s     = dphi_p / a / m - ddphi_c_p;
-      const double drho        = 0.5 * m * m *
-                                 (phi_s * ddphi_c_p - phi_c * ddphi_s_p + ddphi_c_p * phi_c_p +
-                                  ddphi_s_p * phi_s_p + ddphi_s * (2. * phi_s + phi_c_p) +
-                                  dphi * (2. * phi_c - phi_s_p)) /
-                                 3.;
-      const double rho_p_theta = k * k * m / (2. * a) *
-                                 (dphi * (phi_s + phi_c_p) + ddphi_s * (-phi_c + phi_s_p)) / 3.;
-      const double w           = s.fl_w.front();
-      double delta;
-      double theta;
-      sp.MatchPerturbations(k, a, dphi, dphi_p, hL_prime, delta, theta);
+      const double ddphi_s      = dphi_p / a / m - ddphi_c_p;
+      const double drho         = 0.5 * m * m *
+                                  (phi_s * ddphi_c_p - phi_c * ddphi_s_p + ddphi_c_p * phi_c_p +
+                                   ddphi_s_p * phi_s_p + ddphi_s * (2. * phi_s + phi_c_p) +
+                                   dphi * (2. * phi_c - phi_s_p)) /
+                                  3.;
+      const double rho_p_theta  = k * k * m / (2. * a) *
+                                  (dphi * (phi_s + phi_c_p) + ddphi_s * (-phi_c + phi_s_p)) / 3.;
+      const double w            = s.fl_w.front();
+      const auto [delta, theta] = sp.MatchPerturbations(k, a, dphi, dphi_p, hL_prime);
       dp = std::max({dp,
                      std::fabs(delta / (drho / s.rho_ef_switch) - 1.),
                      std::fabs(theta / (rho_p_theta / ((1. + w) * s.rho_ef_switch)) - 1.)});
@@ -240,18 +238,12 @@ void CheckContinuity() {
     const double drho = (s.RhoAt(x + h) - s.RhoAt(x - h)) / (2. * h);
     double p;
     if (x < s.ln_a_switch) {
-      double phi;
-      double u;
-      s.FieldAt(x, phi, u);
-      p      = (u * u - pr.m * pr.m * phi * phi) / 6.;
-      before = std::max(before, std::fabs(drho + 3. * (s.RhoAt(x) + p)) / s.RhoAt(x));
+      const auto [phi, u] = s.FieldAt(x);
+      p                   = (u * u - pr.m * pr.m * phi * phi) / 6.;
+      before              = std::max(before, std::fabs(drho + 3. * (s.RhoAt(x) + p)) / s.RhoAt(x));
     }
     else {
-      double ln_rho;
-      double w;
-      double dw;
-      s.FluidAt(x, ln_rho, w, dw);
-      p     = w * s.RhoAt(x);
+      p     = s.FluidAt(x).w * s.RhoAt(x);
       after = std::max(after, std::fabs(drho + 3. * (s.RhoAt(x) + p)) / s.RhoAt(x));
     }
   }

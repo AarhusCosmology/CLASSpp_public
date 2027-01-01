@@ -100,7 +100,7 @@ void evolver_erk_run(EvolverDerivs derivs,
                      double* y,
                      int y_size,
                      const EvolverOptions& options) {
-  const double tolerance      = options.rtol;
+  const double rtol           = options.rtol;
   const int* used_in_output   = options.used_in_output;
   const double* x_sampling    = options.x_sampling;
   const int x_size            = options.x_sampling_size;
@@ -120,9 +120,9 @@ void evolver_erk_run(EvolverDerivs derivs,
      controller. */
 
   /* Contract: x_sampling is a non-null array of
-     output points, and tolerance > 0 (threshold below divides by it). */
+     output points, and rtol > 0 (threshold below divides by it). */
   class_test(x_sampling == nullptr, "%s requires a non-null x_sampling array", Tab::kName);
-  class_test(tolerance <= 0., "%s requires tolerance > 0 (got %e)", Tab::kName, tolerance);
+  class_test(rtol <= 0., "%s requires rtol > 0 (got %e)", Tab::kName, rtol);
 
   /* Counters are local to this call, so they need no synchronisation -- the
      relaxed atomics they replace cost a handful of operations per STEP, which
@@ -132,7 +132,6 @@ void evolver_erk_run(EvolverDerivs derivs,
   ErkHistograms* const histograms = options.histograms;
 
   const int neq          = y_size;
-  const double rtol      = tolerance;
   const double abstol    = options.abstol;
   const double threshold = abstol / rtol;
   const double pow_grow  = 1.0 / Tab::kOrder;
@@ -186,12 +185,9 @@ void evolver_erk_run(EvolverDerivs derivs,
   }
 
   const double hmax = fabs(x_end - x_ini) / 10.0;
-  double absh;
+  double absh       = hmax;
   if (x_size > 1) {
     absh = std::min(hmax, fabs(x_sampling[1] - x_sampling[0]));
-  }
-  else {
-    absh = hmax;
   }
   if (absh == 0.0) {
     absh = hmax;
@@ -200,8 +196,7 @@ void evolver_erk_run(EvolverDerivs derivs,
   /* initial step from derivative scale */
   double rh = 0.0;
   for (int n = 0; n < neq; n++) {
-    double maxtmp = std::max(fabs(ycur[n]), threshold);
-    rh            = std::max(rh, fabs(k[0][n]) / maxtmp);
+    rh = std::max(rh, fabs(k[0][n]) / std::max(fabs(ycur[n]), threshold));
   }
   rh /= cfg.safety * pow(rtol, pow_grow);
   if (absh * rh > 1.0) {
@@ -218,10 +213,8 @@ void evolver_erk_run(EvolverDerivs derivs,
   const double alpha_pi = pow_grow - 0.75 * cfg.pi_beta;
 
   int idx = 0;
-  if ((t - x_end) * tdir < 0.0) {
-    for (idx = 0; (idx < x_size) && ((x_sampling[idx] - t) * tdir < 0.0); idx++) {
-      ;
-    }
+  while ((idx < x_size) && ((x_sampling[idx] - t) * tdir < 0.0)) {
+    idx++;
   }
 
   const bool step_to_output = (cfg.output_stepping == ErkOutputStepping::exact);

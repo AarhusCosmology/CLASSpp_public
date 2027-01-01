@@ -55,32 +55,24 @@ double AxionEDEFluid::OmegaAcFromOmegaZero(
   return omega0 * std::exp(Integral3OnePlusWOverA(a_c, a_c, nu, w_i, w_f));
 }
 
-void AxionEDEFluid::ComputeWFld(double a,
-                                double* w_fld,
-                                double* dw_over_da_fld,
-                                double* integral_fld) const {
+FluidEquationOfState AxionEDEFluid::ComputeWFld(double a) const {
   const double dw_tot = w_f_ - w_i_;
   const double r      = 3. * dw_tot / nu_;
 
-  // a = 0 is a real call (background_checks probes w(a->0)); the sigmoid limit
+  // a = 0 is a real call (background_init probes w(a->0)); the sigmoid limit
   // is exact there: w = w_i, dw/da = 0.
   if (a <= 0.) {
-    *w_fld          = w_i_;
-    *dw_over_da_fld = 0.;
-    *integral_fld   = 0.;
-    return;
+    return {.w = w_i_, .dw_over_da = 0., .integral = 0.};
   }
-  const double t = r * std::log(a_c_ / a);  // large t covers underflow near a = 0
+  const double integral = Integral3OnePlusWOverA(a, a_c_, nu_, w_i_, w_f_);
+  const double t        = r * std::log(a_c_ / a);  // large t covers underflow near a = 0
   if (t > 700.) {
-    *w_fld          = w_i_;
-    *dw_over_da_fld = 0.;
-    *integral_fld   = Integral3OnePlusWOverA(a, a_c_, nu_, w_i_, w_f_);
-    return;
+    return {.w = w_i_, .dw_over_da = 0., .integral = integral};
   }
-  const double x  = std::exp(t);  // (a_c/a)^r
-  *w_fld          = w_i_ + dw_tot / (1. + x);
-  *dw_over_da_fld = dw_tot * (r / a) * x / ((1. + x) * (1. + x));
-  *integral_fld   = Integral3OnePlusWOverA(a, a_c_, nu_, w_i_, w_f_);
+  const double x = std::exp(t);  // (a_c/a)^r
+  return {.w          = w_i_ + dw_tot / (1. + x),
+          .dw_over_da = dw_tot * (r / a) * x / ((1. + x) * (1. + x)),
+          .integral   = integral};
 }
 
 double AxionEDEFluid::Cs2(double k2, double a) const {
@@ -91,18 +83,10 @@ double AxionEDEFluid::Cs2(double k2, double a) const {
 }
 
 namespace {
-// s = 1/(1 + e^t) and 1 - s, without overflow for either sign of t.
-void Sigmoid(double t, double* s, double* one_minus_s) {
-  if (t > 0.) {
-    const double e = std::exp(-t);
-    *s             = e / (1. + e);
-    *one_minus_s   = 1. / (1. + e);
-  }
-  else {
-    const double e = std::exp(t);
-    *s             = 1. / (1. + e);
-    *one_minus_s   = e / (1. + e);
-  }
+// 1/(1 + e^t) without overflow for either sign of t. Its complement to 1 is Sigmoid(-t).
+double Sigmoid(double t) {
+  const double e = std::exp(-std::fabs(t));
+  return (t > 0.) ? e / (1. + e) : 1. / (1. + e);
 }
 }  // namespace
 
@@ -111,10 +95,7 @@ double AxionEDEFluid::OnePlusW(double a, double /*w_fld*/) const {
     return 1. + w_i_;
   }
   const double r = 3. * (w_f_ - w_i_) / nu_;
-  double s;
-  double one_minus_s;
-  Sigmoid(r * std::log(a_c_ / a), &s, &one_minus_s);
-  return (1. + w_i_) + (w_f_ - w_i_) * s;
+  return (1. + w_i_) + (w_f_ - w_i_) * Sigmoid(r * std::log(a_c_ / a));
 }
 
 double AxionEDEFluid::Ca2(double a,
@@ -127,10 +108,9 @@ double AxionEDEFluid::Ca2(double a,
   }
   const double dw = w_f_ - w_i_;
   const double r  = 3. * dw / nu_;
-  double s;
-  double one_minus_s;
-  Sigmoid(r * std::log(a_c_ / a), &s, &one_minus_s);
-  return w_fld - dw * r / 3. * one_minus_s * s / ((1. + w_i_) + dw * s);
+  const double t  = r * std::log(a_c_ / a);
+  const double s  = Sigmoid(t);
+  return w_fld - dw * r / 3. * Sigmoid(-t) * s / ((1. + w_i_) + dw * s);
 }
 
 void AxionEDEFluid::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base,
@@ -147,10 +127,7 @@ void AxionEDEFluid::ApplyInitialConditions(const BaseSpecies::PerturbLayout& bas
     return;
   }
 
-  double w_fld;
-  double dw_over_da;
-  double integral;
-  ComputeWFld(ctx.a, &w_fld, &dw_over_da, &integral);
+  const double w_fld = ComputeWFld(ctx.a).w;
   const double cs2   = Cs2(ctx.k * ctx.k, ctx.a);
   const double denom = 32. + 6. * cs2 + 12. * w_f_;
 

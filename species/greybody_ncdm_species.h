@@ -76,7 +76,12 @@ class GreyBodyNCDMSpecies : public NCDMSpecies {
 
  private:
   // Computes the species' dimensionless moments from its own quadrature.
-  void GreyBodyMoments(double& M2, double& M3, double& M4) const;
+  struct Moments {
+    double M2;
+    double M3;
+    double M4;
+  };
+  Moments GreyBodyMoments() const;
 
   greybody::GreyBodyParams gb_ = greybody::GreyBodyParams::FromDirect(1., 1., 1.);
   bool gb_ready_               = false;

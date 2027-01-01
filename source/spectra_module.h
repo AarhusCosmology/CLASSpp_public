@@ -101,8 +101,8 @@ class SpectraModule : public BaseModule {
   double acoustic_omega_ = 0.;
 
  private:
-  /** Overwrite the scalar CMB columns (TT, EE, TE) of a row the cubic spline interpolated at l
-      with their AcousticSpline values. */
+  /** Overwrite the columns of a row that the cubic spline interpolated at l with their
+      AcousticSpline values, where they have one (acoustic_). */
   void spectra_acoustic_at_l(int index_md, double l, double* row) const;
   void spectra_init();
   void spectra_indices();
@@ -111,13 +111,9 @@ class SpectraModule : public BaseModule {
                           int index_ic1,
                           int index_ic2,
                           int index_l,
-                          int cl_integrand_num_columns,
-                          double* cl_integrand,
-                          const double* primordial_pk_cached,
-                          const double* integration_weights,
-                          const double* limber_integration_weights,
-                          double* transfer_ic1,
-                          double* transfer_ic2);
+                          const std::vector<double>& primordial_pk_cached,
+                          const std::vector<double>& integration_weights,
+                          const std::vector<double>& limber_integration_weights);
 
   PerturbationsModulePtr perturbations_module_;
   PrimordialModulePtr primordial_module_;

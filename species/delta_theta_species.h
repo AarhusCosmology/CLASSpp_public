@@ -33,7 +33,7 @@ class DeltaThetaSpecies : public BaseSpecies {
                                    const precision* ppr,
                                    int& index_pt,
                                    const perturb_workspace* ppw,
-                                   int gauge) override;
+                                   possible_gauges gauge) override;
   void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
                                      double* y,
                                      const PerturbIcContext& ctx) override;

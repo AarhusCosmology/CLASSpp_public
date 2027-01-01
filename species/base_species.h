@@ -303,21 +303,21 @@ class BaseSpecies {
                                            const precision* /*ppr*/,
                                            int& /*index_pt*/,
                                            const perturb_workspace* /*ppw*/,
-                                           int /*gauge*/) {}
+                                           possible_gauges /*gauge*/) {}
 
   virtual void RegisterVectorPerturbationIndices(PerturbLayout& /*layout*/,
                                                  perturb_vector* /*pv*/,
                                                  const precision* /*ppr*/,
                                                  int& /*index_pt*/,
                                                  const perturb_workspace* /*ppw*/,
-                                                 int /*gauge*/) {}
+                                                 possible_gauges /*gauge*/) {}
 
   virtual void RegisterTensorPerturbationIndices(PerturbLayout& /*layout*/,
                                                  perturb_vector* /*pv*/,
                                                  const precision* /*ppr*/,
                                                  int& /*index_pt*/,
                                                  const perturb_workspace* /*ppw*/,
-                                                 int /*gauge*/) {}
+                                                 possible_gauges /*gauge*/) {}
 
   /**
    * Contribute to dy for the scalar perturbation ODE at conformal time tau.

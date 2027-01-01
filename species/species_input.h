@@ -32,10 +32,7 @@ class SpeciesInput {
   /** Read-with-default: get<T>(field) if present, else @p fallback. */
   template <class T>
   T get_or(const std::string& field, T fallback) const {
-    if (auto v = get<T>(field)) {
-      return *v;
-    }
-    return fallback;
+    return get<T>(field).value_or(std::move(fallback));
   }
 
   /** Yes/no flag on the repo's convention: the value must begin with 'y'/'Y' or

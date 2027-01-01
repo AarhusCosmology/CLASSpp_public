@@ -10,7 +10,7 @@ void BaryonsSpecies::RegisterVectorPerturbationIndices(BaseSpecies::PerturbLayou
                                                        const precision* /*ppr*/,
                                                        int& index_pt,
                                                        const perturb_workspace* /*ppw*/,
-                                                       int /*gauge*/) {
+                                                       possible_gauges /*gauge*/) {
   auto& layout     = static_cast<PerturbLayout&>(base);
   layout.idx_theta = index_pt++; /* v_b^{(1)} */
 }

@@ -20,18 +20,18 @@ namespace {
 constexpr double kOverflow = 1e200; /* where a recurrence is rescaled */
 
 double stable_sinc(double arg) {
-  double arg2 = arg * arg;
+  const double arg2 = arg * arg;
   if (fabs(arg) < 1e-4) {
-    double arg4 = arg2 * arg2;
+    const double arg4 = arg2 * arg2;
     return 1.0 - arg2 / 6.0 + arg4 / 120.0;
   }
   return sin(arg) / arg;
 }
 
 double stable_sinc_minus_cos(double arg) {
-  double arg2 = arg * arg;
+  const double arg2 = arg * arg;
   if (fabs(arg) < 1e-3) {
-    double arg4 = arg2 * arg2;
+    const double arg4 = arg2 * arg2;
     return arg2 / 3.0 - arg4 / 30.0 + arg4 * arg2 / 840.0;
   }
   return stable_sinc(arg) - cos(arg);
@@ -39,16 +39,16 @@ double stable_sinc_minus_cos(double arg) {
 
 void hyperspherical_phi01_exact(
     int K, double beta, double x, double sinK, double cotK, double* phi0, double* phi1) {
-  double beta2 = beta * beta;
-  double arg   = beta * x;
-  double arg2  = arg * arg;
-  double sinc  = stable_sinc(arg);
+  const double beta2 = beta * beta;
+  const double arg   = beta * x;
+  const double arg2  = arg * arg;
+  const double sinc  = stable_sinc(arg);
 
   if (K == 0) {
     *phi0 = sinc;
     if (fabs(arg) <= 1e-3) {
-      double arg4 = arg2 * arg2;
-      *phi1       = arg * (1.0 / 3.0 - arg2 / 30.0 + arg4 / 840.0);
+      const double arg4 = arg2 * arg2;
+      *phi1             = arg * (1.0 / 3.0 - arg2 / 30.0 + arg4 / 840.0);
     }
     else {
       *phi1 = stable_sinc_minus_cos(arg) / arg;
@@ -56,26 +56,26 @@ void hyperspherical_phi01_exact(
     return;
   }
 
-  double root1 = sqrt(std::max(0.0, beta2 - static_cast<double>(K)));
+  const double root1 = sqrt(std::max(0.0, beta2 - static_cast<double>(K)));
   if (fabs(x) < 1e-4) {
-    double x2 = x * x;
-    double x4 = x2 * x2;
+    const double x2 = x * x;
+    const double x4 = x2 * x2;
     if (fabs(arg) < 1e-4) {
       *phi0 = 1.0 - x2 * (beta2 - K) / 6.0;
       *phi1 = x * root1 / 3.0 * (1.0 - (3.0 * beta2 - 7.0 * K) * x2 / 30.0);
       return;
     }
 
-    double chi_over_sin = 1.0 + K * x2 / 6.0 + 7.0 * x4 / 360.0;
-    double chi_cot_m1   = -K * x2 / 3.0 - x4 / 45.0;
-    *phi0               = sinc * chi_over_sin;
+    const double chi_over_sin = 1.0 + K * x2 / 6.0 + 7.0 * x4 / 360.0;
+    const double chi_cot_m1   = -K * x2 / 3.0 - x4 / 45.0;
+    *phi0                     = sinc * chi_over_sin;
     *phi1 = (stable_sinc_minus_cos(arg) + sinc * chi_cot_m1) * chi_over_sin / (root1 * x);
     return;
   }
 
-  double chi_over_sin = x / sinK;
-  double chi_cot_m1   = x * cotK - 1.0;
-  *phi0               = sinc * chi_over_sin;
+  const double chi_over_sin = x / sinK;
+  const double chi_cot_m1   = x * cotK - 1.0;
+  *phi0                     = sinc * chi_over_sin;
   if (root1 > 0.0) {
     *phi1 = (stable_sinc_minus_cos(arg) + sinc * chi_cot_m1) * chi_over_sin / (root1 * x);
   }
@@ -115,35 +115,21 @@ void ClosedModY(int l, int beta, double* y, int* phisign, int* dphisign) {
 }
 
 bool get_CF1(int K, int l, double beta, double cotK, double* CF, int* isign) {
-  int maxiter   = 1000000;
-  double tiny   = 1e-100;
-  double reltol = DBL_EPSILON;
-  double aj;
-  double bj;
-  double fj;
-  double Cj;
-  double Dj;
-  double Delj;
-  double beta2 = beta * beta;
-  double sqrttmp;
-  int j;
-
-  if (K == 1) {
-    maxiter = static_cast<int>(beta - l - 10);
-  }
-  bj     = l * cotK;  //This is b_0
-  fj     = bj;
-  Cj     = bj;
-  Dj     = 0.0;
-  *isign = 1;
-  for (j = 1; j <= maxiter; j++) {
-    sqrttmp = sqrt(beta2 - K * (l + j + 1) * (l + j + 1));
-    aj      = -sqrt(beta2 - K * (l + j) * (l + j)) / sqrttmp;
+  constexpr double tiny = 1e-100;
+  const double beta2    = beta * beta;
+  const int maxiter     = (K == 1) ? static_cast<int>(beta - l - 10) : 1000000;
+  double fj             = l * cotK;  //This is b_0
+  double Cj             = fj;
+  double Dj             = 0.0;
+  *isign                = 1;
+  for (int j = 1; j <= maxiter; j++) {
+    const double sqrttmp = sqrt(beta2 - K * (l + j + 1) * (l + j + 1));
+    double aj            = -sqrt(beta2 - K * (l + j) * (l + j)) / sqrttmp;
     if (j == 1) {
       aj = sqrt(beta2 - K * (l + 1) * (l + 1)) * aj;
     }
-    bj = (2 * (l + j) + 1) / sqrttmp * cotK;
-    Dj = bj + aj * Dj;
+    const double bj = (2 * (l + j) + 1) / sqrttmp * cotK;
+    Dj              = bj + aj * Dj;
     if (Dj == 0.0) {
       Dj = tiny;
     }
@@ -151,13 +137,13 @@ bool get_CF1(int K, int l, double beta, double cotK, double* CF, int* isign) {
     if (Cj == 0.0) {
       Cj = tiny;
     }
-    Dj   = 1.0 / Dj;
-    Delj = Cj * Dj;
-    fj   = fj * Delj;
+    Dj                 = 1.0 / Dj;
+    const double Delj  = Cj * Dj;
+    fj                *= Delj;
     if (Dj < 0) {
       *isign *= -1;
     }
-    if (fabs(Delj - 1.0) < reltol) {
+    if (fabs(Delj - 1.0) < DBL_EPSILON) {
       *CF = fj;
       return true;
     }
@@ -165,21 +151,12 @@ bool get_CF1(int K, int l, double beta, double cotK, double* CF, int* isign) {
   return false;
 }
 
-bool CF1_from_Gegenbauer(int l, int beta, double sinK, double cotK, double* CF) {
-  int n;
-  int alpha;
-  int k;
-  double x;
+double CF1_from_Gegenbauer(int l, int beta, double sinK, double cotK) {
+  const int n     = beta - l - 1; /* >= 0, since l < beta in the closed case */
+  const int alpha = l + 1;
+  const double x  = sinK * cotK;  //cos(x)
   double G;
   double dG;
-  double Gkm1;
-  double Gkm2;
-  n = beta - l - 1;
-  if (n < 0) {
-    return false;
-  }
-  alpha = l + 1;
-  x     = sinK * cotK;  //cos(x)
   switch (n) {
     case 0:
       G  = 1;
@@ -198,11 +175,11 @@ bool CF1_from_Gegenbauer(int l, int beta, double sinK, double cotK, double* CF) 
       dG = 2 * alpha * (1 + alpha) * (2 * (2 + alpha) * x * x - 1);
       break;
     default:
-      G    = 0.0;
-      Gkm2 = -alpha + 2 * alpha * (1 + alpha) * x * x;
-      Gkm1 = -2 * alpha * (1 + alpha) * x +
-             4.0 / 3.0 * alpha * (1 + alpha) * (2 + alpha) * x * x * x;
-      for (k = 4; k <= n; k++) {
+      G           = 0.0;
+      double Gkm2 = -alpha + 2 * alpha * (1 + alpha) * x * x;
+      double Gkm1 = -2 * alpha * (1 + alpha) * x +
+                    4.0 / 3.0 * alpha * (1 + alpha) * (2 + alpha) * x * x * x;
+      for (int k = 4; k <= n; k++) {
         G = (2 * (k + alpha - 1) * x * Gkm1 - (k + 2 * alpha - 2) * Gkm2) / k;
         if (fabs(G) > kOverflow) {
           Gkm2 = Gkm1 / kOverflow;
@@ -219,8 +196,7 @@ bool CF1_from_Gegenbauer(int l, int beta, double sinK, double cotK, double* CF) 
   }
   //%Phi = G;
   //%dPhi = l*coty.*G-siny.*dG;
-  *CF = l * cotK - sinK * dG / G;
-  return true;
+  return l * cotK - sinK * dG / G;
 }
 
 /* The recurrences in l at `chunk` nodes x at once, PhiL[l * chunk + node] for l = 0..lmax: forwards
@@ -235,9 +211,7 @@ void ForwardsRecurrence(int K,
                         const double* sqrtK,
                         const double* one_over_sqrtK,
                         double* PhiL) {
-  int l;
-  int index_x;
-  for (index_x = 0; index_x < chunk; index_x++) {
+  for (int index_x = 0; index_x < chunk; index_x++) {
     hyperspherical_phi01_exact(K,
                                beta,
                                x[index_x],
@@ -246,8 +220,8 @@ void ForwardsRecurrence(int K,
                                PhiL + index_x,
                                PhiL + chunk + index_x);
   }
-  for (l = 2; l <= lmax; l++) {
-    for (index_x = 0; index_x < chunk; index_x++) {
+  for (int l = 2; l <= lmax; l++) {
+    for (int index_x = 0; index_x < chunk; index_x++) {
       PhiL[l * chunk + index_x] = ((2 * l - 1) * cotK[index_x] * PhiL[(l - 1) * chunk + index_x] -
                                    PhiL[(l - 2) * chunk + index_x] * sqrtK[l - 1]) *
                                   one_over_sqrtK[l];
@@ -265,28 +239,20 @@ void BackwardsRecurrence(int K,
                          const double* sqrtK,
                          const double* one_over_sqrtK,
                          double* PhiL) {
-  double phi0_exact;
-  double phi1_exact;
-  double phi_top;
-  double phipr1 = 0.0;
-  int l;
-  int k;
-  int isign;
-  bool cf1_found = false;
-  int index_x;
   double scalevec[_HYPER_CHUNK_] = {0};
 
-  for (index_x = 0; index_x < chunk; index_x++) {
+  for (int index_x = 0; index_x < chunk; index_x++) {
+    double phi_top;
+    double phipr1 = 0.0;
+    int isign;
     if (K == 1) {
+      bool cf1_found = false;
       if (beta > 1.5 * lmax) {
         cf1_found = get_CF1(K, lmax, beta, cotK[index_x], &phipr1, &isign);
       }
       if (!cf1_found) {
-        CF1_from_Gegenbauer(lmax,
-                            static_cast<int>(beta + 0.2),
-                            sinK[index_x],
-                            cotK[index_x],
-                            &phipr1);
+        phipr1 =
+            CF1_from_Gegenbauer(lmax, static_cast<int>(beta + 0.2), sinK[index_x], cotK[index_x]);
       }
       phi_top = 1.0;
     }
@@ -300,9 +266,9 @@ void BackwardsRecurrence(int K,
     PhiL[(lmax - 1) * chunk + index_x] = one_over_sqrtK[lmax] *
                                          ((lmax + 1) * cotK[index_x] * phi_top + phipr1);
   }
-  for (l = lmax - 2; l >= 0; l--) {
+  for (int l = lmax - 2; l >= 0; l--) {
     //Use recurrence Phi_{l} = --Phi_{l+1} + -- Phi_{l+2}
-    for (index_x = 0; index_x < chunk; index_x++) {
+    for (int index_x = 0; index_x < chunk; index_x++) {
       PhiL[l * chunk + index_x] = one_over_sqrtK[l + 1] *
                                   ((2 * l + 3) * cotK[index_x] * PhiL[(l + 1) * chunk + index_x] -
                                    sqrtK[l + 2] * PhiL[(l + 2) * chunk + index_x]);
@@ -311,19 +277,18 @@ void BackwardsRecurrence(int K,
     /* Check if any entry in the chunk has overflowed — the original code only
        checked index_x=0 which caused NaN in closed-model Cl spectra. */
     double maxabs = 0.0;
-    for (index_x = 0; index_x < chunk; index_x++) {
-      double v = fabs(PhiL[l * chunk + index_x]);
-      maxabs   = std::max(maxabs, v);
+    for (int index_x = 0; index_x < chunk; index_x++) {
+      maxabs = std::max(maxabs, fabs(PhiL[l * chunk + index_x]));
     }
     if (maxabs > kOverflow) {
       //Rescale whole Phi vector until this point.
       //Create scale vector:
-      for (index_x = 0; index_x < chunk; index_x++) {
+      for (int index_x = 0; index_x < chunk; index_x++) {
         scalevec[index_x] = fabs(1.0 / PhiL[l * chunk + index_x]);
       }
       //Now do the scaling: (We do it this way to access elements in order)
-      for (k = l; k <= lmax; k++) {
-        for (index_x = 0; index_x < chunk; index_x++) {
+      for (int k = l; k <= lmax; k++) {
+        for (int index_x = 0; index_x < chunk; index_x++) {
           PhiL[k * chunk + index_x] *= scalevec[index_x];
         }
       }
@@ -331,7 +296,9 @@ void BackwardsRecurrence(int K,
   }
   /* Normalise with the larger of the exact phi0 and phi1: at chi = pi/4 and pi/2 phi0 can be
      tiny (Antony Lewis, https://github.com/lesgourg/class_public/issues/662). */
-  for (index_x = 0; index_x < chunk; index_x++) {
+  for (int index_x = 0; index_x < chunk; index_x++) {
+    double phi0_exact;
+    double phi1_exact;
     hyperspherical_phi01_exact(K,
                                beta,
                                x[index_x],
@@ -345,62 +312,37 @@ void BackwardsRecurrence(int K,
     const bool use_phi0    = phi0_larger ? fabs(phi0_down) > 1e-280 : fabs(phi1_down) <= 1e-280;
     scalevec[index_x]      = use_phi0 ? phi0_exact / phi0_down : phi1_exact / phi1_down;
   }
-  for (k = 0; k <= lmax; k++) {
-    for (index_x = 0; index_x < chunk; index_x++) {
+  for (int k = 0; k <= lmax; k++) {
+    for (int index_x = 0; index_x < chunk; index_x++) {
       PhiL[k * chunk + index_x] *= scalevec[index_x];
     }
   }
 }
 
 double cheb(double x, int n, const double A[]) {
-  double b;
-  double d;
-  double u;
-  double y;
-  double c;
-  double F;
-  int j;
-  b = 0.0;
-  d = A[n - 1];
-  u = 2 * x - 1.0;
-  y = 2 * u;
-
-  for (j = (n - 1); j > 1; j--) {
-    c = b;
-    b = d;
-    d = y * b - c + A[j - 1];
+  const double u = 2 * x - 1.0;
+  const double y = 2 * u;
+  double b       = 0.0;
+  double d       = A[n - 1];
+  for (int j = (n - 1); j > 1; j--) {
+    const double c = b;
+    b              = d;
+    d              = y * b - c + A[j - 1];
   }
-  F = u * d - b + 0.5 * A[0];
-  return F;
+  return u * d - b + 0.5 * A[0];
 }
 
 double airy_1(double z) {
-  const double A[5] = {1.1282427601, -0.6803534e-4, 0.16687e-6, -0.128e-8, 0.2e-10};
-  const double B[5] = {0.7822108673e-1, -0.6895649e-4, 0.32857e-6, -0.37e-8, 0.7e-10};
-  double x;
-  double y;
-  double t;
-  double Ai;
-  double zeta;
-  double theta;
-  double sintheta;
-  double costheta;
-  double FA;
-  double FB;
+  const double A[5]  = {1.1282427601, -0.6803534e-4, 0.16687e-6, -0.128e-8, 0.2e-10};
+  const double B[5]  = {0.7822108673e-1, -0.6895649e-4, 0.32857e-6, -0.37e-8, 0.7e-10};
+  const double x     = -z;
+  const double zeta  = 2.0 / 3.0 * x * sqrt(x);
+  const double theta = zeta + 0.25 * _PI_;
+  const double y     = pow(7.0 / x, 3);
+  const double FA    = cheb(y, 5, A);
+  const double FB    = cheb(y, 5, B) / zeta;
 
-  x        = -z;
-  zeta     = 2.0 / 3.0 * x * sqrt(x);
-  theta    = zeta + 0.25 * _PI_;
-  sintheta = sin(theta);
-  costheta = cos(theta);
-
-  y  = pow(7.0 / x, 3);  //y = (7.0/x)*(7.0/x)*(7.0/x);
-  FA = cheb(y, 5, A);
-  FB = cheb(y, 5, B) / zeta;
-
-  t  = pow(x, -0.25);
-  Ai = t * (sintheta * FA - costheta * FB);
-  return Ai;
+  return pow(x, -0.25) * (sin(theta) * FA - cos(theta) * FB);
 }
 
 double airy_2(double z) {
@@ -438,17 +380,10 @@ double airy_2(double z) {
                         0.137e-8,
                         -0.6e-10};
   //Ej = 3^(-j/3)/Gamma(j/3);
-  double E1 = 0.355028053887817;
-  double E2 = 0.258819403792807;
-  double x;
-  double FA;
-  double FB;
-  double Ai;
-  x  = -(z / 7.0) * (z / 7.0) * (z / 7.0);
-  FA = E1 * cheb(x, 17, A);
-  FB = E2 * z * cheb(x, 16, B);
-  Ai = FA - FB;
-  return Ai;
+  const double E1 = 0.355028053887817;
+  const double E2 = 0.258819403792807;
+  const double x  = -(z / 7.0) * (z / 7.0) * (z / 7.0);
+  return E1 * cheb(x, 17, A) - E2 * z * cheb(x, 16, B);
 }
 
 double airy_3(double z) {
@@ -457,38 +392,16 @@ double airy_3(double z) {
                         -0.1546539e-4,   -0.32193999e-3,   0.3812734e-4,    0.1714935e-4,
                         -0.416096e-5,    -0.50623e-6,      0.26346e-6,      -0.281e-8,
                         -0.1122e-7,      0.120e-8,         0.31e-9,         -0.7e-10};
-  double x;
-  double EX;
-  double EY;
-  double Ai;
-  x  = z / 7.0;
-  EX = exp(1.75 * z);
-  EY = 1.0 / EX;
-
-  Ai = EY * cheb(x, 20, A);
-  return Ai;
+  return 1.0 / exp(1.75 * z) * cheb(z / 7.0, 20, A);
 }
 
 double airy_4(double z) {
   const double A[7] =
       {0.56265126169, -0.76136219e-3, 0.765252e-5, -0.14228e-6, 0.380e-8, -0.13e-9, 0.1e-10};
-  double x;
-  double Y;
-  double t;
-  double zeta;
-  double EX;
-  double EY;
-  double Ai;
-
-  Y    = z * sqrt(z);
-  zeta = 2.0 / 3.0 * Y;
-  EX   = exp(zeta);
-  EY   = 1.0 / EX;
-  x    = 7 * sqrt(7) / Y;
-  t    = pow(z, -0.25);
-
-  Ai = t * EY * cheb(x, 7, A);
-  return Ai;
+  const double Y    = z * sqrt(z);
+  const double zeta = 2.0 / 3.0 * Y;
+  const double x    = 7 * sqrt(7) / Y;
+  return pow(z, -0.25) * (1.0 / exp(zeta)) * cheb(x, 7, A);
 }
 
 /** The Airy function Ai(z), by Chebyshev series on four intervals. */
@@ -602,17 +515,10 @@ HypersphericalInterpolationStructure::HypersphericalInterpolationStructure(int K
                                                                            double phiminabs) {
   /** Size the std::vector members for this geometry, then compute the values
       of Phi and dPhi to complete the interpolation structure. */
-  int j;
-  int k;
-  int l;
-  int lmax;
-  int current_chunk;
-  int index_x;
-
   class_test((K != 0) && (K != 1) && (K != -1), "K must be -1, 0, or 1 (got %d)", K);
   const int nx        = grid.nx;
   const double deltax = grid.deltax;
-  lmax                = lvec[nl - 1];
+  int lmax            = lvec[nl - 1];
   //Set scalar values:
   this->beta    = beta;
   this->delta_x = deltax;
@@ -637,12 +543,12 @@ HypersphericalInterpolationStructure::HypersphericalInterpolationStructure(int K
   // The recurrences run up to the highest l in lvec below l_WKB:
   const auto [l_recurrence_max, index_recurrence_max] = RecurrenceTop(lvec, nl, l_WKB);
 
-  for (j = 0; j < nx; j++) {
+  for (int j = 0; j < nx; j++) {
     this->x[j]    = xmin + j * deltax;
     this->sinK[j] = SinK(K, this->x[j]);
     this->cotK[j] = CotK(K, this->x[j]);
   }
-  for (l = 0; l <= (lmax + 2); l++) {
+  for (int l = 0; l <= (lmax + 2); l++) {
     sqrtK[l]          = SqrtK(K, beta, l);
     one_over_sqrtK[l] = 1.0 / sqrtK[l];
   }
@@ -652,7 +558,7 @@ HypersphericalInterpolationStructure::HypersphericalInterpolationStructure(int K
 
   std::vector<double> PhiL((lmax + 2) * _HYPER_CHUNK_);
 
-  bool hit_the_ceiling = ((K == 1) && (static_cast<int>(beta + 0.2) == (lmax + 1)));
+  const bool hit_the_ceiling = ((K == 1) && (static_cast<int>(beta + 0.2) == (lmax + 1)));
   if (hit_the_ceiling) {
     /** Take care of special case lmax = beta-1.
         The routine below will try to compute
@@ -667,7 +573,8 @@ HypersphericalInterpolationStructure::HypersphericalInterpolationStructure(int K
   }
 
   // Backwards recurrence up to node xfwdidx, forwards from there:
-  for (j = 0; j < nx; j += current_chunk) {
+  int current_chunk;
+  for (int j = 0; j < nx; j += current_chunk) {
     const bool backwards  = j < xfwdidx;
     const auto recurrence = backwards ? BackwardsRecurrence : ForwardsRecurrence;
     current_chunk         = std::min(_HYPER_CHUNK_, (backwards ? xfwdidx : nx) - j);
@@ -682,11 +589,11 @@ HypersphericalInterpolationStructure::HypersphericalInterpolationStructure(int K
                one_over_sqrtK.data(),
                PhiL.data());
     //We have now populated PhiL at x, assign Phi and dPhi for all l in lvec:
-    for (k = 0; k <= index_recurrence_max; k++) {
-      l = lvec[k];
-      for (index_x = 0; index_x < current_chunk; index_x++) {
+    for (int k = 0; k <= index_recurrence_max; k++) {
+      const int l = lvec[k];
+      for (int index_x = 0; index_x < current_chunk; index_x++) {
         this->phi[k * nx + j + index_x] = PhiL[l * current_chunk + index_x];
-        double PhiL_plus_one =
+        const double PhiL_plus_one =
             ((hit_the_ceiling && l > lmax) ? 0.0 : PhiL[(l + 1) * current_chunk + index_x]);
         this->dphi[k * nx + j + index_x] = l * this->cotK[j + index_x] *
                                                PhiL[l * current_chunk + index_x] -
@@ -695,103 +602,62 @@ HypersphericalInterpolationStructure::HypersphericalInterpolationStructure(int K
     }
   }
 
-  for (k = 0; k < nl; k++) {
-    hyperspherical_get_xmin_from_approx(K,
-                                        lvec[k],
-                                        beta,
-                                        0.,
-                                        phiminabs,
-                                        this->chi_at_phimin.data() + k,
-                                        nullptr);
+  for (int k = 0; k < nl; k++) {
+    this->chi_at_phimin[k] = hyperspherical_get_xmin_from_approx(K, lvec[k], beta, 0., phiminabs);
   }
 }
 
 bool hyperspherical_WKB(int K, int l, double beta, double y, double* Phi) {
-  double e;
-  double w;
-  double w2;
-  double alpha;
-  double alpha2;
-  double CscK;
-  double ytp;
-  double t;
-  double S = 0.0;
-  double Q;
-  double C;
-  double argu;
-  double Ai;
-  int airy_sign = 1;
-  int phisign   = 1;
-  int dphisign  = 1;
-  int intbeta;
-  double ldbl = l;
-
-  if (K == 1) {
-    //Limit range to [0; pi/2]:
-    intbeta = static_cast<int>(beta + 0.4);  //Round to nearest integer (just to be sure)
-    ClosedModY(l, intbeta, &y, &phisign, &dphisign);
-  }
-  e     = 1.0 / sqrt(ldbl * (ldbl + 1.0));
-  alpha = beta * e;
-  if (K == -1) {
-    CscK = 1.0 / sinh(y);
-    ytp  = asinh(1.0 / alpha);
-  }
-  else if (K == 1) {
-    CscK = 1.0 / sin(y);
-    ytp  = asin(1.0 / alpha);
-  }
-  else {
+  if (K == 0) {
     return false;
   }
-  w      = alpha / CscK;
-  w2     = w * w;
-  alpha2 = alpha * alpha;
+
+  int phisign  = 1;
+  int dphisign = 1;
+  if (K == 1) {
+    //Limit range to [0; pi/2]:
+    const int intbeta = static_cast<int>(beta + 0.4);  //Round to nearest integer (just to be sure)
+    ClosedModY(l, intbeta, &y, &phisign, &dphisign);
+  }
+  const double e      = 1.0 / sqrt(l * (l + 1.0));
+  const double alpha  = beta * e;
+  const double alpha2 = alpha * alpha;
+  const double CscK   = 1.0 / SinK(K, y);
+  const double ytp    = (K == 1) ? asin(1.0 / alpha) : asinh(1.0 / alpha);
+  const double w      = alpha / CscK;
+  const double w2     = w * w;
+  double S;
   if (K == -1) {
     if (y > ytp) {
-      S         = alpha * log((sqrt(w2 - 1.0) + sqrt(w2 + alpha2)) / sqrt(1.0 + alpha2)) +
-                  atan(1.0 / alpha * sqrt((w2 + alpha2) / (w2 - 1.0))) - 0.5 * _PI_;
-      airy_sign = -1;
+      S = alpha * log((sqrt(w2 - 1.0) + sqrt(w2 + alpha2)) / sqrt(1.0 + alpha2)) +
+          atan(1.0 / alpha * sqrt((w2 + alpha2) / (w2 - 1.0))) - 0.5 * _PI_;
     }
     else {
-      t         = sqrt(1.0 - w2) / sqrt(1.0 + w2 / alpha2);
-      S         = atanh(t) - alpha * atan(t / alpha);
-      airy_sign = 1;
+      const double t = sqrt(1.0 - w2) / sqrt(1.0 + w2 / alpha2);
+      S              = atanh(t) - alpha * atan(t / alpha);
     }
   }
-  else if (K == 1) {
+  else {
     if (y > ytp) {
-      t         = sqrt(1 - w2 / alpha2) / sqrt(w2 - 1.0);
-      S         = atan(t) + alpha * atan(1.0 / (t * alpha)) - 0.5 * _PI_;
-      airy_sign = -1;
+      const double t = sqrt(1 - w2 / alpha2) / sqrt(w2 - 1.0);
+      S              = atan(t) + alpha * atan(1.0 / (t * alpha)) - 0.5 * _PI_;
     }
     else {
-      S         = atanh(sqrt(1.0 - w2) / sqrt(1.0 - w2 / alpha2)) -
-                  alpha * log((sqrt(alpha2 - w2) + sqrt(1.0 - w2)) / sqrt(alpha2 - 1.0));
-      airy_sign = 1;
+      S = atanh(sqrt(1.0 - w2) / sqrt(1.0 - w2 / alpha2)) -
+          alpha * log((sqrt(alpha2 - w2) + sqrt(1.0 - w2)) / sqrt(alpha2 - 1.0));
     }
   }
-  argu = 3.0 * S / (2.0 * e);
-  Q    = CscK * CscK - alpha2;
-  C    = 0.5 * sqrt(alpha) / beta;
-  Ai   = airy_cheb_approx(airy_sign * pow(argu, 2.0 / 3.0));
+  const double argu      = 3.0 * S / (2.0 * e);
+  const double Q         = CscK * CscK - alpha2;
+  const double C         = 0.5 * sqrt(alpha) / beta;
+  const double airy_sign = (y > ytp) ? -1. : 1.;
+  const double Ai        = airy_cheb_approx(airy_sign * pow(argu, 2.0 / 3.0));
   *Phi = phisign * 2.0 * sqrt(_PI_) * C * pow(argu, 1.0 / 6.0) * pow(fabs(Q), -0.25) * Ai * CscK;
   return true;
 }
 
-void hyperspherical_get_xmin_from_Airy(
-    int K, int l, double beta, double xtol, double phiminabs, double* xmin, int* fevals) {
-  double xold;
-  double xleft;
-  double xright;
-  double xnew;
-  double Fnew;
-  double Fold;
-  double Fleft;
-  double Fright;
-  double delx;
-  double lambda;
-  double AIRY_SAFETY = 1e-6;
+double hyperspherical_get_xmin_from_Airy(int K, int l, double beta, double xtol, double phiminabs) {
+  constexpr double AIRY_SAFETY = 1e-6;
   //Start searching from turning point:
   const double xtp                   = TurningPoint(K, beta, l);
   const auto phi_wkb_minus_phiminabs = [&](double x) {
@@ -800,67 +666,51 @@ void hyperspherical_get_xmin_from_Airy(
     return fabs(phi) - phiminabs;
   };
 
-  xnew = 0.99 * xtp;
+  double xnew = 0.99 * xtp;
+  double Fnew = phi_wkb_minus_phiminabs(xnew);
+  double xold;
+  double Fold;
 
-  Fnew    = phi_wkb_minus_phiminabs(xnew);
-  *fevals = (*fevals) + 1;
-
-  lambda = 2 * _PI_ / (beta + 5.0);
-  if (Fnew > 0) {
-    delx = -lambda;
-  }
-  else {
-    delx = 0.25 * lambda;
-  }
+  const double lambda = 2 * _PI_ / (beta + 5.0);
+  const double delx   = (Fnew > 0) ? -lambda : 0.25 * lambda;
 
   do {
     xold  = xnew;
     Fold  = Fnew;
     xnew += delx;
     if (xnew < AIRY_SAFETY) {
-      xnew    = AIRY_SAFETY;
-      Fnew    = phi_wkb_minus_phiminabs(xnew);
-      *fevals = (*fevals) + 1;
+      xnew = AIRY_SAFETY;
+      Fnew = phi_wkb_minus_phiminabs(xnew);
       if (Fnew >= 0.0) {
-        *xmin = xnew;
-        return;
+        return xnew;
       }
       break;
     }
-    Fnew    = phi_wkb_minus_phiminabs(xnew);
-    *fevals = (*fevals) + 1;
+    Fnew = phi_wkb_minus_phiminabs(xnew);
   } while (std::copysign(1.0, Fnew) == std::copysign(1.0, Fold));
 
-  if (Fnew <= 0.0) {
-    xleft  = xnew;
-    Fleft  = Fnew;
-    xright = xold;
-    Fright = Fold;
-  }
-  else {
-    xleft  = xold;
-    Fleft  = Fold;
-    xright = xnew;
-    Fright = Fnew;
+  double xleft  = xnew;
+  double Fleft  = Fnew;
+  double xright = xold;
+  double Fright = Fold;
+  if (Fnew > 0.0) {
+    std::swap(xleft, xright);
+    std::swap(Fleft, Fright);
   }
 
-  *xmin = fzero_Brent(phi_wkb_minus_phiminabs, xleft, Fleft, xright, Fright, 0., xtol, fevals);
+  int fevals = 0;
+  return fzero_Brent(phi_wkb_minus_phiminabs, xleft, Fleft, xright, Fright, 0., xtol, &fevals);
 }
 
-void hyperspherical_get_xmin_from_approx(
-    int K, int l, double nu, double ignore1, double phiminabs, double* xmin, int* ignore2) {
-  double l_plus_half;
-  double lhs;
-  double alpha;
-  double ldbl = l;
-  double x;
-
-  l_plus_half = l + 0.5;
-  lhs         = 1.0 / l_plus_half * log(2 * phiminabs * l_plus_half);
+double hyperspherical_get_xmin_from_approx(
+    int K, int l, double nu, double /*xtol*/, double phiminabs) {
+  const double ldbl        = l;
+  const double l_plus_half = l + 0.5;
+  const double lhs         = 1.0 / l_plus_half * log(2 * phiminabs * l_plus_half);
   //Using Chebyshev cubic root, much cleaner:
-  alpha = -2.0 * lhs / 5.0 *
-          (1.0 + 2.0 * cosh(1.0 / 3.0 * acosh(1.0 + 375.0 / (16.0 * lhs * lhs))));
-  x     = l_plus_half / cosh(alpha) / nu;
+  const double alpha = -2.0 * lhs / 5.0 *
+                       (1.0 + 2.0 * cosh(1.0 / 3.0 * acosh(1.0 + 375.0 / (16.0 * lhs * lhs))));
+  double x           = l_plus_half / cosh(alpha) / nu;
   if (K == -1) {
     //%Correct for open case:
     x *= asinh(ldbl / nu) / (ldbl / nu);
@@ -871,7 +721,7 @@ void hyperspherical_get_xmin_from_approx(
     //Correct for closed case if possible
     x *= asin(ldbl / nu) / (ldbl / nu);
   }
-  *xmin = x;
+  return x;
 }
 
 void hyperspherical_bessel_direct_vector(
@@ -883,26 +733,16 @@ void hyperspherical_bessel_direct_vector(
         - turning-point stability (backwards below xfwd, forwards above),
         - maximum l in the closed case (l < beta).
       Phi is row-major: Phi[il*nx + ix]. */
-  int il;
-  int ix;
-  int l;
-  int lmax;
-  int intbeta = 0;
-  double folded_y;
-  double sinK;
-  double cotK;
-  int phisign;
-  int dphisign;
-
   class_test((K != 0) && (K != 1) && (K != -1), "K must be -1, 0, or 1 (got %d)", K);
   class_test(beta <= 0.0, "beta must be positive (got %g)", beta);
 
-  lmax = 0;
-  for (il = 0; il < nl; il++) {
+  int lmax = 0;
+  for (int il = 0; il < nl; il++) {
     class_test(lvec[il] < 0, "l must be non-negative (got %d)", lvec[il]);
     lmax = std::max(lmax, lvec[il]);
   }
 
+  int intbeta = 0;
   if (K == 1) {
     intbeta = static_cast<int>(beta + 0.2);
     class_test(fabs(beta - intbeta) > 1e-6,
@@ -920,10 +760,10 @@ void hyperspherical_bessel_direct_vector(
   // max(lmax,1)+1 (rather than lmax+2/+3) keeps the fill loop below beta in the
   // closed case (lmax = beta-1), avoiding sqrt(beta^2 - l^2) for l >= beta which
   // would be a NaN.
-  int nsqrtK = (lmax >= 1) ? lmax : 1;
+  const int nsqrtK = std::max(lmax, 1);
   std::vector<double> sqrtK(nsqrtK + 1);
   std::vector<double> one_over_sqrtK(nsqrtK + 1);
-  for (l = 0; l <= nsqrtK; l++) {
+  for (int l = 0; l <= nsqrtK; l++) {
     sqrtK[l]          = SqrtK(K, beta, l);
     one_over_sqrtK[l] = 1.0 / sqrtK[l];
   }
@@ -932,8 +772,10 @@ void hyperspherical_bessel_direct_vector(
 
   std::vector<double> PhiL(lmax + 2);
 
-  for (ix = 0; ix < nx; ix++) {
-    folded_y = xvec[ix];
+  for (int ix = 0; ix < nx; ix++) {
+    double folded_y = xvec[ix];
+    int phisign;
+    int dphisign;
     if (K == 1) {
       /* Fold y into [0, pi/2]. The geometric fold is l-independent; the l
          argument to ClosedModY only controls its sign outputs, which are
@@ -941,8 +783,8 @@ void hyperspherical_bessel_direct_vector(
       ClosedModY(0, intbeta, &folded_y, &phisign, &dphisign);
     }
 
-    sinK = SinK(K, folded_y);
-    cotK = CotK(K, folded_y);
+    double sinK = SinK(K, folded_y);
+    double cotK = CotK(K, folded_y);
 
     /* phi_0 alone needs no recurrence, and the backwards one starts from two values. */
     if (lmax > 0 && folded_y < xfwd) {
@@ -970,13 +812,11 @@ void hyperspherical_bessel_direct_vector(
                          PhiL.data());
     }
 
-    for (il = 0; il < nl; il++) {
-      l           = lvec[il];
+    for (int il = 0; il < nl; il++) {
+      const int l = lvec[il];
       double sign = 1.0;
       if (K == 1) {
         double tmp = xvec[ix];
-        phisign    = 1;
-        dphisign   = 1;
         ClosedModY(l, intbeta, &tmp, &phisign, &dphisign);
         sign = phisign;
       }
@@ -1073,11 +913,8 @@ void hyperspherical_Hermite_interpolation(const HyperInterpStruct* pHIS,
     }
     if ((x > right_border) || (x < left_border)) {
       if ((x > next_border) || (x < left_border)) {
-        current_border_idx = (static_cast<int>((x - xmin) / deltax)) + 1;
-        //max operation takes care of case x = xmin,
-        //min operation takes care of case x = xmax.
-        current_border_idx = std::max(1, current_border_idx);
-        current_border_idx = std::min(nx - 1, current_border_idx);
+        //the bounds take care of the cases x = xmin and x = xmax.
+        current_border_idx = std::clamp(static_cast<int>((x - xmin) / deltax) + 1, 1, nx - 1);
         //Calculate left derivatives via the differentiated radial equation:
         ym  = Phi_l[current_border_idx - 1];
         dym = dPhi_l[current_border_idx - 1];

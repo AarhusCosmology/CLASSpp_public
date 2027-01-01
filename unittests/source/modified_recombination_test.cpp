@@ -11,6 +11,7 @@
 
 #include "cosmology.h"
 #include "parser.h"
+#include "test_util.h"
 #include "thermodynamics_module.h"
 
 namespace {
@@ -34,14 +35,10 @@ bool Close(double a, double b, double rel) {
 }
 
 bool Refused(const std::map<std::string, std::string>& extra) {
-  try {
+  return Throws([&]() {
     FileContent fc = Inputs(extra);
     Cosmology cosmo(fc);
-  }
-  catch (const std::exception&) {
-    return true;
-  }
-  return false;
+  });
 }
 
 void FollowsTheFormula(double Delta_z) {

@@ -32,6 +32,7 @@
 
 #include "bbn_nuclides.h"
 #include "bbn_rates.h"
+#include "test_util.h"
 
 namespace {
 
@@ -357,14 +358,7 @@ void test_varying_electron_mass() {
 
   /* At m_e >= Q the neutron is stable, and there is nothing to normalise. */
   for (double bad_ratio : {0.0, -1.0, kDeltaMnpMeV / kElectronMassMeV, 3.0}) {
-    bool threw = false;
-    try {
-      BbnWeakRates bad(kTauN, bad_ratio);
-    }
-    catch (const std::exception&) {
-      threw = true;
-    }
-    assert(threw);
+    assert(Throws([&]() { BbnWeakRates bad(kTauN, bad_ratio); }));
   }
 }
 
@@ -377,25 +371,11 @@ void test_varying_electron_mass() {
  *  constructs the object correctly. */
 void test_construction_guards() {
   for (double bad_tau : {0.0, -1.0, -878.4}) {
-    bool threw = false;
-    try {
-      BbnWeakRates bad(bad_tau);
-    }
-    catch (const std::exception&) {
-      threw = true;
-    }
-    assert(threw);
+    assert(Throws([&]() { BbnWeakRates bad(bad_tau); }));
   }
 
   for (int bad_nodes : {-16, 0, 1, 7}) {
-    bool threw = false;
-    try {
-      BbnWeakRates bad(kTauN, 1.0, bad_nodes);
-    }
-    catch (const std::exception&) {
-      threw = true;
-    }
-    assert(threw);
+    assert(Throws([&]() { BbnWeakRates bad(kTauN, 1.0, bad_nodes); }));
   }
 
   /* The smallest accepted node count must still construct. */

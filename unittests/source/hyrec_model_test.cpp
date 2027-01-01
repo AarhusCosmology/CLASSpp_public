@@ -10,6 +10,7 @@
 
 #include "parser.h"
 #include "precision.h"
+#include "test_util.h"
 
 namespace {
 
@@ -93,14 +94,7 @@ void test_hyrec_path_without_trailing_separator_still_loads() {
 /* A missing data directory must surface as a CLASS exception, never as the
    exit(1) that HYREC-2 would otherwise reach on its own. */
 void test_missing_tables_throw_rather_than_exit() {
-  bool threw = false;
-  try {
-    HyrecModel bad = MakeModel("/nonexistent-hyrec-path/");
-  }
-  catch (const std::exception&) {
-    threw = true;
-  }
-  assert(threw);
+  assert(Throws([&]() { HyrecModel bad = MakeModel("/nonexistent-hyrec-path/"); }));
 }
 
 /* HYREC-2 reports a table it cannot open by printing the whole path into a 128-character
@@ -281,17 +275,12 @@ void test_hyrec_calibration_key() {
     ppr.parse(fc);
     assert(ppr.hyrec_He_rate_correction);
   }
-  bool threw = false;
-  try {
+  assert(Throws([&]() {
     FileContent fc;
     fc.set("hyrec_calibration", "CosmoRec2");
     precision ppr;
     ppr.parse(fc);
-  }
-  catch (const std::exception&) {
-    threw = true;
-  }
-  assert(threw);
+  }));
 }
 
 /* Outside HYREC-2's effective-rate tables the multilevel atom has no data, and

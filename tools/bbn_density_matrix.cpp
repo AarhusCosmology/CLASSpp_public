@@ -322,9 +322,6 @@ class Solver {
     nn_ln_.resize(static_cast<std::size_t>(n_) * n_);
     nn_gp_.resize(static_cast<std::size_t>(n_) * n_);
     nn_lp_.resize(static_cast<std::size_t>(n_) * n_);
-    for (auto& cache : kinematics_) {
-      cache.x = -1.0;
-    }
     if (reheating_) {
       gamma_ = (in.reheating_mev / 0.7) * (in.reheating_mev / 0.7) / kSecond;
     }
@@ -358,22 +355,12 @@ class Solver {
   }
 
   void Initial(double* state) const {
-    double z = 0.0;
-    if (reheating_) {
-      z = 0.03; /* FortEPiaNO's z_in_lr: the photons come from the scalar */
-    }
-    else {
-      z = InitialZ();
-    }
-    for (int m = 0; m < n_; ++m) {
-      double* s = state + kPerNode * m;
-      for (int k = 0; k < kPerNode; ++k) {
-        s[k] = 0.0;
-      }
-      if (!reheating_) {
-        for (int a = 0; a < 3; ++a) {
-          s[a] = FermiDirac(y_[m] / z) / feq_[m];
-        }
+    /* FortEPiaNO's z_in_lr after a reheating: the photons come from the scalar */
+    const double z = reheating_ ? 0.03 : InitialZ();
+    std::ranges::fill_n(state, kPerNode * n_, 0.0);
+    if (!reheating_) {
+      for (int m = 0; m < n_; ++m) {
+        std::ranges::fill_n(state + kPerNode * m, 3, FermiDirac(y_[m] / z) / feq_[m]);
       }
     }
     state[iz_] = z;
@@ -399,14 +386,11 @@ class Solver {
     const double rho_photon = kPi * kPi / 15.0 * z4;
     const double rho_e      = pl.rho * z4 + qed.drho; /* with the QED correction */
     const double rho_nu     = RhoNu();
-    double rho_phi          = 0.0;
-    if (reheating_) {
-      rho_phi = x * std::exp(state[iphi_]);
-    }
-    const double rho_tot = rho_photon + rho_e + rho_nu + rho_phi + OtherRho(x);
-    const double norm    = kOverall / std::sqrt(rho_tot);
-    norm_                = norm;
-    rho_tot_             = rho_tot;
+    const double rho_phi    = reheating_ ? x * std::exp(state[iphi_]) : 0.0;
+    const double rho_tot    = rho_photon + rho_e + rho_nu + rho_phi + OtherRho(x);
+    const double norm       = kOverall / std::sqrt(rho_tot);
+    norm_                   = norm;
+    rho_tot_                = rho_tot;
 
     /* The potentials: charged leptons and the neutrinos themselves. */
     Mat3 potential;
@@ -650,14 +634,14 @@ class Solver {
     return kPi * kPi / 15.0 * z2 * z2 * in_.other_radiation(a_class);
   }
 
-  /** The end of the stage: each flavour's and each mass eigenstate's spectrum, from the
-   *  diagonal of rho and of U^+ rho U, and each eigenstate's N_eff. */
   void KernelCounts(NeutrinoMatricesResult* r) const {
     r->kernels_calculated = kernels_calculated_;
     r->kernels_kept       = kernels_kept_;
     r->kernels_line       = kernels_line_;
   }
 
+  /** The end of the stage: each flavour's and each mass eigenstate's spectrum, from the
+   *  diagonal of rho and of U^+ rho U, and each eigenstate's N_eff. */
   void FinalSpectra(const double* state, NeutrinoMatricesResult* r) {
     Unpack(state);
     const double z      = state[iz_];
@@ -691,10 +675,7 @@ class Solver {
     const double t23 = std::asin(std::sqrt(in_.sin2_theta23));
     /* R^{ij}: cos on ii and jj, sin at (i, j), -sin at (j, i); U = R23 R13 R12. */
     const auto rotation = [](int i, int j, double t) {
-      Mat3 r;
-      for (int k = 0; k < 3; ++k) {
-        r(k, k) = 1.0;
-      }
+      Mat3 r  = Identity3();
       r(i, i) = std::cos(t);
       r(j, j) = std::cos(t);
       r(i, j) = std::sin(t);

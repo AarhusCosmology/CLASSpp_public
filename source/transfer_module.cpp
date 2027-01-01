@@ -52,15 +52,6 @@ TransferModule::~TransferModule() = default;
 void TransferModule::transfer_init() {
   /** Summary: */
 
-  /** - define local variables */
-
-  /* conformal time today */
-  double tau0;
-  /* conformal time at recombination */
-  double tau_rec;
-  /* order of magnitude of the oscillation period of transfer functions */
-  double q_period;
-
   /** - check whether any spectrum in harmonic space (i.e., any \f$C_l\f$'s) is actually requested */
 
   if (!ppt->has_cls) {
@@ -81,16 +72,14 @@ void TransferModule::transfer_init() {
 
   md_size_ = perturbations_module_->md_size_;
 
-  /** - get conformal age / recombination time
-      from background / thermodynamics structures
-      (only place where these structures are used in this module) */
+  /** - get conformal age / recombination time */
 
-  tau0    = background_module_->conformal_age_;
-  tau_rec = thermodynamics_module_->tau_rec_;
+  const double tau0    = background_module_->conformal_age_;
+  const double tau_rec = thermodynamics_module_->tau_rec_;
 
   /** - order of magnitude of the oscillation period of transfer functions */
 
-  q_period = 2. * _PI_ / (tau0 - tau_rec) * thermodynamics_module_->angular_rescaling_;
+  const double q_period = 2. * _PI_ / (tau0 - tau_rec) * thermodynamics_module_->angular_rescaling_;
 
   /** - initialize all indices in the transfers structure and
       allocate all its arrays using transfer_indices_of_transfers() */
@@ -120,17 +109,14 @@ void TransferModule::transfer_init() {
 
   /** - copy sources to a local array sources (in fact, only the pointers are copied, not the data), and eventually apply non-linear corrections to the sources */
 
-  std::vector<std::vector<double*>> sources_storage(md_size_);
+  std::vector<std::vector<const double*>> sources(md_size_);
   std::vector<std::vector<std::vector<double>>> owned_sources(md_size_);
-  transfer_perturbation_copy_sources_and_nl_corrections(sources_storage, owned_sources);
+  transfer_perturbation_copy_sources_and_nl_corrections(sources, owned_sources);
 
   /** - spline all the sources passed by the perturbation module with respect to k (in order to interpolate later at a given value of k) */
 
-  std::vector<std::vector<double*>> sources_spline_storage(md_size_);
-  std::vector<std::vector<std::vector<double>>> spline_owned_storage(md_size_);
-  transfer_perturbation_source_spline(sources_storage,
-                                      sources_spline_storage,
-                                      spline_owned_storage);
+  std::vector<std::vector<std::vector<double>>> sources_spline(md_size_);
+  transfer_perturbation_source_spline(sources, sources_spline);
 
   /** - fit the high-k form of the linear CMB lensing source at each time, to continue it past
       the last perturbation mode in the full-Limber scheme */
@@ -166,13 +152,6 @@ void TransferModule::transfer_init() {
                          l_[l_size_max_ - 1] + 1,
                          ppr->hyper_phi_min_abs);
 
-  std::vector<double**> sources(md_size_);
-  std::vector<double**> sources_spline(md_size_);
-  for (int index_md = 0; index_md < md_size_; ++index_md) {
-    sources[index_md]        = sources_storage[index_md].data();
-    sources_spline[index_md] = sources_spline_storage[index_md].data();
-  }
-
   /** - loop over all wavenumbers (parallelized), in the normal scheme and,
       if needed, in the full Limber scheme */
 
@@ -203,12 +182,7 @@ void TransferModule::transfer_init() {
         transfer_update_HIS(&ptw, index_q, tau0);
       }
 
-      transfer_compute_for_each_q(index_q,
-                                  tau_rec,
-                                  sources.data(),
-                                  sources_spline.data(),
-                                  &ptw,
-                                  use_full_limber);
+      transfer_compute_for_each_q(index_q, tau_rec, sources, sources_spline, &ptw, use_full_limber);
     }
   };
 
@@ -240,29 +214,21 @@ void TransferModule::transfer_init() {
 void TransferModule::transfer_indices_of_transfers(double q_period, double K, int sgnK) {
   /** Summary: */
 
-  /** - define local variables */
-
-  int index_md;
-  int index_tt;
-  int index_tt_common;
-
   /** - define indices for transfer types */
 
   tt_size_.resize(md_size_);
 
   /** - type indices common to scalars and tensors */
 
-  index_tt = 0;
+  int index_tt_common = 0;
 
-  class_define_index(index_tt_t_, ppt->has_cl_cmb_temperature, index_tt, 1);
-  class_define_index(index_tt_e_, ppt->has_cl_cmb_polarization, index_tt, 1);
-
-  index_tt_common = index_tt;
+  class_define_index(index_tt_t_, ppt->has_cl_cmb_temperature, index_tt_common, 1);
+  class_define_index(index_tt_e_, ppt->has_cl_cmb_polarization, index_tt_common, 1);
 
   /** - type indices for scalars */
 
   if (ppt->has_scalars) {
-    index_tt = index_tt_common;
+    int index_tt = index_tt_common;
 
     class_define_index(index_tt_lcmb_, ppt->has_cl_cmb_lensing_potential, index_tt, 1);
     class_define_index(index_tt_density_, ppt->has_nc_density, index_tt, ppt->selection_num);
@@ -286,7 +252,7 @@ void TransferModule::transfer_indices_of_transfers(double q_period, double K, in
   /** - type indices for vectors */
 
   if (ppt->has_vectors) {
-    index_tt = index_tt_common;
+    int index_tt = index_tt_common;
 
     class_define_index(index_tt_vector_b_, ppt->has_cl_cmb_polarization, index_tt, 1);
 
@@ -296,7 +262,7 @@ void TransferModule::transfer_indices_of_transfers(double q_period, double K, in
   /** - type indices for tensors */
 
   if (ppt->has_tensors) {
-    index_tt = index_tt_common;
+    int index_tt = index_tt_common;
 
     class_define_index(index_tt_b_, ppt->has_cl_cmb_polarization, index_tt, 1);
 
@@ -313,7 +279,7 @@ void TransferModule::transfer_indices_of_transfers(double q_period, double K, in
 
   l_size_tt_.resize(md_size_);
 
-  for (index_md = 0; index_md < md_size_; index_md++) {
+  for (int index_md = 0; index_md < md_size_; index_md++) {
     l_size_tt_[index_md].resize(tt_size_[index_md]);
   }
 
@@ -340,7 +306,7 @@ void TransferModule::transfer_indices_of_transfers(double q_period, double K, in
 
   /** - loop over modes (scalar, etc). For each mode: */
 
-  for (index_md = 0; index_md < md_size_; index_md++) {
+  for (int index_md = 0; index_md < md_size_; index_md++) {
     /** - allocate arrays of transfer functions, (transfer_[index_md])[index_ic][index_tt][index_l][index_k] */
     transfer_[index_md].resize(perturbations_module_->ic_size_[index_md] * tt_size_[index_md] *
                                l_size_[index_md] * q_size_);
@@ -355,7 +321,7 @@ void TransferModule::transfer_indices_of_transfers(double q_period, double K, in
 }
 
 void TransferModule::transfer_perturbation_copy_sources_and_nl_corrections(
-    std::vector<std::vector<double*>>& sources,
+    std::vector<std::vector<const double*>>& sources,
     std::vector<std::vector<std::vector<double>>>& owned_sources) {
   const PerturbationsModule& perturbations = *perturbations_module_;
 
@@ -391,11 +357,7 @@ void TransferModule::transfer_perturbation_copy_sources_and_nl_corrections(
           sources[index_md][index] = corrected.data();
         }
         else {
-          // The table mixes writable local copies (nonlinear case above) with
-          // module-owned tables used read-only; the cast is confined here.
-          sources[index_md][index] =
-              const_cast<double*>(  // NOLINT(cppcoreguidelines-pro-type-const-cast)
-                  linear_sources.data());
+          sources[index_md][index] = linear_sources.data();
         }
       }
     }
@@ -403,35 +365,20 @@ void TransferModule::transfer_perturbation_copy_sources_and_nl_corrections(
 }
 
 void TransferModule::transfer_perturbation_source_spline(
-    const std::vector<std::vector<double*>>& sources,
-    std::vector<std::vector<double*>>& sources_spline_ptrs,
-    std::vector<std::vector<std::vector<double>>>& sources_spline_storage) {
+    const std::vector<std::vector<const double*>>& sources,
+    std::vector<std::vector<std::vector<double>>>& sources_spline) {
+  const PerturbationsModule& perturbations = *perturbations_module_;
+
   for (int index_md = 0; index_md < md_size_; index_md++) {
-    sources_spline_ptrs[index_md].resize(perturbations_module_->ic_size_[index_md] *
-                                         perturbations_module_->tp_size_[index_md]);
-    sources_spline_storage[index_md].resize(perturbations_module_->ic_size_[index_md] *
-                                            perturbations_module_->tp_size_[index_md]);
-
-    for (int index_ic = 0; index_ic < perturbations_module_->ic_size_[index_md]; index_ic++) {
-      for (int index_tp = 0; index_tp < perturbations_module_->tp_size_[index_md]; index_tp++) {
-        sources_spline_storage[index_md][index_ic * perturbations_module_->tp_size_[index_md] +
-                                         index_tp]
-            .resize(perturbations_module_->k_size_[index_md] * perturbations_module_->tau_size_);
-        sources_spline_ptrs[index_md][index_ic * perturbations_module_->tp_size_[index_md] +
-                                      index_tp] =
-            sources_spline_storage[index_md]
-                                  [index_ic * perturbations_module_->tp_size_[index_md] + index_tp]
-                                      .data();
-
-        array_spline_table_columns(
-            perturbations_module_->k_[index_md].data(),
-            perturbations_module_->k_size_[index_md],
-            sources[index_md][index_ic * perturbations_module_->tp_size_[index_md] + index_tp],
-            perturbations_module_->tau_size_,
-            sources_spline_ptrs[index_md]
-                               [index_ic * perturbations_module_->tp_size_[index_md] + index_tp],
-            _SPLINE_EST_DERIV_);
-      }
+    for (const double* source : sources[index_md]) {
+      std::vector<double>& spline = sources_spline[index_md].emplace_back(
+          perturbations.k_size_[index_md] * perturbations.tau_size_);
+      array_spline_table_columns(perturbations.k_[index_md].data(),
+                                 perturbations.k_size_[index_md],
+                                 source,
+                                 perturbations.tau_size_,
+                                 spline.data(),
+                                 _SPLINE_EST_DERIV_);
     }
   }
 }
@@ -441,10 +388,9 @@ void TransferModule::transfer_perturbation_source_spline(
  */
 
 void TransferModule::transfer_get_l_list() {
-  int index_l;
-  int l_max = 0;
-  int increment;
   /** Summary: */
+
+  int l_max = 0;
 
   /* check that largests need value of l_max */
 
@@ -475,19 +421,18 @@ void TransferModule::transfer_get_l_list() {
 
   l_.clear();
   l_.push_back(2);
-  increment = std::max(static_cast<int>(
-                           l_.back() *
-                           (pow(ppr->l_logstep, thermodynamics_module_->angular_rescaling_) - 1.)),
-                       1);
+  auto logarithmic_step = [&]() {
+    return std::max(static_cast<int>(
+                        l_.back() *
+                        (pow(ppr->l_logstep, thermodynamics_module_->angular_rescaling_) - 1.)),
+                    1);
+  };
+  int increment = logarithmic_step();
 
   while (((l_.back() + increment) < l_max) &&
          (increment < ppr->l_linstep * thermodynamics_module_->angular_rescaling_)) {
     l_.push_back(l_.back() + increment);
-    increment =
-        std::max(static_cast<int>(
-                     l_.back() *
-                     (pow(ppr->l_logstep, thermodynamics_module_->angular_rescaling_) - 1.)),
-                 1);
+    increment = logarithmic_step();
   }
 
   /** - when the logarithmic step becomes larger than some linear step,
@@ -518,7 +463,8 @@ void TransferModule::transfer_get_l_list() {
     l_size_[index_md] = 0;
 
     for (int index_tt = 0; index_tt < tt_size_[index_md]; index_tt++) {
-      l_max = types_[index_md][index_tt].l_max;
+      TransferType& type = types_[index_md][index_tt];
+      l_max              = type.l_max;
 
       class_test(l_max > l_[l_size_max_ - 1],
                  "For mode %d, type %d, asked for l_max=%d greater than in Bessel table where "
@@ -529,17 +475,16 @@ void TransferModule::transfer_get_l_list() {
                  l_[l_size_max_ - 1]);
 
       /* up to l_max, and two more points where there are any */
-      index_l = static_cast<int>(std::ranges::lower_bound(l_, l_max) - l_.begin());
+      const int index_l = static_cast<int>(std::ranges::lower_bound(l_, l_max) - l_.begin());
       l_size_tt_[index_md][index_tt] = std::min(index_l + 3, l_size_max_);
 
       l_size_[index_md] = std::max(l_size_[index_md], l_size_tt_[index_md][index_tt]);
 
       /* the margin of each part of the type at each multipole */
-      TransferType& type = types_[index_md][index_tt];
       type.delta_k_neglect.assign(type.parts.size(), std::vector<double>(l_size_max_));
       type.late_source_cut = true;
       for (auto [part, delta_k_neglect] : std::views::zip(type.parts, type.delta_k_neglect)) {
-        for (index_l = 0; index_l < l_size_max_; index_l++) {
+        for (int index_l = 0; index_l < l_size_max_; index_l++) {
           const double l           = static_cast<double>(l_[index_l]);
           delta_k_neglect[index_l] = (part.l_half_neglect > 0.)
                                          ? part.delta_k_neglect *
@@ -585,25 +530,12 @@ double TransferModule::transfer_get_q_max(const std::vector<int>& k_size,
  */
 
 void TransferModule::transfer_get_q_list(double q_period, double K, int sgnK) {
-  int index_q;
-  double q;
   double q_min = 0.;
-  double q_step;
-  int nu;
-  int nu_min;
-  int nu_proposed;
-  double q_approximation;
-  double last_step = 0.;
-  int last_index   = 0;
-  double q_logstep_spline;
-  double q_logstep_trapzd;
 
   /* first value in flat case*/
 
   if (sgnK == 0) {
     q_min = perturbations_module_->k_min_;
-
-    K = 0;
   }
 
   /* first value in open case*/
@@ -615,28 +547,30 @@ void TransferModule::transfer_get_q_list(double q_period, double K, int sgnK) {
   /* first value in closed case*/
 
   else if (sgnK == 1) {
-    nu_min = 3;
-    q_min  = nu_min * sqrt(K);
+    q_min = 3 * sqrt(K);
   }
 
   const double q_max = transfer_get_q_max(perturbations_module_->k_size_cl_, K, sgnK);
 
   /* adjust the parameter governing the log step size to curvature */
 
-  q_logstep_spline = ppr->q_logstep_spline /
-                     pow(thermodynamics_module_->angular_rescaling_, ppr->q_logstep_open);
-  q_logstep_trapzd = ppr->q_logstep_trapzd;
+  const double q_logstep_spline =
+      ppr->q_logstep_spline / pow(thermodynamics_module_->angular_rescaling_, ppr->q_logstep_open);
 
   /* assign the first value before starting the loop */
 
   q_.clear();
   q_.push_back(q_min);
-  nu = 3;
+  int nu           = 3;
+  double last_step = 0.;
+  int last_index   = 0;
 
   /* loop over the values */
 
   while (q_.back() < q_max) {
-    index_q = static_cast<int>(q_.size());
+    const int index_q   = static_cast<int>(q_.size());
+    const double q_last = q_.back();
+    double q;
 
     /* cap at 2^25 (~3*10^7) values so that pathological precision
        parameters fail cleanly instead of sampling forever */
@@ -653,8 +587,8 @@ void TransferModule::transfer_get_q_list(double q_period, double K, int sgnK) {
        */
 
     if (sgnK <= 0) {
-      q = q_[index_q - 1] + q_period * ppr->q_linstep * q_[index_q - 1] /
-                                (q_[index_q - 1] + ppr->q_linstep / q_logstep_spline);
+      q = q_last +
+          q_period * ppr->q_linstep * q_last / (q_last + ppr->q_linstep / q_logstep_spline);
     }
 
     /* step size formula in closed case. Same thing excepted that:
@@ -671,33 +605,26 @@ void TransferModule::transfer_get_q_list(double q_period, double K, int sgnK) {
 
     else {
       if (nu < static_cast<int>(ppr->hyper_flat_approximation_nu)) {
-        q = q_[index_q - 1] + q_period * ppr->q_linstep * q_[index_q - 1] /
-                                  (q_[index_q - 1] + ppr->q_linstep / q_logstep_trapzd);
+        q = q_last +
+            q_period * ppr->q_linstep * q_last / (q_last + ppr->q_linstep / ppr->q_logstep_trapzd);
 
-        nu_proposed = static_cast<int>(q / sqrt(K));
-        if (nu_proposed <= nu + 1) {
-          nu = nu + 1;
-        }
-        else {
-          nu = nu_proposed;
-        }
-
+        nu         = std::max(nu + 1, static_cast<int>(q / sqrt(K)));
         q          = nu * sqrt(K);
-        last_step  = q - q_[index_q - 1];
+        last_step  = q - q_last;
         last_index = index_q + 1;
       }
       else {
-        q_step = q_period * ppr->q_linstep * q_[index_q - 1] /
-                 (q_[index_q - 1] + ppr->q_linstep / q_logstep_spline);
+        const double q_step = q_period * ppr->q_linstep * q_last /
+                              (q_last + ppr->q_linstep / q_logstep_spline);
 
         if (index_q - last_index < static_cast<int>(ppr->q_numstep_transition)) {
-          q = q_[index_q - 1] +
+          q = q_last +
               (1 - static_cast<double>(index_q - last_index) / ppr->q_numstep_transition) *
                   last_step +
               static_cast<double>(index_q - last_index) / ppr->q_numstep_transition * q_step;
         }
         else {
-          q = q_[index_q - 1] + q_step;
+          q = q_last + q_step;
         }
       }
     }
@@ -719,7 +646,7 @@ void TransferModule::transfer_get_q_list(double q_period, double K, int sgnK) {
      approximation will start being used */
 
   if (sgnK != 0) {
-    q_approximation = ppr->hyper_flat_approximation_nu * sqrt(sgnK * K);
+    const double q_approximation = ppr->hyper_flat_approximation_nu * sqrt(sgnK * K);
     if (q_approximation < q_[q_size_ - 1]) {
       index_q_flat_approximation_ = static_cast<int>(std::ranges::upper_bound(q_, q_approximation) -
                                                      q_.begin());
@@ -823,8 +750,6 @@ void TransferModule::transfer_get_q_limber_list(double K, int sgnK) {
  */
 
 void TransferModule::transfer_get_k_list(double K) {
-  double m = 0.;
-
   /* If the first k is below that of the perturbation module at the level of rounding, adjust it to
      avoid interpolation errors */
   auto adjust_first_k = [&](std::vector<double>& k, int index_md, const char* list) {
@@ -858,15 +783,7 @@ void TransferModule::transfer_get_k_list(double K) {
       k_limber_[index_md].resize(q_size_limber_);
     }
 
-    if (_scalarsEXT_) {
-      m = 0.;
-    }
-    if (_vectorsEXT_) {
-      m = 1.;
-    }
-    if (_tensorsEXT_) {
-      m = 2.;
-    }
+    const double m = _tensorsEXT_ ? 2. : (_vectorsEXT_ ? 1. : 0.);
 
     for (int index_q = 0; index_q < q_size_; index_q++) {
       k_[index_md][index_q] = sqrt(q_[index_q] * q_[index_q] - K * (m + 1.));
@@ -923,49 +840,40 @@ void TransferModule::transfer_type_properties() {
     for (int index_tt = 0; index_tt < tt_size_[index_md]; index_tt++) {
       TransferType& type = types_[index_md][index_tt];
 
-      /* is index_tt one of the nbin types starting at index_first? Then set its term and bin. */
-      auto in_bins = [&](int index_first, bool flag, TransferTerm term) {
-        if (flag && (index_tt >= index_first) && (index_tt < index_first + nbin)) {
+      /* is index_tt one of the nbin types starting at index_first (-1 if there are none)? Then set
+         its term and bin. */
+      auto in_bins = [&](int index_first, TransferTerm term) {
+        if ((index_first >= 0) && (index_tt >= index_first) && (index_tt < index_first + nbin)) {
           type.term = term;
           type.bin  = index_tt - index_first;
         }
       };
 
+      if (index_tt == index_tt_t_) {
+        type.term = TransferTerm::cmb_t;
+      }
+      if (index_tt == index_tt_e_) {
+        type.term = TransferTerm::cmb_e;
+      }
+      if ((_vectorsEXT_ && (index_tt == index_tt_vector_b_)) ||
+          (_tensorsEXT_ && (index_tt == index_tt_b_))) {
+        type.term = TransferTerm::cmb_b;
+      }
       if (_scalarsEXT_) {
-        if (ppt->has_cl_cmb_temperature && (index_tt == index_tt_t_)) {
-          type.term = TransferTerm::cmb_t;
-        }
-        if (ppt->has_cl_cmb_polarization && (index_tt == index_tt_e_)) {
-          type.term = TransferTerm::cmb_e;
-        }
-        if (ppt->has_cl_cmb_lensing_potential && (index_tt == index_tt_lcmb_)) {
+        if (index_tt == index_tt_lcmb_) {
           type.term = TransferTerm::cmb_lensing;
         }
-        in_bins(index_tt_density_, ppt->has_nc_density, TransferTerm::nc_density);
-        in_bins(index_tt_rsd_, ppt->has_nc_rsd, TransferTerm::nc_rsd);
-        in_bins(index_tt_d0_, ppt->has_nc_rsd, TransferTerm::nc_d0);
-        in_bins(index_tt_d1_, ppt->has_nc_rsd, TransferTerm::nc_d1);
-        in_bins(index_tt_nc_g1_, ppt->has_nc_gr, TransferTerm::nc_g1);
-        in_bins(index_tt_nc_g2_, ppt->has_nc_gr, TransferTerm::nc_g2);
-        in_bins(index_tt_nc_g3_, ppt->has_nc_gr, TransferTerm::nc_g3);
-        in_bins(index_tt_nc_lens_, ppt->has_nc_lens, TransferTerm::nc_lens);
-        in_bins(index_tt_nc_g4_, ppt->has_nc_gr, TransferTerm::nc_g4);
-        in_bins(index_tt_nc_g5_, ppt->has_nc_gr, TransferTerm::nc_g5);
-        in_bins(index_tt_lensing_, ppt->has_cl_lensing_potential, TransferTerm::galaxy_lensing);
-      }
-      else {
-        if (ppt->has_cl_cmb_temperature && (index_tt == index_tt_t_)) {
-          type.term = TransferTerm::cmb_t;
-        }
-        if (ppt->has_cl_cmb_polarization) {
-          if (index_tt == index_tt_e_) {
-            type.term = TransferTerm::cmb_e;
-          }
-          if ((_vectorsEXT_ && (index_tt == index_tt_vector_b_)) ||
-              (_tensorsEXT_ && (index_tt == index_tt_b_))) {
-            type.term = TransferTerm::cmb_b;
-          }
-        }
+        in_bins(index_tt_density_, TransferTerm::nc_density);
+        in_bins(index_tt_rsd_, TransferTerm::nc_rsd);
+        in_bins(index_tt_d0_, TransferTerm::nc_d0);
+        in_bins(index_tt_d1_, TransferTerm::nc_d1);
+        in_bins(index_tt_nc_g1_, TransferTerm::nc_g1);
+        in_bins(index_tt_nc_g2_, TransferTerm::nc_g2);
+        in_bins(index_tt_nc_g3_, TransferTerm::nc_g3);
+        in_bins(index_tt_nc_lens_, TransferTerm::nc_lens);
+        in_bins(index_tt_nc_g4_, TransferTerm::nc_g4);
+        in_bins(index_tt_nc_g5_, TransferTerm::nc_g5);
+        in_bins(index_tt_lensing_, TransferTerm::galaxy_lensing);
       }
 
       /* the transfer function can be neglected for l < (q-delta_k_neglect(l)) r_a(tau_rec) */
@@ -1036,7 +944,7 @@ void TransferModule::transfer_type_properties() {
             type.full_limber = do_lcmb_full_limber_;
             break;
           /* use here delta_cb rather than delta_m if density number counts calculated only for cold dark matter + baryon */
-          /* (this important comment is referenced in a WARNING message in perturbations.c) */
+          /* (this important comment is referenced in a WARNING message in perturbations_module.cpp) */
           case TransferTerm::nc_density:
             lss(pt->index_tp_delta_m_, SCALAR_TEMPERATURE_0, selection, 0., nc_local);
             break;
@@ -1168,12 +1076,28 @@ void TransferModule::transfer_selection_times() {
     }
 
     /* lower edge of time interval, higher edge, and central value */
-    background_module_->background_tau_of_z(z_high, &selection_tau_min_[bin]);
-    background_module_->background_tau_of_z(z_low, &selection_tau_max_[bin]);
-    background_module_->background_tau_of_z(std::max(ppt->selection_mean[bin], 0.),
-                                            &selection_tau_mean_[bin]);
+    selection_tau_min_[bin]  = background_module_->background_tau_of_z(z_high);
+    selection_tau_max_[bin]  = background_module_->background_tau_of_z(z_low);
+    selection_tau_mean_[bin] = background_module_->background_tau_of_z(
+        std::max(ppt->selection_mean[bin], 0.));
   }
 }
+
+namespace {
+
+/** The values of (tau0-tau) at tau_size >= 2 evenly spaced times from tau_min to tau_max. */
+std::vector<double> EvenlySpacedTimes(double tau0, double tau_min, double tau_max, int tau_size) {
+  std::vector<double> tau0_minus_tau(tau_size);
+  for (int index_tau = 0; index_tau < tau_size - 1; index_tau++) {
+    tau0_minus_tau[index_tau] = tau0 - tau_min -
+                                (static_cast<double>(index_tau)) /
+                                    (static_cast<double>(tau_size) - 1.) * (tau_max - tau_min);
+  }
+  tau0_minus_tau.back() = tau0 - tau_max;
+  return tau0_minus_tau;
+}
+
+}  // namespace
 
 /**
  * Define once for all the time sampling of the line-of-sight integral of
@@ -1335,13 +1259,7 @@ void TransferModule::transfer_time_samplings(double tau_rec) {
             t0mt.push_back(tau0 - spec.tau_min);
           }
           else {
-            for (int index_tau = 0; index_tau < spec.tau_size - 1; index_tau++) {
-              t0mt.push_back(tau0 - spec.tau_min -
-                             (static_cast<double>(index_tau)) /
-                                 (static_cast<double>(spec.tau_size) - 1.) *
-                                 (spec.tau_max - spec.tau_min));
-            }
-            t0mt.push_back(tau0 - spec.tau_max);
+            t0mt = EvenlySpacedTimes(tau0, spec.tau_min, spec.tau_max, spec.tau_size);
           }
           break;
 
@@ -1355,8 +1273,7 @@ void TransferModule::transfer_time_samplings(double tau_rec) {
       if (spec.kind != TransferSampling::from_perturbations) {
         for (const double tau0_minus_tau : t0mt) {
           const double tau = tau0 - tau0_minus_tau;
-          int inf;
-          array_search_bisect(tau_size_pt, tau_pt.data(), tau, &inf);
+          const int inf    = array_search_bisect(tau_size_pt, tau_pt.data(), tau);
           sampling.index_tau_pt.push_back(inf);
           sampling.weight_tau_pt.push_back((tau - tau_pt[inf]) / (tau_pt[inf + 1] - tau_pt[inf]));
         }
@@ -1483,12 +1400,13 @@ std::vector<double> TransferModule::transfer_logarithmic_sampling(double tau_min
  * @param use_full_limber     Input: whether index_q refers to the full-Limber grid q_limber_
  */
 
-void TransferModule::transfer_compute_for_each_q(int index_q,
-                                                 double tau_rec,
-                                                 double** const* pert_sources,
-                                                 double** const* pert_sources_spline,
-                                                 struct transfer_workspace* ptw,
-                                                 bool use_full_limber) {
+void TransferModule::transfer_compute_for_each_q(
+    int index_q,
+    double tau_rec,
+    const std::vector<std::vector<const double*>>& pert_sources,
+    const std::vector<std::vector<std::vector<double>>>& pert_sources_spline,
+    struct transfer_workspace* ptw,
+    bool use_full_limber) {
   const double ra_rec = (background_module_->conformal_age_ - tau_rec) *
                         thermodynamics_module_->angular_rescaling_;
 
@@ -1547,7 +1465,7 @@ void TransferModule::transfer_compute_for_each_q(int index_q,
             transfer_interpolate_sources(k,
                                          index_md,
                                          pert_sources[index_md][index_source],
-                                         pert_sources_spline[index_md][index_source],
+                                         pert_sources_spline[index_md][index_source].data(),
                                          ptw->interpolated_sources[index_source].data());
           }
           ptw->is_interpolated[index_source] = 1;
@@ -1587,12 +1505,7 @@ void TransferModule::transfer_compute_for_each_q(int index_q,
                                       tau_size - early_size);
           std::ranges::fill(ptw->is_projected, 0);
         }
-        if (ptw->sgnK == 0) {
-          q_max_bessel = bessel_x_max_ / tau0_minus_tau[0];
-        }
-        else {
-          q_max_bessel = q_[q_size_ - 1];
-        }
+        q_max_bessel = (ptw->sgnK == 0) ? bessel_x_max_ / tau0_minus_tau[0] : q_[q_size_ - 1];
       }
 
       /* transfer sources W(tau) S(k,tau) (k/k_pivot)^k_power of the types using this sampling */
@@ -1710,21 +1623,16 @@ void TransferModule::transfer_compute_for_each_q(int index_q,
                 }
                 const radial_function_type radial_type = type.parts[index_part].radial_type;
                 const double* source = transfer_source_of_part(ptw, index_n, index_part);
-                double contribution  = 0.;
-                if (ptw->method[index_n] == TransferMethod::limber) {
-                  transfer_limber(ptw, l, q, radial_type, tau0_minus_tau, source, &contribution);
-                }
-                else {
-                  transfer_integrate(ptw,
-                                     index_l,
-                                     k,
-                                     radial_type,
-                                     sampling,
-                                     source,
-                                     ptw->index_tau_max[index_n],
-                                     &contribution);
-                }
-                transfer_function += contribution;
+                transfer_function +=
+                    (ptw->method[index_n] == TransferMethod::limber)
+                        ? transfer_limber(ptw, l, q, radial_type, tau0_minus_tau, source)
+                        : transfer_integrate(ptw,
+                                             index_l,
+                                             k,
+                                             radial_type,
+                                             sampling,
+                                             source,
+                                             ptw->index_tau_max[index_n]);
               }
             }
 
@@ -1754,11 +1662,10 @@ void TransferModule::transfer_radial_coordinates(struct transfer_workspace* ptw,
                                                  const double* tau0_minus_tau,
                                                  int tau_size,
                                                  double k) {
-  double sqrt_absK = 0.;
+  const double sqrt_absK = sqrt(ptw->sgnK * ptw->K);
 
   switch (ptw->sgnK) {
     case 1:
-      sqrt_absK = sqrt(ptw->K);
       for (int index_tau = 0; index_tau < tau_size; index_tau++) {
         ptw->chi[index_tau]     = sqrt_absK * tau0_minus_tau[index_tau];
         ptw->cscKgen[index_tau] = sqrt_absK / k / sin(ptw->chi[index_tau]);
@@ -1773,7 +1680,6 @@ void TransferModule::transfer_radial_coordinates(struct transfer_workspace* ptw,
       }
       break;
     case -1:
-      sqrt_absK = sqrt(-ptw->K);
       for (int index_tau = 0; index_tau < tau_size; index_tau++) {
         ptw->chi[index_tau]     = sqrt_absK * tau0_minus_tau[index_tau];
         ptw->cscKgen[index_tau] = sqrt_absK / k / sinh(ptw->chi[index_tau]);
@@ -1863,49 +1769,29 @@ void TransferModule::transfer_interpolate_sources(
     double*
         interpolated_sources /* array with argument interpolated_sources[index_tau] (must be allocated) */
 ) {
-  /** Summary: */
-
-  /** - define local variables */
-
-  /* index running on k values in the original source array */
-  int index_k;
-
-  /* index running on time */
-  int index_tau;
-
-  /* variables used for spline interpolation algorithm */
-  double h;
-  double a;
-  double b;
+  const std::vector<double>& k_pt = perturbations_module_->k_[index_md];
+  const int k_size                = perturbations_module_->k_size_[index_md];
 
   /** - interpolate at each k value using the usual
       spline interpolation algorithm. */
 
-  index_k = 0;
-  h       = perturbations_module_->k_[index_md][index_k + 1] -
-            perturbations_module_->k_[index_md][index_k];
-
-  while (((index_k + 1) < perturbations_module_->k_size_[index_md]) &&
-         (perturbations_module_->k_[index_md][index_k + 1] < k)) {
+  int index_k = 0;
+  while (((index_k + 2) < k_size) && (k_pt[index_k + 1] < k)) {
     index_k++;
-    h = perturbations_module_->k_[index_md][index_k + 1] -
-        perturbations_module_->k_[index_md][index_k];
   }
 
+  const double h = k_pt[index_k + 1] - k_pt[index_k];
   class_test(h == 0., "stop to avoid division by zero");
 
-  b = (k - perturbations_module_->k_[index_md][index_k]) / h;
-  a = 1. - b;
+  const double b = (k - k_pt[index_k]) / h;
+  const double a = 1. - b;
 
-  for (index_tau = 0; index_tau < perturbations_module_->tau_size_; index_tau++) {
-    interpolated_sources[index_tau] =
-        a * pert_source[index_tau * perturbations_module_->k_size_[index_md] + index_k] +
-        b * pert_source[index_tau * perturbations_module_->k_size_[index_md] + index_k + 1] +
-        ((a * a * a - a) *
-             pert_source_spline[index_tau * perturbations_module_->k_size_[index_md] + index_k] +
-         (b * b * b - b) * pert_source_spline[index_tau * perturbations_module_->k_size_[index_md] +
-                                              index_k + 1]) *
-            h * h / 6.0;
+  for (int index_tau = 0; index_tau < perturbations_module_->tau_size_; index_tau++) {
+    const double* source            = pert_source + index_tau * k_size + index_k;
+    const double* spline            = pert_source_spline + index_tau * k_size + index_k;
+    interpolated_sources[index_tau] = a * source[0] + b * source[1] +
+                                      ((a * a * a - a) * spline[0] + (b * b * b - b) * spline[1]) *
+                                          h * h / 6.0;
   }
 }
 
@@ -1954,20 +1840,16 @@ void TransferModule::transfer_sources(const double* interpolated_sources,
  *
  * @param bin                   Input: redshift bin number
  * @param z                     Input: one value of redshift
- * @param selection             Output: pointer to selection function
+ * @return the selection function
  */
 
-void TransferModule::transfer_selection_function(int bin, double z, double* selection) {
-  double x;
-  double dNdz;
-  double dln_dNdz_dz;
+double TransferModule::transfer_selection_function(int bin, double z) const {
+  double selection;
   int last_index;
 
   /* trivial dirac case */
   if (ppt->selection == dirac) {
-    *selection = 1.;
-
-    return;
+    return 1.;
   }
 
   /* tabulated case: spline interpolation of the selection function of the bin, set to zero
@@ -1975,35 +1857,31 @@ void TransferModule::transfer_selection_function(int bin, double z, double* sele
   if (ppt->selection == tabulated) {
     const std::vector<double>& z_file = ptr->selection_file_z;
     if ((z < z_file.front()) || (z > z_file.back())) {
-      *selection = 0.;
+      return 0.;
     }
-    else {
-      array_interpolate_spline(z_file.data(),
-                               static_cast<int>(z_file.size()),
-                               ptr->selection_file_dNdz[bin].data(),
-                               selection_file_ddNdz_[bin].data(),
-                               1,
-                               z,
-                               &last_index,
-                               selection,
-                               1);
-      *selection = std::max(*selection, 0.);
-    }
-
-    return;
+    array_interpolate_spline(z_file.data(),
+                             static_cast<int>(z_file.size()),
+                             ptr->selection_file_dNdz[bin].data(),
+                             selection_file_ddNdz_[bin].data(),
+                             1,
+                             z,
+                             &last_index,
+                             &selection,
+                             1);
+    return std::max(selection, 0.);
   }
 
   /* difference between z and the bin center (we can take the absolute
      value as long as all selection functions are symmetric around
      x=0) */
-  x = fabs(z - ppt->selection_mean[bin]);
+  const double x = fabs(z - ppt->selection_mean[bin]);
 
   /* gaussian case (the function is anyway normalized later
      automatically, but could not resist to normalize it already
      here) */
   if (ppt->selection == gaussian) {
-    *selection = exp(-0.5 * pow(x / ppt->selection_width[bin], 2)) / ppt->selection_width[bin] /
-                 sqrt(2. * _PI_);
+    selection = exp(-0.5 * pow(x / ppt->selection_width[bin], 2)) / ppt->selection_width[bin] /
+                sqrt(2. * _PI_);
   }
 
   /* top-hat case, with smoothed edges. The problem with sharp edges
@@ -2022,9 +1900,9 @@ void TransferModule::transfer_selection_function(int bin, double z, double* sele
        one around x=0, with tanh step centered on x=width, of width
        delta x = 0.1*width
     */
-    *selection = (1. - tanh((x - ppt->selection_width[bin]) /
-                            (ppr->selection_tophat_edge * ppt->selection_width[bin]))) /
-                 2.;
+    selection = (1. - tanh((x - ppt->selection_width[bin]) /
+                           (ppr->selection_tophat_edge * ppt->selection_width[bin]))) /
+                2.;
   }
 
   else {
@@ -2032,44 +1910,43 @@ void TransferModule::transfer_selection_function(int bin, double z, double* sele
   }
 
   /* the global selection function, multiplying that of each bin */
-  if ((ptr->has_nz_file) || (ptr->has_nz_analytic)) {
-    if (ptr->has_nz_file) {
-      const double z_min = std::min(nz_z_.front(), nz_z_.back());
-      const double z_max = std::max(nz_z_.front(), nz_z_.back());
-      class_test((z < z_min) || (z > z_max),
-                 "Your input file for the selection function only covers the redshift range [%f "
-                 ": %f]. However, your input for the selection function requires z=%f",
-                 z_min,
-                 z_max,
-                 z);
+  if (ptr->has_nz_file) {
+    const double z_min = std::min(nz_z_.front(), nz_z_.back());
+    const double z_max = std::max(nz_z_.front(), nz_z_.back());
+    class_test((z < z_min) || (z > z_max),
+               "Your input file for the selection function only covers the redshift range [%f "
+               ": %f]. However, your input for the selection function requires z=%f",
+               z_min,
+               z_max,
+               z);
 
-      array_interpolate_spline(nz_z_.data(),
-                               nz_size_,
-                               nz_nz_.data(),
-                               nz_ddnz_.data(),
-                               1,
-                               z,
-                               &last_index,
-                               &dNdz,
-                               1);
-    }
-    else {
-      transfer_dNdz_analytic(z, &dNdz, &dln_dNdz_dz);
-    }
-
-    *selection *= dNdz;
+    double dNdz;
+    array_interpolate_spline(nz_z_.data(),
+                             static_cast<int>(nz_z_.size()),
+                             nz_nz_.data(),
+                             nz_ddnz_.data(),
+                             1,
+                             z,
+                             &last_index,
+                             &dNdz,
+                             1);
+    selection *= dNdz;
   }
+  else if (ptr->has_nz_analytic) {
+    selection *= transfer_dNdz_analytic(z).dNdz;
+  }
+
+  return selection;
 }
 
 /**
  * Analytic form for dNdz distribution, from arXiv:1004.4640
  *
  * @param z            Input: redshift
- * @param dNdz         Output: density per redshift, dN/dZ
- * @param dln_dNdz_dz  Output: dln(dN/dz)/dz, used optionally for the source evolution
+ * @return the density per redshift dN/dz, and dln(dN/dz)/dz, used optionally for the source evolution
  */
 
-void TransferModule::transfer_dNdz_analytic(double z, double* dNdz, double* dln_dNdz_dz) {
+TransferModule::RedshiftDistribution TransferModule::transfer_dNdz_analytic(double z) {
   /* Implement here your favorite analytic ansatz for the selection
      function. Typical function for photometric sample: dN/dz =
      (z/z0)^alpha exp[-(z/z0)^beta]. Then: dln(dN/dz)/dz = (alpha -
@@ -2079,18 +1956,12 @@ void TransferModule::transfer_dNdz_analytic(double z, double* dNdz, double* dln_
      evolution uses only dln(dN/dz)/dz, it is possible to use
      different functions for dN/dz and dln(dN/dz)/dz */
 
-  double z0;
-  double alpha;
-  double beta;
-
   //Euclid IST dNdz, do not change this!
-  z0    = 0.9 / pow(2., 1. / 2.);
-  alpha = 2.0;
-  beta  = 1.5;
+  const double z0    = 0.9 / pow(2., 1. / 2.);
+  const double alpha = 2.0;
+  const double beta  = 1.5;
 
-  *dNdz = pow(z / z0, alpha) * exp(-pow(z / z0, beta));
-
-  *dln_dNdz_dz = (alpha - pow(z / z0, beta) * beta) / z;
+  return {pow(z / z0, alpha) * exp(-pow(z / z0, beta)), (alpha - pow(z / z0, beta) * beta) / z};
 }
 
 /**
@@ -2112,23 +1983,12 @@ void TransferModule::transfer_selection_compute(double* selection,
                                                 double* pvecback,
                                                 double tau0,
                                                 int bin) {
-  /* running value of time */
-  double tau;
-
-  /* used for normalizing the selection to one */
-  double norm;
-
-  /* used for calling background_at_tau() */
-  int last_index;
-
-  /* running value of redshift */
-  double z;
-
   if (tau_size > 1) {
     /* loop over time */
+    int last_index;
     for (int index_tau = 0; index_tau < tau_size; index_tau++) {
       /* running value of time */
-      tau = tau0 - tau0_minus_tau[index_tau];
+      const double tau = tau0 - tau0_minus_tau[index_tau];
 
       /* get background quantities at this time */
       background_module_->background_at_tau(tau,
@@ -2138,17 +1998,15 @@ void TransferModule::transfer_selection_compute(double* selection,
                                             pvecback);
 
       /* infer redshift */
-      z = 1. / pvecback[background_module_->index_bg_a_] - 1.;
+      const double z = 1. / pvecback[background_module_->index_bg_a_] - 1.;
 
-      /* get corresponding dN/dz(z,bin) */
-      transfer_selection_function(bin, z, &(selection[index_tau]));
-
-      /* get corresponding dN/dtau = dN/dz * dz/dtau = dN/dz * H */
-      selection[index_tau] *= pvecback[background_module_->index_bg_H_];
+      /* dN/dtau = dN/dz(z,bin) * dz/dtau = dN/dz * H */
+      selection[index_tau] = transfer_selection_function(bin, z) *
+                             pvecback[background_module_->index_bg_H_];
     }
 
     /* compute norm = \int W(tau) dtau */
-    array_trapezoidal_integral(selection, tau_size, w_trapz, &norm);
+    const double norm = array_trapezoidal_integral(selection, tau_size, w_trapz);
 
     /* divide W by norm so that \int W(tau) dtau = 1 */
     for (int index_tau = 0; index_tau < tau_size; index_tau++) {
@@ -2284,32 +2142,30 @@ TransferMethod TransferModule::transfer_select_method(struct transfer_workspace*
  * @param sampling                  Input: time sampling of the transfer source
  * @param sources                   Input: transfer source
  * @param index_tau_max             Input: last sampled time contributing to the integral
- * @param trsf                      Output: transfer function \f$ \Delta_l(k) \f$
+ * @return the transfer function \f$ \Delta_l(k) \f$
  */
 
-void TransferModule::transfer_integrate(struct transfer_workspace* ptw,
-                                        int index_l,
-                                        double k,
-                                        radial_function_type radial_type,
-                                        const TransferTimeSampling& sampling,
-                                        const double* sources,
-                                        int index_tau_max,
-                                        double* trsf) {
+double TransferModule::transfer_integrate(struct transfer_workspace* ptw,
+                                          int index_l,
+                                          double k,
+                                          radial_function_type radial_type,
+                                          const TransferTimeSampling& sampling,
+                                          const double* sources,
+                                          int index_tau_max) {
   double* radial_function = ptw->radial_function.data();
 
   /** - Compute the radial function from the Bessel functions interpolated before: */
   transfer_radial_function(ptw, k, index_l, index_tau_max + 1, radial_function, radial_type);
 
-  /** - Now we do most of the convolution integral: */
-  array_weighted_convolution(sources,
-                             radial_function,
-                             index_tau_max + 1,
-                             sampling.w_tau.data(),
-                             trsf);
+  /** - Now we do most of the convolution integral.
 
-  /** - Past index_tau_max the integrand is zero, or so small that the weight of the last interval
+      Past index_tau_max the integrand is zero, or so small that the weight of the last interval
       stands for it: half the interval times the last value. A triangle that ends at the Bessel cut
       rather than at the next time is not better, because the Bessel function is not linear there. */
+  return array_weighted_convolution(sources,
+                                    radial_function,
+                                    index_tau_max + 1,
+                                    sampling.w_tau.data());
 }
 
 /**
@@ -2539,130 +2395,103 @@ bool TransferModule::LimberSourceCrossesEquator(double tau0_minus_tau_max, int s
  * @param radial_type    Input: type of radial (Bessel) functions to convolve with
  * @param tau0_minus_tau Input: time sampling of the transfer source
  * @param sources        Input: transfer source
- * @param trsf           Output: transfer function \f$ \Delta_l(k) \f$
+ * @return the transfer function \f$ \Delta_l(k) \f$
  */
 
-void TransferModule::transfer_limber(struct transfer_workspace* ptw,
-                                     double l,
-                                     double q,
-                                     radial_function_type radial_type,
-                                     const std::vector<double>& tau0_minus_tau,
-                                     const double* sources,
-                                     double* trsf) {
+double TransferModule::transfer_limber(struct transfer_workspace* ptw,
+                                       double l,
+                                       double q,
+                                       radial_function_type radial_type,
+                                       const std::vector<double>& tau0_minus_tau,
+                                       const double* sources) {
   /** Summary: */
 
-  /** - define local variables */
+  /* are these distances in the range of the time sampling? */
+  auto out_of_range = [&](double nearest, double farthest) {
+    return (farthest > tau0_minus_tau.front()) || (nearest < tau0_minus_tau.back());
+  };
 
-  /* interpolated source and its derivatives at this value */
-  double S;
-  double Sp;
-  double Sm;
-
-  const int tau_size = static_cast<int>(tau0_minus_tau.size());
-
-  double tau0_minus_tau_limber = 0.;
-  double IPhiFlat              = 0.;
+  /* interpolated source at a distance tau0-tau */
+  auto source_at = [&](double distance) {
+    return transfer_limber_interpolate(tau0_minus_tau, sources, distance);
+  };
 
   if (radial_type == SCALAR_TEMPERATURE_0) {
     /** - get k, l and infer tau such that k(tau0-tau)=l+1/2;
         check that tau is in appropriate range */
 
     const LimberPoint limber = LimberDeltaPoint(l, q, ptw->sgnK, ptw->K);
-    tau0_minus_tau_limber    = limber.tau0_minus_tau;
 
-    if ((tau0_minus_tau_limber > tau0_minus_tau[0]) ||
-        (tau0_minus_tau_limber < tau0_minus_tau[tau_size - 1])) {
-      *trsf = 0.;
-      return;
+    if (out_of_range(limber.tau0_minus_tau, limber.tau0_minus_tau)) {
+      return 0.;
     }
-
-    transfer_limber_interpolate(tau0_minus_tau.data(),
-                                sources,
-                                tau_size,
-                                tau0_minus_tau_limber,
-                                &S);
 
     /** - get transfer = source * \f$ \sqrt{\pi/(2l+1)}/q \f$
         = source*[tau0-tau] * \f$ \sqrt{\pi/(2l+1)}/(l+1/2)\f$
     */
 
-    IPhiFlat = sqrt(_PI_ / (2. * l)) * (1. - 0.25 / l + 1. / 32. / (l * l));
+    const double IPhiFlat = sqrt(_PI_ / (2. * l)) * (1. - 0.25 / l + 1. / 32. / (l * l));
+    const double transfer = IPhiFlat * source_at(limber.tau0_minus_tau);
 
-    *trsf = IPhiFlat * S;
-
-    if (ptw->sgnK == 0) {
-      /* Identical to the curved expression below (amplitude is 1 and
-         tau0_minus_tau_limber * q is l + 1/2), but spelled without the
-         round trip so flat space stays bit-identical. */
-      *trsf /= (l + 0.5);
-    }
-    else {
-      *trsf *= limber.amplitude / (tau0_minus_tau_limber * q);
-    }
+    /* The two expressions are identical in flat space (amplitude is 1 and
+       tau0_minus_tau * q is l + 1/2), but the first is spelled without the
+       round trip so flat space stays bit-identical. */
+    return (ptw->sgnK == 0) ? transfer / (l + 0.5)
+                            : transfer * (limber.amplitude / (limber.tau0_minus_tau * q));
   }
 
-  else if (radial_type == SCALAR_TEMPERATURE_1) {
-    if (((l + 1.5) / q > tau0_minus_tau[0]) || ((l - 0.5) / q < tau0_minus_tau[tau_size - 1])) {
-      *trsf = 0.;
-      return;
+  if (radial_type == SCALAR_TEMPERATURE_1) {
+    if (out_of_range((l - 0.5) / q, (l + 1.5) / q)) {
+      return 0.;
     }
 
-    transfer_limber_interpolate(tau0_minus_tau.data(), sources, tau_size, (l + 1.5) / q, &Sp);
+    const double Sp = source_at((l + 1.5) / q);
+    const double Sm = source_at((l - 0.5) / q);
 
-    transfer_limber_interpolate(tau0_minus_tau.data(), sources, tau_size, (l - 0.5) / q, &Sm);
-
-    *trsf = -sqrt(_PI_ / (2. * l + 3.)) * Sp / (l + 1.5) * (l + 1.) / (2. * l + 1) +
-            sqrt(_PI_ / (2. * l - 1.)) * Sm / (l - 0.5) * l / (2. * l + 1.);
+    return -sqrt(_PI_ / (2. * l + 3.)) * Sp / (l + 1.5) * (l + 1.) / (2. * l + 1) +
+           sqrt(_PI_ / (2. * l - 1.)) * Sm / (l - 0.5) * l / (2. * l + 1.);
   }
 
-  else if (radial_type == NC_RSD) {
-    if (((l + 2.5) / q > tau0_minus_tau[0]) || ((l - 1.5) / q < tau0_minus_tau[tau_size - 1])) {
-      *trsf = 0.;
-      return;
+  if (radial_type == NC_RSD) {
+    if (out_of_range((l - 1.5) / q, (l + 2.5) / q)) {
+      return 0.;
     }
 
-    transfer_limber_interpolate(tau0_minus_tau.data(), sources, tau_size, (l + 2.5) / q, &Sp);
+    const double Sp = source_at((l + 2.5) / q);
+    const double Sm = source_at((l - 1.5) / q);
+    const double S  = source_at((l + 0.5) / q);
 
-    transfer_limber_interpolate(tau0_minus_tau.data(), sources, tau_size, (l - 1.5) / q, &Sm);
-
-    transfer_limber_interpolate(tau0_minus_tau.data(), sources, tau_size, (l + 0.5) / q, &S);
-
-    *trsf =
-        sqrt(_PI_ / (2. * l + 5.)) * Sp / (l + 2.5) * l * (l + 2.) / (2. * l + 1.) / (2. * l + 3.) -
-        sqrt(_PI_ / (2. * l + 1.)) * S / (l + 0.5) * l / (2. * l + 1.) *
-            (l / (2. * l - 1.) + (l + 1.) / (2. * l + 3.)) +
-        sqrt(_PI_ / (2. * l - 3.)) * Sm / (l - 1.5) * l * (l - 1.) / (2. * l + 1.) / (2. * l - 1.);
+    return sqrt(_PI_ / (2. * l + 5.)) * Sp / (l + 2.5) * l * (l + 2.) / (2. * l + 1.) /
+               (2. * l + 3.) -
+           sqrt(_PI_ / (2. * l + 1.)) * S / (l + 0.5) * l / (2. * l + 1.) *
+               (l / (2. * l - 1.) + (l + 1.) / (2. * l + 3.)) +
+           sqrt(_PI_ / (2. * l - 3.)) * Sm / (l - 1.5) * l * (l - 1.) / (2. * l + 1.) /
+               (2. * l - 1.);
   }
 
-  else {
-    class_stop("Limber approximation has not been coded for the radial_type of index %d\n",
-               radial_type);
-  }
+  class_stop("Limber approximation has not been coded for the radial_type of index %d\n",
+             radial_type);
 }
 
-void TransferModule::transfer_limber_interpolate(const double* tau0_minus_tau,
-                                                 const double* sources,
-                                                 int tau_size,
-                                                 double tau0_minus_tau_limber,
-                                                 double* S) {
-  int index_tau;
-  double dS;
-  double ddS;
+double TransferModule::transfer_limber_interpolate(const std::vector<double>& tau0_minus_tau,
+                                                   const double* sources,
+                                                   double tau0_minus_tau_limber) {
+  const int tau_size = static_cast<int>(tau0_minus_tau.size());
 
   /** - find  bracketing indices by bisection: the first index_tau with
       tau0_minus_tau[index_tau] <= tau0_minus_tau_limber (the times are in decreasing
       order). index_tau must be at least 1 (so that index_tau-1 is at least 0)
       and at most tau_size-2 (so that index_tau+1 is at most tau_size-1).
   */
-  index_tau = static_cast<int>(std::partition_point(tau0_minus_tau + 1,
-                                                    tau0_minus_tau + std::max(tau_size - 2, 1),
-                                                    [tau0_minus_tau_limber](double t) {
-                                                      return t > tau0_minus_tau_limber;
-                                                    }) -
-                               tau0_minus_tau);
+  const auto begin    = tau0_minus_tau.begin();
+  const auto bracket  = std::partition_point(begin + 1,
+                                             begin + std::max(tau_size - 2, 1),
+                                             [tau0_minus_tau_limber](double t) {
+                                              return t > tau0_minus_tau_limber;
+                                             });
+  const int index_tau = static_cast<int>(bracket - begin);
 
-  /** - interpolate by fitting a polynomial of order two; get source
-      and its first two derivatives. Note that we are not
+  /** - interpolate by fitting a polynomial of order two. Note that we are not
       interpolating S, but the product S*(tau0-tau). Indeed this
       product is regular in tau=tau0, while S alone diverges for
       lensing. */
@@ -2671,16 +2500,13 @@ void TransferModule::transfer_limber_interpolate(const double* tau0_minus_tau,
      But we can use in very good approximation the fact that S*(tau0-tau) is constant near tau=tau0,
      and take the product at the point before */
   const int index_product = (index_tau < tau_size - 2) ? index_tau + 1 : index_tau;
-  array_interpolate_parabola(tau0_minus_tau[index_tau - 1],
-                             tau0_minus_tau[index_tau],
-                             tau0_minus_tau[index_tau + 1],
-                             tau0_minus_tau_limber,
-                             sources[index_tau - 1] * tau0_minus_tau[index_tau - 1],
-                             sources[index_tau] * tau0_minus_tau[index_tau],
-                             sources[index_product] * tau0_minus_tau[index_product],
-                             S,
-                             &dS,
-                             &ddS);
+  return array_interpolate_parabola(tau0_minus_tau[index_tau - 1],
+                                    tau0_minus_tau[index_tau],
+                                    tau0_minus_tau[index_tau + 1],
+                                    tau0_minus_tau_limber,
+                                    sources[index_tau - 1] * tau0_minus_tau[index_tau - 1],
+                                    sources[index_tau] * tau0_minus_tau[index_tau],
+                                    sources[index_product] * tau0_minus_tau[index_product]);
 }
 
 /**
@@ -2742,8 +2568,7 @@ double TransferModule::transfer_bessel_cut(struct transfer_workspace* ptw,
   const double l = static_cast<double>(l_[index_l]);
 
   if (ptw->sgnK == 0) {
-    return ptw->pBIS->chi_at_phimin[index_l] /
-           k; /* segmentation fault impossible, checked before that k != 0 */
+    return ptw->pBIS->chi_at_phimin[index_l] / k; /* checked before that k != 0 */
   }
 
   if (index_q < index_q_flat_approximation_) {
@@ -2760,6 +2585,32 @@ double TransferModule::transfer_bessel_cut(struct transfer_workspace* ptw,
   return ptw->pBIS->chi_at_phimin[index_l] / sqrt(ptw->sgnK * ptw->K) * x_turning_point /
          sqrt(l * (l + 1.));
 }
+
+namespace {
+
+/** Hermite interpolation of the needed functions only (Phi comes for free with d2Phi) */
+template <int Order>
+void InterpolateNeeded(const TransferModule::BesselNeeds& needs,
+                       const HyperInterpStruct* pHIS,
+                       int x_size,
+                       int index_l,
+                       const double* x,
+                       double* Phi,
+                       double* dPhi,
+                       double* d2Phi) {
+  auto interpolate = hyperspherical_Hermite_interpolation<Order, false, true, false>;
+  if (needs.d2Phi) {
+    interpolate = needs.dPhi ? hyperspherical_Hermite_interpolation<Order, true, true, true>
+                             : hyperspherical_Hermite_interpolation<Order, true, false, true>;
+  }
+  else if (needs.Phi) {
+    interpolate = needs.dPhi ? hyperspherical_Hermite_interpolation<Order, true, true, false>
+                             : hyperspherical_Hermite_interpolation<Order, true, false, false>;
+  }
+  interpolate(pHIS, x_size, index_l, x, Phi, dPhi, d2Phi);
+}
+
+}  // namespace
 
 /**
  * Interpolate the Bessel functions (hyperspherical Bessel functions in
@@ -2779,53 +2630,24 @@ double TransferModule::transfer_bessel_cut(struct transfer_workspace* ptw,
 
 void TransferModule::transfer_bessel_interpolate(
     struct transfer_workspace* ptw, int index_q, int index_l, int x_size, BesselNeeds needs) {
-  const HyperInterpStruct* pHIS;
   const double* chi        = ptw->chi.data();
   double* chireverse       = ptw->chireverse.data();
   double* rescale_function = ptw->rescale_function.data();
   const double K           = ptw->K;
   const double l           = static_cast<double>(l_[index_l]);
-  double nu                = 0.;
-  double chi_tp            = 0.;
-  double rescale_argument;
-  double rescale_amplitude;
-  using HermiteInterpolation =
-      void (*)(const HyperInterpStruct*, int, int, const double*, double*, double*, double*);
-  HermiteInterpolation interpolate_Phi;
-  HermiteInterpolation interpolate_dPhi;
-  HermiteInterpolation interpolate_PhidPhi;
-  HermiteInterpolation interpolate_Phid2Phi;
-  HermiteInterpolation interpolate_PhidPhid2Phi;
 
-  if (index_q < index_q_flat_approximation_) {
-    pHIS              = &(ptw->HIS);
-    rescale_argument  = 1.;
-    rescale_amplitude = 1.;
-
-    interpolate_Phi          = hyperspherical_Hermite_interpolation<6, true, false, false>;
-    interpolate_dPhi         = hyperspherical_Hermite_interpolation<6, false, true, false>;
-    interpolate_PhidPhi      = hyperspherical_Hermite_interpolation<6, true, true, false>;
-    interpolate_Phid2Phi     = hyperspherical_Hermite_interpolation<6, true, false, true>;
-    interpolate_PhidPhid2Phi = hyperspherical_Hermite_interpolation<6, true, true, true>;
-  }
-  else {
-    pHIS = ptw->pBIS;
-    if (ptw->sgnK == 1) {
-      nu     = q_[index_q] / sqrt(K);
-      chi_tp = asin(sqrt(l * (l + 1.)) / nu);
-    }
-    else {
-      nu     = q_[index_q] / sqrt(-K);
-      chi_tp = asinh(sqrt(l * (l + 1.)) / nu);
-    }
+  /* above index_q_flat_approximation_, the flat functions are rescaled */
+  const bool rescale_flat       = (index_q >= index_q_flat_approximation_);
+  const HyperInterpStruct* pHIS = rescale_flat ? ptw->pBIS : &(ptw->HIS);
+  double nu                     = 0.;
+  double chi_tp                 = 0.;
+  double rescale_argument       = 1.;
+  double rescale_amplitude      = 1.;
+  if (rescale_flat) {
+    nu     = q_[index_q] / sqrt(ptw->sgnK * K);
+    chi_tp = (ptw->sgnK == 1) ? asin(sqrt(l * (l + 1.)) / nu) : asinh(sqrt(l * (l + 1.)) / nu);
     rescale_argument  = sqrt(l * (l + 1.)) / chi_tp;
     rescale_amplitude = pow(1. - K * l * (l + 1.) / q_[index_q] / q_[index_q], -1. / 12.);
-
-    interpolate_Phi          = hyperspherical_Hermite_interpolation<4, true, false, false>;
-    interpolate_dPhi         = hyperspherical_Hermite_interpolation<4, false, true, false>;
-    interpolate_PhidPhi      = hyperspherical_Hermite_interpolation<4, true, true, false>;
-    interpolate_Phid2Phi     = hyperspherical_Hermite_interpolation<4, true, false, true>;
-    interpolate_PhidPhid2Phi = hyperspherical_Hermite_interpolation<4, true, true, true>;
   }
 
   ptw->bessel_size      = x_size;
@@ -2860,29 +2682,15 @@ void TransferModule::transfer_bessel_interpolate(
              chireverse[x_size - 1],
              pHIS->x[pHIS->x_size - 1]);
 
-  /* interpolate only the needed functions (Phi comes for free with d2Phi) */
-  double* Phi   = ptw->Phi.data();
-  double* dPhi  = ptw->dPhi.data();
-  double* d2Phi = ptw->d2Phi.data();
-  if (needs.d2Phi) {
-    if (needs.dPhi) {
-      interpolate_PhidPhid2Phi(pHIS, x_size, index_l, chireverse, Phi, dPhi, d2Phi);
-    }
-    else {
-      interpolate_Phid2Phi(pHIS, x_size, index_l, chireverse, Phi, nullptr, d2Phi);
-    }
-  }
-  else if (needs.Phi) {
-    if (needs.dPhi) {
-      interpolate_PhidPhi(pHIS, x_size, index_l, chireverse, Phi, dPhi, nullptr);
-    }
-    else {
-      interpolate_Phi(pHIS, x_size, index_l, chireverse, Phi, nullptr, nullptr);
-    }
-  }
-  else {
-    interpolate_dPhi(pHIS, x_size, index_l, chireverse, nullptr, dPhi, nullptr);
-  }
+  auto interpolate = rescale_flat ? InterpolateNeeded<4> : InterpolateNeeded<6>;
+  interpolate(needs,
+              pHIS,
+              x_size,
+              index_l,
+              chireverse,
+              ptw->Phi.data(),
+              ptw->dPhi.data(),
+              ptw->d2Phi.data());
 }
 
 /**
@@ -2918,12 +2726,6 @@ void TransferModule::transfer_radial_function(struct transfer_workspace* ptw,
   const double k2                = k * k;
   const double l                 = static_cast<double>(l_[index_l]);
   double factor;
-  double s0;
-  double s2;
-  double ssqrt3;
-  double si;
-  double ssqrt2;
-  double ssqrt2i;
 
   class_test(x_size > ptw->bessel_size,
              "radial function needed at %d times, but Bessel functions interpolated at only %d "
@@ -2947,8 +2749,7 @@ void TransferModule::transfer_radial_function(struct transfer_workspace* ptw,
       }
       break;
     case SCALAR_TEMPERATURE_2:
-      s2     = sqrt(1.0 - 3.0 * K / k2);
-      factor = 1.0 / (2.0 * s2);
+      factor = 1.0 / (2.0 * sqrt(1.0 - 3.0 * K / k2));
       for (int i = 0; i < x_size; i++) {
         radial_function[i] =
             factor *
@@ -2957,24 +2758,20 @@ void TransferModule::transfer_radial_function(struct transfer_workspace* ptw,
       }
       break;
     case SCALAR_POLARISATION_E:
-      s2     = sqrt(1.0 - 3.0 * K / k2);
-      factor = sqrt(3.0 / 8.0 * (l + 2.0) * (l + 1.0) * l * (l - 1.0)) / s2;
+      factor = sqrt(3.0 / 8.0 * (l + 2.0) * (l + 1.0) * l * (l - 1.0)) / sqrt(1.0 - 3.0 * K / k2);
       for (int i = 0; i < x_size; i++) {
         radial_function[i] = factor * cscKgen[i] * cscKgen[i] * Phi[n - i] *
                              rescale_function[n - i];
       }
       break;
     case VECTOR_TEMPERATURE_1:
-      s0     = sqrt(1.0 + K / k2);
-      factor = sqrt(0.5 * l * (l + 1)) / s0;
+      factor = sqrt(0.5 * l * (l + 1)) / sqrt(1.0 + K / k2);
       for (int i = 0; i < x_size; i++) {
         radial_function[i] = factor * cscKgen[i] * Phi[n - i] * rescale_function[n - i];
       }
       break;
     case VECTOR_TEMPERATURE_2:
-      s0     = sqrt(1.0 + K / k2);
-      ssqrt3 = sqrt(1.0 - 2.0 * K / k2);
-      factor = sqrt(1.5 * l * (l + 1)) / s0 / ssqrt3;
+      factor = sqrt(1.5 * l * (l + 1)) / sqrt(1.0 + K / k2) / sqrt(1.0 - 2.0 * K / k2);
       for (int i = 0; i < x_size; i++) {
         radial_function[i] = factor * cscKgen[i] *
                              (sqrt_absK_over_k * dPhi[n - i] * rescale_argument -
@@ -2983,9 +2780,7 @@ void TransferModule::transfer_radial_function(struct transfer_workspace* ptw,
       }
       break;
     case VECTOR_POLARISATION_E:
-      s0     = sqrt(1.0 + K / k2);
-      ssqrt3 = sqrt(1.0 - 2.0 * K / k2);
-      factor = 0.5 * sqrt((l - 1.0) * (l + 2.0)) / s0 / ssqrt3;
+      factor = 0.5 * sqrt((l - 1.0) * (l + 2.0)) / sqrt(1.0 + K / k2) / sqrt(1.0 - 2.0 * K / k2);
       for (int i = 0; i < x_size; i++) {
         radial_function[i] = factor * cscKgen[i] *
                              (cotKgen[i] * Phi[n - i] +
@@ -2994,27 +2789,22 @@ void TransferModule::transfer_radial_function(struct transfer_workspace* ptw,
       }
       break;
     case VECTOR_POLARISATION_B:
-      s0     = sqrt(1.0 + K / k2);
-      ssqrt3 = sqrt(1.0 - 2.0 * K / k2);
-      si     = sqrt(1.0 + 2.0 * K / k2);
-      factor = 0.5 * sqrt((l - 1.0) * (l + 2.0)) * si / s0 / ssqrt3;
+      factor = 0.5 * sqrt((l - 1.0) * (l + 2.0)) * sqrt(1.0 + 2.0 * K / k2) / sqrt(1.0 + K / k2) /
+               sqrt(1.0 - 2.0 * K / k2);
       for (int i = 0; i < x_size; i++) {
         radial_function[i] = factor * cscKgen[i] * Phi[n - i] * rescale_function[n - i];
       }
       break;
     case TENSOR_TEMPERATURE_2:
-      ssqrt2 = sqrt(1.0 - 1.0 * K / k2);
-      si     = sqrt(1.0 + 2.0 * K / k2);
-      factor = sqrt(3.0 / 8.0 * (l + 2.0) * (l + 1.0) * l * (l - 1.0)) / si / ssqrt2;
+      factor = sqrt(3.0 / 8.0 * (l + 2.0) * (l + 1.0) * l * (l - 1.0)) / sqrt(1.0 + 2.0 * K / k2) /
+               sqrt(1.0 - 1.0 * K / k2);
       for (int i = 0; i < x_size; i++) {
         radial_function[i] = factor * cscKgen[i] * cscKgen[i] * Phi[n - i] *
                              rescale_function[n - i];
       }
       break;
     case TENSOR_POLARISATION_E:
-      ssqrt2 = sqrt(1.0 - 1.0 * K / k2);
-      si     = sqrt(1.0 + 2.0 * K / k2);
-      factor = 0.25 / si / ssqrt2;
+      factor = 0.25 / sqrt(1.0 + 2.0 * K / k2) / sqrt(1.0 - 1.0 * K / k2);
       for (int i = 0; i < x_size; i++) {
         radial_function[i] = factor *
                              (absK_over_k2 * d2Phi[n - i] * rescale_argument * rescale_argument +
@@ -3024,10 +2814,7 @@ void TransferModule::transfer_radial_function(struct transfer_workspace* ptw,
       }
       break;
     case TENSOR_POLARISATION_B:
-      ssqrt2i = sqrt(1.0 + 3.0 * K / k2);
-      ssqrt2  = sqrt(1.0 - 1.0 * K / k2);
-      si      = sqrt(1.0 + 2.0 * K / k2);
-      factor  = 0.5 * ssqrt2i / ssqrt2 / si;
+      factor = 0.5 * sqrt(1.0 + 3.0 * K / k2) / sqrt(1.0 - 1.0 * K / k2) / sqrt(1.0 + 2.0 * K / k2);
       for (int i = 0; i < x_size; i++) {
         radial_function[i] = factor *
                              (sqrt_absK_over_k * dPhi[n - i] * rescale_argument +
@@ -3063,49 +2850,42 @@ void TransferModule::transfer_global_selection_read() {
     }
   }
 
-  nz_size_ = 0;
-
   if (ptr->has_nz_file) {
     ReadTwoColumns(ptr->nz_file_name, nz_z_, nz_nz_);
-    nz_size_ = static_cast<int>(nz_z_.size());
-    nz_ddnz_.resize(nz_size_);
+    nz_ddnz_.resize(nz_z_.size());
 
     /* Call spline interpolation: */
     array_spline_table_lines(nz_z_.data(),
-                             nz_size_,
+                             static_cast<int>(nz_z_.size()),
                              nz_nz_.data(),
                              1,
                              nz_ddnz_.data(),
                              _SPLINE_EST_DERIV_);
   }
 
-  nz_evo_size_ = 0;
-
   if (ptr->has_nz_evo_file) {
     ReadTwoColumns(ptr->nz_evo_file_name, nz_evo_z_, nz_evo_nz_);
-    nz_evo_size_ = static_cast<int>(nz_evo_z_.size());
-    nz_evo_dlog_nz_.resize(nz_evo_size_);
-    nz_evo_dd_dlog_nz_.resize(nz_evo_size_);
+    const int size = static_cast<int>(nz_evo_z_.size());
+    nz_evo_dlog_nz_.resize(size);
+    nz_evo_dd_dlog_nz_.resize(size);
 
-    /* infer dlog(dN/dz)/dz from dN/dz */
-    nz_evo_dlog_nz_[0] = (log(nz_evo_nz_[1]) - log(nz_evo_nz_[0])) / (nz_evo_z_[1] - nz_evo_z_[0]);
-    for (int row = 1; row < nz_evo_size_ - 1; row++) {
-      nz_evo_dlog_nz_[row] = (log(nz_evo_nz_[row + 1]) - log(nz_evo_nz_[row - 1])) /
-                             (nz_evo_z_[row + 1] - nz_evo_z_[row - 1]);
+    /* infer dlog(dN/dz)/dz from dN/dz: a centred difference, one-sided at the ends */
+    for (int row = 0; row < size; row++) {
+      const int before     = std::max(row - 1, 0);
+      const int after      = std::min(row + 1, size - 1);
+      nz_evo_dlog_nz_[row] = (log(nz_evo_nz_[after]) - log(nz_evo_nz_[before])) /
+                             (nz_evo_z_[after] - nz_evo_z_[before]);
     }
-    nz_evo_dlog_nz_[nz_evo_size_ - 1] = (log(nz_evo_nz_[nz_evo_size_ - 1]) -
-                                         log(nz_evo_nz_[nz_evo_size_ - 2])) /
-                                        (nz_evo_z_[nz_evo_size_ - 1] - nz_evo_z_[nz_evo_size_ - 2]);
 
     /* Call spline interpolation: */
     array_spline_table_lines(nz_evo_z_.data(),
-                             nz_evo_size_,
+                             size,
                              nz_evo_dlog_nz_.data(),
                              1,
                              nz_evo_dd_dlog_nz_.data(),
                              _SPLINE_EST_DERIV_);
   }
-};
+}
 
 void TransferModule::transfer_workspace_init(struct transfer_workspace* ptw,
                                              double K,
@@ -3148,109 +2928,77 @@ void TransferModule::transfer_workspace_init(struct transfer_workspace* ptw,
 }
 
 void TransferModule::transfer_update_HIS(struct transfer_workspace* ptw, int index_q, double tau0) {
-  double nu;
-  double new_nu;
-  int int_nu;
-  double xmin;
-  double xmax;
-  double sampling;
-  double phiminabs;
-  double xtol;
-  double sqrt_absK;
-  int l_size_max;
-  int index_l_left;
-  int index_l_right;
-
-  if ((ptw->sgnK != 0) && (index_q < index_q_flat_approximation_)) {
-    xmin = ppr->hyper_x_min;
-
-    sqrt_absK = sqrt(ptw->sgnK * ptw->K);
-
-    xmax = sqrt_absK * tau0;
-    nu   = q_[index_q] / sqrt_absK;
-
-    if (ptw->sgnK == 1) {
-      xmax = std::min(xmax, _PI_ / 2.0 - ppr->hyper_x_min);  //We only need solution on [0;pi/2]
-
-      int_nu = static_cast<int>(nu + 0.2);
-      new_nu = static_cast<double>(int_nu);
-      class_test(nu - new_nu > 1.e-6,
-                 "problem in q list definition in closed case for index_q=%d, nu=%e, nu-int(nu)=%e",
-                 index_q,
-                 nu,
-                 nu - new_nu);
-      nu = new_nu;
-    }
-
-    if (nu > ppr->hyper_nu_sampling_step) {
-      sampling = ppr->hyper_sampling_curved_high_nu;
-    }
-    else {
-      sampling = ppr->hyper_sampling_curved_low_nu;
-    }
-
-    /* find the highest value of l such that x_nonzero < xmax = sqrt(|K|) tau0. That will be l_max. */
-    l_size_max = l_size_max_;
-    if (ptw->sgnK == 1) {
-      l_size_max = static_cast<int>(std::ranges::lower_bound(l_, nu) - l_.begin());
-    }
-
-    if (ptw->sgnK == -1) {
-      xtol      = ppr->hyper_x_tol;
-      phiminabs = ppr->hyper_phi_min_abs;
-
-      /* First try to find lmax using fast approximation: */
-      index_l_left  = 0;
-      index_l_right = l_size_max - 1;
-      transfer_get_lmax(hyperspherical_get_xmin_from_approx,
-                        ptw->sgnK,
-                        nu,
-                        l_.data(),
-                        l_size_max,
-                        phiminabs,
-                        xmax,
-                        xtol,
-                        &index_l_left,
-                        &index_l_right);
-
-      /* Now use WKB approximation to eventually modify borders: */
-      transfer_get_lmax(hyperspherical_get_xmin_from_Airy,
-                        ptw->sgnK,
-                        nu,
-                        l_.data(),
-                        l_size_max,
-                        phiminabs,
-                        xmax,
-                        xtol,
-                        &index_l_left,
-                        &index_l_right);
-      l_size_max = index_l_right + 1;
-    }
-
-    class_test(nu <= 0.,
-               "nu=%e when index_q=%d, q=%e, K=%e, sqrt(|K|)=%e; instead nu should always be "
-               "strictly positive",
-               nu,
-               index_q,
-               q_[index_q],
-               ptw->K,
-               sqrt_absK);
-
-    ptw->HIS = HyperInterpStruct(ptw->sgnK,
-                                 nu,
-                                 l_size_max,
-                                 l_.data(),
-                                 xmin,
-                                 xmax,
-                                 sampling,
-                                 l_[l_size_max - 1] + 1,
-                                 ppr->hyper_phi_min_abs);
+  if ((ptw->sgnK == 0) || (index_q >= index_q_flat_approximation_)) {
+    return;
   }
+
+  const double sqrt_absK = sqrt(ptw->sgnK * ptw->K);
+  double xmax            = sqrt_absK * tau0;
+  double nu              = q_[index_q] / sqrt_absK;
+
+  if (ptw->sgnK == 1) {
+    xmax = std::min(xmax, _PI_ / 2.0 - ppr->hyper_x_min);  //We only need solution on [0;pi/2]
+
+    const double new_nu = static_cast<int>(nu + 0.2);
+    class_test(nu - new_nu > 1.e-6,
+               "problem in q list definition in closed case for index_q=%d, nu=%e, nu-int(nu)=%e",
+               index_q,
+               nu,
+               nu - new_nu);
+    nu = new_nu;
+  }
+
+  const double sampling = (nu > ppr->hyper_nu_sampling_step) ? ppr->hyper_sampling_curved_high_nu
+                                                             : ppr->hyper_sampling_curved_low_nu;
+
+  /* find the highest value of l such that x_nonzero < xmax = sqrt(|K|) tau0. That will be l_max. */
+  int l_size_max = l_size_max_;
+  if (ptw->sgnK == 1) {
+    l_size_max = static_cast<int>(std::ranges::lower_bound(l_, nu) - l_.begin());
+  }
+
+  if (ptw->sgnK == -1) {
+    /* First try to find lmax using fast approximation, then use WKB approximation to eventually
+       modify borders: */
+    int index_l_left  = 0;
+    int index_l_right = l_size_max - 1;
+    for (auto get_xmin : {hyperspherical_get_xmin_from_approx, hyperspherical_get_xmin_from_Airy}) {
+      transfer_get_lmax(get_xmin,
+                        ptw->sgnK,
+                        nu,
+                        l_.data(),
+                        l_size_max,
+                        ppr->hyper_phi_min_abs,
+                        xmax,
+                        ppr->hyper_x_tol,
+                        &index_l_left,
+                        &index_l_right);
+    }
+    l_size_max = index_l_right + 1;
+  }
+
+  class_test(nu <= 0.,
+             "nu=%e when index_q=%d, q=%e, K=%e, sqrt(|K|)=%e; instead nu should always be "
+             "strictly positive",
+             nu,
+             index_q,
+             q_[index_q],
+             ptw->K,
+             sqrt_absK);
+
+  ptw->HIS = HyperInterpStruct(ptw->sgnK,
+                               nu,
+                               l_size_max,
+                               l_.data(),
+                               ppr->hyper_x_min,
+                               xmax,
+                               sampling,
+                               l_[l_size_max - 1] + 1,
+                               ppr->hyper_phi_min_abs);
 }
 
 void TransferModule::transfer_get_lmax(
-    void (*get_xmin_generic)(
-        int sgnK, int l, double nu, double xtol, double phiminabs, double* x_nonzero, int* fevals),
+    double (*get_xmin)(int sgnK, int l, double nu, double xtol, double phiminabs),
     int sgnK,
     double nu,
     int* lvec,
@@ -3260,27 +3008,22 @@ void TransferModule::transfer_get_lmax(
     double xtol,
     int* index_l_left,
     int* index_l_right) {
-  double x_nonzero;
-  int fevals = 0;
-  int multiplier;
+  auto x_nonzero = [&](int index_l) { return get_xmin(sgnK, lvec[index_l], nu, xtol, phiminabs); };
+
   bool right_boundary_checked = false;
-  get_xmin_generic(sgnK, lvec[0], nu, xtol, phiminabs, &x_nonzero, &fevals);
-  if (x_nonzero >= xmax) {
+  if (x_nonzero(0) >= xmax) {
     //x at left boundary is already larger than xmax.
     *index_l_right = std::max(lsize - 1, 1);
     return;
   }
-  get_xmin_generic(sgnK, lvec[lsize - 1], nu, xtol, phiminabs, &x_nonzero, &fevals);
-
-  if (x_nonzero < xmax) {
+  if (x_nonzero(lsize - 1) < xmax) {
     //All Bessels are relevant
     *index_l_left = std::max(0, (lsize - 2));
     return;
   }
   /* Hunt for left boundary: */
-  for (multiplier = 1;; multiplier *= 5) {
-    get_xmin_generic(sgnK, lvec[*index_l_left], nu, xtol, phiminabs, &x_nonzero, &fevals);
-    if (x_nonzero <= xmax) {
+  for (int multiplier = 1;; multiplier *= 5) {
+    if (x_nonzero(*index_l_left) <= xmax) {
       //Boundary found
       break;
     }
@@ -3289,7 +3032,7 @@ void TransferModule::transfer_get_lmax(
     right_boundary_checked = true;
 
     //Update index_l_left:
-    *index_l_left = (*index_l_left) - multiplier;
+    *index_l_left -= multiplier;
     if (*index_l_left <= 0) {
       *index_l_left = 0;
       break;
@@ -3297,9 +3040,8 @@ void TransferModule::transfer_get_lmax(
   }
   /* If not found, hunt for right boundary: */
   if (!right_boundary_checked) {
-    for (multiplier = 1;; multiplier *= 5) {
-      get_xmin_generic(sgnK, lvec[*index_l_right], nu, xtol, phiminabs, &x_nonzero, &fevals);
-      if (x_nonzero >= xmax) {
+    for (int multiplier = 1;; multiplier *= 5) {
+      if (x_nonzero(*index_l_right) >= xmax) {
         //Boundary found
         break;
       }
@@ -3307,7 +3049,7 @@ void TransferModule::transfer_get_lmax(
       *index_l_left = *index_l_right;
 
       //Update index_l_right:
-      *index_l_right = (*index_l_right) + multiplier;
+      *index_l_right += multiplier;
       if (*index_l_right >= (lsize - 1)) {
         *index_l_right = lsize - 1;
         break;
@@ -3317,8 +3059,7 @@ void TransferModule::transfer_get_lmax(
   /* binary search */
   if (*index_l_right - *index_l_left > 1) {
     *index_l_right = bisect_index(*index_l_left, *index_l_right, [&](int index_l) {
-      get_xmin_generic(sgnK, lvec[index_l], nu, xtol, phiminabs, &x_nonzero, &fevals);
-      return x_nonzero >= xmax;
+      return x_nonzero(index_l) >= xmax;
     });
     *index_l_left  = *index_l_right - 1;
   }
@@ -3349,9 +3090,6 @@ void TransferModule::transfer_precompute_windows(double tau_rec) {
   /* for calling background_at_tau */
   int last_index;
   std::vector<double> pvecback(background_module_->bg_size_);
-
-  /* source evolution factor */
-  double f_evo = 0.;
 
   for (int index_md = 0; index_md < md_size_; index_md++) {
     for (int index_tt = 0; index_tt < tt_size_[index_md]; index_tt++) {
@@ -3425,11 +3163,11 @@ void TransferModule::transfer_precompute_windows(double tau_rec) {
             const double H_prime = pvecback[background_module_->index_bg_H_prime_];
 
             /* Source evolution, used by nCl doppler and nCl gravity terms */
-            if ((type.term == TransferTerm::nc_d0) || (type.term == TransferTerm::nc_d1) ||
-                (type.term == TransferTerm::nc_g2)) {
-              transfer_f_evo(pvecback.data(), last_index, cotKgen_source, &f_evo);
-              /* Error in old CLASS 2.6.3 : Number count evolution did not respect curvature */
-            }
+            const bool needs_f_evo = (type.term == TransferTerm::nc_d0) ||
+                                     (type.term == TransferTerm::nc_d1) ||
+                                     (type.term == TransferTerm::nc_g2);
+            const double f_evo = needs_f_evo ? transfer_f_evo(pvecback.data(), cotKgen_source) : 0.;
+            /* Error in old CLASS 2.6.3 : Number count evolution did not respect curvature */
 
             double rescaling = 0.;
             switch (type.term) {
@@ -3491,22 +3229,14 @@ void TransferModule::transfer_precompute_windows(double tau_rec) {
           const int tau_sources_size = (ppt->selection == dirac)
                                            ? 1
                                            : static_cast<int>(ppr->selection_sampling);
-          std::vector<double> tau0_minus_tau_lensing_sources(tau_sources_size);
+          const std::vector<double> tau0_minus_tau_lensing_sources =
+              (tau_sources_size == 1) ? std::vector<double>{tau0 - selection_tau_mean_[bin]}
+                                      : EvenlySpacedTimes(tau0,
+                                                          selection_tau_min_[bin],
+                                                          selection_tau_max_[bin],
+                                                          tau_sources_size);
           std::vector<double> w_trapz_lensing_sources(tau_sources_size);
           std::vector<double> selection(tau_sources_size);
-
-          if (tau_sources_size == 1) {
-            tau0_minus_tau_lensing_sources[0] = tau0 - selection_tau_mean_[bin];
-          }
-          else {
-            for (int index_tau = 0; index_tau < tau_sources_size - 1; index_tau++) {
-              tau0_minus_tau_lensing_sources[index_tau] =
-                  tau0 - selection_tau_min_[bin] -
-                  (static_cast<double>(index_tau)) / (static_cast<double>(tau_sources_size) - 1.) *
-                      (selection_tau_max_[bin] - selection_tau_min_[bin]);
-            }
-            tau0_minus_tau_lensing_sources[tau_sources_size - 1] = tau0 - selection_tau_max_[bin];
-          }
 
           /* Compute trapezoidal weights for integration over tau */
           array_trapezoidal_mweights(tau0_minus_tau_lensing_sources.data(),
@@ -3567,7 +3297,7 @@ void TransferModule::transfer_precompute_windows(double tau_rec) {
                                                             pba->inter_normal,
                                                             &last_index,
                                                             pvecback.data());
-                      transfer_f_evo(pvecback.data(), last_index, cotKgen_source, &f_evo);
+                      const double f_evo   = transfer_f_evo(pvecback.data(), cotKgen_source);
                       const double a       = pvecback[background_module_->index_bg_a_];
                       const double H       = pvecback[background_module_->index_bg_H_];
                       const double H_prime = pvecback[background_module_->index_bg_H_prime_];
@@ -3594,55 +3324,47 @@ void TransferModule::transfer_precompute_windows(double tau_rec) {
   }
 }
 
-void TransferModule::transfer_f_evo(
-    const double* pvecback,
-    int last_index,
-    double cotKgen, /* Should be FILLED with values of corresponding time */
-    double* f_evo) {
-  /* Allocate temporary variables for calculation of f_evo */
-  double z;
-  double dNdz;
+/**
+ * Source evolution of the number counts
+ *
+ * @param pvecback Input: background quantities at the time of the source
+ * @param cotKgen  Input: cot_K of the distance to the source
+ * @return the evolution factor, zero unless the evolution of the number density is given
+ */
+
+double TransferModule::transfer_f_evo(const double* pvecback, double cotKgen) const {
+  if (!ptr->has_nz_evo_file && !ptr->has_nz_evo_analytic) {
+    return 0.;
+  }
+
+  const double a       = pvecback[background_module_->index_bg_a_];
+  const double H       = pvecback[background_module_->index_bg_H_];
+  const double H_prime = pvecback[background_module_->index_bg_H_prime_];
+  const double z       = 1. / a - 1.;
+
   double dln_dNdz_dz;
-  double temp_f_evo;
+  if (ptr->has_nz_evo_file) {
+    class_test((z < nz_evo_z_.front()) || (z > nz_evo_z_.back()),
+               "Your input file for the selection function only covers the redshift range [%f : "
+               "%f]. However, your input for the selection function requires z=%f",
+               nz_evo_z_.front(),
+               nz_evo_z_.back(),
+               z);
 
-  if ((ptr->has_nz_evo_file) || (ptr->has_nz_evo_analytic)) {
-    temp_f_evo = 2. / pvecback[background_module_->index_bg_H_] /
-                     pvecback[background_module_->index_bg_a_] * cotKgen +
-                 pvecback[background_module_->index_bg_H_prime_] /
-                     pvecback[background_module_->index_bg_H_] /
-                     pvecback[background_module_->index_bg_H_] /
-                     pvecback[background_module_->index_bg_a_];
-
-    z = 1. / pvecback[background_module_->index_bg_a_] - 1.;
-
-    if (ptr->has_nz_evo_file) {
-      class_test((z < nz_evo_z_[0]) || (z > nz_evo_z_[nz_evo_size_ - 1]),
-                 "Your input file for the selection function only covers the redshift range [%f : "
-                 "%f]. However, your input for the selection function requires z=%f",
-                 nz_evo_z_[0],
-                 nz_evo_z_[nz_evo_size_ - 1],
-                 z);
-
-      array_interpolate_spline(nz_evo_z_.data(),
-                               nz_evo_size_,
-                               nz_evo_dlog_nz_.data(),
-                               nz_evo_dd_dlog_nz_.data(),
-                               1,
-                               z,
-                               &last_index,
-                               &dln_dNdz_dz,
-                               1);
-    }
-    else {
-      transfer_dNdz_analytic(z, &dNdz, &dln_dNdz_dz);
-    }
-
-    temp_f_evo -= dln_dNdz_dz / pvecback[background_module_->index_bg_a_];
+    int last_index;
+    array_interpolate_spline(nz_evo_z_.data(),
+                             static_cast<int>(nz_evo_z_.size()),
+                             nz_evo_dlog_nz_.data(),
+                             nz_evo_dd_dlog_nz_.data(),
+                             1,
+                             z,
+                             &last_index,
+                             &dln_dNdz_dz,
+                             1);
   }
   else {
-    temp_f_evo = 0.;
+    dln_dNdz_dz = transfer_dNdz_analytic(z).dln_dNdz_dz;
   }
 
-  /* after obtaining f_evo, store it in output */
-  *f_evo = temp_f_evo;
+  return 2. / H / a * cotKgen + H_prime / H / H / a - dln_dNdz_dz / a;
 }

@@ -67,8 +67,6 @@ double clamp01(double v) {
 }  // namespace
 
 EnergyDeposition energy_deposition_fractions(energy_deposition_function which, double x) {
-  EnergyDeposition dep = {0., 0., 0., 0., 0.};
-
   if (which == deposition_legacy) {
     /* Two analytic fits by Vivian Poulin of columns 1 and 2 in Table V of
        Slatyer et al. 2013, as carried inline in the thermodynamics module before
@@ -76,16 +74,15 @@ EnergyDeposition energy_deposition_fractions(energy_deposition_function which, d
        ionization; RECFAST's energy-injection term reused the ionization
        coefficient for the Lyman-alpha channel, so that is what `lya` reports and
        old results reproduce exactly. */
-    if (x < 1.) {
-      dep.heat  = std::min(0.996857 * (1. - std::pow(1. - std::pow(x, 0.300134), 1.51035)), 1.0);
-      dep.ion_H = 0.369202 * std::pow(1. - std::pow(x, 0.463929), 1.70237);
+    if (x >= 1.) {
+      return {.heat = 1., .ion_H = 0., .ion_He = 0., .lya = 0., .lowE = 0.};
     }
-    else {
-      dep.heat  = 1.;
-      dep.ion_H = 0.;
-    }
-    dep.lya = dep.ion_H;
-    return dep;
+    const double ion_H = 0.369202 * std::pow(1. - std::pow(x, 0.463929), 1.70237);
+    return {.heat  = std::min(0.996857 * (1. - std::pow(1. - std::pow(x, 0.300134), 1.51035)), 1.0),
+            .ion_H = ion_H,
+            .ion_He = 0.,
+            .lya    = ion_H,
+            .lowE   = 0.};
   }
 
   static const GalliSpline spline;
@@ -104,11 +101,9 @@ EnergyDeposition energy_deposition_fractions(energy_deposition_function which, d
 
   /* A cubic spline through the shoulder near x = 1 rings slightly; clamping keeps
      every channel a physical fraction. */
-  dep.heat   = clamp01(chi[0]);
-  dep.lya    = clamp01(chi[1]);
-  dep.ion_H  = clamp01(chi[2]);
-  dep.ion_He = clamp01(chi[3]);
-  dep.lowE   = clamp01(chi[4]);
-
-  return dep;
+  return {.heat   = clamp01(chi[0]),
+          .ion_H  = clamp01(chi[2]),
+          .ion_He = clamp01(chi[3]),
+          .lya    = clamp01(chi[1]),
+          .lowE   = clamp01(chi[4])};
 }

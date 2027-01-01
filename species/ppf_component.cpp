@@ -44,7 +44,7 @@ void PpfComponent::Close(const Background& own,
                               a_prime_over_a);
 
   /** The metric: in the synchronous gauge alpha = alpha_0 - Gamma/aH, with alpha_0 that of the rest. */
-  const bool synchronous = ppw->scalar_ctx.gauge == static_cast<int>(possible_gauges::synchronous);
+  const bool synchronous = ppw->scalar_ctx.gauge == possible_gauges::synchronous;
   const double alpha_0 =
       synchronous ? (y[ppw->pv->index_pt_eta] +
                      1.5 * a2 / k2 / s2sq *

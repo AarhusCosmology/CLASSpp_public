@@ -118,13 +118,11 @@ void CheckAttractor() {
       if (xi * (1. + w) > 0.) {
         continue;
       }
-      double A = 0.;
-      double B = 0.;
-      IdeAttractorCoefficients(w, xi, A, B);
-      const double e  = 1. + w;
-      const double r1 = B * (e - 2. * xi) - A;
-      const double r2 = A * (5. - 3. * w + 9. * (1. - w) * (e + xi / 3.) / (e - 2. * xi)) +
-                        (e + xi / 3.);
+      const auto [A, B] = IdeAttractorCoefficients(w, xi);
+      const double e    = 1. + w;
+      const double r1   = B * (e - 2. * xi) - A;
+      const double r2   = A * (5. - 3. * w + 9. * (1. - w) * (e + xi / 3.) / (e - 2. * xi)) +
+                          (e + xi / 3.);
       assert(std::fabs(r1) < 1e-14 * std::fabs(A) + 1e-300);
       assert(std::fabs(r2) < 1e-12 * std::fabs(e + xi / 3.));
       if (xi == 0.) {

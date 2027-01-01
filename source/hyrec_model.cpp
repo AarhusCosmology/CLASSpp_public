@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <cstring>
 #include <fstream>
 #include <utility>
 
@@ -59,7 +58,7 @@ double HeliumRateCorrection(double T_rad_atomic_eV) {
    sprintf instead of an error (the buffer is now SIZE_ErrorM, hyrec/PROVENANCE.md). A longer path
    overflows the names themselves. So the tables are checked here first, before HYREC-2 starts
    allocating, and only then is its data allocated. */
-HyrecData* NewHyrecDataForTables(const std::string& path) {
+std::unique_ptr<HyrecData> NewHyrecDataForTables(const std::string& path) {
   for (const char* table : {ALPHA_FILE, RR_FILE, TWOG_FILE, FIT_FILE}) {
     const std::string file = path + table;
     class_test(file.size() >= SIZE_InputFile,
@@ -76,7 +75,7 @@ HyrecData* NewHyrecDataForTables(const std::string& path) {
                file.c_str(),
                path.c_str());
   }
-  return new HyrecData;
+  return std::make_unique<HyrecData>();
 }
 
 }  // namespace
@@ -138,14 +137,12 @@ HyrecModel::HyrecModel(std::string path,
   /* Energy injection reaches HYREC-2 as already-deposited rates, filled per call
      in Derivatives(). CLASS owns the injection recipe and the channel split, so
      HYREC-2's own energy_injection.c never runs. */
-  INJ_PARAMS* inj = cosmo->inj_params;
-  std::memset(inj, 0, sizeof(INJ_PARAMS));
-  inj->on_the_spot = 1;
+  *cosmo->inj_params             = {};
+  cosmo->inj_params->on_the_spot = 1;
 }
 
 HyrecModel::~HyrecModel() {
   hyrec_free(&data_->d);
-  delete data_;
 }
 
 const char* HyrecModel::Name() const {

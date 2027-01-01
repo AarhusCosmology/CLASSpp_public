@@ -229,11 +229,6 @@ void BackgroundModule::background_at_tau(
 ) const {
   /** Summary: */
 
-  /** - define local variables */
-
-  /* size of output vector, controlled by input parameter return_format */
-  int pvecback_size;
-
   /** - check that tau is in the pre-computed range */
 
   class_test(tau < tau_table_[0],
@@ -260,17 +255,9 @@ void BackgroundModule::background_at_tau(
 
   /** - deduce length of returned vector from format mode */
 
-  if (return_format == pba->normal_info) {
-    pvecback_size = bg_size_normal_;
-  }
-  else {
-    if (return_format == pba->short_info) {
-      pvecback_size = bg_size_short_;
-    }
-    else {
-      pvecback_size = bg_size_;
-    }
-  }
+  const int pvecback_size = (return_format == pba->normal_info)  ? bg_size_normal_
+                            : (return_format == pba->short_info) ? bg_size_short_
+                                                                 : bg_size_;
 
   /** - interpolate from pre-computed table with array_interpolate_spline()
       or array_interpolate_spline_growing_closeby() (depending on
@@ -306,16 +293,11 @@ void BackgroundModule::background_at_tau(
  * Returns tau(z) by interpolation from pre-computed table.
  *
  * @param z   Input: redshift
- * @param tau Output: conformal time
+ * @return conformal time
  */
 
-void BackgroundModule::background_tau_of_z(double z, double* tau) const {
+double BackgroundModule::background_tau_of_z(double z) const {
   /** Summary: */
-
-  /** - define local variables */
-
-  /* necessary for calling array_interpolate_spline(), but never used */
-  int last_index;
 
   /** - check that \f$ z \f$ is in the pre-computed range */
   class_test(z < z_table_[bt_size_ - 1],
@@ -323,9 +305,11 @@ void BackgroundModule::background_tau_of_z(double z, double* tau) const {
              z,
              z_table_[bt_size_ - 1]);
 
-  class_test(z > z_table_[0], "out of range: a=%e > a_max=%e\n", z, z_table_[0]);
+  class_test(z > z_table_[0], "out of range: z=%e > z_max=%e\n", z, z_table_[0]);
 
   /** - interpolate from pre-computed table with array_interpolate_spline() */
+  int last_index; /* never used */
+  double tau;
   array_interpolate_spline(z_table_.data(),
                            bt_size_,
                            tau_table_.data(),
@@ -333,8 +317,9 @@ void BackgroundModule::background_tau_of_z(double z, double* tau) const {
                            1,
                            z,
                            &last_index,
-                           tau,
+                           &tau,
                            1);
+  return tau;
 }
 
 /**
@@ -422,7 +407,7 @@ void BackgroundModule::background_functions(
   pvecback[index_bg_p_tot_prime_] = p_tot_prime;
 
   /** - compute critical density */
-  double rho_crit = rho_tot - pba->K / a / a;
+  const double rho_crit = rho_tot - pba->K / a / a;
   class_test(rho_crit <= 0., "rho_crit = %e instead of strictly positive", rho_crit);
 
   /** - compute relativistic density to total density ratio */
@@ -453,24 +438,13 @@ void BackgroundModule::background_functions(
  * be simple.
  *
  * @param a              Input: current value of scale factor
- * @param w_fld          Output: equation of state parameter w_fld(a)
- * @param dw_over_da_fld Output: function dw_fld/da
- * @param integral_fld   Output: function \f$ \int_{a}^{a_0} da 3(1+w_{fld})/a \f$
+ * @return w_fld(a), its derivative and its integral (see FluidEquationOfState)
  */
 
-void BackgroundModule::background_w_fld(double a,
-                                        double* w_fld,
-                                        double* dw_over_da_fld,
-                                        double* integral_fld) const {
-  if (fluid_) {
-    fluid_->ComputeWFld(a, w_fld, dw_over_da_fld, integral_fld);
-    return;
-  }
+FluidEquationOfState BackgroundModule::background_w_fld(double a) const {
   /* No Fluid species: fall back to CLP defaults (w0=-1, wa=0) so callers
      (HyRec, etc.) get a sensible w(a) without needing to gate on has_fld. */
-  *w_fld          = -1.;
-  *dw_over_da_fld = 0.;
-  *integral_fld   = 0.;
+  return fluid_ ? fluid_->ComputeWFld(a) : FluidEquationOfState{};
 }
 
 /**
@@ -517,13 +491,10 @@ void BackgroundModule::background_init() {
 
   /* fluid equation of state */
   if (fluid_) {
-    double w_fld;
-    double dw_over_da;
-    double integral_fld;
-    background_w_fld(0., &w_fld, &dw_over_da, &integral_fld);
+    const double w_fld = background_w_fld(0.).w;
 
     class_test(w_fld >= 1. / 3.,
-               "Your choice for w(a--->0)=%g is suspicious, since it is bigger than -1/3 there "
+               "Your choice for w(a--->0)=%g is suspicious, since it is bigger than 1/3 there "
                "cannot be radiation domination at early times\n",
                w_fld);
   }
@@ -558,16 +529,10 @@ void BackgroundModule::background_init() {
 void BackgroundModule::background_indices() {
   /** Summary: */
 
-  /** - define local variables */
-
-  /* a running index for the vector of background quantities */
-  int index_bg;
-  /* a running index for the vector of background quantities to be integrated */
-  int index_bi;
-
   /** - initialize all indices */
 
-  index_bg = 0;
+  /* a running index for the vector of background quantities */
+  int index_bg = 0;
 
   /* index for scale factor */
   class_define_index(index_bg_a_, true, index_bg, 1);
@@ -648,7 +613,7 @@ void BackgroundModule::background_indices() {
   /* - now, indices in vector of variables to integrate with respect to ln a.
      First conformal time, then {B} variables, then the other {C} variables. */
 
-  index_bi = 0;
+  int index_bi = 0;
 
   /* -> conformal time */
   class_define_index(index_bi_tau_, true, index_bi, 1);
@@ -701,9 +666,9 @@ void BackgroundModule::background_solve_evolver() {
                                                        pvecback_integration.data());
 
     /** - Determine output vector */
-    double loga_ini   = log(a_ini);
-    double loga_final = 0.;
-    bt_size_          = (loga_final - loga_ini) / step;
+    const double loga_ini   = log(a_ini);
+    const double loga_final = 0.;
+    bt_size_                = (loga_final - loga_ini) / step;
     std::vector<double> loga(bt_size_);
     /* used_in_output is indexed by EQUATION, not by output row: the evolvers read
        used_in_output[k] for k < neq when deciding which components of the dense
@@ -796,11 +761,11 @@ void BackgroundModule::background_solve_evolver() {
   }
 
   /** Recover some quantities today */
-  double D_today = pvecback_integration[index_bi_D_];
+  const double D_today = pvecback_integration[index_bi_D_];
   for (int i = 0; i < bt_size_; i++) {
     double* bg_table_row = background_table_.data() + i * bg_size_;
     /** Set cosmological distances */
-    double conformal_distance             = conformal_age_ - tau_table_[i];
+    const double conformal_distance       = conformal_age_ - tau_table_[i];
     bg_table_row[index_bg_conf_distance_] = conformal_distance;
     const double comoving_radius          = SinK(conformal_distance, pba->K);
 
@@ -837,13 +802,14 @@ void BackgroundModule::background_solve_evolver() {
       definition: Neff is the equivalent number of
       instantaneously-decoupled neutrinos accounting for the
       radiation density, beyond photons */
-  {
-    const double* earliest      = background_table_.data();
-    const double rho_g_earliest = all_species_.photons().Rho(earliest);
-    Neff_ = (background_table_[index_bg_Omega_r_] * background_table_[index_bg_rho_crit_] -
-             rho_g_earliest) /
-            (7. / 8. * pow(4. / 11., 4. / 3.) * rho_g_earliest);
-  }
+  const double* earliest      = background_table_.data();
+  const double rho_g_earliest = all_species_.photons().Rho(earliest);
+  Neff_ = (earliest[index_bg_Omega_r_] * earliest[index_bg_rho_crit_] - rho_g_earliest) /
+          (7. / 8. * pow(4. / 11., 4. / 3.) * rho_g_earliest);
+
+  /* today's row of the background table (not pvecback, the evolver's workspace, which was last
+     filled at whatever time the evolver evaluated last) */
+  const double* bg_today = background_table_.data() + (bt_size_ - 1) * bg_size_;
 
   /** - done */
   if (pba->background_verbose > 0) {
@@ -853,53 +819,47 @@ void BackgroundModule::background_solve_evolver() {
 
   if (pba->background_verbose > 2) {
     if (dcdm_dr_) {
-      const auto& dcdm_dr_comp2 = *dcdm_dr_;
       printf("    Decaying Cold Dark Matter details: (DCDM --> DR)\n");
       printf("     -> Omega0_dcdm = %f\n", Omega0_dcdm_);
       printf("     -> Omega0_dr = %f\n", Omega0_dr_);
       printf("     -> Omega0_dr+Omega0_dcdm = %f, input value = %f\n",
              Omega0_dr_ + Omega0_dcdm_,
-             dcdm_dr_comp2.dcdm().GetOmega0());
+             dcdm_dr_->dcdm().GetOmega0());
       printf("     -> Omega_ini_dcdm/Omega_b = %f\n",
-             dcdm_dr_comp2.dcdm().Omega_ini_dcdm() / pba->Omega0_b);
+             dcdm_dr_->dcdm().Omega_ini_dcdm() / pba->Omega0_b);
     }
     if (drmd_) {
-      const auto& drmd = *drmd_;
       printf(" -> Dark Radiation Matter Decoupling details: (DRMD)\n");
       printf(
           "     -> values: (initial) Gamma0 = %f 1/Mpc, zstop= %e,f_idr_drmd=%e, and f_idm= %e \n",
-          drmd.Gamma0_drmd_ic(),
-          drmd.z_stop(),
-          drmd.f_idr_drmd(),
-          drmd.f_idm_drmd());
-      printf("     -> dark radiation Delta N_eff (DRMD) %e\n", drmd.delta_Neff_drmd());
+          drmd_->Gamma0_drmd_ic(),
+          drmd_->z_stop(),
+          drmd_->f_idr_drmd(),
+          drmd_->f_idm_drmd());
+      printf("     -> dark radiation Delta N_eff (DRMD) %e\n", drmd_->delta_Neff_drmd());
 
-      if (drmd.z_dec_drmd() > 0) {
-        printf("     -> decoupling occurred at z=%f \n", drmd.z_dec_drmd());
+      if (drmd_->z_dec_drmd() > 0) {
+        printf("     -> decoupling occurred at z=%f \n", drmd_->z_dec_drmd());
       }
       else {
         printf("     -> no decoupling occurred.\n");
       }
     }
-    // Species details (one block per scalar field), from today's row of the
-    // background table: pvecback is the evolver's workspace, last filled at
-    // whatever time the evolver evaluated last (it printed Omega_scf = inf).
-    const double* bg_today = background_table_.data() + (bt_size_ - 1) * bg_size_;
+    // Species details (one block per scalar field)
     for (const auto& sp : all_species_) {
       sp->PrintBackgroundDetails(bg_today, bg_today[index_bg_rho_crit_]);
     }
   }
 
   /**  - total matter, radiation, dark energy today */
-  Omega0_m_  = background_table_[(bt_size_ - 1) * bg_size_ + index_bg_Omega_m_];
-  Omega0_r_  = background_table_[(bt_size_ - 1) * bg_size_ + index_bg_Omega_r_];
+  Omega0_m_  = bg_today[index_bg_Omega_m_];
+  Omega0_r_  = bg_today[index_bg_Omega_r_];
   Omega0_de_ = 1. - (Omega0_m_ + Omega0_r_ + pba->Omega0_k);
 
   /* -> Backfill each DNCDM matter child's today density fraction (parallels Omega0_dcdm_).
      In combined/initial modes the child only carries `deg`; without this its GetOmega0()
      stays 0, dropping it from fnu (GetOmega0NcdmTot) and the budget-print neutrino line.
      The DNCDM density is not an evolved bi_ variable, so read it from the today table row. */
-  const double* bg_today = background_table_.data() + (bt_size_ - 1) * bg_size_;
   for (const auto& sp : all_species_) {
     if (auto* sector = dynamic_cast<DNCDMSector*>(sp.get())) {
       sector->parent().BackfillOmega0FromToday(bg_today, pba->H0, pba->h);
@@ -938,14 +898,13 @@ double BackgroundModule::background_initial_conditions(
   for (const auto& sp : all_species_) {
     Omega_rad += sp->GetRadiationOmega0();
   }
-  double rho_rad = Omega_rad * pow(pba->H0, 2) / pow(a, 4);
+  const double rho_rad = Omega_rad * pow(pba->H0, 2) / pow(a, 4);
   /* Set initial conditions for all species background ODE variables.  Each
      species owns its own integration offsets and IC math (DCDM, DNCDM, Fluid,
      ScalarField, ...); the module only supplies the shared context. */
-  BackgroundICContext ic;
-  ic.a_ini                = a;
-  ic.rho_rad              = rho_rad;
-  ic.pvecback_integration = pvecback_integration;
+  const BackgroundICContext ic{.a_ini                = a,
+                               .rho_rad              = rho_rad,
+                               .pvecback_integration = pvecback_integration};
   for (const auto& sp : all_species_) {
     sp->SetBackgroundInitialConditions(ic);
   }
@@ -998,16 +957,14 @@ double BackgroundModule::background_initial_conditions(
  */
 
 void BackgroundModule::background_find_equality() {
-  double Omega_m_over_Omega_r = 0.;
-
   /* first bracket the right tau value between two consecutive indices in the table */
 
-  int index_tau_plus  = bisect_index(0, bt_size_ - 1, [&](int i) {
+  const int index_tau_plus = bisect_index(0, bt_size_ - 1, [&](int i) {
     return background_table_[i * bg_size_ + index_bg_Omega_m_] /
                background_table_[i * bg_size_ + index_bg_Omega_r_] >
            1.;
   });
-  int index_tau_minus = index_tau_plus - 1;
+  int index_tau_minus      = index_tau_plus - 1;
 
   /* then get a better estimate within this range */
 
@@ -1029,9 +986,7 @@ void BackgroundModule::background_find_equality() {
                       &index_tau_minus,
                       pvecback.data());
 
-    Omega_m_over_Omega_r = pvecback[index_bg_Omega_m_] / pvecback[index_bg_Omega_r_];
-
-    if (Omega_m_over_Omega_r > 1) {
+    if (pvecback[index_bg_Omega_m_] / pvecback[index_bg_Omega_r_] > 1) {
       tau_plus = tau_mid;
     }
     else {
@@ -1087,8 +1042,7 @@ OutputTable BackgroundModule::GetOutputTable() const {
 }
 
 std::vector<double> BackgroundModule::GetBackgroundAtZ(double z) const {
-  double tau = 0.;
-  background_tau_of_z(z, &tau);
+  const double tau = background_tau_of_z(z);
   std::vector<double> pvecback(bg_size_);
   int last_index = 0;
   background_at_tau(tau, pba->long_info, pba->inter_normal, &last_index, pvecback.data());
@@ -1123,8 +1077,6 @@ void BackgroundModule::background_output_budget() {
   // Display-only: terse internal species names -> readable labels. Any name not
   // in the map prints verbatim via name(). This map never drives logic.
   static const std::map<std::string, const char*> kPretty = {
-      {"Baryons", "Baryons"},
-      {"Photons", "Photons"},
       {"CDM", "Cold Dark Matter"},
       {"UR", "Ultra-relativistic relics"},
       {"Lambda", "Cosmological Constant"},

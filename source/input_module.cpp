@@ -48,18 +48,6 @@ bool file_exists(const std::string& name) {
   return std::ifstream(name).good();
 }
 
-// Number of the given optionals that hold a value.
-template <class... Opt>
-int n_present(const Opt&... opts) {
-  return (0 + ... + (opts.has_value() ? 1 : 0));
-}
-
-// True if the text contains one of the spellings.
-bool contains_any(const std::string& text, std::initializer_list<const char*> spellings) {
-  return std::ranges::any_of(spellings,
-                             [&text](const char* spelling) { return text.contains(spelling); });
-}
-
 // Value of whichever of two names is present; error if BOTH present; nullopt if neither.
 template <class T>
 std::optional<T> read_one_of(const FileContent& fc, const char* n1, const char* n2) {
@@ -67,6 +55,20 @@ std::optional<T> read_one_of(const FileContent& fc, const char* n1, const char* 
   auto b = fc.get<T>(n2);
   class_test_severe(a && b, "In input file, you can only enter one of %s, %s, choose one", n1, n2);
   return a ? a : b;
+}
+
+// Omega0 of a species, from Omega_x or from omega_x = Omega_x h^2; nullopt if neither is given.
+std::optional<double> read_Omega0(const FileContent& fc,
+                                  const char* Omega_name,
+                                  const char* omega_name,
+                                  double h) {
+  const auto Omega = fc.get<double>(Omega_name);
+  const auto omega = fc.get<double>(omega_name);
+  class_test_severe(Omega && omega,
+                    "In input file, you can only enter one of %s or %s, choose one",
+                    Omega_name,
+                    omega_name);
+  return omega ? *omega / h / h : Omega;
 }
 
 // A list that must be given, with `size` entries.
@@ -301,20 +303,8 @@ double NeffShiftOfElectronMass(double electron_mass, const precision& ppr) {
 void InputModule::file_content_from_arguments(int argc, char** argv, FileContent& fc) {
   /** Summary: */
 
-  /** - define local variables */
-  FileContent fc_input;     /** - --> a temporary structure with all input parameters */
-  FileContent fc_precision; /** - --> a temporary structure with all precision parameters */
-  FileContent fc_root;      /** - --> a temporary structure with only the root name */
-  FileContent fc_inputroot; /** - --> sum of fc_inoput and fc_root */
-  FileContent* pfc_input;   /** - --> a pointer to either fc_root or fc_inputroot */
-
   std::string input_file;
   std::string precision_file;
-  std::string root;
-  std::string inifilename;
-  bool root_set = false;
-
-  pfc_input = &fc_input;
 
   /** - If no arguments are passed, fc stays empty: all parameters take their default values. */
 
@@ -323,44 +313,38 @@ void InputModule::file_content_from_arguments(int argc, char** argv, FileContent
   /** - If some arguments are passed, identify eventually some 'xxx.ini'
       and 'xxx.pre' files, and store their name. */
 
-  if (argc > 1) {
-    for (int i = 1; i < argc; i++) {
-      const std::string_view arg(argv[i]);
-      if (arg.ends_with(".ini")) {
-        class_test_severe(!input_file.empty(),
-                          "You have passed more than one input file with extension '.ini', choose "
-                          "one.");
-        input_file = argv[i];
-      }
-      else if (arg.ends_with(".pre")) {
-        class_test_severe(!precision_file.empty(),
-                          "You have passed more than one precision with extension '.pre', choose "
-                          "one.");
-        precision_file = argv[i];
-      }
-      else {
-        fprintf(stdout,
-                "Warning: the file '%s' has an extension different from .ini and .pre, so it has "
-                "been ignored\n",
-                argv[i]);
-      }
+  for (int i = 1; i < argc; i++) {
+    const std::string arg(argv[i]);
+    if (arg.ends_with(".ini")) {
+      class_test_severe(!input_file.empty(),
+                        "You have passed more than one input file with extension '.ini', choose "
+                        "one.");
+      input_file = arg;
+    }
+    else if (arg.ends_with(".pre")) {
+      class_test_severe(!precision_file.empty(),
+                        "You have passed more than one precision with extension '.pre', choose "
+                        "one.");
+      precision_file = arg;
+    }
+    else {
+      fprintf(stdout,
+              "Warning: the file '%s' has an extension different from .ini and .pre, so it has "
+              "been ignored\n",
+              argv[i]);
     }
   }
 
   /** - if there is an 'xxx.ini' file, read it and store its content. */
 
   if (!input_file.empty()) {
-    fc_input = FileContent::from_file(input_file);
-
-    /** - check whether a root name has been set */
-
-    // Only presence matters here (was "root" set?); the value is read again in ReadDerived.
-    root_set = fc_input.get<std::string>("root").has_value();
+    fc = FileContent::from_file(input_file);
 
     /** - if root has not been set, use root=output/inputfilennameN_ */
 
-    if (!root_set) {
-      inifilename = input_file.substr(0, input_file.size() - 4);
+    if (!fc.get<std::string>("root")) {
+      const std::string inifilename = input_file.substr(0, input_file.size() - 4);
+      std::string root;
       for (int filenum = 0; filenum <= 100; filenum++) {
         std::ostringstream oss;
         oss << "output/" << inifilename << std::setw(2) << std::setfill('0') << filenum << "_";
@@ -370,23 +354,14 @@ void InputModule::file_content_from_arguments(int argc, char** argv, FileContent
           break;
         }
       }
-      fc_root.set("root", root);
-      fc_inputroot = fc_input + fc_root;
-      pfc_input    = &fc_inputroot;
+      fc.set("root", root);
     }
   }
 
-  /** - if there is an 'xxx.pre' file, read it and store its content. */
+  /** - if there is an 'xxx.pre' file, read it and add its content. */
 
   if (!precision_file.empty()) {
-    fc_precision = FileContent::from_file(precision_file);
-  }
-
-  /** - if one or two files were read, merge their contents in a
-      single 'file_content' structure. */
-
-  if (!input_file.empty() || !precision_file.empty()) {
-    fc = *pfc_input + fc_precision;
+    fc += FileContent::from_file(precision_file);
   }
 }
 
@@ -595,8 +570,7 @@ void InputModule::ReadCoupledCluster() {
   // ── IDR: stat_f_idr * (T_idr / T_cmb)^4 * Omega0_g ───────────────────────────
   // T_idr is a physics param owned by IDRSpecies; compute a local copy here
   // solely to derive the omega budget entry for IDR.
-  double stat_f_idr = 7. / 8.;
-  stat_f_idr        = pfc->get_or("stat_f_idr", stat_f_idr);
+  const double stat_f_idr = pfc->get_or("stat_f_idr", 7. / 8.);
 
   auto N_idr  = pfc->get<double>("N_idr");
   auto N_dg   = pfc->get<double>("N_dg");
@@ -638,17 +612,12 @@ void InputModule::ReadCoupledCluster() {
     }
   }
 
-  // Store IDR intermediates into coupled_inputs_ for factory reuse.
+  // Store IDR intermediates into coupled_inputs_ for factory reuse. The budget slot is present
+  // iff any of the three IDR-temperature inputs was given.
   coupled_inputs_.stat_f_idr = stat_f_idr;
   if (N_idr || N_dg || xi_idr) {
     coupled_inputs_.T_idr = T_idr_local;
-  }
-
-  // Mark the budget slot present iff any of the three IDR-temperature inputs was given.
-  // (Matches the legacy semantics: pba->Omega0_idr was always written, but only became
-  // nonzero when T_idr was set by one of these inputs.)
-  if (N_idr || N_dg || xi_idr) {
-    omega_budget_.idr = stat_f_idr * pow(T_idr_local / pba->T_cmb, 4.) * pba->Omega0_g;
+    omega_budget_.idr     = stat_f_idr * pow(T_idr_local / pba->T_cmb, 4.) * pba->Omega0_g;
   }
 
   // ── CDM: parser value (or default), then synchronous-gauge minimum ───────────
@@ -657,33 +626,15 @@ void InputModule::ReadCoupledCluster() {
   // runs after the user's h/H0 is read, so dividing by the live h would let the
   // default drift when h is set or 100*theta_s is shot
   // (the omega_b/Omega0_g defaults are likewise frozen at default h in background.h).
-  double omega0_cdm = 0.12038 / (0.67556 * 0.67556);
-  bool cdm_user_set = false;
-
-  auto Omega_cdm = pfc->get<double>("Omega_cdm");
-  auto omega_cdm = pfc->get<double>("omega_cdm");
-  class_test_severe((Omega_cdm && omega_cdm),
-                    "In input file, you can only enter one of Omega_cdm or omega_cdm, choose one");
-  if (Omega_cdm) {
-    omega0_cdm   = *Omega_cdm;
-    cdm_user_set = true;
-  }
-  if (omega_cdm) {
-    omega0_cdm   = *omega_cdm / pba->h / pba->h;
-    cdm_user_set = true;
-  }
+  double omega0_cdm =
+      read_Omega0(*pfc, "Omega_cdm", "omega_cdm", pba->h).value_or(0.12038 / (0.67556 * 0.67556));
 
   // Synchronous-gauge minimum: if CDM ends up zero in synchronous gauge, bump it
-  // to Omega0_cdm_min_synchronous. Track presence: the gauge minimum kicks in
-  // even if the user supplied nothing, so the budget slot becomes present.
-  bool cdm_present = cdm_user_set || omega0_cdm != 0.;
+  // to Omega0_cdm_min_synchronous.
   if ((ppt->gauge == possible_gauges::synchronous) && (omega0_cdm == 0.)) {
-    omega0_cdm  = ppr->Omega0_cdm_min_synchronous;
-    cdm_present = true;
+    omega0_cdm = ppr->Omega0_cdm_min_synchronous;
   }
-  if (cdm_present) {
-    omega_budget_.cdm = omega0_cdm;
-  }
+  omega_budget_.cdm = omega0_cdm;
 
   // ── IDM_DR: Omega_idm_dr / omega_idm_dr / f_idm_dr ───────────────────────────
   auto Omega_idm_dr = pfc->get<double>("Omega_idm_dr");
@@ -725,17 +676,7 @@ void InputModule::ReadCoupledCluster() {
   // ── DCDM_DR: Omega_dcdmdr / omega_dcdmdr ────────────────────────────────────
   // Gamma_dcdm and Omega_ini_dcdm are physics params owned by DCDMSpecies;
   // they are parsed in DCDM_DR_Species::CreateAll, not here.
-  auto Omega_dcdmdr = pfc->get<double>("Omega_dcdmdr");
-  auto omega_dcdmdr = pfc->get<double>("omega_dcdmdr");
-  class_test_severe((Omega_dcdmdr && omega_dcdmdr),
-                    "In input file, you can only enter one of Omega_dcdmdr or omega_dcdmdr, choose "
-                    "one");
-  if (Omega_dcdmdr) {
-    omega_budget_.dcdmdr = Omega_dcdmdr;
-  }
-  if (omega_dcdmdr) {
-    omega_budget_.dcdmdr = *omega_dcdmdr / pba->h / pba->h;
-  }
+  omega_budget_.dcdmdr = read_Omega0(*pfc, "Omega_dcdmdr", "omega_dcdmdr", pba->h);
 
   // ── DRMD: z_stop, G_over_aH_drmd_ini, f_idm_drmd, delta_Neff_drmd ────────────
   // These fields now live on IDM_DRMD_IDR_DRMD_Species; we parse them locally here
@@ -746,9 +687,9 @@ void InputModule::ReadCoupledCluster() {
   auto f_idm_drmd      = pfc->get<double>("f_idm_drmd");
   auto delta_Neff_drmd = pfc->get<double>("delta_Neff_drmd");
 
-  const double z_stop_drmd           = z_stop ? *z_stop : 0.;
-  const double f_idm_drmd_local      = f_idm_drmd ? *f_idm_drmd : 0.;
-  const double delta_Neff_drmd_local = delta_Neff_drmd ? *delta_Neff_drmd : 0.;
+  const double z_stop_drmd           = z_stop.value_or(0.);
+  const double f_idm_drmd_local      = f_idm_drmd.value_or(0.);
+  const double delta_Neff_drmd_local = delta_Neff_drmd.value_or(0.);
 
   const bool any_drmd = z_stop || G_over_aH_drmd || f_idm_drmd || delta_Neff_drmd;
   const bool all_drmd = z_stop && G_over_aH_drmd && f_idm_drmd && delta_Neff_drmd;
@@ -761,7 +702,7 @@ void InputModule::ReadCoupledCluster() {
   coupled_inputs_.z_stop             = z_stop_drmd;
   coupled_inputs_.f_idm_drmd         = f_idm_drmd_local;
   coupled_inputs_.delta_Neff_drmd    = delta_Neff_drmd_local;
-  coupled_inputs_.G_over_aH_drmd_ini = G_over_aH_drmd ? *G_over_aH_drmd : 0.;
+  coupled_inputs_.G_over_aH_drmd_ini = G_over_aH_drmd.value_or(0.);
 
   if (delta_Neff_drmd_local > 0.) {
     omega_budget_.idr_drmd = delta_Neff_drmd_local * 7. / 8. * pow(4. / 11., 4. / 3.) *
@@ -815,9 +756,8 @@ void InputModule::WriteParameterFiles() {
   /** - eventually write all the read parameters in a file, unread parameters in another file, and warnings about unread parameters */
 
   if (pfc->get_yes("write parameters")) {
-    output* pop                   = &output_;
-    std::string param_output_name = pop->root + "parameters.ini";
-    std::string param_unused_name = pop->root + "unused_parameters";
+    const std::string param_output_name = output_.root + "parameters.ini";
+    const std::string param_unused_name = output_.root + "unused_parameters";
 
     FILE* param_output;
     FILE* param_unused;
@@ -836,12 +776,7 @@ void InputModule::WriteParameterFiles() {
     fprintf(param_unused, "#\n");
 
     pfc->for_each([&](const std::string& name, const std::string& value, bool read) {
-      if (read) {
-        fprintf(param_output, "%s = %s\n", name.c_str(), value.c_str());
-      }
-      else {
-        fprintf(param_unused, "%s = %s\n", name.c_str(), value.c_str());
-      }
+      fprintf(read ? param_output : param_unused, "%s = %s\n", name.c_str(), value.c_str());
     });
     fprintf(param_output, "#\n");
 
@@ -882,12 +817,7 @@ void InputModule::RejectUnreadParameters(FileContent& fc) {
 void InputModule::input_read_precisions() {
   precision* ppr = &precision_;
 
-  if (auto class_dir = file_content_.get<std::string>("class_dir")) {
-    ppr->class_dir = *class_dir;
-  }
-  else {
-    ppr->class_dir = __CLASSDIR__;
-  }
+  ppr->class_dir = file_content_.get_or("class_dir", __CLASSDIR__);
 
   /** - resolve runtime data-file paths against class_dir (defaults are relative) */
   ppr->ResolveDataPaths();
@@ -925,14 +855,11 @@ void InputModule::ReadContext() {
                     {"density_matrix", BbnNeutrinos::density_matrix}});
   pba->bbn_neutrino_sector = thermodynamics_.bbn_neutrinos == BbnNeutrinos::density_matrix;
 
-  int input_verbose = 0;
-
   /** - if entries passed in file_content structure, carefully read
       and interpret each of them, and tune the relevant input
       parameters accordingly*/
 
-  input_verbose = pfc->get_or("input_verbose", input_verbose);
-  if (input_verbose > 0) {
+  if (pfc->get_or("input_verbose", 0) > 0) {
     printf("Reading input parameters\n");
   }
 
@@ -947,9 +874,9 @@ void InputModule::ReadContext() {
     // default. Then loop through a list of environment variable names, and if one of
     // them is set to value 0 < threads <= 8192, use that one instead.
     pba->number_of_threads = std::max(std::thread::hardware_concurrency(), 1U);  // 0 = unknown
-    for (const std::string& env_var_name : {"SLURM_CPUS_PER_TASK", "OMP_NUM_THREADS"}) {
-      if (char* s = std::getenv(env_var_name.c_str())) {
-        int threads = std::atoi(s);
+    for (const char* env_var_name : {"SLURM_CPUS_PER_TASK", "OMP_NUM_THREADS"}) {
+      if (const char* s = std::getenv(env_var_name)) {
+        const int threads = std::atoi(s);
         if ((threads > 0) && (threads <= 8192)) {
           pba->number_of_threads = threads;
           break;
@@ -997,40 +924,20 @@ void InputModule::ReadContext() {
                     "In input file, you can only enter one of T_cmb, Omega_g or omega_g, choose "
                     "one");
 
-  if (n_present(T_cmb, Omega_g, omega_g) == 0) {
-    pba->Omega0_g = Omega0gFromTcmb(pba->T_cmb, pba->h);
+  if (Omega_g || omega_g) {
+    pba->Omega0_g = Omega_g ? *Omega_g : *omega_g / pba->h / pba->h;
+    pba->T_cmb    = TcmbFromOmega0g(pba->Omega0_g, pba->h);
   }
   else {
-    if (T_cmb) {
-      /** - Omega0_g = rho_g / rho_c0, each of them expressed in \f$ Kg/m/s^2 \f$*/
-      /** - rho_g = (4 sigma_B / c) \f$ T^4 \f$*/
-      /** - rho_c0 \f$ = 3 c^2 H_0^2 / (8 \pi G) \f$*/
-      pba->Omega0_g = Omega0gFromTcmb(*T_cmb, pba->h);
-      pba->T_cmb    = *T_cmb;
-    }
-
-    if (Omega_g) {
-      pba->Omega0_g = *Omega_g;
-      pba->T_cmb    = TcmbFromOmega0g(pba->Omega0_g, pba->h);
-    }
-
-    if (omega_g) {
-      pba->Omega0_g = *omega_g / pba->h / pba->h;
-      pba->T_cmb    = TcmbFromOmega0g(pba->Omega0_g, pba->h);
-    }
+    /** - Omega0_g = rho_g / rho_c0, each of them expressed in \f$ Kg/m/s^2 \f$*/
+    /** - rho_g = (4 sigma_B / c) \f$ T^4 \f$*/
+    /** - rho_c0 \f$ = 3 c^2 H_0^2 / (8 \pi G) \f$*/
+    pba->T_cmb    = T_cmb.value_or(pba->T_cmb);
+    pba->Omega0_g = Omega0gFromTcmb(pba->T_cmb, pba->h);
   }
 
   /** - Omega_0_b (baryons) */
-  auto Omega_b = pfc->get<double>("Omega_b");
-  auto omega_b = pfc->get<double>("omega_b");
-  class_test_severe((Omega_b && omega_b),
-                    "In input file, you can only enter one of Omega_b or omega_b, choose one");
-  if (Omega_b) {
-    pba->Omega0_b = *Omega_b;
-  }
-  if (omega_b) {
-    pba->Omega0_b = *omega_b / pba->h / pba->h;
-  }
+  pba->Omega0_b = read_Omega0(*pfc, "Omega_b", "omega_b", pba->h).value_or(pba->Omega0_b);
 
   if (auto ceff2_ur = pfc->get<double>("ceff2_ur")) {
     ppt->three_ceff2_ur = 3. * *ceff2_ur;
@@ -1042,15 +949,14 @@ void InputModule::ReadContext() {
 
   auto G_eff_ur       = pfc->get<double>("G_eff_ur");
   auto log10_G_eff_ur = pfc->get<double>("log10_G_eff_ur");
+  class_test_severe(G_eff_ur && log10_G_eff_ur,
+                    "In input file, you cannot enter both log10_G_eff_ur and G_eff_ur, choose "
+                    "one");
   if (G_eff_ur) {
     ppt->G_eff_ur = *G_eff_ur;
   }
   if (log10_G_eff_ur) {
-    ppt->G_eff_ur = *log10_G_eff_ur;
-    class_test_severe(G_eff_ur.has_value(),
-                      "In input file, you cannot enter both log10_G_eff_ur and G_eff_ur, choose "
-                      "one");
-    ppt->G_eff_ur = pow(10.0, ppt->G_eff_ur);
+    ppt->G_eff_ur = pow(10.0, *log10_G_eff_ur);
   }
 
   // Coupled-species cluster (CDM, IDR, IDM_DR, DCDM_DR, IDM_DRMD, IDR_DRMD)
@@ -1228,24 +1134,6 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   lensing* ple     = &lensing_;        /* for lensed spectra */
   output* pop      = &output_;
 
-  int n_list;
-  double k1    = 0.;
-  double k2    = 0.;
-  double prr1  = 0.;
-  double prr2  = 0.;
-  double pii1  = 0.;
-  double pii2  = 0.;
-  double pri1  = 0.;
-  double pri2  = 0.;
-  double n_iso = 0.;
-  double f_iso = 0.;
-  double n_cor = 0.;
-  double c_cor = 0.;
-
-  int i;
-
-  double z_max = 0.;
-
   /** (b) assign values to thermodynamics cosmological parameters */
 
   /** - primordial helium fraction */
@@ -1331,10 +1219,8 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                     pth->varconst_me);
 
   /** - recombination parameters */
-  if (auto recombination = pfc->get<std::string>("recombination")) {
-    if (contains_any(*recombination, {"HYREC", "hyrec", "HyRec"})) {
-      pth->recombination = hyrec;
-    }
+  if (contains_any(pfc->get_or("recombination", ""), {"HYREC", "hyrec", "HyRec"})) {
+    pth->recombination = hyrec;
   }
 
   /** - how injected energy is split between deposition channels: the tabulated fractions
@@ -1451,92 +1337,37 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
   /** (c) define which perturbations and sources should be computed, and down to which scale */
 
-  ppt->has_perturbations = false;
-  ppt->has_cls           = false;
-
   if (auto output = pfc->get<std::string>("output")) {
-    if (contains_any(*output, {"tCl", "TCl", "TCL"})) {
-      ppt->has_cl_cmb_temperature = true;
-      ppt->has_perturbations      = true;
-      ppt->has_cls                = true;
-    }
-
-    if (contains_any(*output, {"pCl", "PCl", "PCL"})) {
-      ppt->has_cl_cmb_polarization = true;
-      ppt->has_perturbations       = true;
-      ppt->has_cls                 = true;
-    }
-
-    if (contains_any(*output, {"lCl", "LCl", "LCL"})) {
-      ppt->has_cl_cmb_lensing_potential = true;
-      ppt->has_perturbations            = true;
-      ppt->has_cls                      = true;
-    }
-
-    if (contains_any(*output, {"nCl", "NCl", "NCL", "dCl", "DCl", "DCL"})) {
-      ppt->has_cl_number_count = true;
-      ppt->has_perturbations   = true;
-      ppt->has_cls             = true;
-    }
-
-    if (contains_any(*output, {"sCl", "SCl", "SCL"})) {
-      ppt->has_cl_lensing_potential = true;
-      ppt->has_perturbations        = true;
-      ppt->has_cls                  = true;
-    }
-
-    if (contains_any(*output, {"mPk", "MPk", "MPK"})) {
-      ppt->has_pk_matter     = true;
-      ppt->has_perturbations = true;
-    }
-
-    if (contains_any(*output, {"mTk", "MTk", "MTK", "dTk", "DTk", "DTK"})) {
-      ppt->has_density_transfers = true;
-      ppt->has_perturbations     = true;
-    }
-
-    if (contains_any(*output, {"vTk", "VTk", "VTK"})) {
-      ppt->has_velocity_transfers = true;
-      ppt->has_perturbations      = true;
-    }
-
+    ppt->has_cl_cmb_temperature       = contains_any(*output, {"tCl", "TCl", "TCL"});
+    ppt->has_cl_cmb_polarization      = contains_any(*output, {"pCl", "PCl", "PCL"});
+    ppt->has_cl_cmb_lensing_potential = contains_any(*output, {"lCl", "LCl", "LCL"});
+    ppt->has_cl_number_count = contains_any(*output, {"nCl", "NCl", "NCL", "dCl", "DCl", "DCL"});
+    ppt->has_cl_lensing_potential = contains_any(*output, {"sCl", "SCl", "SCL"});
+    ppt->has_pk_matter            = contains_any(*output, {"mPk", "MPk", "MPK"});
+    ppt->has_density_transfers  = contains_any(*output, {"mTk", "MTk", "MTK", "dTk", "DTk", "DTK"});
+    ppt->has_velocity_transfers = contains_any(*output, {"vTk", "VTk", "VTK"});
     /* w for vorticity: the vector-mode velocities and V */
-    if (contains_any(*output, {"wTk", "WTk", "WTK"})) {
-      ppt->has_vector_velocity_transfers = true;
-      ppt->has_perturbations             = true;
-    }
+    ppt->has_vector_velocity_transfers = contains_any(*output, {"wTk", "WTk", "WTK"});
+
+    ppt->has_cls           = ppt->has_cl_cmb_temperature || ppt->has_cl_cmb_polarization ||
+                             ppt->has_cl_cmb_lensing_potential || ppt->has_cl_number_count ||
+                             ppt->has_cl_lensing_potential;
+    ppt->has_perturbations = ppt->has_cls || ppt->has_pk_matter || ppt->has_density_transfers ||
+                             ppt->has_velocity_transfers || ppt->has_vector_velocity_transfers;
   }
 
   if (ppt->has_density_transfers) {
-    if (pfc->get_yes("extra metric transfer functions")) {
-      ppt->has_metricpotential_transfers = true;
-    }
+    ppt->has_metricpotential_transfers = pfc->get_yes("extra metric transfer functions");
   }
 
   if (ppt->has_cl_cmb_temperature) {
     if (auto temperature_contributions = pfc->get<std::string>("temperature contributions")) {
       const std::string& tc = *temperature_contributions;
-      ppt->switch_sw        = 0;
-      ppt->switch_eisw      = 0;
-      ppt->switch_lisw      = 0;
-      ppt->switch_dop       = 0;
-      ppt->switch_pol       = 0;
-
-      if (contains_any(tc, {"tsw", "TSW"})) {
-        ppt->switch_sw = 1;
-      }
-      if (contains_any(tc, {"eisw", "EISW"})) {
-        ppt->switch_eisw = 1;
-      }
-      if (contains_any(tc, {"lisw", "LISW"})) {
-        ppt->switch_lisw = 1;
-      }
-      if (contains_any(tc, {"dop", "Dop"})) {
-        ppt->switch_dop = 1;
-      }
-      if (contains_any(tc, {"pol", "Pol"})) {
-        ppt->switch_pol = 1;
-      }
+      ppt->switch_sw        = static_cast<int>(contains_any(tc, {"tsw", "TSW"}));
+      ppt->switch_eisw      = static_cast<int>(contains_any(tc, {"eisw", "EISW"}));
+      ppt->switch_lisw      = static_cast<int>(contains_any(tc, {"lisw", "LISW"}));
+      ppt->switch_dop       = static_cast<int>(contains_any(tc, {"dop", "Dop"}));
+      ppt->switch_pol       = static_cast<int>(contains_any(tc, {"pol", "Pol"}));
 
       class_test_severe((ppt->switch_sw == 0) && (ppt->switch_eisw == 0) &&
                             (ppt->switch_lisw == 0) && (ppt->switch_dop == 0) &&
@@ -1551,18 +1382,10 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   if (ppt->has_cl_number_count) {
     if (auto number_count_contributions = pfc->get<std::string>("number count contributions")) {
       const std::string& ncc = *number_count_contributions;
-      if (contains_any(ncc, {"density"})) {
-        ppt->has_nc_density = true;
-      }
-      if (contains_any(ncc, {"rsd"})) {
-        ppt->has_nc_rsd = true;
-      }
-      if (contains_any(ncc, {"lensing"})) {
-        ppt->has_nc_lens = true;
-      }
-      if (contains_any(ncc, {"gr"})) {
-        ppt->has_nc_gr = true;
-      }
+      ppt->has_nc_density    = ncc.contains("density");
+      ppt->has_nc_rsd        = ncc.contains("rsd");
+      ppt->has_nc_lens       = ncc.contains("lensing");
+      ppt->has_nc_gr         = ncc.contains("gr");
 
       class_test_severe(
           (!ppt->has_nc_density) && (!ppt->has_nc_rsd) && (!ppt->has_nc_lens) && (!ppt->has_nc_gr),
@@ -1589,21 +1412,10 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
     /* modes */
     if (auto modes = pfc->get<std::string>("modes")) {
-      /* if no modes are specified, the default is has_scalars=true;
-         but if they are specified we should reset has_scalars to false before reading */
-      ppt->has_scalars = false;
-
-      if (contains_any(*modes, {"s", "S"})) {
-        ppt->has_scalars = true;
-      }
-
-      if (contains_any(*modes, {"v", "V"})) {
-        ppt->has_vectors = true;
-      }
-
-      if (contains_any(*modes, {"t", "T"})) {
-        ppt->has_tensors = true;
-      }
+      /* if no modes are specified, the default is has_scalars=true */
+      ppt->has_scalars = contains_any(*modes, {"s", "S"});
+      ppt->has_vectors = contains_any(*modes, {"v", "V"});
+      ppt->has_tensors = contains_any(*modes, {"t", "T"});
 
       class_test_severe(!ppt->has_scalars && !ppt->has_vectors && !ppt->has_tensors,
                         "You wrote: modes='%s'. Could not identify any of the modes ('s', 'v', "
@@ -1614,29 +1426,12 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
     if (ppt->has_scalars) {
       if (auto ic = pfc->get<std::string>("ic")) {
-        /* if no initial conditions are specified, the default is has_ad=true;
-           but if they are specified we should reset has_ad to false before reading */
-        ppt->has_ad = false;
-
-        if (contains_any(*ic, {"ad", "AD"})) {
-          ppt->has_ad = true;
-        }
-
-        if (contains_any(*ic, {"bi", "BI"})) {
-          ppt->has_bi = true;
-        }
-
-        if (contains_any(*ic, {"cdi", "CDI"})) {
-          ppt->has_cdi = true;
-        }
-
-        if (contains_any(*ic, {"nid", "NID"})) {
-          ppt->has_nid = true;
-        }
-
-        if (contains_any(*ic, {"niv", "NIV"})) {
-          ppt->has_niv = true;
-        }
+        /* if no initial conditions are specified, the default is has_ad=true */
+        ppt->has_ad  = contains_any(*ic, {"ad", "AD"});
+        ppt->has_bi  = contains_any(*ic, {"bi", "BI"});
+        ppt->has_cdi = contains_any(*ic, {"cdi", "CDI"});
+        ppt->has_nid = contains_any(*ic, {"nid", "NID"});
+        ppt->has_niv = contains_any(*ic, {"niv", "NIV"});
 
         class_test_severe(
             !ppt->has_ad && !ppt->has_bi && !ppt->has_cdi && !ppt->has_nid && !ppt->has_niv,
@@ -1719,25 +1514,29 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   ppm->k_pivot = pfc->get_or("k_pivot", ppm->k_pivot);
 
   if (ppm->primordial_spec_type == two_scales) {
-    k1 = pfc->get_or("k1", k1);
-    k2 = pfc->get_or("k2", k2);
+    const double k1 = pfc->get_or("k1", 0.);
+    const double k2 = pfc->get_or("k2", 0.);
     class_test(k1 <= 0., "enter strictly positive scale k1");
     class_test(k2 <= 0., "enter strictly positive scale k2");
 
     if (ppt->has_scalars) {
-      prr1 = pfc->get_or("P_{RR}^1", prr1);
-      prr2 = pfc->get_or("P_{RR}^2", prr2);
+      const double prr1 = pfc->get_or("P_{RR}^1", 0.);
+      const double prr2 = pfc->get_or("P_{RR}^2", 0.);
       class_test(prr1 <= 0., "enter strictly positive scale P_{RR}^1");
       class_test(prr2 <= 0., "enter strictly positive scale P_{RR}^2");
 
       ppm->n_s = log(prr2 / prr1) / log(k2 / k1) + 1.;
       ppm->A_s = prr1 * exp((ppm->n_s - 1.) * log(ppm->k_pivot / k1));
 
+      double n_iso = 0.;
+      double f_iso = 0.;
+      double n_cor = 0.;
+      double c_cor = 0.;
       if ((ppt->has_bi) || (ppt->has_cdi) || (ppt->has_nid) || (ppt->has_niv)) {
-        pii1 = pfc->get_or("P_{II}^1", pii1);
-        pii2 = pfc->get_or("P_{II}^2", pii2);
-        pri1 = pfc->get_or("P_{RI}^1", pri1);
-        pri2 = pfc->get_or("|P_{RI}^2|", pri2);
+        const double pii1 = pfc->get_or("P_{II}^1", 0.);
+        const double pii2 = pfc->get_or("P_{II}^2", 0.);
+        const double pri1 = pfc->get_or("P_{RI}^1", 0.);
+        const double pri2 = pfc->get_or("|P_{RI}^2|", 0.);
 
         class_test(pii1 <= 0.,
                    "since you request iso modes, you should have P_{ii}^1 strictly positive");
@@ -1747,24 +1546,20 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
         class_test(pri2 < 0.,
                    "by definition, you should have |P_{ri}^2| positive or eventually null");
 
-        auto special_iso = pfc->get<std::string>("special iso");
+        const std::string special_iso = pfc->get_or("special iso", "");
 
         /* axion case, only one iso parameter: piir1  */
-        if (special_iso && contains_any(*special_iso, {"axion"})) {
+        if (special_iso.contains("axion")) {
           n_iso = 1.;
-          n_cor = 0.;
-          c_cor = 0.;
         }
         /* curvaton case, only one iso parameter: piir1  */
-        else if (special_iso && contains_any(*special_iso, {"anticurvaton"})) {
+        else if (special_iso.contains("anticurvaton")) {
           n_iso = ppm->n_s;
-          n_cor = 0.;
           c_cor = 1.;
         }
         /* inverted-correlation-curvaton case, only one iso parameter: piir1  */
-        else if (special_iso && contains_any(*special_iso, {"curvaton"})) {
+        else if (special_iso.contains("curvaton")) {
           n_iso = ppm->n_s;
-          n_cor = 0.;
           c_cor = -1.;
         }
         /* general case, but if pii2 or pri2=0 the code interprets it
@@ -1778,10 +1573,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
             n_iso = log(pii2 / pii1) / log(k2 / k1) + 1.;
           }
           class_test(pri1 == 0, "the general isocurvature case requires a non-zero P_{RI}^1");
-          if (pri2 == 0.) {
-            n_cor = 0.;
-          }
-          else {
+          if (pri2 != 0.) {
             class_test((pri1 == 0.) || (pri2 <= 0.) || (pii1 * pii2 < 0), "should NEVER happen");
             n_cor = log(pri2 / fabs(pri1)) / log(k2 / k1) - 0.5 * (ppm->n_s + n_iso - 2.);
           }
@@ -2184,12 +1976,11 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   }
 
   if (auto full_limber = pfc->get<std::string>("want_lcmb_full_limber")) {
-    class_test_severe(full_limber->empty() ||
-                          (((*full_limber)[0] != 'y') && ((*full_limber)[0] != 'Y') &&
-                           ((*full_limber)[0] != 'n') && ((*full_limber)[0] != 'N')),
+    const char first = full_limber->empty() ? '\0' : full_limber->front();
+    class_test_severe((first != 'y') && (first != 'Y') && (first != 'n') && (first != 'N'),
                       "In input file, want_lcmb_full_limber must begin with 'y' or 'n', not '%s'",
                       full_limber->c_str());
-    ppt->want_lcmb_full_limber = ((*full_limber)[0] == 'y') || ((*full_limber)[0] == 'Y');
+    ppt->want_lcmb_full_limber = (first == 'y') || (first == 'Y');
   }
 
   /* the full-Limber CMB lensing source is continued past the last perturbation mode */
@@ -2215,7 +2006,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   if ((ppt->has_pk_matter) || (ppt->has_density_transfers) || (ppt->has_velocity_transfers) ||
       (ppt->has_vector_velocity_transfers)) {
     if (const auto z_pk = pfc->get<std::vector<double>>("z_pk")) {
-      n_list = static_cast<int>(z_pk->size());
+      const int n_list = static_cast<int>(z_pk->size());
       class_test_severe(n_list > _Z_PK_NUM_MAX_,
                         "you want to write some output for %d different values of z, hence you "
                         "should "
@@ -2228,9 +2019,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
   /** Do we want density and velocity transfer functions in Nbody gauge? */
   if ((ppt->has_density_transfers) || (ppt->has_velocity_transfers)) {
-    if (pfc->get_yes("Nbody gauge transfer functions")) {
-      ppt->has_Nbody_gauge_transfers = true;
-    }
+    ppt->has_Nbody_gauge_transfers = pfc->get_yes("Nbody gauge transfer functions");
   }
 
   /* deal with selection functions */
@@ -2333,7 +2122,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
     }
     else if (const auto mean = pfc->get<std::vector<double>>("selection_mean");
              mean && !mean->empty()) {
-      n_list = static_cast<int>(mean->size());
+      const int n_list = static_cast<int>(mean->size());
 
       class_test_severe(n_list > _SELECTION_NUM_MAX_,
                         "you want to compute density Cl's for %d different bins, hence you should "
@@ -2342,7 +2131,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                         n_list);
 
       ppt->selection_num = n_list;
-      for (i = 0; i < n_list; i++) {
+      for (int i = 0; i < n_list; i++) {
         class_test(((*mean)[i] <= 0.) || ((*mean)[i] > 1000.),
                    "input of selection functions: you asked for a mean redshift equal to %e, "
                    "sounds odd",
@@ -2350,7 +2139,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
         ppt->selection_mean[i] = (*mean)[i];
       }
       /* first set all widths to default; correct eventually later */
-      for (i = 1; i < n_list; i++) {
+      for (int i = 1; i < n_list; i++) {
         class_test(ppt->selection_mean[i] <= ppt->selection_mean[i - 1],
                    "input of selection functions: the list of mean redshifts must be passed in "
                    "growing order; you entered %e before %e",
@@ -2434,7 +2223,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
       if ((ppt->has_pk_matter) || (ppt->has_density_transfers) || (ppt->has_velocity_transfers) ||
           (ppt->has_vector_velocity_transfers)) {
-        for (i = 0; i < pop->z_pk_num; i++) {
+        for (int i = 0; i < pop->z_pk_num; i++) {
           ppt->z_max_pk = std::max(ppt->z_max_pk, pop->z_pk[i]);
         }
       }
@@ -2442,6 +2231,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
       if ((ppt->has_cl_number_count) || (ppt->has_cl_lensing_potential)) {
         for (int bin = 0; bin < ppt->selection_num; bin++) {
           /* the few lines below should be consistent with their counterpart in transfer_module.cpp, in transfer_selection_times() */
+          double z_max = 0.;
           if (ppt->selection == gaussian) {
             z_max = ppt->selection_mean[bin] +
                     ppt->selection_width[bin] * ppr->selection_cut_at_sigma;
@@ -2474,16 +2264,14 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
     if (contains_any(*format, {"class", "CLASS"})) {
       pop->output_format = file_format::class_format;
     }
+    else if (contains_any(*format, {"camb", "CAMB"})) {
+      pop->output_format = file_format::camb_format;
+    }
     else {
-      if (contains_any(*format, {"camb", "CAMB"})) {
-        pop->output_format = file_format::camb_format;
-      }
-      else {
-        class_stop_severe(
-            "You wrote: format='%s'. Could not identify any of the possible formats "
-            "('class', 'CLASS', 'camb', 'CAMB')",
-            format->c_str());
-      }
+      class_stop_severe(
+          "You wrote: format='%s'. Could not identify any of the possible formats "
+          "('class', 'CLASS', 'camb', 'CAMB')",
+          format->c_str());
     }
   }
 
@@ -2571,20 +2359,11 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                           "choice of "
                           "baryonic feedback parameters, choose one of both methods");
 
-        if (eta_0 && c_min) {
+        /* one of the two is enough: eta_0 = 0.98 - 0.12 c_min gives the other */
+        if (eta_0 || c_min) {
           pnl->feedback = nl_user_defined;
-          pnl->eta_0    = pfc->get_or("eta_0", pnl->eta_0);
-          pnl->c_min    = pfc->get_or("c_min", pnl->c_min);
-        }
-        else if (eta_0 && !c_min) {
-          pnl->feedback = nl_user_defined;
-          pnl->eta_0    = pfc->get_or("eta_0", pnl->eta_0);
-          pnl->c_min    = (0.98 - pnl->eta_0) / 0.12;
-        }
-        else if (!eta_0 && c_min) {
-          pnl->feedback = nl_user_defined;
-          pnl->c_min    = pfc->get_or("c_min", pnl->c_min);
-          pnl->eta_0    = 0.98 - 0.12 * pnl->c_min;
+          pnl->eta_0    = eta_0 ? *eta_0 : 0.98 - 0.12 * *c_min;
+          pnl->c_min    = c_min ? *c_min : (0.98 - *eta_0) / 0.12;
         }
       }
       else {
@@ -2613,9 +2392,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                             pfc->get<int>("nk_wiggle").has_value(),
                         "nk_wiggle is only used by HMcode 2020");
 
-      if (pfc->get<double>("z_infinity")) {
-        pnl->z_infinity = pfc->get_or("z_infinity", pnl->z_infinity);
-      }
+      pnl->z_infinity = pfc->get_or("z_infinity", pnl->z_infinity);
     }
   }
 
@@ -2737,15 +2514,11 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
   /** - (i.1.) shall we write background quantities in a file? */
 
-  if (pfc->get_yes("write background")) {
-    pop->write_background = true;
-  }
+  pop->write_background = pfc->get_yes("write background");
 
   /** - (i.2.) shall we write thermodynamics quantities in a file? */
 
-  if (pfc->get_yes("write thermodynamics")) {
-    pop->write_thermodynamics = true;
-  }
+  pop->write_thermodynamics = pfc->get_yes("write thermodynamics");
 
   /** - (i.2.a) shall we write the history of the solved BBN network in a file? Only the
         network has one: the sBBN table and a typed Y_He give the final Y_He alone. */
@@ -2768,7 +2541,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   /** - (i.3.) shall we write perturbation quantities in files? */
 
   if (auto k_output_values = pfc->get<std::vector<double>>("k_output_values")) {
-    n_list = static_cast<int>(k_output_values->size());
+    const int n_list = static_cast<int>(k_output_values->size());
     class_test_severe(
         n_list > _MAX_NUMBER_OF_K_FILES_,
         "you want to write some output for %d different values of k, hence you should "
@@ -2786,9 +2559,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
 
   /** - (i.4.) shall we write primordial spectra in a file? */
 
-  if (pfc->get_yes("write primordial")) {
-    pop->write_primordial = true;
-  }
+  pop->write_primordial = pfc->get_yes("write primordial");
 
   /** - (i.5) special steps if we want Halofit with wa_fld non-zero:
       so-called "Pk_equal method" of 0810.0190 and 1601.07230 */
@@ -2799,9 +2570,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   if ((pnl->method == nl_halofit) && all_species_.contains("Fluid")) {
     const auto& fluid = static_cast<const FluidSpecies&>(*all_species_.at("Fluid"));
     if ((fluid.fluid_eos() == CLP) && (fluid.wa_fld() != 0.)) {
-      if (pfc->get_yes("pk_eq")) {
-        pnl->has_pk_eq = true;
-      }
+      pnl->has_pk_eq = pfc->get_yes("pk_eq");
     }
   }
 
@@ -2868,55 +2637,36 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
      as an ordinary class_test the failure is cosmology-dependent, so a sampler
      reads it as a zero likelihood and silently carves a hole out of the
      posterior instead of reporting a broken setup (#395). */
-  if (ppt->has_scalars) {
-    class_test_severe(ppr->start_small_k_at_tau_c_over_tau_h >=
-                          ppr->tight_coupling_trigger_tau_c_over_tau_h,
+  const auto check_start = [ppr](const char* trigger_name, double trigger) {
+    class_test_severe(ppr->start_small_k_at_tau_c_over_tau_h >= trigger,
                       "inconsistent precision parameters: "
                       "start_small_k_at_tau_c_over_tau_h=%g must be smaller than "
-                      "tight_coupling_trigger_tau_c_over_tau_h=%g, otherwise the smallest "
+                      "%s=%g, otherwise the smallest "
                       "wavenumbers start being integrated after the tight-coupling "
                       "approximation has switched off and their initial conditions are "
                       "invalid. Decrease the former or increase the latter.",
                       ppr->start_small_k_at_tau_c_over_tau_h,
-                      ppr->tight_coupling_trigger_tau_c_over_tau_h);
+                      trigger_name,
+                      trigger);
+  };
+  if (ppt->has_scalars) {
+    check_start("tight_coupling_trigger_tau_c_over_tau_h",
+                ppr->tight_coupling_trigger_tau_c_over_tau_h);
   }
-
   if (ppt->has_tensors) {
-    class_test_severe(ppr->start_small_k_at_tau_c_over_tau_h >=
-                          ppr->tight_coupling_trigger_tau_c_over_tau_h_ten,
-                      "inconsistent precision parameters: "
-                      "start_small_k_at_tau_c_over_tau_h=%g must be smaller than "
-                      "tight_coupling_trigger_tau_c_over_tau_h_ten=%g, otherwise the smallest "
-                      "wavenumbers start being integrated after the tensor tight-coupling "
-                      "approximation has switched off and their initial conditions are "
-                      "invalid. Decrease the former or increase the latter.",
-                      ppr->start_small_k_at_tau_c_over_tau_h,
-                      ppr->tight_coupling_trigger_tau_c_over_tau_h_ten);
+    check_start("tight_coupling_trigger_tau_c_over_tau_h_ten",
+                ppr->tight_coupling_trigger_tau_c_over_tau_h_ten);
   }
-
   if (ppt->has_vectors) {
-    class_test_severe(ppr->start_small_k_at_tau_c_over_tau_h >=
-                          ppr->tight_coupling_trigger_tau_c_over_tau_h_vec,
-                      "inconsistent precision parameters: "
-                      "start_small_k_at_tau_c_over_tau_h=%g must be smaller than "
-                      "tight_coupling_trigger_tau_c_over_tau_h_vec=%g, otherwise the smallest "
-                      "wavenumbers start being integrated after the vector tight-coupling "
-                      "approximation has switched off and their initial conditions are "
-                      "invalid. Decrease the former or increase the latter.",
-                      ppr->start_small_k_at_tau_c_over_tau_h,
-                      ppr->tight_coupling_trigger_tau_c_over_tau_h_vec);
+    check_start("tight_coupling_trigger_tau_c_over_tau_h_vec",
+                ppr->tight_coupling_trigger_tau_c_over_tau_h_vec);
   }
 }
 
-/** Overloaded helpers for type-dispatched precision parameter reading. */
+/** Read a precision parameter; left unchanged if absent. */
 namespace {
-void read(const FileContent& fc, const char* name, double& v) {
-  v = fc.get_or(name, v);
-}
-void read(const FileContent& fc, const char* name, int& v) {
-  v = fc.get_or(name, v);
-}
-void read(const FileContent& fc, const char* name, std::string& v) {
+template <typename T>
+void read(const FileContent& fc, const char* name, T& v) {
   v = fc.get_or(name, v);
 }
 void read(const FileContent& fc, const char* name, bool& v) {
@@ -2925,10 +2675,6 @@ void read(const FileContent& fc, const char* name, bool& v) {
     const char first = text->empty() ? 'n' : static_cast<char>(std::tolower(text->front()));
     v                = (first == 'y' || first == 't' || first == '1');
   }
-}
-template <typename E>
-void read_enum(const FileContent& fc, const char* name, E& v) {
-  v = static_cast<E>(fc.get_or<int>(name, static_cast<int>(v)));
 }
 }  // anonymous namespace
 
@@ -3164,16 +2910,10 @@ void precision::parse(const FileContent& fc) {
   // stale `evolver_perturbations` in an inherited .pre file would silently run a
   // different integrator than the visible key says.
   {
-    const bool has_blanket           = fc.get<int>("evolver").has_value();
-    const char* per_module_names[]   = {"evolver_background",
-                                        "evolver_thermodynamics",
-                                        "evolver_perturbations"};
-    evolver_type* per_module_slots[] = {&evolver_background,
-                                        &evolver_thermodynamics,
-                                        &evolver_perturbations};
-    const bool has_per_module        = std::ranges::any_of(per_module_names, [&fc](const char* n) {
-      return fc.get<int>(n).has_value();
-    });
+    const bool has_blanket    = fc.get<int>("evolver").has_value();
+    const bool has_per_module = fc.get<int>("evolver_background") ||
+                                fc.get<int>("evolver_thermodynamics") ||
+                                fc.get<int>("evolver_perturbations");
 
     class_test_severe(has_blanket && has_per_module,
                       "specify either 'evolver' (applies to every module) or the per-module "
@@ -3181,14 +2921,14 @@ void precision::parse(const FileContent& fc) {
                       "'evolver_perturbations' (each defaulting independently), not both");
 
     const auto read_evolver = [&fc](const char* name, evolver_type& slot) {
-      read_enum(fc, name, slot);
-      const int value = static_cast<int>(slot);
+      const int value = fc.get_or(name, static_cast<int>(slot));
       class_test_severe(value < static_cast<int>(evolver_type::ndf15) ||
                             value > static_cast<int>(evolver_type::tsit5),
                         "%s = %d is not an evolver: use 1 (ndf15), 2 (rkdp45), 3 (etd) or 4 "
                         "(tsit5). The fixed-step rk (0) was removed; rkdp45 replaces it.",
                         name,
                         value);
+      slot = static_cast<evolver_type>(value);
     };
     if (has_blanket) {
       evolver_type all = evolver_background;  // any slot carries the shared default
@@ -3198,9 +2938,9 @@ void precision::parse(const FileContent& fc) {
       evolver_perturbations  = all;
     }
     else {
-      for (int i = 0; i < 3; ++i) {
-        read_evolver(per_module_names[i], *per_module_slots[i]);
-      }
+      read_evolver("evolver_background", evolver_background);
+      read_evolver("evolver_thermodynamics", evolver_thermodynamics);
+      read_evolver("evolver_perturbations", evolver_perturbations);
     }
   }
 

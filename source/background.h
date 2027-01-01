@@ -14,6 +14,15 @@
 
 enum equation_of_state { CLP, PhenoAxion, PEDE };
 
+/** The dark energy fluid at one value of the scale factor (by default a cosmological constant) */
+
+struct FluidEquationOfState {
+  double w          = -1.; /**< equation of state parameter w(a) */
+  double dw_over_da = 0.;  /**< its derivative dw/da */
+  double integral =
+      0.; /**< \f$ \int_{a}^{a_0} da 3(1+w_{fld})/a \f$: its exponential is rho(a)/rho(a_0) */
+};
+
 /**
  * Input parameters for the background calculation.
  *

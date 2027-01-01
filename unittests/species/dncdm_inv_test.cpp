@@ -23,6 +23,7 @@
 #include "species/perturb_source_context.h"
 #include "species/shooting_target.h"
 #include "species/species_build_context.h"
+#include "test_util.h"
 
 // Common inverse-decay instance: single-grid parent (manual quadrature, equal
 // bins) + a daughter grid wide enough to cover the decay bands (no clamping).
@@ -183,14 +184,7 @@ int main() {
     SetInvBase(fc);
     fc.set("dncdm1.inverse_decays", "no");
     fc.set("dncdm1.quantum_statistics", "yes");
-    bool threw = false;
-    try {
-      BuildComposite(fc, pba, settings);
-    }
-    catch (const std::invalid_argument&) {
-      threw = true;
-    }
-    assert(threw);
+    assert(Throws<std::invalid_argument>([&]() { BuildComposite(fc, pba, settings); }));
   }
   // ── Construction + child order + collision-owned parent ─────────────────────
   {
@@ -893,14 +887,7 @@ int main() {
     FileContent f3{};
     SetInvBase(f3);
     f3.set("dncdm1.dr_n_parent", "2");
-    bool rejected = false;
-    try {
-      auto bad = BuildComposite(f3, pba, st);
-    }
-    catch (const std::exception&) {
-      rejected = true;
-    }
-    assert(rejected);
+    assert(Throws([&]() { auto bad = BuildComposite(f3, pba, st); }));
     std::printf(
         "inv channel multiplicity: fermion deg %g -> %g, boson %g unchanged; "
         "mismatched dr_n_parent rejected\n",

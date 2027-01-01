@@ -20,18 +20,15 @@ void IDM_DRMD_IDR_DRMD_Species::RegisterBackgroundIndices(int& index_bg) {
   class_define_index(index_bg_G_over_aH_drmd_, true, index_bg, 1);
 }
 
-void IDM_DRMD_IDR_DRMD_Species::ComputeIdmDrmd(
-    double a, double rho_idm_over_rho_idr, double* Rint, double* csp2, double* Gint) const {
-  const double z         = 1.0 / a - 1.0;
-  const double R_int_tmp = 3.0 / 4.0 * rho_idm_over_rho_idr;
-  *Rint                  = R_int_tmp;
-  *csp2                  = 1.0 / 3.0 / (1.0 + R_int_tmp);
-  if ((1.0 + z_stop_) / (1.0 + z) > 100) {  // avoid exp() overflow
-    *Gint = 0.;
-  }
-  else {
-    *Gint = Gamma0_drmd_ic_ / R_int_tmp * exp(-(1.0 + z_stop_) / (1.0 + z));
-  }
+IDM_DRMD_IDR_DRMD_Species::Coupling IDM_DRMD_IDR_DRMD_Species::ComputeIdmDrmd(
+    double a, double rho_idm_over_rho_idr) const {
+  const double z        = 1.0 / a - 1.0;
+  const double Rint     = 3.0 / 4.0 * rho_idm_over_rho_idr;
+  const double exponent = (1.0 + z_stop_) / (1.0 + z);
+  const double Gint     = (exponent > 100)  // avoid exp() overflow
+                              ? 0.
+                              : Gamma0_drmd_ic_ / Rint * exp(-exponent);
+  return {Rint, 1.0 / 3.0 / (1.0 + Rint), Gint};
 }
 
 void IDM_DRMD_IDR_DRMD_Species::InitializeDrmdBackground(double rho_tot,
@@ -55,10 +52,7 @@ void IDM_DRMD_IDR_DRMD_Species::FinalizeBackground(double a,
     pvecback[index_bg_G_over_aH_drmd_] = 0.;  // no coupling without one of the fluids
     return;
   }
-  double Rint;
-  double csp2;
-  double Gint;
-  ComputeIdmDrmd(a, idm_drmd_->Rho(pvecback) / idr_drmd_->Rho(pvecback), &Rint, &csp2, &Gint);
+  const double Gint = ComputeIdmDrmd(a, idm_drmd_->Rho(pvecback) / idr_drmd_->Rho(pvecback)).Gint;
   pvecback[index_bg_G_over_aH_drmd_] = Gint / (H * a);
 }
 
@@ -133,22 +127,16 @@ void IDM_DRMD_IDR_DRMD_Species::ApplyInitialConditions(const BaseSpecies::Pertur
           y[idm_drm_lay.idx_theta] = (idr_drm_lay.idx_theta >= 0) ? y[idr_drm_lay.idx_theta] : 0.;
         }
         else {
-          double Rint;
-          double csp2;
-          double Gint;
-          const auto* bgm = ctx.p_mod->GetBackgroundModule().get();
-          const double a  = ctx.ppw->pvecback[bgm->index_bg_a_];
-          ComputeIdmDrmd(a,
-                         idm_drmd_->Rho(ctx.ppw->pvecback.data()) /
-                             idr_drmd_->Rho(ctx.ppw->pvecback.data()),
-                         &Rint,
-                         &csp2,
-                         &Gint);
+          const double* pvecback = ctx.ppw->pvecback.data();
+          const auto* bgm        = ctx.p_mod->GetBackgroundModule().get();
+          const double a         = pvecback[bgm->index_bg_a_];
+          const double Gint =
+              ComputeIdmDrmd(a, idm_drmd_->Rho(pvecback) / idr_drmd_->Rho(pvecback)).Gint;
           /* Deep in radiation domination theta_idr grows as tau^3 and G = Gint/(aH) is constant,
              so theta_idm' = -aH theta_idm + Gint (theta_idr - theta_idm) is solved by
              theta_idm = G/(4 + G) theta_idr. G is the ratio of rates (Gint alone, a rate,
              gave the wrong dimension). */
-          const double G           = Gint / (ctx.ppw->pvecback[bgm->index_bg_H_] * a);
+          const double G           = Gint / (pvecback[bgm->index_bg_H_] * a);
           y[idm_drm_lay.idx_theta] = G / (4. + G) *
                                      ((idr_drm_lay.idx_theta >= 0) ? y[idr_drm_lay.idx_theta] : 0.);
         }
@@ -196,11 +184,7 @@ int IDM_DRMD_IDR_DRMD_Species::ApproximationRegimeAt(int /*which*/,
   if (rho_idm_drmd <= 0. || rho_idr_drmd <= 0.) {
     return kDecoupled + restart_decades_;
   }
-  double Rint;
-  double csp2;
-  double Gint;
-  ComputeIdmDrmd(a, rho_idm_drmd / rho_idr_drmd, &Rint, &csp2, &Gint);
-  const double G_over_aH = Gint / conformalH;
+  const double G_over_aH = ComputeIdmDrmd(a, rho_idm_drmd / rho_idr_drmd).Gint / conformalH;
   if (G_over_aH > tca_trigger_G_over_aH_) {
     return kTightlyCoupled;
   }
@@ -238,14 +222,8 @@ void IDM_DRMD_IDR_DRMD_Species::CopyPerturbationsAcrossSwitch(
       (ApproximationRegime(ctx.ppw) == kTightlyCoupled)) {
     return;
   }
-  double Rint;
-  double csp2;
-  double Gint;
-  ComputeIdmDrmd(ctx.a,
-                 idm_drmd_->Rho(ctx.pvecback) / idr_drmd_->Rho(ctx.pvecback),
-                 &Rint,
-                 &csp2,
-                 &Gint);
+  const auto [Rint, csp2, Gint] =
+      ComputeIdmDrmd(ctx.a, idm_drmd_->Rho(ctx.pvecback) / idr_drmd_->Rho(ctx.pvecback));
   const double a_prime_over_a = ctx.pvecback[bgm_->index_bg_H_] * ctx.a;
   const double theta_idr      = old_y[idr_old.idx_theta];
   const double delta_idr      = old_y[idr_old.idx_delta];
@@ -284,10 +262,7 @@ void IDM_DRMD_IDR_DRMD_Species::AddCouplingDerivs(
     return;
   }
 
-  double Rint;
-  double csp2;
-  double Gint;
-  ComputeIdmDrmd(ctx.a, rho_idm_drmd / rho_idr_drmd, &Rint, &csp2, &Gint);
+  const auto [Rint, csp2, Gint] = ComputeIdmDrmd(ctx.a, rho_idm_drmd / rho_idr_drmd);
 
   const auto& idm_drm_acc_lay = idm_drmd_layout(*pv->species_layouts[collection_index_]);
   const auto& idr_drm_acc_lay = idr_drmd_layout(*pv->species_layouts[collection_index_]);
@@ -298,7 +273,7 @@ void IDM_DRMD_IDR_DRMD_Species::AddCouplingDerivs(
 
   if (ApproximationRegime(ppw) == kTightlyCoupled) {
     // TCA on: ASSIGN theta_idm_drmd (replaces the free-streaming term written by child)
-    double GdDelta = 3. * csp2 * (ctx.a_prime_over_a * theta_idm + ctx.k2 * delta_idr / 4.);
+    const double GdDelta = 3. * csp2 * (ctx.a_prime_over_a * theta_idm + ctx.k2 * delta_idr / 4.);
     dy[idm_drm_acc_lay.idx_theta] = 0.25 * ctx.k2 * delta_idr + ctx.metric_euler - GdDelta * Rint;
     // IDR_DRMD: subtract coupling from free-streaming equation already written
     dy[idr_drm_acc_lay.idx_theta] -= GdDelta * Rint;

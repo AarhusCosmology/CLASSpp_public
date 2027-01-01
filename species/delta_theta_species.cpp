@@ -14,7 +14,7 @@ void DeltaThetaSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& 
                                                     const precision* /*ppr*/,
                                                     int& index_pt,
                                                     const perturb_workspace* /*ppw*/,
-                                                    int /*gauge*/) {
+                                                    possible_gauges /*gauge*/) {
   auto& layout = static_cast<PerturbLayout&>(base);
   class_define_index(layout.idx_delta, true, index_pt, 1);
   class_define_index(layout.idx_theta, true, index_pt, 1);

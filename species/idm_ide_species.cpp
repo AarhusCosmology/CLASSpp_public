@@ -36,11 +36,11 @@ IdmIdeBackground IdmIdeBackground::FromClosure(
   return bg;
 }
 
-void IdeAttractorCoefficients(double w, double xi, double& A, double& B) {
+IdeAttractor IdeAttractorCoefficients(double w, double xi) {
   /* 14 + 2w - 12w^2 - 7xi + 3w xi, factored: near w = -1 the first three terms cancel to 1 + w */
   const double D = (1. + w) * (14. - 12. * w) + xi * (3. * w - 7.);
-  B              = -(1. + w + xi / 3.) / D;
-  A              = B * (1. + w - 2. * xi);
+  const double B = -(1. + w + xi / 3.) / D;
+  return {B * (1. + w - 2. * xi), B};
 }
 
 // ── Dark matter ───────────────────────────────────────────────────────────────
@@ -70,8 +70,7 @@ void InteractingDarkMatterSpecies::RegisterTransferSourceIndices(int& index_tp,
                                                                  const SourceRequestContext& ctx) {
   class_define_index(index_tp_delta_, ctx.wants_density, index_tp, 1);
   class_define_index(index_tp_theta_,
-                     ctx.wants_velocity &&
-                         ctx.gauge != static_cast<int>(possible_gauges::synchronous),
+                     ctx.wants_velocity && ctx.gauge != possible_gauges::synchronous,
                      index_tp,
                      1);
 }
@@ -81,13 +80,10 @@ void InteractingDarkMatterSpecies::RegisterPerturbationIndices(BaseSpecies::Pert
                                                                const precision* /*ppr*/,
                                                                int& index_pt,
                                                                const perturb_workspace* /*ppw*/,
-                                                               int gauge) {
+                                                               possible_gauges gauge) {
   auto& layout = static_cast<PerturbLayout&>(base);
   class_define_index(layout.idx_delta, true, index_pt, 1);
-  class_define_index(layout.idx_theta,
-                     gauge == static_cast<int>(possible_gauges::newtonian),
-                     index_pt,
-                     1);
+  class_define_index(layout.idx_theta, gauge == possible_gauges::newtonian, index_pt, 1);
 }
 
 void InteractingDarkMatterSpecies::PerturbDerivs(
@@ -247,9 +243,7 @@ void InteractingDarkEnergySpecies::ApplyInitialConditions(const BaseSpecies::Per
   if (ctx.index_ic != ctx.p_mod->index_ic_ad_) {
     return;
   }
-  double A = 0.;
-  double B = 0.;
-  IdeAttractorCoefficients(bg_.w, bg_.xi, A, B);
+  const auto [A, B] = IdeAttractorCoefficients(bg_.w, bg_.xi);
   /* h = C (k tau)^2 in the conventions of Ma & Bertschinger; delta_g = -(2/3) C (k tau)^2 */
   const double C      = ctx.ppr->curvature_ini * ctx.s2_squared / 2.;
   y[layout.idx_delta] = A * C * ctx.ktau_two;

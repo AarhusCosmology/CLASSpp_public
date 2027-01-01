@@ -114,6 +114,26 @@ void CheckDarkRadiationStreaming() {
   }
 }
 
+/* A dark-radiation fluid has no multipoles above l = 1, so l_max_idr = 1 is allowed and only
+   changes the rounding. The list of its coupling coefficients is then empty. */
+void CheckDarkRadiationFluidLmax() {
+  std::vector<std::vector<double>> tt;
+  for (const char* l_max : {"1", "5"}) {
+    FileContent fc = With({{"output", "tCl"},
+                           {"N_idr", "0.3"},
+                           {"omega_idm_dr", "0.02"},
+                           {"a_idm_dr", "1000"},
+                           {"nindex_idm_dr", "4"},
+                           {"idr_nature", "fluid"},
+                           {"l_max_idr", l_max}});
+    Cosmology cosmology{fc};
+    tt.push_back(cosmology.GetSpectraModule()->cl_output(kLmax).at("tt"));
+  }
+  const double d = MaxDeviation(tt[0], tt[1], kLmax);
+  std::printf("idr_nature = fluid, l_max_idr = 1 against 5, TT: %.1e\n", d);
+  assert(d < 1e-3);  // 6e-5 measured, 0 without fast-math
+}
+
 /* reio_half_tanh from an optical depth: the history started above z_reio, where the half tanh is
    negative, and the run never came back. */
 void CheckHalfTanhFromTau() {
@@ -287,6 +307,7 @@ int main() {
   CheckLensingMargin();
   CheckDarkRadiationGauge();
   CheckDarkRadiationStreaming();
+  CheckDarkRadiationFluidLmax();
   CheckHalfTanhFromTau();
   CheckInflationStoppedByHand();
   CheckInflationFromOneParameter();

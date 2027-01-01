@@ -80,8 +80,8 @@ void evolver_ndf15(EvolverDerivs derivs,
   const auto& print_variables = options.print_variables;
 
   /* Constants: */
-  double G[5]     = {1.0, 3.0 / 2.0, 11.0 / 6.0, 25.0 / 12.0, 137.0 / 60.0};
-  double alpha[5] = {-37.0 / 200, -1.0 / 9.0, -8.23e-2, -4.15e-2, 0};
+  constexpr double G[5]     = {1.0, 3.0 / 2.0, 11.0 / 6.0, 25.0 / 12.0, 137.0 / 60.0};
+  constexpr double alpha[5] = {-37.0 / 200, -1.0 / 9.0, -8.23e-2, -4.15e-2, 0};
   double invGa[5];
   double erconst[5];
   const double abstol = options.abstol; /* the floor of the error weights, but see relax_weights */
@@ -366,9 +366,9 @@ void evolver_ndf15(EvolverDerivs derivs,
           double pred_ii = y[ii];
           double psi_ii  = 0.0;
           for (int jj = 1; jj <= k; jj++) {
-            double d  = dif[ii][jj];
-            pred_ii  += d;
-            psi_ii   += d * G[jj - 1] * invGa[k - 1];
+            const double d  = dif[ii][jj];
+            pred_ii        += d;
+            psi_ii         += d * G[jj - 1] * invGa[k - 1];
           }
           pred[ii] = pred_ii;
           psi[ii]  = psi_ii;
@@ -650,20 +650,13 @@ void interp_from_dif(double tinterp,
                      double* ypinterp,
                      const int* mask,
                      int neq) {
-  double fact;
-  double prod;
-  double sumfrac;
   double vecy[5]  = {0., 0., 0., 0., 0.};
   double vecdy[5] = {0., 0., 0., 0., 0.};
-  double s;
-  double sumtmp;
-  double sumtmp2;
 
-  s = (tinterp - tnew) / h;
-
-  prod    = 1.0;
-  sumfrac = 0.;
-  fact    = 1.0;
+  const double s = (tinterp - tnew) / h;
+  double prod    = 1.0;
+  double sumfrac = 0.;
+  double fact    = 1.0;
   for (int j = 0; j < k; j++) {
     prod     *= (s + j);
     fact     *= (j + 1);
@@ -674,8 +667,8 @@ void interp_from_dif(double tinterp,
 
   for (int index_x = 1; index_x <= neq; index_x++) {
     if (mask[index_x]) {
-      sumtmp  = 0;
-      sumtmp2 = 0;
+      double sumtmp  = 0;
+      double sumtmp2 = 0;
       for (int j = 0; j < k; j++) {
         sumtmp  += vecy[j] * dif[index_x][j + 1];
         sumtmp2 += vecdy[j] * dif[index_x][j + 1];
@@ -687,48 +680,42 @@ void interp_from_dif(double tinterp,
 }
 
 void adjust_stepsize(double** dif, double abshdivabshlast, int neq, int k) {
-  double mydifU[5][5] = {{-1, -2, -3, -4, -5},
-                         {0, 1, 3, 6, 10},
-                         {0, 0, -1, -4, -10},
-                         {0, 0, 0, 1, 5},
-                         {0, 0, 0, 0, -1}};
+  constexpr double mydifU[5][5] = {{-1, -2, -3, -4, -5},
+                                   {0, 1, 3, 6, 10},
+                                   {0, 0, -1, -4, -10},
+                                   {0, 0, 0, 1, 5},
+                                   {0, 0, 0, 0, -1}};
   double tempvec[5];
   double mydifRU[5][5];
-  int ii;
-  int jj;
-  int kk;
 
-  for (ii = 1; ii <= 5; ii++) {
+  for (int ii = 1; ii <= 5; ii++) {
     mydifRU[0][ii - 1] = -ii * abshdivabshlast;
   }
-  for (jj = 2; jj <= 5; jj++) {
-    for (ii = 1; ii <= 5; ii++) {
+  for (int jj = 2; jj <= 5; jj++) {
+    for (int ii = 1; ii <= 5; ii++) {
       mydifRU[jj - 1][ii - 1] = mydifRU[jj - 2][ii - 1] * (1.0 - (1.0 + ii * abshdivabshlast) / jj);
     }
   }
-  for (ii = 0; ii < 5; ii++) {
-    for (kk = 0; kk < 5; kk++) {
-      /* Save the i'th row of mydifRU */
-      tempvec[kk] = mydifRU[ii][kk];
-    }
-    for (jj = 0; jj < 5; jj++) {
+  for (auto& row : mydifRU) {
+    std::ranges::copy(row, tempvec);
+    for (int jj = 0; jj < 5; jj++) {
       /* Now do the matrix multiplication: */
-      mydifRU[ii][jj] = 0.0;
-      for (kk = 0; kk < 5; kk++) {
-        mydifRU[ii][jj] += tempvec[kk] * mydifU[kk][jj];
+      row[jj] = 0.0;
+      for (int kk = 0; kk < 5; kk++) {
+        row[jj] += tempvec[kk] * mydifU[kk][jj];
       }
     }
   }
 
-  for (ii = 0; ii < neq; ii++) {
-    for (kk = 0; kk < k; kk++) {
+  for (int ii = 0; ii < neq; ii++) {
+    for (int kk = 0; kk < k; kk++) {
       /* Save the k first values of the i'th row of dif */
       tempvec[kk] = dif[ii + 1][kk + 1];
     }
-    for (jj = 0; jj < k; jj++) {
+    for (int jj = 0; jj < k; jj++) {
       /* Now do the matrix multiplication: */
       dif[ii + 1][jj + 1] = 0.0;
-      for (kk = 0; kk < k; kk++) {
+      for (int kk = 0; kk < k; kk++) {
         dif[ii + 1][jj + 1] += tempvec[kk] * mydifRU[kk][jj];
       }
     }
@@ -746,44 +733,29 @@ void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
      take ntrial Newton-Raphson steps to improve the root.
      Stop if the root converges in either summed absolute
      variable increments tolx or summed absolute function values tolf.*/
-  int i;
-  int ntrial = 20;
-  double errx;
-  double errf;
-  bool has_converged = false;
-  double toljac      = 1e-1;
+  constexpr int ntrial    = 20;
+  constexpr double toljac = 1e-1;
 
-  /* All arrays are indexed from 0. The Jacobian is factorised by dense_lu.h. */
   DenseLu<double> Fjac(x_size);
-  std::vector<double> p_vec(x_size);
-  std::vector<double> F0_vec(x_size);
-  std::vector<double> delx_vec(x_size);
-  std::vector<double> Fdel_vec(x_size);
-  double* p    = p_vec.data();
-  double* F0   = F0_vec.data();
-  double* delx = delx_vec.data();
-  double* Fdel = Fdel_vec.data();
+  std::vector<double> p(x_size);
+  std::vector<double> F0(x_size);
+  std::vector<double> delx(x_size);
+  std::vector<double> Fdel(x_size);
 
   for (int k = 1; k <= ntrial; k++) {
-    func(x_inout, x_size, F0);
-    *fevals = *fevals + 1;
+    func(x_inout, x_size, F0.data());
+    ++*fevals;
 
-    errf = 0.0;  //fvec and Jacobian matrix in fjac.
-    for (i = 1; i <= x_size; i++) {
-      errf += fabs(F0[i - 1]);  //Check function convergence.
+    double errf = 0.0;
+    for (int i = 0; i < x_size; i++) {
+      errf += fabs(F0[i]);  //Check function convergence.
     }
     if (errf <= tolF) {
-      has_converged = true;
-      break;
+      return;
     }
 
     for (int i = 0; i < x_size; ++i) {
-      if (k == 1) {
-        delx[i] = -dxdF[i] * F0[i];
-      }
-      else {
-        delx[i] = -toljac * p[i];
-      }
+      delx[i] = (k == 1) ? -dxdF[i] * F0[i] : -toljac * p[i];
       // A residual exactly zero at the seed (or a zero Newton step in one unknown) gives a
       // zero probe, which doubling below keeps zero, and a 0/0 Jacobian column. Probe on
       // the scale the step criterion measures the unknown on instead.
@@ -793,14 +765,14 @@ void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
     }
     /** Compute the jacobian of F: */
     const std::vector<double> x_inout_backup(x_inout, x_inout + x_size);
-    for (i = 1; i <= x_size; i++) {
+    for (int i = 0; i < x_size; i++) {
       bool func_succeeded = false;
       for (int func_iter = 0; func_iter < 10; ++func_iter) {
-        x_inout[i - 1] = x_inout_backup[i - 1] + delx[i - 1];
+        x_inout[i] = x_inout_backup[i] + delx[i];
         try {
-          func(x_inout, x_size, Fdel);
+          func(x_inout, x_size, Fdel.data());
           func_succeeded = true;
-          (*fevals)++;
+          ++*fevals;
         }
         catch (const std::exception& e) {
           // A computation error at the perturbed x is retried with another step. Anything
@@ -814,50 +786,45 @@ void fzero_Newton(FunctionRef<void(double* x, int x_size, double* F)> func,
         if (func_succeeded) {
           double max_y_diff = 0.;
           for (int j = 0; j < x_size; ++j) {
-            double yscal = std::max(1e-50, 0.5 * (fabs(Fdel[j]) + fabs(F0[j])));
-            max_y_diff   = std::max(max_y_diff, fabs((Fdel[j] - F0[j]) / yscal));
+            const double yscal = std::max(1e-50, 0.5 * (fabs(Fdel[j]) + fabs(F0[j])));
+            max_y_diff         = std::max(max_y_diff, fabs((Fdel[j] - F0[j]) / yscal));
           }
           if (max_y_diff > tolF * tolF) {
             //Significant difference
             break;
           }
-          delx[i - 1] *= 2;
+          delx[i] *= 2;
         }
         else {
-          delx[i - 1] *= -0.5;
+          delx[i] *= -0.5;
         }
       }
-      if (!func_succeeded) {
-        throw(std::runtime_error("Jacobian computation in Newtons method failed during shooting"));
-      }
+      class_test(!func_succeeded, "Jacobian computation in Newtons method failed during shooting");
       for (int j = 0; j < x_size; j++) {
-        Fjac(j, i - 1) = (Fdel[j] - F0[j]) / delx[i - 1];
+        Fjac(j, i) = (Fdel[j] - F0[j]) / delx[i];
       }
-      x_inout[i - 1] -= delx[i - 1];
+      x_inout[i] -= delx[i];
     }
 
-    for (i = 0; i < x_size; i++) {
+    for (int i = 0; i < x_size; i++) {
       p[i] = -F0[i];  // the Newton step solves J p = -F
     }
     class_test(!Fjac.Factorise(),
                "Newton's method: the Jacobian of the shooting is singular, so the step is "
                "undefined. Try another initial guess.");
-    Fjac.Solve(p);
-    errx = 0.0;                     // Check root convergence.
-    for (i = 0; i < x_size; i++) {  // Update solution.
+    Fjac.Solve(p.data());
+    double errx = 0.0;                  // Check root convergence.
+    for (int i = 0; i < x_size; i++) {  // Update solution.
       errx       += fabs(p[i]);
       x_inout[i] += p[i];
     }
     if (errx <= tolx) {
-      has_converged = true;
-      break;
+      return;
     }
   }
 
-  if (!has_converged) {
-    class_stop(
-        "Newton's method failed to converge. Try improving initial guess on the parameters, "
-        "decrease the tolerance requirements to Newtons method or increase the precision of "
-        "the input function.\n");
-  }
+  class_stop(
+      "Newton's method failed to converge. Try improving initial guess on the parameters, "
+      "decrease the tolerance requirements to Newtons method or increase the precision of "
+      "the input function.\n");
 }

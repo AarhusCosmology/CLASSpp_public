@@ -61,20 +61,14 @@ void UltraRelativisticSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbL
                                                            const precision* ppr,
                                                            int& index_pt,
                                                            const perturb_workspace* ppw,
-                                                           int /*gauge*/) {
+                                                           possible_gauges /*gauge*/) {
   auto& layout = static_cast<PerturbLayout&>(base);
 
-  layout.l_max         = ppr->l_max_ur; /* moved from perturb_vector_init pre-loop setup */
-  const int l_max_full = layout.l_max;
+  layout = PerturbLayout{};
 
   /* If radiation streaming approximation is on, no UR variables are integrated.
      Sentinel -1 signals RSA to StressEnergy. */
   if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on)) {
-    layout.idx_delta = -1;
-    layout.idx_theta = -1;
-    layout.idx_shear = -1;
-    layout.idx_l3    = -1;
-    layout.l_max     = -1;
     return;
   }
 
@@ -83,18 +77,16 @@ void UltraRelativisticSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbL
   layout.idx_shear = index_pt++;
 
   if (ppw->approx[ppw->index_ap_ufa] == static_cast<int>(ufa_off)) {
-    /* Full hierarchy: l_max set by caller */
-    layout.l_max = l_max_full;
-    if (l_max_full >= 3) {
+    layout.l_max = ppr->l_max_ur;
+    if (layout.l_max >= 3) {
       layout.idx_l3  = index_pt;
-      index_pt      += l_max_full - 2;  // l3, l4, ..., l_max
+      index_pt      += layout.l_max - 2;  // l3, l4, ..., l_max
     }
   }
   else {
     /* UFA active: only delta, theta, shear are integrated.
        l_max in the layout is set to 2 to indicate UFA truncation. */
-    layout.l_max  = 2;
-    layout.idx_l3 = -1;
+    layout.l_max = 2;
   }
 }
 
@@ -126,7 +118,6 @@ void UltraRelativisticSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& b
     return;
   }
 
-  int l;
   const double three_ceff2 = ppt->three_ceff2_ur;
   const double three_cvis2 = ppt->three_cvis2_ur;
 
@@ -152,7 +143,7 @@ void UltraRelativisticSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& b
                            (1. - three_cvis2) * 8. / 15. * (y[idx_theta] + metric_shear));
 
     /* ── l = 3 ────────────────────────────────────────────────────────── */
-    l          = 3;
+    int l      = 3;
     dy[idx_l3] = k / (2. * l + 1.) *
                  (l * 2. * s_l[l] * s_l[2] * y[idx_shear] - (l + 1.) * s_l[l + 1] * y[idx_l3 + 1]);
 
@@ -181,11 +172,12 @@ void UltraRelativisticSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& b
   /* ── optional self-interaction (G_eff_ur) damping of l >= 2 (l_max = 2 in the fluid
      approximation) ─────────────────────────────────────────────────────── */
   if (ppt->G_eff_ur > 0.) {
-    double taudot = pow(ctx.a, -4) * pow(pow(4. / 11., 1. / 3.) * pba->T_cmb * _k_B_, 5) *
-                    pow(ppt->G_eff_ur / (1e12 * _eV_ * _eV_), 2) * (2. * _PI_ / _h_P_) / _c_ *
-                    _Mpc_over_m_;
-    taudot        = std::min(taudot, a_prime_over_a * 1e9);
-    const double alpha_RTA[5] = {0.40, 0.43, 0.46, 0.47, 0.48};
+    const double unsaturated = pow(ctx.a, -4) *
+                               pow(pow(4. / 11., 1. / 3.) * pba->T_cmb * _k_B_, 5) *
+                               pow(ppt->G_eff_ur / (1e12 * _eV_ * _eV_), 2) * (2. * _PI_ / _h_P_) /
+                               _c_ * _Mpc_over_m_;
+    const double taudot      = std::min(unsaturated, a_prime_over_a * 1e9);
+    constexpr double alpha_RTA[5] = {0.40, 0.43, 0.46, 0.47, 0.48};
     for (int l = 2; l <= l_max; l++) {
       dy[idx_delta + l] -= alpha_RTA[std::min(4, l - 2)] * taudot * y[idx_delta + l];
     }
@@ -304,8 +296,8 @@ void UltraRelativisticSpecies::AddPerturbationOutput(OutputTable& row,
                                                      const double* y,
                                                      const PerturbationsModule& mod,
                                                      const perturb_workspace* ppw) const {
-  double delta_ur = 0.;
-  double theta_ur = 0.;
+  double delta_ur = ppw->rsa_delta_ur;
+  double theta_ur = ppw->rsa_theta_ur;
   double shear_ur = 0.;
 
   if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_off)) {
@@ -313,11 +305,6 @@ void UltraRelativisticSpecies::AddPerturbationOutput(OutputTable& row,
     delta_ur        = y[lay.idx_delta];
     theta_ur        = y[lay.idx_theta];
     shear_ur        = y[lay.idx_shear];
-  }
-  else {
-    delta_ur = ppw->rsa_delta_ur;
-    theta_ur = ppw->rsa_theta_ur;
-    shear_ur = 0.;
   }
 
   ToNewtonianGauge(delta_ur, theta_ur, mod, ppw);
@@ -342,10 +329,8 @@ void UltraRelativisticSpecies::MarkUsedInSources(const BaseSpecies::PerturbLayou
   /* UR l>=3 multipoles not needed in sources when both rsa and ufa are off.
      (The idx_l3 >= 0 guard above already implies rsa_off and ufa_off, but we
      check explicitly for clarity and to mirror the legacy module condition.) */
-  if (ppw->approx[ppw->index_ap_rsa] != static_cast<int>(rsa_off)) {
-    return;
-  }
-  if (ppw->approx[ppw->index_ap_ufa] != static_cast<int>(ufa_off)) {
+  if (ppw->approx[ppw->index_ap_rsa] != static_cast<int>(rsa_off) ||
+      ppw->approx[ppw->index_ap_ufa] != static_cast<int>(ufa_off)) {
     return;
   }
 

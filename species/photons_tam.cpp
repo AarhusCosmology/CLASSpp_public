@@ -54,7 +54,7 @@ void PhotonsTamSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& 
                                                     const precision* ppr,
                                                     int& index_pt,
                                                     const perturb_workspace* ppw,
-                                                    int /*gauge*/) {
+                                                    possible_gauges /*gauge*/) {
   auto& layout     = static_cast<PerturbLayout&>(base);
   layout           = PerturbLayout{};
   layout.l_max     = ppr->l_max_g;
@@ -83,16 +83,14 @@ void PhotonsTamSpecies::RegisterVectorPerturbationIndices(BaseSpecies::PerturbLa
                                                           const precision* ppr,
                                                           int& index_pt,
                                                           const perturb_workspace* ppw,
-                                                          int /*gauge*/) {
+                                                          possible_gauges /*gauge*/) {
   auto& layout     = static_cast<PerturbLayout&>(base);
   layout           = PerturbLayout{};
   layout.l_max     = ppr->l_max_g_vec + kVectorExtraMultipoles;
   layout.l_max_pol = ppr->l_max_pol_g_vec + kVectorExtraMultipoles;
 
-  if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on)) {
-    return;
-  }
-  if (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_on)) {
+  if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on) ||
+      ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_on)) {
     return;
   }
   /* m = 1 has no l = 0 */
@@ -109,16 +107,14 @@ void PhotonsTamSpecies::RegisterTensorPerturbationIndices(BaseSpecies::PerturbLa
                                                           const precision* ppr,
                                                           int& index_pt,
                                                           const perturb_workspace* ppw,
-                                                          int /*gauge*/) {
+                                                          possible_gauges /*gauge*/) {
   auto& layout     = static_cast<PerturbLayout&>(base);
   layout           = PerturbLayout{};
   layout.l_max     = ppr->l_max_g_ten + kTensorExtraMultipoles;
   layout.l_max_pol = ppr->l_max_pol_g_ten + kTensorExtraMultipoles;
 
-  if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on)) {
-    return;
-  }
-  if (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_on)) {
+  if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on) ||
+      ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_on)) {
     return;
   }
   /* m = 2 has no l = 0, 1 */

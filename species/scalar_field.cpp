@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -334,7 +333,7 @@ void ScalarFieldSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout&
                                                      const precision* /*ppr*/,
                                                      int& index_pt,
                                                      const perturb_workspace* /*ppw*/,
-                                                     int /*gauge*/) {
+                                                     possible_gauges /*gauge*/) {
   auto& layout = static_cast<PerturbLayout&>(base);
 
   layout.idx_phi = index_pt;
@@ -364,7 +363,7 @@ void ScalarFieldSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& base,
   const double a_prime_over_a    = ctx.a_prime_over_a;
   const double metric_continuity = ctx.metric_continuity;
 
-  if (ctx.gauge == static_cast<int>(possible_gauges::synchronous)) {
+  if (ctx.gauge == possible_gauges::synchronous) {
     dy[layout.idx_phi]       = y[layout.idx_phi_prime];
     dy[layout.idx_phi_prime] = -2. * a_prime_over_a * y[layout.idx_phi_prime] -
                                metric_continuity * phi_prime_bg - omega2 * y[layout.idx_phi];
@@ -473,7 +472,7 @@ double ScalarFieldSpecies::DeltaPhiDot(const PerturbLayout& layout,
                                        const double* y,
                                        const double* pvecback,
                                        const perturb_workspace* ppw) const {
-  if (ppw->scalar_ctx.gauge == static_cast<int>(possible_gauges::synchronous)) {
+  if (ppw->scalar_ctx.gauge == possible_gauges::synchronous) {
     return y[layout.idx_phi_prime];
   }
   return y[layout.idx_phi_prime] + 3. * pvecback[index_bg_phi_prime_scf_] * y[pv->index_pt_phi];
@@ -553,6 +552,11 @@ void ScalarFieldSpecies::ComputeShootingGuess(const SpeciesBuildContext& ctx,
       potential_.shooting_guess(Omega0_scf_, ctx.pba->H0, scf_parameters_, scf_tuning_index_);
   guess.push_back(xguess);
   dxdy.push_back(dxdF);
+}
+
+void ScalarFieldSpecies::SeedShootingParameter() {
+  scf_parameters_[scf_tuning_index_] =
+      potential_.shooting_guess(Omega0_scf_, pba_.H0, scf_parameters_, scf_tuning_index_).first;
 }
 
 double ScalarFieldSpecies::ComputeShootingResidual(const ShootingResidualContext& ctx,
@@ -700,7 +704,7 @@ std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx)
                         name.c_str());
       const InputKeys keys = InputKeys::Instance(name);
       if (ctx.pfc->get<double>(keys.f_peak).has_value()) {
-        std::ranges::move(CreateAxionFromPeak(ctx, keys), std::back_inserter(result));
+        result.push_back(CreateAxionFromPeak(ctx, keys));
         continue;
       }
       const double omega0_scf = input.require<double>("Omega");
@@ -712,14 +716,14 @@ std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx)
       if (omega0_scf == 0.) {
         continue;  // as for the legacy field, Omega = 0 builds no field
       }
-      std::ranges::move(CreateConfigured(ctx, keys, omega0_scf), std::back_inserter(result));
+      result.push_back(CreateConfigured(ctx, keys, omega0_scf));
     }
   }
 
   // ── The legacy field (*_scf keys) ─────────────────────────────────────────
   // When the Type-3 (scf_veta) coupling is active, the Type3 composite owns the
   // legacy scalar field; the standalone factory must not also build one.
-  if (auto veta = ctx.pfc->get<double>("scf_veta"); veta.has_value() && *veta != 0.) {
+  if (ctx.pfc->get_or("scf_veta", 0.) != 0.) {
     return result;  // the Type3 composite owns the legacy scalar field
   }
 
@@ -727,24 +731,20 @@ std::vector<Named> ScalarFieldSpecies::CreateAll(const SpeciesBuildContext& ctx)
   // built in Pass 1 like any other species.
   const InputKeys legacy = InputKeys::Legacy();
   if (ctx.pfc->get<double>(legacy.f_peak).has_value()) {
-    std::ranges::move(CreateAxionFromPeak(ctx, legacy), std::back_inserter(result));
+    result.push_back(CreateAxionFromPeak(ctx, legacy));
     return result;
   }
 
   const double omega0_scf = ReadOmegaScf(ctx);
-  if (omega0_scf == 0.) {
-    return result;
+  if (omega0_scf != 0.) {
+    result.push_back(CreateConfigured(ctx, legacy, omega0_scf));
   }
-
-  std::ranges::move(CreateConfigured(ctx, legacy, omega0_scf), std::back_inserter(result));
   return result;
 }
 
-std::vector<Named> ScalarFieldSpecies::CreateConfigured(const SpeciesBuildContext& ctx,
-                                                        const InputKeys& keys,
-                                                        double omega0_scf) {
-  std::vector<Named> result;
-
+Named ScalarFieldSpecies::CreateConfigured(const SpeciesBuildContext& ctx,
+                                           const InputKeys& keys,
+                                           double omega0_scf) {
   // ── potential dispatch ────────────────────────────────────────────────────
   if (auto pot_opt = ctx.pfc->get<std::string>(keys.potential)) {
     if (*pot_opt == "axion") {
@@ -758,17 +758,14 @@ std::vector<Named> ScalarFieldSpecies::CreateConfigured(const SpeciesBuildContex
   // ── parameters (variable-length list) ────────────────────────────────────
   std::vector<double> scf_parameters;
   try {
-    if (auto scf_params_opt = ctx.pfc->get<std::vector<double>>(keys.parameters)) {
-      scf_parameters = *scf_params_opt;
-    }
+    scf_parameters = ctx.pfc->get_or(keys.parameters, scf_parameters);
   }
   catch (const std::exception& e) {
     class_stop_severe("%s parse error: %s", keys.parameters.c_str(), e.what());
   }
 
   // ── tuning_index + bounds check ──────────────────────────────────────────
-  int scf_tuning_index = 0;
-  scf_tuning_index     = ctx.pfc->get_or(keys.tuning_index, scf_tuning_index);
+  const int scf_tuning_index = ctx.pfc->get_or(keys.tuning_index, 0);
   class_test_severe(scf_tuning_index < 0 ||
                         scf_tuning_index >= static_cast<int>(scf_parameters.size()),
                     "Tuning index %s = %d is not an index of the %zu entries in %s, which start at "
@@ -827,28 +824,20 @@ std::vector<Named> ScalarFieldSpecies::CreateConfigured(const SpeciesBuildContex
     species->shooting_targets_ = {{keys.Omega, keys.shooting_parameter, omega0_scf}};
     species->needs_shooting_   = true;
 
-    std::vector<double> g;
-    std::vector<double> d;
-    species->ComputeShootingGuess(ctx, g, d);
-
     // Seed the guess into this discovery-build species' scf_parameters_[tuning_index]
     // so its ComputeBackground / shooter residual see a valid potential. Do NOT write it
     // into the file content: the fc is user-facing state checked for unread parameters,
     // and DoShooting writes the *resolved* shooting_parameter back into the fc (which
     // the final build then reads). A guess here would never be read.
-    species->scf_parameters_[species->scf_tuning_index_] = g[0];
+    species->SeedShootingParameter();
   }
 
-  std::string key = species->name();
-  result.push_back({std::move(key), std::move(species)});
-  return result;
+  return {species->name(), std::move(species)};
 }
 
-std::vector<Named> ScalarFieldSpecies::CreateAxion(const SpeciesBuildContext& ctx,
-                                                   const InputKeys& keys,
-                                                   double omega0_scf) {
-  std::vector<Named> result;
-
+Named ScalarFieldSpecies::CreateAxion(const SpeciesBuildContext& ctx,
+                                      const InputKeys& keys,
+                                      double omega0_scf) {
   const auto f_opt = ctx.pfc->get<double>(keys.f_axion);
   class_test_severe(!f_opt,
                     "%s = axion requires '%s' (decay constant, reduced-Planck units), or the "
@@ -865,10 +854,9 @@ std::vector<Named> ScalarFieldSpecies::CreateAxion(const SpeciesBuildContext& ct
   std::vector<double> params = {ctx.pfc->get_or(keys.m_axion, 0.), f, n, theta};
 
   // Resolved shooting value (written back by DoShooting) wins over any seed.
-  bool shooting_param_present = false;
-  if (auto sp = ctx.pfc->get<double>(keys.shooting_parameter)) {
-    params[0]              = *sp;
-    shooting_param_present = true;
+  const auto shooting_param = ctx.pfc->get<double>(keys.shooting_parameter);
+  if (shooting_param) {
+    params[0] = *shooting_param;
   }
 
   auto species = std::make_unique<ScalarFieldSpecies>(*ctx.pba,
@@ -881,23 +869,18 @@ std::vector<Named> ScalarFieldSpecies::CreateAxion(const SpeciesBuildContext& ct
                                                       AxionScalarFieldPotential(),
                                                       /*beta=*/0.,
                                                       keys.instance_name);
-  if (!shooting_param_present) {
+  if (!shooting_param) {
     species->shooting_targets_ = {{keys.Omega, keys.shooting_parameter, omega0_scf}};
     species->needs_shooting_   = true;
     if (species->scf_parameters_[0] <= 0.) {
-      std::vector<double> g;
-      std::vector<double> d;
-      species->ComputeShootingGuess(ctx, g, d);
-      species->scf_parameters_[0] = g[0];
+      species->SeedShootingParameter();
     }
   }
-  std::string key = species->name();
-  result.push_back({std::move(key), std::move(species)});
-  return result;
+  return {species->name(), std::move(species)};
 }
 
-std::vector<Named> ScalarFieldSpecies::CreateAxionFromPeak(const SpeciesBuildContext& ctx,
-                                                           const InputKeys& keys) {
+Named ScalarFieldSpecies::CreateAxionFromPeak(const SpeciesBuildContext& ctx,
+                                              const InputKeys& keys) {
   const auto pot_opt = ctx.pfc->get<std::string>(keys.potential);
   class_test_severe(!pot_opt || *pot_opt != "axion",
                     "'%s' is the peak of the axion field: it needs %s = axion",
@@ -956,7 +939,7 @@ std::vector<Named> ScalarFieldSpecies::CreateAxionFromPeak(const SpeciesBuildCon
   }
   const double m           = ln_m ? std::exp(*ln_m) : seed.m;
   const double f           = ln_f ? std::exp(*ln_f) : seed.f;
-  const double Omega_today = Omega ? *Omega : seed.Omega_today;
+  const double Omega_today = Omega.value_or(seed.Omega_today);
 
   auto species = std::make_unique<ScalarFieldSpecies>(*ctx.pba,
                                                       Omega_today,
@@ -982,10 +965,7 @@ std::vector<Named> ScalarFieldSpecies::CreateAxionFromPeak(const SpeciesBuildCon
     species->peak_guess_       = {std::log(m), std::log(f), Omega_today};
     species->peak_dxdF_        = {-seed.q, 0.5 / (f_peak * (1. - f_peak)), -1.};
   }
-  std::vector<Named> result;
-  std::string key = species->name();
-  result.push_back({std::move(key), std::move(species)});
-  return result;
+  return {species->name(), std::move(species)};
 }
 
 std::vector<Named> ScalarFieldSpecies::CreateAllForComposite(const SpeciesBuildContext& ctx,
@@ -1010,9 +990,7 @@ std::vector<Named> ScalarFieldSpecies::CreateAllForComposite(const SpeciesBuildC
   // V0 back into scf_shooting_parameter for the final build.
   std::vector<double> scf_parameters;
   try {
-    if (auto scf_params_opt = ctx.pfc->get<std::vector<double>>("scf_parameters")) {
-      scf_parameters = *scf_params_opt;
-    }
+    scf_parameters = ctx.pfc->get_or("scf_parameters", scf_parameters);
   }
   catch (const std::exception& e) {
     class_stop_severe("scf_parameters parse error: %s", e.what());
@@ -1062,11 +1040,7 @@ std::vector<Named> ScalarFieldSpecies::CreateAllForComposite(const SpeciesBuildC
   if (!ctx.pfc->get<double>("scf_shooting_parameter").has_value()) {
     field->shooting_targets_ = {{"Omega_scf", "scf_shooting_parameter", omega0_scf}};
     field->needs_shooting_   = true;
-
-    std::vector<double> g;
-    std::vector<double> d;
-    field->ComputeShootingGuess(ctx, g, d);                   // 1EXP guess: V0 ~ 3 H0^2 Omega
-    field->scf_parameters_[field->scf_tuning_index_] = g[0];  // seed V0 guess
+    field->SeedShootingParameter();  // 1EXP guess: V0 ~ 3 H0^2 Omega
   }
 
   result.push_back({"ScalarField", std::move(field)});

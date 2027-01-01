@@ -49,9 +49,9 @@ class TransferModule : public BaseModule {
   int index_tt_nc_g3_ =
       -1; /**< index for first bin of transfer type = gravity term G3 for of number count */
   int index_tt_nc_g4_ =
-      -1; /**< index for first bin of transfer type = gravity term G3 for of number count */
+      -1; /**< index for first bin of transfer type = gravity term G4 for of number count */
   int index_tt_nc_g5_ =
-      -1; /**< index for first bin of transfer type = gravity term G3 for of number count */
+      -1; /**< index for first bin of transfer type = gravity term G5 for of number count */
 
   std::vector<int>
       tt_size_; /**< number of requested transfer types tt_size[index_md] for each mode */
@@ -140,21 +140,27 @@ class TransferModule : public BaseModule {
   static double LimberGridQMin(double k_min, double k_min_flat, int sgnK, double K);
   //@}
 
+  /** which of the Bessel function and its first two derivatives a radial function needs */
+  struct BesselNeeds {
+    bool Phi;
+    bool dPhi;
+    bool d2Phi;
+  };
+
  private:
   void transfer_init();
   void transfer_indices_of_transfers(double q_period, double K, int sgnK);
   void transfer_type_properties();
   void transfer_perturbation_copy_sources_and_nl_corrections(
-      std::vector<std::vector<double*>>& sources,
+      std::vector<std::vector<const double*>>& sources,
       std::vector<std::vector<std::vector<double>>>& owned_sources);
   void transfer_lensing_source_extrapolation();
   void transfer_extrapolate_lensing_source(double k,
                                            int index_ic,
                                            double* interpolated_sources) const;
   void transfer_perturbation_source_spline(
-      const std::vector<std::vector<double*>>& sources,
-      std::vector<std::vector<double*>>& sources_spline_ptrs,
-      std::vector<std::vector<std::vector<double>>>& sources_spline_storage);
+      const std::vector<std::vector<const double*>>& sources,
+      std::vector<std::vector<std::vector<double>>>& sources_spline);
   void transfer_get_l_list();
   double transfer_get_q_max(const std::vector<int>& k_size, double K, int sgnK) const;
   void transfer_get_q_list(double q_period, double K, int sgnK);
@@ -166,12 +172,13 @@ class TransferModule : public BaseModule {
                                                     double tau_max,
                                                     double log_step);
   void transfer_precompute_windows(double tau_rec);
-  void transfer_compute_for_each_q(int index_q,
-                                   double tau_rec,
-                                   double** const* pert_sources,
-                                   double** const* pert_sources_spline,
-                                   struct transfer_workspace* ptw,
-                                   bool use_full_limber);
+  void transfer_compute_for_each_q(
+      int index_q,
+      double tau_rec,
+      const std::vector<std::vector<const double*>>& pert_sources,
+      const std::vector<std::vector<std::vector<double>>>& pert_sources_spline,
+      struct transfer_workspace* ptw,
+      bool use_full_limber);
   void transfer_radial_coordinates(struct transfer_workspace* ptw,
                                    const double* tau0_minus_tau,
                                    int tau_size,
@@ -186,8 +193,12 @@ class TransferModule : public BaseModule {
                         int index_md,
                         int index_tt,
                         double* sources) const;
-  void transfer_selection_function(int bin, double z, double* selection);
-  void transfer_dNdz_analytic(double z, double* dNdz, double* dln_dNdz_dz);
+  double transfer_selection_function(int bin, double z) const;
+  struct RedshiftDistribution {
+    double dNdz;
+    double dln_dNdz_dz;
+  };
+  static RedshiftDistribution transfer_dNdz_analytic(double z);
   void transfer_selection_compute(double* selection,
                                   const double* tau0_minus_tau,
                                   const double* w_trapz,
@@ -209,14 +220,13 @@ class TransferModule : public BaseModule {
                                         int index_tau_max_bessel,
                                         int* index_tau_max,
                                         unsigned* active_parts);
-  void transfer_integrate(struct transfer_workspace* ptw,
-                          int index_l,
-                          double k,
-                          radial_function_type radial_type,
-                          const TransferTimeSampling& sampling,
-                          const double* sources,
-                          int index_tau_max,
-                          double* trsf);
+  double transfer_integrate(struct transfer_workspace* ptw,
+                            int index_l,
+                            double k,
+                            radial_function_type radial_type,
+                            const TransferTimeSampling& sampling,
+                            const double* sources,
+                            int index_tau_max);
   /** the transfer source of a part of the n-th (initial condition, type) pair, in the workspace */
   double* transfer_source_of_part(struct transfer_workspace* ptw,
                                   int index_n,
@@ -230,24 +240,15 @@ class TransferModule : public BaseModule {
                           const TransferTimeSampling& sampling,
                           int index_n,
                           double x_min);
-  void transfer_limber(struct transfer_workspace* ptw,
-                       double l,
-                       double q,
-                       radial_function_type radial_type,
-                       const std::vector<double>& tau0_minus_tau,
-                       const double* sources,
-                       double* trsf);
-  void transfer_limber_interpolate(const double* tau0_minus_tau,
-                                   const double* sources,
-                                   int tau_size,
-                                   double tau0_minus_tau_limber,
-                                   double* S);
-  /** which of the Bessel function and its first two derivatives a radial function needs */
-  struct BesselNeeds {
-    bool Phi;
-    bool dPhi;
-    bool d2Phi;
-  };
+  double transfer_limber(struct transfer_workspace* ptw,
+                         double l,
+                         double q,
+                         radial_function_type radial_type,
+                         const std::vector<double>& tau0_minus_tau,
+                         const double* sources);
+  static double transfer_limber_interpolate(const std::vector<double>& tau0_minus_tau,
+                                            const double* sources,
+                                            double tau0_minus_tau_limber);
   static BesselNeeds transfer_radial_function_needs(radial_function_type radial_type);
   static BesselNeeds transfer_radial_function_needs(const TransferType& type);
   double transfer_bessel_cut(struct transfer_workspace* ptw, int index_q, int index_l, double k);
@@ -266,23 +267,18 @@ class TransferModule : public BaseModule {
                                double tau0_minus_tau_cut,
                                const HyperInterpStruct* pBIS);
   void transfer_update_HIS(struct transfer_workspace* ptw, int index_q, double tau0);
-  void transfer_get_lmax(void (*get_xmin_generic)(int sgnK,
-                                                  int l,
-                                                  double nu,
-                                                  double xtol,
-                                                  double phiminabs,
-                                                  double* x_nonzero,
-                                                  int* fevals),
-                         int sgnK,
-                         double nu,
-                         int* lvec,
-                         int lsize,
-                         double phiminabs,
-                         double xmax,
-                         double xtol,
-                         int* index_l_left,
-                         int* index_l_right);
-  void transfer_f_evo(const double* pvecback, int last_index, double cotKgen, double* f_evo);
+  void transfer_get_lmax(
+      double (*get_xmin)(int sgnK, int l, double nu, double xtol, double phiminabs),
+      int sgnK,
+      double nu,
+      int* lvec,
+      int lsize,
+      double phiminabs,
+      double xmax,
+      double xtol,
+      int* index_l_left,
+      int* index_l_right);
+  double transfer_f_evo(const double* pvecback, double cotKgen) const;
 
   BackgroundModulePtr background_module_;
   ThermodynamicsModulePtr thermodynamics_module_;
@@ -313,12 +309,10 @@ class TransferModule : public BaseModule {
       selection_tau_max_; /**< largest time at which the selection function of each bin is non-zero */
   //@}
 
-  int nz_size_ = 0;          /**< number of redshift values in input tabulated selection function */
-  std::vector<double> nz_z_; /**< redshift values in input tabulated selection function */
+  std::vector<double> nz_z_;    /**< redshift values in input tabulated selection function */
   std::vector<double> nz_nz_;   /**< input tabulated values of selection function */
   std::vector<double> nz_ddnz_; /**< second derivatives in splined selection function*/
 
-  int nz_evo_size_ = 0; /**< number of redshift values in input tabulated evolution function */
   std::vector<double> nz_evo_z_;       /**< redshift values in input tabulated evolution function */
   std::vector<double> nz_evo_nz_;      /**< input tabulated values of evolution function */
   std::vector<double> nz_evo_dlog_nz_; /**< log of tabulated values of evolution function */

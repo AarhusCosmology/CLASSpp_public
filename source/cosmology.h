@@ -12,7 +12,7 @@ class Cosmology {
   /** bessel_cache: the transfer module's Bessel table, kept across cosmologies by a caller that
       computes many of them (classy). Null gives this cosmology a cache of its own. */
   Cosmology(FileContent& fc, std::shared_ptr<BesselTableCache> bessel_cache = nullptr)
-      : input_module_ptr_(InputModulePtr(new InputModule(fc))),
+      : input_module_ptr_(std::make_shared<InputModule>(fc)),
         bessel_cache_(bessel_cache ? std::move(bessel_cache)
                                    : std::make_shared<BesselTableCache>()) {
     InputModule::RejectUnreadParameters(fc);

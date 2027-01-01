@@ -82,7 +82,7 @@ class ThermodynamicsModule : public BaseModule {
   short inter_normal_ =
       0; /**< flag for calling thermodynamics_at_z and find position in interpolation table normally */
   short inter_closeby_ =
-      0; /**< flag for calling thermodynamics_at_z and find position in interpolation table starting from previous position in previous call */
+      1; /**< flag for calling thermodynamics_at_z and find position in interpolation table starting from previous position in previous call */
   //@}
 
   int tt_size_ = 0; /**< number of lines (redshift steps) in the tables */
@@ -177,14 +177,14 @@ class ThermodynamicsModule : public BaseModule {
   double thermodynamics_delta_neff_at_bbn();
   void thermodynamics_helium_from_bbn();
   void thermodynamics_helium_from_bbn_network();
-  void thermodynamics_onthespot_energy_injection(double z, double* energy_rate);
-  void thermodynamics_energy_injection(double z, double* energy_rate);
-  void thermodynamics_reionization_function(double z, reionization* preio, double* xe);
+  double thermodynamics_onthespot_energy_injection(double z) const;
+  double thermodynamics_energy_injection(double z) const;
+  double thermodynamics_reionization_function(double z, const reionization* preio) const;
   void thermodynamics_reionization(recombination* preco, reionization* preio, double* pvecback);
   void thermodynamics_reionization_sample(recombination* preco,
                                           reionization* preio,
                                           double* pvecback);
-  void thermodynamics_get_xe_before_reionization(recombination* preco, double z, double* xe);
+  double thermodynamics_get_xe_before_reionization(const recombination* preco, double z) const;
   void thermodynamics_recombination(recombination* preco, double* pvecback);
   void thermodynamics_recombination_clumpy(recombination* preco, double* pvecback);
   /** The four-parameter recombination history (modrec_*): rewrites the solved table.
@@ -217,8 +217,6 @@ class ThermodynamicsModule : public BaseModule {
                                      int index_x,
                                      const thermodynamics_parameters_and_workspace* ws);
   void thermodynamics_merge_reco_and_reio(recombination* preco, reionization* preio);
-  void thermodynamics_tanh(
-      double x, double center, double before, double after, double width, double* result);
 
   BackgroundModulePtr background_module_;
 

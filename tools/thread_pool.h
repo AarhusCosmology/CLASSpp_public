@@ -35,9 +35,7 @@ class NotificationQueue {
 
   bool Pop(std::function<void()>& x) {
     std::unique_lock<std::mutex> lock(mutex_);
-    while (queue_.empty() && !done_) {
-      ready_.wait(lock);
-    }
+    ready_.wait(lock, [this] { return !queue_.empty() || done_; });
     if (queue_.empty()) {
       return false;
     }
@@ -106,8 +104,7 @@ class TaskSystem {
   template <typename F>
   auto AsyncTask(F&& f) {
     using return_type = std::invoke_result_t<F>;
-    auto task         = std::make_shared<std::packaged_task<return_type()>>(
-        [Func = std::forward<F>(f)] { Func(); });
+    auto task         = std::make_shared<std::packaged_task<return_type()>>(std::forward<F>(f));
     std::future<return_type> res = task->get_future();
 
     auto work      = [task]() { (*task)(); };

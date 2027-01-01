@@ -102,7 +102,7 @@ double DNCDMProxySpecies::CurlyF(double x) {
   }
   if (x < kCurlyFSeam) {
     // The clamp only keeps log() finite; 𝓕 ~ -ln x here, which is physical.
-    const double xs = (x < 1e-300) ? 1e-300 : x;
+    const double xs = std::max(x, 1e-300);
     const double x2 = xs * xs;
     return -0.5 + 2. * xs - x2 - x2 * xs / 9. + x2 * x2 / 96. - x2 * x2 * xs / 900. +
            x2 * x2 * x2 / 8640. + (kEulerGamma + std::log(xs)) * (0.5 * x2 - 1.);
@@ -209,8 +209,8 @@ double DNCDMProxySpecies::TransportRate(int l, double a, const double* pvecback)
   if (!(number > 0.)) {
     return 0.;
   }
-  double gamma = (a * parent_->Rho(pvecback) / number) / X;
-  gamma = std::max(gamma, 1.);  // gamma >= 1 identically; this only clamps quadrature round-off
+  // gamma >= 1 identically; the max only clamps quadrature round-off
+  const double gamma = std::max((a * parent_->Rho(pvecback) / number) / X, 1.);
 
   const double g2     = gamma * gamma;
   const double g3i    = 1. / (g2 * gamma);
@@ -248,8 +248,8 @@ double DNCDMProxySpecies::TransportRate(int l, double a, const double* pvecback)
     // 0.480 (bootstrap 0.440-0.500) -- a fourth independent determination of 1/2,
     // and the first with no gamma-nuisance factor anywhere in it.
     const double X2 = X * X;
-    rate3 = C3_ * std::pow(eps_ne > 1e-12 ? eps_ne : 1e-12, n3_) * (1. / 12.) * X2 * X * PhiLO(X);
-    rate5 = C5_ * (1. / 12.) * X2 * X2 * X * PhiNLO(X);
+    rate3           = C3_ * std::pow(std::max(eps_ne, 1e-12), n3_) * (1. / 12.) * X2 * X * PhiLO(X);
+    rate5           = C5_ * (1. / 12.) * X2 * X2 * X * PhiNLO(X);
   }
   else if (rta_form_ == RtaForm::kCOPW) {
     // Chen, Oldengott, Pierobon & Wong, arXiv:2203.09075 eq. (13), in full:
@@ -293,7 +293,7 @@ double DNCDMProxySpecies::TransportRate(int l, double a, const double* pvecback)
     // The fitted two-power form, Gamma_T/Gamma = C3 eps_ne^n3 gamma^-3 + C5 gamma^-5,
     // good to a few per cent everywhere with C5 constant across four decades of Gamma
     // and both masses. Superseded as the default by kStructured.
-    rate3 = C3_ * std::pow(eps_ne > 1e-12 ? eps_ne : 1e-12, n3_) * g3i;
+    rate3 = C3_ * std::pow(std::max(eps_ne, 1e-12), n3_) * g3i;
     rate5 = C5_ * g3i / g2;
 
     // There is NO velocity shut-off. The fitted (1-1/gamma^2)^q that used to sit
@@ -493,7 +493,7 @@ Named DNCDMProxySpecies::Create(std::unique_ptr<DNCDMSpecies> parent,
   // range; the proxy only needs its MOMENTS and the pointwise f at the transition
   // momenta, and q^2 f is negligible over the bottom decade of a log grid. Which
   // wins is an empirical question -- sweep it, do not assume.
-  const std::string sampling = in.get<std::string>("dr_q_sampling").value_or("log");
+  const std::string sampling = in.get_or<std::string>("dr_q_sampling", "log");
   class_test_severe(sampling != "log" && sampling != "linear",
                     "species '%s': dr_q_sampling (='%s') must be 'log' or 'linear'",
                     name.c_str(),
@@ -516,10 +516,8 @@ Named DNCDMProxySpecies::Create(std::unique_ptr<DNCDMSpecies> parent,
   else {
     const double h = std::log(q_max / q_min) / (N_q - 1);
     for (int i = 0; i < N_q; ++i) {
-      q_d[i] = q_min * std::exp(i * h);
-    }
-    for (int i = 0; i < N_q; ++i) {
       const double w = (i == 0 || i == N_q - 1) ? 0.5 : 1.0;  // trapezoid endpoints
+      q_d[i]         = q_min * std::exp(i * h);
       dq_d[i]        = w * q_d[i] * h;
     }
   }
@@ -863,8 +861,7 @@ void DNCDMProxySpecies::ComputeDerivedBackground(double a,
     for (int i = 0; i < Np; ++i) {
       net += dq[i] * q[i] * q[i] * df_H_[i];
     }
-    net            = std::fabs(net) / gross;
-    net            = std::min(net, 1.);
+    net            = std::min(std::fabs(net) / gross, 1.);
     eps_ne_cached_ = net;
   }
   pvecback[index_bg_eps_ne_] = net;
@@ -1036,7 +1033,7 @@ void DNCDMProxySpecies::PerturbDerivsDiagonal(const BaseSpecies::PerturbLayout& 
 
   const double a         = ctx.a;
   const double rate_cap  = kRateCapFactor * std::max(ctx.k, a * pvecback[bgm_->index_bg_H_]);
-  auto capped            = [rate_cap](double v) { return (v > rate_cap) ? rate_cap : v; };
+  auto capped            = [rate_cap](double v) { return std::min(v, rate_cap); };
   const double rho_sec   = pvecback[index_bg_rho_sec_];
   const bool parent_live = (rho_sec > 0.) && (parent_->Rho(pvecback) > kParentFloor * rho_sec);
 
@@ -1105,7 +1102,7 @@ void DNCDMProxySpecies::AddCouplingDerivs(double /*tau*/,
   // The exchange rates are precomputed per background row (ComputeDerivedBackground);
   // all that is left here is the k-dependent ceiling, which every rate shares.
   const double rate_cap = kRateCapFactor * std::max(ctx.k, a * pvecback[bgm_->index_bg_H_]);
-  auto capped           = [rate_cap](double v) { return (v > rate_cap) ? rate_cap : v; };
+  auto capped           = [rate_cap](double v) { return std::min(v, rate_cap); };
 
   const double rho_H   = parent_->Rho(pvecback);
   const double rho_sec = pvecback[index_bg_rho_sec_];
@@ -1139,12 +1136,8 @@ void DNCDMProxySpecies::AddCouplingDerivs(double /*tau*/,
   // q outer / l inner, with (q/eps)^l built by one multiply per step: the paper's
   // weight costs a pow() per (q, l) if written directly, which at 16 bins x 18
   // multipoles is ~300 pow calls on every RHS evaluation of every k-mode.
-  double A_H[kLMaxScratch];
-  double B_H[kLMaxScratch];
-  for (int l = 0; l <= l_max; ++l) {
-    A_H[l] = 0.;
-    B_H[l] = 0.;
-  }
+  double A_H[kLMaxScratch]{};
+  double B_H[kLMaxScratch]{};
   const auto& q      = parent_->GetQ();
   const auto& dq     = parent_->dq();
   const double aM    = a * parent_->GetMass();

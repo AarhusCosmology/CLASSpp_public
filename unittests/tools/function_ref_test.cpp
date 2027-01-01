@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <type_traits>
 
+#include "test_util.h"
+
 /* The same test builds against C++26's std::function_ref when CLASS_TEST_STD_FUNCTION_REF is
    defined (g++-16 -std=c++26). That is how the claim in function_ref.h -- what compiles against
    FunctionRef compiles against std::function_ref and does the same -- is checked. The few
@@ -131,14 +133,7 @@ void test_reference_arguments() {
 void test_exceptions_propagate() {
   auto failing                = [](double) { throw std::runtime_error("from the callable"); };
   const Ref<void(double)> ref = failing;
-  bool caught                 = false;
-  try {
-    ref(1.);
-  }
-  catch (const std::runtime_error&) {
-    caught = true;
-  }
-  assert(caught);
+  assert(Throws<std::runtime_error>([&]() { ref(1.); }));
 }
 
 /* The optional-callback pattern of EvolverOptions. */

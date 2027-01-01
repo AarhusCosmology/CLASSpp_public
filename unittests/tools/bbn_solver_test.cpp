@@ -25,6 +25,7 @@
 #include "bbn_plasma.h"
 #include "bbn_rates.h"
 #include "bbn_stage.h"
+#include "test_util.h"
 
 namespace {
 
@@ -601,13 +602,7 @@ void test_stage_must_cover_the_network() {
     return cut;
   };
   const auto rejects = [&in](const BbnStageSamples& s) {
-    try {
-      SolveBbn(in, BbnNeutrinoStage(s));
-    }
-    catch (const std::exception&) {
-      return true;
-    }
-    return false;
+    return Throws([&]() { SolveBbn(in, BbnNeutrinoStage(s)); });
   };
 
   /* Ended at m_e/T = 24, after the pairs: continued by free streaming. MEASURED
@@ -643,15 +638,7 @@ void test_stage_must_cover_the_network() {
  *  anything. weak_table_points = 1 is the sharp one: the sampling grid divides by
  *  (points - 1). */
 void test_input_guards() {
-  const auto rejects = [](const BbnInput& in) {
-    try {
-      SolveBbn(in);
-    }
-    catch (const std::exception&) {
-      return true;
-    }
-    return false;
-  };
+  const auto rejects = [](const BbnInput& in) { return Throws([&]() { SolveBbn(in); }); };
 
   BbnInput no_rates = BaseInput();
   no_rates.rates_file.clear();
@@ -696,14 +683,7 @@ void test_input_guards() {
   assert(rejects(no_coefficients));
   BbnInput decoupling_alone = no_coefficients;
   decoupling_alone.rates_file.clear();
-  bool decoupling_rejects = false;
-  try {
-    SolveNeutrinoDecoupling(decoupling_alone);
-  }
-  catch (const std::exception&) {
-    decoupling_rejects = true;
-  }
-  assert(decoupling_rejects);
+  assert(Throws([&]() { SolveNeutrinoDecoupling(decoupling_alone); }));
 }
 
 /** The history: the table CLASS writes as bbn.dat and classy returns from get_bbn().
@@ -815,14 +795,7 @@ void test_history_table() {
   /* A row count that cannot hold both ends is refused. */
   BbnInput one_row     = BaseInput();
   one_row.history_rows = 1;
-  bool refused         = false;
-  try {
-    SolveBbn(one_row);
-  }
-  catch (const std::exception&) {
-    refused = true;
-  }
-  assert(refused);
+  assert(Throws([&]() { SolveBbn(one_row); }));
 }
 }  // namespace
 

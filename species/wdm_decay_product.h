@@ -193,7 +193,7 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
                                    const precision* ppr,
                                    int& index_pt,
                                    const perturb_workspace* ppw,
-                                   int gauge) override;
+                                   possible_gauges gauge) override;
   void PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                      double tau,
                      const double* y,
@@ -220,7 +220,7 @@ class WdmDecayProductSpecies : public NCDMBaseSpecies {
                                          const precision* /*ppr*/,
                                          int& /*index_pt*/,
                                          const perturb_workspace* /*ppw*/,
-                                         int /*gauge*/) override {}
+                                         possible_gauges /*gauge*/) override {}
   /** At a fixed physical momentum a time shift alpha moves f by alpha (J + aH df/dlnq), and the
    *  boost of the frame psi_1. (The base transform seeds a massless species instead.) */
   void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,

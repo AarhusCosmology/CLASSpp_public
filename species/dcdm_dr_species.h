@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <string_view>
 
 #include "background.h"
@@ -93,6 +94,5 @@ class DCDM_DR_Species : public CompositeSpecies {
   DarkRadiationSpecies* dr_sp_ = nullptr;  // non-owning pointer into children_
   const background* pba_;
 
-  ShootingTarget shooting_target_{};  // unknown_param empty => no shooting target
-  bool needs_shooting_ = false;       // true iff the direct unknown was absent (we guessed)
+  std::optional<ShootingTarget> shooting_target_;  // set iff the unknown was absent (we guessed)
 };

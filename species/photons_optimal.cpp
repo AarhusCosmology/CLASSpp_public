@@ -15,13 +15,12 @@ void PhotonsOptimalSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayo
                                                         const precision* ppr,
                                                         int& index_pt,
                                                         const perturb_workspace* ppw,
-                                                        int /*gauge*/) {
+                                                        possible_gauges /*gauge*/) {
   auto& layout = static_cast<PerturbLayout&>(base);
 
   /* Initialize all photon indices to sentinel -1 so that any early return
      (RSA, TCA) leaves them in a well-defined state that guards can check. */
-  layout.idx_delta = layout.idx_theta = layout.idx_shear = layout.idx_l3 = -1;
-  layout.idx_pol0 = layout.idx_pol1 = layout.idx_pol2 = layout.idx_pol3 = -1;
+  layout = PerturbLayout{};
 
   /* Copy l_max values from precision into layout for later use in derivs/switch. */
   layout.l_max     = ppr->l_max_g;
@@ -91,7 +90,7 @@ void PhotonsOptimalSpecies::RegisterVectorPerturbationIndices(BaseSpecies::Pertu
                                                               const precision* ppr,
                                                               int& index_pt,
                                                               const perturb_workspace* ppw,
-                                                              int /*gauge*/) {
+                                                              possible_gauges /*gauge*/) {
   auto& layout     = static_cast<PerturbLayout&>(base);
   layout           = PerturbLayout{};
   layout.l_max     = ppr->l_max_g_vec;
@@ -104,7 +103,7 @@ void PhotonsOptimalSpecies::RegisterTensorPerturbationIndices(BaseSpecies::Pertu
                                                               const precision* ppr,
                                                               int& index_pt,
                                                               const perturb_workspace* ppw,
-                                                              int /*gauge*/) {
+                                                              possible_gauges /*gauge*/) {
   auto& layout     = static_cast<PerturbLayout&>(base);
   layout           = PerturbLayout{};
   layout.l_max     = ppr->l_max_g_ten;
@@ -360,10 +359,8 @@ void PhotonsOptimalSpecies::MarkUsedInSources(const BaseSpecies::PerturbLayout& 
   const auto& g_lay = static_cast<const PerturbLayout&>(base);
   /* Photon temperature l>=3 and pol l=1,3+ are not needed in source evaluation
      when both rsa and tca are off. */
-  if (ppw->approx[ppw->index_ap_rsa] != static_cast<int>(rsa_off)) {
-    return;
-  }
-  if (ppw->approx[ppw->index_ap_tca] != static_cast<int>(tca_off)) {
+  if (ppw->approx[ppw->index_ap_rsa] != static_cast<int>(rsa_off) ||
+      ppw->approx[ppw->index_ap_tca] != static_cast<int>(tca_off)) {
     return;
   }
 
@@ -381,10 +378,8 @@ void PhotonsOptimalSpecies::MarkTensorUsedInSources(const BaseSpecies::PerturbLa
   const auto& g_lay = static_cast<const PerturbLayout&>(base);
   /* In tensor mode, we only need temperature l=0,2,4 and pol l=0,2,4
      when both rsa and tca are off. */
-  if (ppw->approx[ppw->index_ap_rsa] != static_cast<int>(rsa_off)) {
-    return;
-  }
-  if (ppw->approx[ppw->index_ap_tca] != static_cast<int>(tca_off)) {
+  if (ppw->approx[ppw->index_ap_rsa] != static_cast<int>(rsa_off) ||
+      ppw->approx[ppw->index_ap_tca] != static_cast<int>(tca_off)) {
     return;
   }
 

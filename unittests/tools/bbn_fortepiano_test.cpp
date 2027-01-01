@@ -22,6 +22,7 @@
 
 #include "bbn_fortepiano_writer.h"
 #include "bbn_solver.h"
+#include "test_util.h"
 
 namespace fs = std::filesystem;
 
@@ -81,14 +82,7 @@ void test_fortran_exponents() {
   assert(ParseFortranDouble("-2.500000000+101") == -2.5e101);
   assert(ParseFortranDouble("3.000000000E-05") == 3.0e-5);
   assert(ParseFortranDouble("3.000000000D-05") == 3.0e-5);
-  bool threw = false;
-  try {
-    ParseFortranDouble("3.0x");
-  }
-  catch (const std::exception&) {
-    threw = true;
-  }
-  assert(threw);
+  assert(Throws([&]() { ParseFortranDouble("3.0x"); }));
 }
 
 /** A folder the network could not use is refused when it is read, with the file
@@ -201,28 +195,14 @@ void test_low_reheating_format() {
   assert(ReadFortepianoBbnOutput(dir.string()).f_nue[11 + 3 * n_y] == 0.0);
   lr.f_nue[node + 3 * n_y] = -1.0e-6;
   WriteFortepianoBbnFolder(lr, dir.string(), &scalar);
-  bool refused = false;
-  try {
-    BbnNeutrinoStage negative(ReadFortepianoBbnOutput(dir.string()));
-  }
-  catch (const std::exception&) {
-    refused = true;
-  }
-  assert(refused);
+  assert(Throws([&]() { BbnNeutrinoStage negative(ReadFortepianoBbnOutput(dir.string())); }));
   lr.f_nue[node + 3 * n_y] = thermal.f_nue[11 + 3 * n_y];
 
   /* The scalar still at 1e-3 of the radiation in the last row: refused. */
   scalar.back()     = 1.0e-3 * thermal.rho_rad.back();
   lr.rho_rad.back() = thermal.rho_rad.back() + scalar.back();
   WriteFortepianoBbnFolder(lr, dir.string(), &scalar);
-  bool threw = false;
-  try {
-    ReadFortepianoBbnOutput(dir.string());
-  }
-  catch (const std::exception&) {
-    threw = true;
-  }
-  assert(threw);
+  assert(Throws([&]() { ReadFortepianoBbnOutput(dir.string()); }));
   fs::remove_all(dir);
 }
 

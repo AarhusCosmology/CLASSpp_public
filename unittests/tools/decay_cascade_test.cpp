@@ -10,6 +10,7 @@
 
 #include "common.h"  // _PI_
 #include "decay_harness.h"
+#include "test_util.h"
 
 namespace {
 
@@ -265,13 +266,7 @@ void test_network_rejects_inconsistent_weights() {
     return s;
   };
   const auto refused = [&](double gH, double gl, double gphi) {
-    try {
-      DecayNetwork net(make(gH, gl, gphi));
-    }
-    catch (const std::invalid_argument&) {
-      return true;
-    }
-    return false;
+    return Throws<std::invalid_argument>([&]() { DecayNetwork net(make(gH, gl, gphi)); });
   };
   assert(!refused(2., 2., 1.));  // control: Hannestad's and the cascade's weights
   assert(!refused(4., 4., 2.));  // an overall scale is consistent

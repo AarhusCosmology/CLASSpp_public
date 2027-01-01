@@ -534,7 +534,7 @@ void WdmDecayProductSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLay
                                                          const precision* ppr,
                                                          int& index_pt,
                                                          const perturb_workspace* /*ppw*/,
-                                                         int /*gauge*/) {
+                                                         possible_gauges /*gauge*/) {
   auto& layout = static_cast<PerturbLayout&>(base);
 
   layout.Assign(LMax(ppr), q_size(), index_pt);
@@ -687,21 +687,8 @@ BaseSpecies::StressEnergyContribution WdmDecayProductSpecies::StressEnergy(
 
 void WdmDecayProductSpecies::AddTransferOutput(OutputTable& row,
                                                const double* tk,
-                                               const PerturbationsModule& mod,
+                                               const PerturbationsModule& /*mod*/,
                                                file_format fmt,
                                                BaseSpecies::TransferColumnSection section) const {
-  if (fmt != file_format::class_format) {
-    return;
-  }
-  const perturbs* ppt = mod.GetPerturbs();
-  if (section != TransferColumnSection::velocity && ppt->has_density_transfers) {
-    if (index_tp_delta_ >= 0) {
-      row.Set("d_wdm_" + name(), tk[index_tp_delta_]);
-    }
-  }
-  if (section != TransferColumnSection::density && ppt->has_velocity_transfers) {
-    if (index_tp_theta_ >= 0) {
-      row.Set("t_wdm_" + name(), tk[index_tp_theta_]);
-    }
-  }
+  AddDeltaThetaColumns(row, tk, fmt, section, index_tp_delta_, index_tp_theta_, "wdm_" + name());
 }

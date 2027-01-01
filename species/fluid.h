@@ -83,10 +83,7 @@ class FluidSpecies : public DeltaThetaSpecies {
 
   /** The equation of state: w(a), its analytic derivative dw/da, and the integral
    *  int_a^1 3 (1 + w) da/a, whose exponential is rho(a)/rho(1). */
-  virtual void ComputeWFld(double a,
-                           double* w_fld,
-                           double* dw_over_da_fld,
-                           double* integral_fld) const;
+  virtual FluidEquationOfState ComputeWFld(double a) const;
 
   /** Effective sound speed in the fluid rest frame, cs2(k^2, a). The base fluid
    *  uses the constant input cs2_fld; AxionEDEFluid overrides with the

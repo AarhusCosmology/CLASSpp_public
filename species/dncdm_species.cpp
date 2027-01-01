@@ -133,10 +133,7 @@ DNCDMSpecies::DNCDMSpecies(FileContent* pfc,
 
   // Not inside a shooting build: in combined mode the shooter adds deg alongside the user's
   // Omega_dncdmdr.
-  const int n_options = static_cast<int>(deg.has_value()) +
-                        static_cast<int>(Omega_ini.has_value()) +
-                        static_cast<int>(omega_ini.has_value()) +
-                        static_cast<int>(Neff_ini.has_value()) + static_cast<int>(has_combined);
+  const int n_options = n_present(deg, Omega_ini, omega_ini, Neff_ini) + (has_combined ? 1 : 0);
   class_test_severe(n_options > 1 && !in_shooting,
                     "species '%s': specify at most one of deg, Omega_ini, omega_ini, Neff_ini, "
                     "Omega_dncdmdr",
@@ -222,11 +219,8 @@ std::pair<double, double> DNCDMSpecies::DegGuessFromOmegaToday(const SpeciesBuil
   a_ini                = GetIni(a_ini, tol_ini);
   const double z_ini   = 1.0 / a_ini - 1.0;
 
-  double rho_actual;
-  ComputeMomenta(z_ini, nullptr, &rho_actual, nullptr, nullptr, nullptr);
-
   // rho per unit degeneracy at a_ini, converted to Omega units scaled to a_ini.
-  const double rho_deg1   = (GetDeg() > 0.) ? rho_actual / GetDeg() : 0.;
+  const double rho_deg1   = (GetDeg() > 0.) ? ComputeMomenta(z_ini).rho / GetDeg() : 0.;
   const double Omega_deg1 = rho_deg1 * std::pow(a_ini, 4.0) / (ba.H0 * ba.H0);
 
   // Approximately fully decayed today: compute correction factor.
@@ -760,23 +754,10 @@ BaseSpecies::StressEnergyContribution DNCDMSpecies::StressEnergy(
 
 void DNCDMSpecies::AddTransferOutput(OutputTable& row,
                                      const double* tk,
-                                     const PerturbationsModule& mod,
+                                     const PerturbationsModule& /*mod*/,
                                      file_format fmt,
                                      BaseSpecies::TransferColumnSection section) const {
-  if (fmt != file_format::class_format) {
-    return;
-  }
-  const perturbs* ppt = mod.GetPerturbs();
-  if (section != TransferColumnSection::velocity && ppt->has_density_transfers) {
-    if (index_tp_delta_ >= 0) {
-      row.Set("d_ncdm_" + name(), tk[index_tp_delta_]);
-    }
-  }
-  if (section != TransferColumnSection::density && ppt->has_velocity_transfers) {
-    if (index_tp_theta_ >= 0) {
-      row.Set("t_ncdm_" + name(), tk[index_tp_theta_]);
-    }
-  }
+  AddDeltaThetaColumns(row, tk, fmt, section, index_tp_delta_, index_tp_theta_, "ncdm_" + name());
 }
 
 std::tuple<double, double, double> DNCDMSpecies::RescaledPerturbations(

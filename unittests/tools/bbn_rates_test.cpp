@@ -18,6 +18,7 @@
 #include <string>
 
 #include "constants.h"
+#include "test_util.h"
 
 namespace {
 
@@ -156,14 +157,7 @@ void test_fit_ceiling() {
 /* Absence must be fatal, never silently zero: a reaction with no coefficients
    would evaluate to a perfectly valid-looking rate of exactly zero. */
 void test_guards_fail_loudly() {
-  bool threw = false;
-  try {
-    BbnRates missing("/nonexistent/rates.dat");
-  }
-  catch (const std::exception&) {
-    threw = true;
-  }
-  assert(threw);
+  assert(Throws([&]() { BbnRates missing("/nonexistent/rates.dat"); }));
 
   /* A file naming a reaction the code does not know. */
   const std::string unknown = TempFile("unknown.dat");
@@ -171,14 +165,7 @@ void test_guards_fail_loudly() {
     std::ofstream out(unknown);
     out << "not_a_reaction  xx  1 0 0 0 0 0 0\n";
   }
-  threw = false;
-  try {
-    BbnRates bad(unknown);
-  }
-  catch (const std::exception&) {
-    threw = true;
-  }
-  assert(threw);
+  assert(Throws([&]() { BbnRates bad(unknown); }));
 
   /* A file that is well-formed but incomplete. */
   const std::string incomplete = TempFile("incomplete.dat");
@@ -186,14 +173,7 @@ void test_guards_fail_loudly() {
     std::ofstream out(incomplete);
     out << kReactions[kRxnNPG].name << "  xx  1 0 0 0 0 0 0\n";
   }
-  threw = false;
-  try {
-    BbnRates partial(incomplete);
-  }
-  catch (const std::exception&) {
-    threw = true;
-  }
-  assert(threw);
+  assert(Throws([&]() { BbnRates partial(incomplete); }));
 
   /* A malformed coefficient row. */
   const std::string malformed = TempFile("malformed.dat");
@@ -201,14 +181,7 @@ void test_guards_fail_loudly() {
     std::ofstream out(malformed);
     out << kReactions[kRxnNPG].name << "  xx  1 2 3\n";
   }
-  threw = false;
-  try {
-    BbnRates bad_row(malformed);
-  }
-  catch (const std::exception&) {
-    threw = true;
-  }
-  assert(threw);
+  assert(Throws([&]() { BbnRates bad_row(malformed); }));
 }
 
 /** One REACLIB set, a constant rate exp(2), for every reaction but `except`: what a test
@@ -273,14 +246,7 @@ void test_table_interpolates() {
   assert(Close(rates.Forward(kRxnNPG, 1.0) * avogadro, std::exp(2.0), 1.0e-14));
 
   /* Below its first point a table is not extrapolated. */
-  bool threw = false;
-  try {
-    (void) rates.Forward(kRxnDPG, 0.0005);
-  }
-  catch (const std::exception&) {
-    threw = true;
-  }
-  assert(threw);
+  assert(Throws([&]() { (void) rates.Forward(kRxnDPG, 0.0005); }));
 }
 
 /** The shipped tables are the published numbers. Three rows of each deuterium
@@ -325,13 +291,7 @@ void test_table_guards_fail_loudly() {
       std::ofstream out(file);
       out << table_lines << AllReactionsAsFits(kRxnDPG);
     }
-    try {
-      BbnRates bad(file);
-    }
-    catch (const std::exception&) {
-      return true;
-    }
-    return false;
+    return Throws([&]() { BbnRates bad(file); });
   };
   const std::string dpg  = std::string(kReactions[kRxnDPG].name) + "  xx  table  ";
   const std::string p1   = dpg + "0.01 1\n";

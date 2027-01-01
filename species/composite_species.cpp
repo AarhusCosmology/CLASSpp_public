@@ -127,7 +127,7 @@ void CompositeSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& b
                                                    const precision* ppr,
                                                    int& index_pt,
                                                    const perturb_workspace* ppw,
-                                                   int gauge) {
+                                                   possible_gauges gauge) {
   auto& my = static_cast<PerturbLayout&>(base);
   for (const auto& [child, layout] : std::views::zip(children_, my.child_layouts)) {
     child->RegisterPerturbationIndices(*layout, pv, ppr, index_pt, ppw, gauge);

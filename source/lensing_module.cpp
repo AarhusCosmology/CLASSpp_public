@@ -63,51 +63,30 @@ std::map<std::string, std::vector<double>> LensingModule::cl_output_at_l_values(
     const std::vector<int>& l_values) const {
   class_test_severe(!ple->has_lensed_cls, "No lensed Cls was computed, adjust your inputs.\n");
 
-  std::map<std::string, int> index_map;
-
-  if (has_tt_) {
-    index_map["tt"] = index_lt_tt_;
-  }
-  if (has_ee_) {
-    index_map["ee"] = index_lt_ee_;
-  }
-  if (has_te_) {
-    index_map["te"] = index_lt_te_;
-  }
-  if (has_bb_) {
-    index_map["bb"] = index_lt_bb_;
-  }
-  if (has_pp_) {
-    index_map["pp"] = index_lt_pp_;
-  }
-  if (has_tp_) {
-    index_map["tp"] = index_lt_tp_;
-  }
-
-  // Create vectors for fast iteration in nested loop below.
-  std::vector<std::vector<double>> data_vectors;
-  std::vector<int> indices;
-  std::vector<std::string> keys;
-
-  for (const auto& element : index_map) {
-    data_vectors.emplace_back(l_values.size() + 2, 0.0);
-    indices.push_back(element.second);
-    keys.push_back(element.first);
+  // The column of each type in the output, for fast iteration in the l-loop below.
+  std::map<std::string, std::vector<double>> output;
+  std::vector<std::pair<double*, int>> columns;
+  for (const auto& [name, index_lt] : {std::pair{"tt", index_lt_tt_},
+                                       std::pair{"ee", index_lt_ee_},
+                                       std::pair{"te", index_lt_te_},
+                                       std::pair{"bb", index_lt_bb_},
+                                       std::pair{"pp", index_lt_pp_},
+                                       std::pair{"tp", index_lt_tp_}}) {
+    if (index_lt >= 0) { /* an absent type has index -1 */
+      std::vector<double>& column = output[name];
+      column.resize(l_values.size() + 2);
+      columns.emplace_back(column.data(), index_lt);
+    }
   }
 
   std::vector<double> cl_lensed(lt_size_);
-  for (int index_l = 0; index_l < l_values.size(); ++index_l) {
+  for (size_t index_l = 0; index_l < l_values.size(); ++index_l) {
     lensing_cl_at_l(l_values[index_l], cl_lensed.data());
-    for (auto [column, index] : std::views::zip(data_vectors, indices)) {
-      column[index_l + 2] = cl_lensed[index];
+    for (const auto& [column, index_lt] : columns) {
+      column[index_l + 2] = cl_lensed[index_lt];
     }
   }
-  // Now move vectors into map. We could have created the vectors inside the map directly, but that would
-  // lead to many unnecessary map-lookups in the l-loop above.
-  std::map<std::string, std::vector<double>> output;
-  for (auto [key, column] : std::views::zip(keys, data_vectors)) {
-    output[key] = std::move(column);
-  }
+
   std::vector<double> ell = {0.0, 1.0};
   ell.insert(ell.end(), l_values.begin(), l_values.end());
   output["ell"] = std::move(ell);
@@ -135,7 +114,7 @@ void LensingModule::lensing_cl_at_l(int l, double* cl_lensed) const {
     cl_lensed[index_lt] = spline(l);
   }
 
-  /* set to zero for the types such that l<l_max */
+  /* set to zero for the types such that l > l_max */
   for (int index_lt = 0; index_lt < lt_size_; index_lt++) {
     if (l > l_max_lt_[index_lt]) {
       cl_lensed[index_lt] = 0.;
@@ -160,13 +139,7 @@ void LensingModule::lensing_init() {
     return;
   }
   if (ple->lensing_verbose > 0) {
-    printf("Computing lensed spectra ");
-    if (ppr->accurate_lensing) {
-      printf("(accurate mode)\n");
-    }
-    else {
-      printf("(fast mode)\n");
-    }
+    printf("Computing lensed spectra (%s mode)\n", ppr->accurate_lensing ? "accurate" : "fast");
   }
 
   /** - initialize indices and allocate some of the arrays in the
@@ -271,12 +244,12 @@ void LensingModule::lensing_init() {
   std::vector<double> sqrt4(l_unlensed_max_ + 1);
   std::vector<double> sqrt5(l_unlensed_max_ + 1);
   for (int l = 2; l <= l_unlensed_max_; l++) {
-    double ll = static_cast<double>(l);
-    sqrt1[l]  = sqrt((ll + 2) * (ll + 1) * ll * (ll - 1));
-    sqrt2[l]  = sqrt((ll + 2) * (ll - 1));
-    sqrt3[l]  = sqrt((ll + 3) * (ll - 2));
-    sqrt4[l]  = sqrt((ll + 4) * (ll + 3) * (ll - 2.) * (ll - 3));
-    sqrt5[l]  = sqrt(ll * (ll + 1));
+    const double ll = static_cast<double>(l);
+    sqrt1[l]        = sqrt((ll + 2) * (ll + 1) * ll * (ll - 1));
+    sqrt2[l]        = sqrt((ll + 2) * (ll - 1));
+    sqrt3[l]        = sqrt((ll + 3) * (ll - 2));
+    sqrt4[l]        = sqrt((ll + 4) * (ll + 3) * (ll - 2.) * (ll - 3));
+    sqrt5[l]        = sqrt(ll * (ll + 1));
   }
 
   /** - \f$ Cgl(\mu=1) \f$, the point sigma2\f$(\mu)\f$ = Cgl(1) - Cgl(\f$\mu\f$) is measured from */
@@ -426,24 +399,24 @@ void LensingModule::lensing_init() {
       }
 
       for (int l = 2; l <= l_unlensed_max_; l++) {
-        double ll = static_cast<double>(l);
+        const double ll = static_cast<double>(l);
 
         for (int j = 0; j < wigner::kChunk; j++) {
           step_minus_one[j] += first_step_minus_one[j] * (1. + step_minus_one[j]);
           gauss[j]          += gauss[j] * step_minus_one[j];
         }
 
-        double fac  = ll * (ll + 1) / 4.;
-        double fac1 = (2 * ll + 1) / (4. * _PI_);
+        const double fac  = ll * (ll + 1) / 4.;
+        const double fac1 = (2 * ll + 1) / (4. * _PI_);
 
         for (int j = 0; j < wigner::kChunk; j++) {
           /* In the following we will keep terms of the form (sigma2)^k*(Cgl2)^m
              with k+m <= 2 */
 
-          double X_000  = gauss[j];
-          double X_p000 = -fac * X_000;
+          const double X_000  = gauss[j];
+          const double X_p000 = -fac * X_000;
           /* X_220 = 0.25*sqrt1[l] * exp(-(fac-0.5)*sigma2); */
-          double X_220 = 0.25 * sqrt1[l] * X_000; /* Order 0 */
+          const double X_220 = 0.25 * sqrt1[l] * X_000; /* Order 0 */
           /* next 5 lines useless, but avoid compiler warning 'may be used uninitialized' */
           double X_242  = 0.;
           double X_132  = 0.;
@@ -470,8 +443,6 @@ void LensingModule::lensing_init() {
           }
 
           if (has_tt_) {
-            double res = fac1 * cl_tt[l];
-
             double lens = (X_000 * X_000 * at(d00, l, j) +
                            X_p000 * X_p000 * at(d1m1, l, j) * Cgl2[j] * 8. / (ll * (ll + 1)) +
                            (X_p000 * X_p000 * at(d00, l, j) + X_220 * X_220 * at(d2m2, l, j)) *
@@ -480,13 +451,10 @@ void LensingModule::lensing_init() {
               /* Remove unlensed correlation function */
               lens -= at(d00, l, j);
             }
-            res    *= lens;
-            ksi[j] += res;
+            ksi[j] += fac1 * cl_tt[l] * lens;
           }
 
           if (has_te_) {
-            double resX = fac1 * cl_te[l];
-
             double lens = (X_022 * X_000 * at(d20, l, j) +
                            Cgl2[j] * 2. * X_p000 / sqrt5[l] *
                                (X_121 * at(d11, l, j) + X_132 * at(d3m1, l, j)) +
@@ -496,14 +464,10 @@ void LensingModule::lensing_init() {
             if (!ppr->accurate_lensing) {
               lens -= at(d20, l, j);
             }
-            resX    *= lens;
-            ksiX[j] += resX;
+            ksiX[j] += fac1 * cl_te[l] * lens;
           }
 
           if (has_ee_ || has_bb_) {
-            double resp = fac1 * (cl_ee[l] + cl_bb[l]);
-            double resm = fac1 * (cl_ee[l] - cl_bb[l]);
-
             double lensp = (X_022 * X_022 * at(d22, l, j) +
                             2. * Cgl2[j] * X_132 * X_121 * at(d31, l, j) +
                             Cgl2[j] * Cgl2[j] *
@@ -519,10 +483,8 @@ void LensingModule::lensing_init() {
               lensp -= at(d22, l, j);
               lensm -= at(d2m2, l, j);
             }
-            resp    *= lensp;
-            resm    *= lensm;
-            ksip[j] += resp;
-            ksim[j] += resm;
+            ksip[j] += fac1 * (cl_ee[l] + cl_bb[l]) * lensp;
+            ksim[j] += fac1 * (cl_ee[l] - cl_bb[l]) * lensm;
           }
         }
       }
@@ -620,8 +582,6 @@ void LensingModule::lensing_init() {
                                             spectra_module_->acoustic_omega_));
     }
   }
-
-  /** - Exit **/
 }
 
 /**
@@ -639,9 +599,7 @@ void LensingModule::lensing_indices() {
   index_lt_te_ = spectra_module_->index_ct_te_;
   has_bb_      = spectra_module_->has_bb_;
   index_lt_bb_ = spectra_module_->index_ct_bb_;
-  has_pp_      = spectra_module_->has_pp_;
   index_lt_pp_ = spectra_module_->index_ct_pp_;
-  has_tp_      = spectra_module_->has_tp_;
   index_lt_tp_ = spectra_module_->index_ct_tp_;
 
   lt_size_ = spectra_module_->ct_size_;

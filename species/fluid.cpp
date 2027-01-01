@@ -33,18 +33,15 @@ void FluidSpecies::RegisterBackgroundIndices(int& index_bg) {
 
 void FluidSpecies::ComputeBackground(double a, const double* /*pvecback_B*/, double* pvecback) {
   // Compute w(a) ourselves rather than having the module pre-fill the slots.
-  double w_fld;
-  double dw_over_da_fld;
-  double integral_fld;
-  ComputeWFld(a, &w_fld, &dw_over_da_fld, &integral_fld);
-  pvecback[index_bg_w_fld_]          = w_fld;
-  pvecback[index_bg_dw_over_da_fld_] = dw_over_da_fld;
+  const FluidEquationOfState eos     = ComputeWFld(a);
+  pvecback[index_bg_w_fld_]          = eos.w;
+  pvecback[index_bg_dw_over_da_fld_] = eos.dw_over_da;
   /* rho_fld(a) = rho_fld,0 exp(int_a^1 3(1+w) da/a), in closed form for every equation of
      state ComputeWFld implements. Integrating it as an ODE instead lost closure at a = 1
      whenever w0 + wa << -1, because the density then climbs ~100 decades from a_ini: at
      tol_background_integration = 1e-7, |H(z=0)/H0 - 1| reached 2.6e-4 near the DESI
      best fit and 6e-2 at wa = -3.6. */
-  pvecback[index_bg_rho_] = GetOmega0() * pow(pba_.H0, 2) * exp(integral_fld);
+  pvecback[index_bg_rho_] = GetOmega0() * pow(pba_.H0, 2) * exp(eos.integral);
 }
 
 double FluidSpecies::P(const double* pvecback) const {
@@ -106,11 +103,8 @@ void FluidSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLayout& base
     return;
   }
 
-  double w_fld;
-  double dw_over_da;
-  double integral;
-  ComputeWFld(ctx.a, &w_fld, &dw_over_da, &integral);
-  const double cs2 = Cs2(ctx.k * ctx.k, ctx.a);
+  const double w_fld = ComputeWFld(ctx.a).w;
+  const double cs2   = Cs2(ctx.k * ctx.k, ctx.a);
 
   y[layout.idx_delta] = -ctx.ktau_two / 4. * (1. + w_fld) * (4. - 3. * cs2) /
                         (4. - 6. * w_fld + 3. * cs2) * ctx.ppr->curvature_ini * ctx.s2_squared;
@@ -162,16 +156,12 @@ BaseSpecies::StressEnergyContribution FluidSpecies::StressEnergy(
   return se;
 }
 
-void FluidSpecies::ComputeWFld(double a,
-                               double* w_fld,
-                               double* dw_over_da_fld,
-                               double* integral_fld) const {
+FluidEquationOfState FluidSpecies::ComputeWFld(double a) const {
   switch (fluid_eos_) {
     case CLP:
-      *w_fld          = w0_fld_ + wa_fld_ * (1. - a);
-      *dw_over_da_fld = -wa_fld_;
-      *integral_fld   = 3. * ((1. + w0_fld_ + wa_fld_) * log(1. / a) + wa_fld_ * (a - 1.));
-      break;
+      return {.w          = w0_fld_ + wa_fld_ * (1. - a),
+              .dw_over_da = -wa_fld_,
+              .integral   = 3. * ((1. + w0_fld_ + wa_fld_) * log(1. / a) + wa_fld_ * (a - 1.))};
     case PEDE: {
       /* (G)PEDE (H0 Olympics 2107.10291 sec. 2.5.2-3) has rho(a) = rho_0 [1 - tanh(x)] with
          x = Delta log10(1+z). It is written through t = e^{-2x} = a^{2 Delta/ln10}, so that
@@ -179,37 +169,27 @@ void FluidSpecies::ComputeWFld(double a,
          1 - tanh(x) cancels to zero, and at a = 0 x is infinite but t is plain 0. The checks
          that ask for a = 0 read w alone; as in AxionEDEFluid, dw/da and the integral are set
          to 0 there instead of forming 0/0 and log(0). */
-      const double t  = pow(a, 2. * Delta_pede_ / log(10.));
-      *w_fld          = -1. - 2. * Delta_pede_ / (3. * log(10.) * (1. + t));
-      *dw_over_da_fld = (a > 0.) ? 4. * Delta_pede_ * Delta_pede_ * t /
-                                       (3. * a * pow(log(10.) * (1. + t), 2))
-                                 : 0.;
-      *integral_fld   = (a > 0.) ? log(2. * t / (1. + t)) : 0.;
-      break;
+      const double t = pow(a, 2. * Delta_pede_ / log(10.));
+      return {.w          = -1. - 2. * Delta_pede_ / (3. * log(10.) * (1. + t)),
+              .dw_over_da = (a > 0.) ? 4. * Delta_pede_ * Delta_pede_ * t /
+                                           (3. * a * pow(log(10.) * (1. + t), 2))
+                                     : 0.,
+              .integral   = (a > 0.) ? log(2. * t / (1. + t)) : 0.};
     }
     case PhenoAxion:
-      class_stop(
-          "internal error: base FluidSpecies::ComputeWFld reached with PhenoAxion eos "
-          "(AxionEDEFluid must override)");
+      break;
   }
+  class_stop(
+      "internal error: base FluidSpecies::ComputeWFld reached with PhenoAxion eos "
+      "(AxionEDEFluid must override)");
 }
 
 double FluidSpecies::BackgroundDensityOverH0Sq(double a, double /*H0*/) const {
-  double w;
-  double dw_over_da;
-  double integral;
-  ComputeWFld(a, &w, &dw_over_da, &integral);
-  return GetOmega0() * exp(integral);
+  return GetOmega0() * exp(ComputeWFld(a).integral);
 }
 
 bool FluidSpecies::ReachesPhantomDivide() const {
-  double w_ini;
-  double w_0;
-  double dw_over_da;
-  double integral;
-  ComputeWFld(0., &w_ini, &dw_over_da, &integral);
-  ComputeWFld(1., &w_0, &dw_over_da, &integral);
-  return (w_ini + 1.) * (w_0 + 1.) <= 0.;
+  return (ComputeWFld(0.).w + 1.) * (ComputeWFld(1.).w + 1.) <= 0.;
 }
 
 // ── Factory ───────────────────────────────────────────────────────────────────
@@ -221,13 +201,13 @@ std::vector<Named> FluidSpecies::CreateAll(const SpeciesBuildContext& ctx) {
   equation_of_state fluid_eos = CLP;
   if (auto eos_opt = ctx.pfc->get<std::string>("fluid_equation_of_state")) {
     const std::string& eos_str = *eos_opt;
-    if (eos_str.contains("pheno_axion") || eos_str.contains("PhenoAxion")) {
+    if (contains_any(eos_str, {"pheno_axion", "PhenoAxion"})) {
       return CreatePhenoAxion(ctx);
     }
-    if (eos_str.contains("CLP") || eos_str.contains("clp")) {
+    if (contains_any(eos_str, {"CLP", "clp"})) {
       fluid_eos = CLP;
     }
-    else if (eos_str.contains("PEDE") || eos_str.contains("pede")) {
+    else if (contains_any(eos_str, {"PEDE", "pede"})) {
       fluid_eos = PEDE;
     }
     else {
@@ -237,23 +217,17 @@ std::vector<Named> FluidSpecies::CreateAll(const SpeciesBuildContext& ctx) {
   }
 
   // Resolve Omega0_fld: either the closure-budget override or pfc.
-  double omega0_fld = 0.;
-  if (ctx.omega0_closure_override.has_value()) {
-    omega0_fld = *ctx.omega0_closure_override;
-  }
-  else {
-    omega0_fld = ctx.pfc->get_or("Omega_fld", omega0_fld);
-  }
+  const double omega0_fld = ctx.omega0_closure_override ? *ctx.omega0_closure_override
+                                                        : ctx.pfc->get_or("Omega_fld", 0.);
   if (omega0_fld == 0.) {
     return result;
   }
 
   // ── numeric params ────────────────────────────────────────────────────────
-  double w0_fld     = -1.;
-  double wa_fld     = 0.;
-  double cs2_fld    = 1.;
-  double Delta_pede = 1.;  // the original PEDE; 0 is LambdaCDM
-  cs2_fld           = ctx.pfc->get_or("cs2_fld", cs2_fld);
+  const double cs2_fld = ctx.pfc->get_or("cs2_fld", 1.);
+  double w0_fld        = -1.;
+  double wa_fld        = 0.;
+  double Delta_pede    = 1.;  // the original PEDE; 0 is LambdaCDM
   if (fluid_eos == CLP) {
     w0_fld = ctx.pfc->get_or("w0_fld", w0_fld);
     wa_fld = ctx.pfc->get_or("wa_fld", wa_fld);
@@ -264,15 +238,8 @@ std::vector<Named> FluidSpecies::CreateAll(const SpeciesBuildContext& ctx) {
   }
 
   // ── PPF flag + sound-speed param ──────────────────────────────────────────
-  bool use_ppf              = true;
-  double c_gamma_over_c_fld = 0.4;
-  use_ppf                   = ctx.pfc->get_yes("use_ppf", use_ppf);
-  if (use_ppf) {
-    c_gamma_over_c_fld = ctx.pfc->get_or("c_gamma_over_c_fld", c_gamma_over_c_fld);
-  }
-
   std::unique_ptr<BaseSpecies> sp;
-  if (use_ppf) {
+  if (ctx.pfc->get_yes("use_ppf", true)) {
     sp = std::make_unique<PpfFluid>(*ctx.pba,
                                     omega0_fld,
                                     fluid_eos,
@@ -280,7 +247,7 @@ std::vector<Named> FluidSpecies::CreateAll(const SpeciesBuildContext& ctx) {
                                     wa_fld,
                                     cs2_fld,
                                     Delta_pede,
-                                    c_gamma_over_c_fld);
+                                    ctx.pfc->get_or("c_gamma_over_c_fld", 0.4));
   }
   else {
     sp = std::make_unique<FluidSpecies>(*ctx.pba,
@@ -350,10 +317,7 @@ std::vector<Named> FluidSpecies::CreatePhenoAxion(const SpeciesBuildContext& ctx
   const auto om0_opt  = ctx.pfc->get<double>("Omega_fld");
   const auto omac_opt = ctx.pfc->get<double>("Omega_fld_ac");
   const auto frac_opt = ctx.pfc->get<double>("fraction_fld_ac");
-  const int n_density = static_cast<int>(om0_opt.has_value()) +
-                        static_cast<int>(omac_opt.has_value()) +
-                        static_cast<int>(frac_opt.has_value());
-  class_test_severe(n_density != 1,
+  class_test_severe(n_present(om0_opt, omac_opt, frac_opt) != 1,
                     "pheno_axion needs exactly one of 'Omega_fld', 'Omega_fld_ac', "
                     "'fraction_fld_ac'");
 

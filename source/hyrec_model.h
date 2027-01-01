@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <memory>
 #include <string>
 
 #include "recombination_model.h"
@@ -74,7 +75,7 @@ class HyrecModel : public RecombinationModel {
   const char* Name() const override;
 
  private:
-  HyrecData* data_;
+  std::unique_ptr<HyrecData> data_;
   std::string path_; /**< kept alive: HYREC-2 stores the pointer, not a copy */
   double fHe_;
   bool He_rate_correction_;

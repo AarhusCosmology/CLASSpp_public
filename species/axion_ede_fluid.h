@@ -39,10 +39,7 @@ class AxionEDEFluid : public FluidSpecies {
       double omega_ac, double a_c, double nu, double w_i, double w_f);
   static double OmegaAcFromOmegaZero(double omega0, double a_c, double nu, double w_i, double w_f);
 
-  void ComputeWFld(double a,
-                   double* w_fld,
-                   double* dw_over_da_fld,
-                   double* integral_fld) const override;
+  FluidEquationOfState ComputeWFld(double a) const override;
   double Cs2(double k2, double a) const override;
   /** (1 + w_i) + (w_f - w_i) s and w - (w_f - w_i)(r/3)(1 - s) s/(1 + w), s = 1/(1 + (a_c/a)^r):
    *  with w_i = -1, 1 + w = 1.5 (a/a_c)^4.5 at n = 3 is 1e-17 by a = a_c/6000, where

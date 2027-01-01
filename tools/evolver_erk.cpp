@@ -1,5 +1,6 @@
 #include "evolver_erk.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "evolver_erk_impl.h"
@@ -18,8 +19,7 @@ int bin_of(double value, double lo, double step, int nbins) {
   if (!(value > 0.0)) {
     return 0;
   }
-  const int b = static_cast<int>((log10(value) - lo) / step);
-  return b < 0 ? 0 : (b >= nbins ? nbins - 1 : b);
+  return std::clamp(static_cast<int>((log10(value) - lo) / step), 0, nbins - 1);
 }
 
 }  // namespace

@@ -31,26 +31,16 @@ SpectraModule::~SpectraModule() = default;
 
 std::map<std::string, int> SpectraModule::cl_output_index_map() const {
   std::map<std::string, int> index_map;
-  if (has_tt_) {
-    index_map["tt"] = index_ct_tt_;
-  }
-  if (has_ee_) {
-    index_map["ee"] = index_ct_ee_;
-  }
-  if (has_te_) {
-    index_map["te"] = index_ct_te_;
-  }
-  if (has_bb_) {
-    index_map["bb"] = index_ct_bb_;
-  }
-  if (has_pp_) {
-    index_map["pp"] = index_ct_pp_;
-  }
-  if (has_tp_) {
-    index_map["tp"] = index_ct_tp_;
-  }
-  if (has_ep_) {
-    index_map["ep"] = index_ct_ep_;
+  for (const auto& [name, index_ct] : {std::pair{"tt", index_ct_tt_},
+                                       std::pair{"ee", index_ct_ee_},
+                                       std::pair{"te", index_ct_te_},
+                                       std::pair{"bb", index_ct_bb_},
+                                       std::pair{"pp", index_ct_pp_},
+                                       std::pair{"tp", index_ct_tp_},
+                                       std::pair{"ep", index_ct_ep_}}) {
+    if (index_ct >= 0) { /* an absent type has index -1 */
+      index_map[name] = index_ct;
+    }
   }
 
   int index = static_cast<int>(index_map.size());
@@ -333,25 +323,14 @@ void SpectraModule::spectra_indices() {
 void SpectraModule::spectra_cls() {
   /** Summary: */
 
-  /** - define local variables */
-
-  int index_md;
-  int index_ic1;
-  int index_ic2;
-  int index_ic1_ic2;
-  int cl_integrand_num_columns;
-
   /** - allocate pointers to arrays where results will be stored */
 
   l_size_.resize(md_size_);
   cl_.resize(md_size_);
   ddcl_.resize(md_size_);
   acoustic_.resize(md_size_);
-  {
-    const ThermodynamicsModulePtr& thermodynamics =
-        perturbations_module_->GetThermodynamicsModule();
-    acoustic_omega_ = 2. * thermodynamics->rs_rec_ / thermodynamics->ra_rec_;
-  }
+  const ThermodynamicsModulePtr& thermodynamics = perturbations_module_->GetThermodynamicsModule();
+  acoustic_omega_ = 2. * thermodynamics->rs_rec_ / thermodynamics->ra_rec_;
 
   l_size_max_ = transfer_module_->l_size_max_;
 
@@ -363,16 +342,16 @@ void SpectraModule::spectra_cls() {
 
   /** - loop over modes (scalar, tensors, etc). For each mode: */
 
-  for (index_md = 0; index_md < md_size_; index_md++) {
+  for (int index_md = 0; index_md < md_size_; index_md++) {
     /** - --> (a) store number of l values for this mode */
 
     l_size_[index_md] = transfer_module_->l_size_[index_md];
 
-    /** - --> (b) allocate arrays where results will be stored */
+    /** - --> (b) allocate arrays where results will be stored, zero for uncorrelated pairs of
+        initial conditions */
 
     cl_[index_md].resize(l_size_[index_md] * ct_size_ * ic_ic_size_[index_md]);
     ddcl_[index_md].resize(l_size_[index_md] * ct_size_ * ic_ic_size_[index_md]);
-    cl_integrand_num_columns = 1 + ct_size_; /* one for k, ct_size_ for each type */
 
     /* The spline integral over k is linear in the integrand, with weights that depend on the k
        grid only: built once here, each C_l is a dot product. In the closed case, the integral
@@ -400,64 +379,40 @@ void SpectraModule::spectra_cls() {
     /* Precompute primordial spectrum for all q and store it in a cached buffer */
     std::vector<double> primordial_pk_cached(transfer_module_->q_size_ * ic_ic_size_[index_md]);
     for (int index_q = 0; index_q < transfer_module_->q_size_; index_q++) {
-      double k = transfer_module_->k_[index_md][index_q];
       primordial_module_
           ->primordial_spectrum_at_k(index_md,
                                      linear,
-                                     k,
+                                     transfer_module_->k_[index_md][index_q],
                                      &primordial_pk_cached[index_q * ic_ic_size_[index_md]]);
     }
 
     /** - --> (c) loop over initial conditions */
 
-    for (index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
-      for (index_ic2 = index_ic1; index_ic2 < ic_size_[index_md]; index_ic2++) {
-        index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic2, ic_size_[index_md]);
-
+    for (int index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
+      for (int index_ic2 = index_ic1; index_ic2 < ic_size_[index_md]; index_ic2++) {
         /* non-diagonal coefficients should be computed only if non-zero correlation */
-        if (is_non_zero_[index_md][index_ic1_ic2]) {
-          int l_size = transfer_module_->l_size_[index_md];
-
-          for (int index_l = 0; index_l < l_size; index_l++) {
-            future_output.push_back(task_system.AsyncTask([this,
-                                                           index_md,
-                                                           cl_integrand_num_columns,
-                                                           index_ic1,
-                                                           index_ic2,
-                                                           index_l,
-                                                           &primordial_pk_cached,
-                                                           &integration_weights,
-                                                           &limber_integration_weights]() {
-              std::vector<double> cl_integrand(transfer_module_->q_size_ *
-                                               cl_integrand_num_columns);
-              std::vector<double> transfer_ic1(transfer_module_->tt_size_[index_md]);
-              std::vector<double> transfer_ic2(transfer_module_->tt_size_[index_md]);
-
-              spectra_compute_cl(index_md,
-                                 index_ic1,
-                                 index_ic2,
-                                 index_l,
-                                 cl_integrand_num_columns,
-                                 cl_integrand.data(),
-                                 primordial_pk_cached.data(),
-                                 integration_weights.data(),
-                                 limber_integration_weights.data(),
-                                 transfer_ic1.data(),
-                                 transfer_ic2.data());
-
-              return;
-            }));
-          }
+        if (!is_non_zero_[index_md]
+                         [index_symmetric_matrix(index_ic1, index_ic2, ic_size_[index_md])]) {
+          continue;
         }
-        else {
-          /* set non-diagonal coefficients to zero if pair of ic's uncorrelated */
 
-          for (int index_l = 0; index_l < transfer_module_->l_size_[index_md]; index_l++) {
-            std::ranges::fill_n(cl_[index_md].begin() +
-                                    (index_l * ic_ic_size_[index_md] + index_ic1_ic2) * ct_size_,
-                                ct_size_,
-                                0.);
-          }
+        for (int index_l = 0; index_l < l_size_[index_md]; index_l++) {
+          future_output.push_back(task_system.AsyncTask([this,
+                                                         index_md,
+                                                         index_ic1,
+                                                         index_ic2,
+                                                         index_l,
+                                                         &primordial_pk_cached,
+                                                         &integration_weights,
+                                                         &limber_integration_weights]() {
+            spectra_compute_cl(index_md,
+                               index_ic1,
+                               index_ic2,
+                               index_l,
+                               primordial_pk_cached,
+                               integration_weights,
+                               limber_integration_weights);
+          }));
         }
       }
     }
@@ -531,124 +486,68 @@ void SpectraModule::spectra_acoustic_at_l(int index_md, double l, double* row) c
  * @param index_ic1     Input: index of first initial condition in the correlator
  * @param index_ic2     Input: index of second initial condition in the correlator
  * @param index_l       Input: index of multipole under consideration
- * @param cl_integrand_num_columns Input: number of columns in cl_integrand
- * @param cl_integrand  Input: an allocated workspace
  * @param primordial_pk_cached Input: table of primordial spectrum values
- * @param transfer_ic1  Input: table of transfer function values for first initial condition
- * @param transfer_ic2  Input: table of transfer function values for second initial condition
+ * @param integration_weights  Input: weights of the integral over k
+ * @param limber_integration_weights Input: the same on the grid of the full Limber scheme
  */
 
 void SpectraModule::spectra_compute_cl(int index_md,
                                        int index_ic1,
                                        int index_ic2,
                                        int index_l,
-                                       int cl_integrand_num_columns,
-                                       double* cl_integrand,
-                                       const double* primordial_pk_cached,
-                                       const double* integration_weights,
-                                       const double* limber_integration_weights,
-                                       double* transfer_ic1,
-                                       double* transfer_ic2) {
-  int index_q;
-  int index_tt;
-  int index_ct;
-  int index_d1;
-  int index_d2;
-  double k;
-  double clvalue;
-  int index_ic1_ic2;
-  double transfer_ic1_temp = 0.;
-  double transfer_ic2_temp = 0.;
-  std::vector<double> transfer_ic1_nc;
-  std::vector<double> transfer_ic2_nc;
-  double factor;
-  double primordial_pk_value;
+                                       const std::vector<double>& primordial_pk_cached,
+                                       const std::vector<double>& integration_weights,
+                                       const std::vector<double>& limber_integration_weights) {
+  const TransferModule& ptra = *transfer_module_;
+  const int tt_size          = ptra.tt_size_[index_md];
+  const int l_size           = ptra.l_size_[index_md];
+  const int q_size           = ptra.q_size_;
+  const double l             = l_[index_l];
+  const int index_ic1_ic2    = index_symmetric_matrix(index_ic1, index_ic2, ic_size_[index_md]);
 
-  index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic2, ic_size_[index_md]);
+  /* the integrand of each type, zero for null spectra (C_l^BB of scalars, C_l^pp of tensors, etc.:
+     vector and tensor modes contribute nothing to lensing or number counts here) */
+  std::vector<double> cl_integrand(q_size * ct_size_);
+  std::vector<double> transfer_ic1(tt_size);
+  std::vector<double> transfer_ic2(tt_size);
+  std::vector<double> transfer_ic1_nc(d_size_);
+  std::vector<double> transfer_ic2_nc(d_size_);
 
-  if (ppt->has_cl_number_count) {
-    transfer_ic1_nc.resize(d_size_);
-    transfer_ic2_nc.resize(d_size_);
-  }
-
-  for (index_q = 0; index_q < transfer_module_->q_size_; index_q++) {
-    k = transfer_module_->k_[index_md][index_q];
-
-    cl_integrand[index_q * cl_integrand_num_columns + 0] = k;
-
-    primordial_pk_value = primordial_pk_cached[index_q * ic_ic_size_[index_md] + index_ic1_ic2];
-
-    /* above routine checks that k>0: no possible division by zero below */
-
-    for (index_tt = 0; index_tt < transfer_module_->tt_size_[index_md]; index_tt++) {
-      transfer_ic1[index_tt] =
-          transfer_module_
-              ->transfer_[index_md][((index_ic1 * transfer_module_->tt_size_[index_md] + index_tt) *
-                                         transfer_module_->l_size_[index_md] +
-                                     index_l) *
-                                        transfer_module_->q_size_ +
-                                    index_q];
-
-      if (index_ic1 == index_ic2) {
-        transfer_ic2[index_tt] = transfer_ic1[index_tt];
-      }
-      else {
-        transfer_ic2[index_tt] =
-            transfer_module_
-                ->transfer_[index_md]
-                           [((index_ic2 * transfer_module_->tt_size_[index_md] + index_tt) *
-                                 transfer_module_->l_size_[index_md] +
-                             index_l) *
-                                transfer_module_->q_size_ +
-                            index_q];
-      }
+  /* the transfer function of the number count in a bin */
+  auto number_count = [&](const std::vector<double>& transfer, int index_d) {
+    double nc = 0.;
+    if (ppt->has_nc_density) {
+      nc += transfer[ptra.index_tt_density_ + index_d];
     }
+    if (ppt->has_nc_rsd) {
+      nc += transfer[ptra.index_tt_rsd_ + index_d] + transfer[ptra.index_tt_d0_ + index_d] +
+            transfer[ptra.index_tt_d1_ + index_d];
+    }
+    if (ppt->has_nc_lens) {
+      nc += l * (l + 1.) * transfer[ptra.index_tt_nc_lens_ + index_d];
+    }
+    if (ppt->has_nc_gr) {
+      nc += transfer[ptra.index_tt_nc_g1_ + index_d] + transfer[ptra.index_tt_nc_g2_ + index_d] +
+            transfer[ptra.index_tt_nc_g3_ + index_d] + transfer[ptra.index_tt_nc_g4_ + index_d] +
+            transfer[ptra.index_tt_nc_g5_ + index_d];
+    }
+    return nc;
+  };
 
-    /* define combinations of transfer functions */
-
-    if (ppt->has_cl_cmb_temperature) {
-      transfer_ic1_temp = transfer_ic1[transfer_module_->index_tt_t_];
-      transfer_ic2_temp = transfer_ic2[transfer_module_->index_tt_t_];
+  for (int index_q = 0; index_q < q_size; index_q++) {
+    for (int index_tt = 0; index_tt < tt_size; index_tt++) {
+      transfer_ic1[index_tt] =
+          ptra.transfer_[index_md]
+                        [((index_ic1 * tt_size + index_tt) * l_size + index_l) * q_size + index_q];
+      transfer_ic2[index_tt] =
+          ptra.transfer_[index_md]
+                        [((index_ic2 * tt_size + index_tt) * l_size + index_l) * q_size + index_q];
     }
 
     if ((_scalarsEXT_) && (ppt->has_cl_number_count)) {
-      for (index_d1 = 0; index_d1 < d_size_; index_d1++) {
-        transfer_ic1_nc[index_d1] = 0.;
-        transfer_ic2_nc[index_d1] = 0.;
-
-        if (ppt->has_nc_density) {
-          transfer_ic1_nc[index_d1] += transfer_ic1[transfer_module_->index_tt_density_ + index_d1];
-          transfer_ic2_nc[index_d1] += transfer_ic2[transfer_module_->index_tt_density_ + index_d1];
-        }
-
-        if (ppt->has_nc_rsd) {
-          transfer_ic1_nc[index_d1] += transfer_ic1[transfer_module_->index_tt_rsd_ + index_d1] +
-                                       transfer_ic1[transfer_module_->index_tt_d0_ + index_d1] +
-                                       transfer_ic1[transfer_module_->index_tt_d1_ + index_d1];
-          transfer_ic2_nc[index_d1] += transfer_ic2[transfer_module_->index_tt_rsd_ + index_d1] +
-                                       transfer_ic2[transfer_module_->index_tt_d0_ + index_d1] +
-                                       transfer_ic2[transfer_module_->index_tt_d1_ + index_d1];
-        }
-
-        if (ppt->has_nc_lens) {
-          transfer_ic1_nc[index_d1] += l_[index_l] * (l_[index_l] + 1.) *
-                                       transfer_ic1[transfer_module_->index_tt_nc_lens_ + index_d1];
-          transfer_ic2_nc[index_d1] += l_[index_l] * (l_[index_l] + 1.) *
-                                       transfer_ic2[transfer_module_->index_tt_nc_lens_ + index_d1];
-        }
-
-        if (ppt->has_nc_gr) {
-          transfer_ic1_nc[index_d1] += transfer_ic1[transfer_module_->index_tt_nc_g1_ + index_d1] +
-                                       transfer_ic1[transfer_module_->index_tt_nc_g2_ + index_d1] +
-                                       transfer_ic1[transfer_module_->index_tt_nc_g3_ + index_d1] +
-                                       transfer_ic1[transfer_module_->index_tt_nc_g4_ + index_d1] +
-                                       transfer_ic1[transfer_module_->index_tt_nc_g5_ + index_d1];
-          transfer_ic2_nc[index_d1] += transfer_ic2[transfer_module_->index_tt_nc_g1_ + index_d1] +
-                                       transfer_ic2[transfer_module_->index_tt_nc_g2_ + index_d1] +
-                                       transfer_ic2[transfer_module_->index_tt_nc_g3_ + index_d1] +
-                                       transfer_ic2[transfer_module_->index_tt_nc_g4_ + index_d1] +
-                                       transfer_ic2[transfer_module_->index_tt_nc_g5_ + index_d1];
-        }
+      for (int index_d = 0; index_d < d_size_; index_d++) {
+        transfer_ic1_nc[index_d] = number_count(transfer_ic1, index_d);
+        transfer_ic2_nc[index_d] = number_count(transfer_ic2, index_d);
       }
     }
 
@@ -695,219 +594,164 @@ void SpectraModule::spectra_compute_cl(int index_md,
 
     */
 
-    factor = 4. * _PI_ / k;
+    /* the primordial module checks that k>0: no possible division by zero */
+    const double factor = 4. * _PI_ / ptra.k_[index_md][index_q];
+    const double primordial_pk =
+        primordial_pk_cached[index_q * ic_ic_size_[index_md] + index_ic1_ic2];
+
+    /* integrand of the correlation of a quantity a of the first initial condition and a quantity
+       b of the second one, and the same symmetrized in the initial conditions */
+    auto correlation = [&](double a_ic1, double b_ic2) {
+      return primordial_pk * a_ic1 * b_ic2 * factor;
+    };
+    auto symmetrized = [&](double a_ic1, double a_ic2, double b_ic1, double b_ic2) {
+      return primordial_pk * 0.5 * (a_ic1 * b_ic2 + b_ic1 * a_ic2) * factor;
+    };
+
+    double* integrand = &cl_integrand[index_q * ct_size_];
+    const int t       = ptra.index_tt_t_;
+    const int e       = ptra.index_tt_e_;
 
     if (has_tt_) {
-      cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct_tt_] =
-          primordial_pk_value * transfer_ic1_temp * transfer_ic2_temp * factor;
+      integrand[index_ct_tt_] = correlation(transfer_ic1[t], transfer_ic2[t]);
     }
 
     if (has_ee_) {
-      cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct_ee_] =
-          primordial_pk_value * transfer_ic1[transfer_module_->index_tt_e_] *
-          transfer_ic2[transfer_module_->index_tt_e_] * factor;
+      integrand[index_ct_ee_] = correlation(transfer_ic1[e], transfer_ic2[e]);
     }
 
     if (has_te_) {
-      cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct_te_] =
-          primordial_pk_value * 0.5 *
-          (transfer_ic1_temp * transfer_ic2[transfer_module_->index_tt_e_] +
-           transfer_ic1[transfer_module_->index_tt_e_] * transfer_ic2_temp) *
-          factor;
+      integrand[index_ct_te_] =
+          symmetrized(transfer_ic1[t], transfer_ic2[t], transfer_ic1[e], transfer_ic2[e]);
     }
 
-    if (_vectorsEXT_ && (has_bb_)) {
-      cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct_bb_] =
-          primordial_pk_value * transfer_ic1[transfer_module_->index_tt_vector_b_] *
-          transfer_ic2[transfer_module_->index_tt_vector_b_] * factor;
+    if (!_scalarsEXT_) {
+      if (has_bb_) {
+        const int b             = _vectorsEXT_ ? ptra.index_tt_vector_b_ : ptra.index_tt_b_;
+        integrand[index_ct_bb_] = correlation(transfer_ic1[b], transfer_ic2[b]);
+      }
+      continue;
     }
 
-    if (_tensorsEXT_ && (has_bb_)) {
-      cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct_bb_] =
-          primordial_pk_value * transfer_ic1[transfer_module_->index_tt_b_] *
-          transfer_ic2[transfer_module_->index_tt_b_] * factor;
+    /* types that only scalars have */
+    const int p    = ptra.index_tt_lcmb_;
+    const int lens = ptra.index_tt_lensing_;
+
+    if (has_pp_) {
+      integrand[index_ct_pp_] = correlation(transfer_ic1[p], transfer_ic2[p]);
     }
 
-    if (_scalarsEXT_ && (has_pp_)) {
-      cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct_pp_] =
-          primordial_pk_value * transfer_ic1[transfer_module_->index_tt_lcmb_] *
-          transfer_ic2[transfer_module_->index_tt_lcmb_] * factor;
+    if (has_tp_) {
+      integrand[index_ct_tp_] =
+          symmetrized(transfer_ic1[t], transfer_ic2[t], transfer_ic1[p], transfer_ic2[p]);
     }
 
-    if (_scalarsEXT_ && (has_tp_)) {
-      cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct_tp_] =
-          primordial_pk_value * 0.5 *
-          (transfer_ic1_temp * transfer_ic2[transfer_module_->index_tt_lcmb_] +
-           transfer_ic1[transfer_module_->index_tt_lcmb_] * transfer_ic2_temp) *
-          factor;
+    if (has_ep_) {
+      integrand[index_ct_ep_] =
+          symmetrized(transfer_ic1[e], transfer_ic2[e], transfer_ic1[p], transfer_ic2[p]);
     }
 
-    if (_scalarsEXT_ && (has_ep_)) {
-      cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct_ep_] =
-          primordial_pk_value * 0.5 *
-          (transfer_ic1[transfer_module_->index_tt_e_] *
-               transfer_ic2[transfer_module_->index_tt_lcmb_] +
-           transfer_ic1[transfer_module_->index_tt_lcmb_] *
-               transfer_ic2[transfer_module_->index_tt_e_]) *
-          factor;
-    }
-
-    if (_scalarsEXT_ && (has_dd_)) {
-      index_ct = 0;
-      for (index_d1 = 0; index_d1 < d_size_; index_d1++) {
-        for (index_d2 = index_d1; index_d2 <= std::min(index_d1 + psp->non_diag, d_size_ - 1);
+    if (has_dd_) {
+      int index_ct = index_ct_dd_;
+      for (int index_d1 = 0; index_d1 < d_size_; index_d1++) {
+        for (int index_d2 = index_d1; index_d2 <= std::min(index_d1 + psp->non_diag, d_size_ - 1);
              index_d2++) {
-          cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct_dd_ + index_ct] =
-              primordial_pk_value * transfer_ic1_nc[index_d1] * transfer_ic2_nc[index_d2] * factor;
-          index_ct++;
+          integrand[index_ct++] = correlation(transfer_ic1_nc[index_d1], transfer_ic2_nc[index_d2]);
         }
       }
     }
 
-    if (_scalarsEXT_ && (has_pd_)) {
-      for (index_d1 = 0; index_d1 < d_size_; index_d1++) {
-        cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct_pd_ + index_d1] =
-            primordial_pk_value * 0.5 *
-            (transfer_ic1[transfer_module_->index_tt_lcmb_] * transfer_ic2_nc[index_d1] +
-             transfer_ic1_nc[index_d1] * transfer_ic2[transfer_module_->index_tt_lcmb_]) *
-            factor;
+    if (has_pd_) {
+      for (int index_d1 = 0; index_d1 < d_size_; index_d1++) {
+        integrand[index_ct_pd_ + index_d1] = symmetrized(transfer_ic1[p],
+                                                         transfer_ic2[p],
+                                                         transfer_ic1_nc[index_d1],
+                                                         transfer_ic2_nc[index_d1]);
       }
     }
 
-    if (_scalarsEXT_ && (has_ll_)) {
-      index_ct = 0;
-      for (index_d1 = 0; index_d1 < d_size_; index_d1++) {
-        for (index_d2 = index_d1; index_d2 <= std::min(index_d1 + psp->non_diag, d_size_ - 1);
+    if (has_ll_) {
+      int index_ct = index_ct_ll_;
+      for (int index_d1 = 0; index_d1 < d_size_; index_d1++) {
+        for (int index_d2 = index_d1; index_d2 <= std::min(index_d1 + psp->non_diag, d_size_ - 1);
              index_d2++) {
-          cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct_ll_ + index_ct] =
-              primordial_pk_value * transfer_ic1[transfer_module_->index_tt_lensing_ + index_d1] *
-              transfer_ic2[transfer_module_->index_tt_lensing_ + index_d2] * factor;
-          index_ct++;
+          integrand[index_ct++] = correlation(transfer_ic1[lens + index_d1],
+                                              transfer_ic2[lens + index_d2]);
         }
       }
     }
 
-    if (_scalarsEXT_ && (has_dl_)) {
-      index_ct = 0;
-      for (index_d1 = 0; index_d1 < d_size_; index_d1++) {
-        for (index_d2 = std::max(index_d1 - psp->non_diag, 0);
+    if (has_dl_) {
+      int index_ct = index_ct_dl_;
+      for (int index_d1 = 0; index_d1 < d_size_; index_d1++) {
+        for (int index_d2 = std::max(index_d1 - psp->non_diag, 0);
              index_d2 <= std::min(index_d1 + psp->non_diag, d_size_ - 1);
              index_d2++) {
-          cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct_dl_ + index_ct] =
-              primordial_pk_value * transfer_ic1_nc[index_d1] *
-              transfer_ic2[transfer_module_->index_tt_lensing_ + index_d2] * factor;
-          index_ct++;
+          integrand[index_ct++] = correlation(transfer_ic1_nc[index_d1],
+                                              transfer_ic2[lens + index_d2]);
         }
       }
     }
   }
 
-  const bool use_full_limber_pp    = transfer_module_->do_lcmb_full_limber_ && _scalarsEXT_ &&
-                                     has_pp_ && l_[index_l] > ppr->l_switch_limber;
-  constexpr int limber_num_columns = 2;
-  std::vector<double> cl_integrand_limber;
+  double* cl = &cl_[index_md][(index_l * ic_ic_size_[index_md] + index_ic1_ic2) * ct_size_];
 
-  if (use_full_limber_pp) {
-    cl_integrand_limber.resize(transfer_module_->q_size_limber_ * limber_num_columns);
+  for (int index_ct = 0; index_ct < ct_size_; index_ct++) {
+    /* the spline integral over the whole range of k's (trapezoidal below the flat approximation
+       in the closed case), with the weights of spectra_cls */
+    double clvalue = 0.;
+    for (int index_q = 0; index_q < q_size; index_q++) {
+      clvalue += integration_weights[index_q] * cl_integrand[index_q * ct_size_ + index_ct];
+    }
+
+    /* in the closed case, instead of an integral, we have a
+       discrete sum. In practice, this does not matter: the previous
+       routine does give a correct approximation of the discrete
+       sum, both in the trapezoidal and spline regions. The only
+       error comes from the first point: the previous routine
+       assumes a weight for the first point which is too small
+       compared to what it would be in the an actual discrete
+       sum. The line below correct this problem in an exact way.
+    */
+
+    if (pba->sgnK == 1) {
+      clvalue += cl_integrand[index_ct] * ptra.q_[0] / ptra.k_[index_md][0] * sqrt(pba->K) / 2.;
+    }
+
+    cl[index_ct] = clvalue;
+  }
+
+  /* the lensing potential in the full Limber scheme, on its own grid */
+
+  if (ptra.do_lcmb_full_limber_ && _scalarsEXT_ && has_pp_ && (l > ppr->l_switch_limber)) {
+    const int q_size_limber = ptra.q_size_limber_;
+    std::vector<double> integrand(q_size_limber);
     std::vector<double> primordial_pk(ic_ic_size_[index_md]);
 
-    for (int index_q_limber = 0; index_q_limber < transfer_module_->q_size_limber_;
-         index_q_limber++) {
-      const double k_limber = transfer_module_->k_limber_[index_md][index_q_limber];
-      cl_integrand_limber[index_q_limber * limber_num_columns] = k_limber;
+    for (int index_q = 0; index_q < q_size_limber; index_q++) {
+      const double k = ptra.k_limber_[index_md][index_q];
+      primordial_module_->primordial_spectrum_at_k(index_md, linear, k, primordial_pk.data());
 
-      primordial_module_->primordial_spectrum_at_k(index_md,
-                                                   linear,
-                                                   k_limber,
-                                                   primordial_pk.data());
-
-      const double transfer_ic1_limber =
-          transfer_module_
-              ->transfer_limber_[index_md][((index_ic1 * transfer_module_->tt_size_[index_md] +
-                                             transfer_module_->index_tt_lcmb_) *
-                                                transfer_module_->l_size_[index_md] +
-                                            index_l) *
-                                               transfer_module_->q_size_limber_ +
-                                           index_q_limber];
-      const double transfer_ic2_limber =
-          index_ic1 == index_ic2
-              ? transfer_ic1_limber
-              : transfer_module_
-                    ->transfer_limber_[index_md]
-                                      [((index_ic2 * transfer_module_->tt_size_[index_md] +
-                                         transfer_module_->index_tt_lcmb_) *
-                                            transfer_module_->l_size_[index_md] +
-                                        index_l) *
-                                           transfer_module_->q_size_limber_ +
-                                       index_q_limber];
-
-      cl_integrand_limber[index_q_limber * limber_num_columns + 1] = primordial_pk[index_ic1_ic2] *
-                                                                     transfer_ic1_limber *
-                                                                     transfer_ic2_limber * 4. *
-                                                                     _PI_ / k_limber;
+      auto transfer = [&](int index_ic) {
+        return ptra
+            .transfer_limber_[index_md]
+                             [((index_ic * tt_size + ptra.index_tt_lcmb_) * l_size + index_l) *
+                                  q_size_limber +
+                              index_q];
+      };
+      integrand[index_q] = primordial_pk[index_ic1_ic2] * transfer(index_ic1) *
+                           transfer(index_ic2) * 4. * _PI_ / k;
     }
-  }
 
-  for (index_ct = 0; index_ct < ct_size_; index_ct++) {
-    /* treat null spectra (C_l^BB of scalars, C_l^pp of tensors, etc.): vector and tensor modes
-       contribute nothing to lensing or number counts here */
-    const bool null_beyond_cmb =
-        (_tensorsEXT_ || _vectorsEXT_) &&
-        (((has_pp_) && (index_ct == index_ct_pp_)) || ((has_tp_) && (index_ct == index_ct_tp_)) ||
-         ((has_ep_) && (index_ct == index_ct_ep_)) || ((has_dd_) && (index_ct == index_ct_dd_)) ||
-         ((has_pd_) && (index_ct == index_ct_pd_)) || ((has_ll_) && (index_ct == index_ct_ll_)) ||
-         ((has_dl_) && (index_ct == index_ct_dl_)));
-
-    if (null_beyond_cmb || (_scalarsEXT_ && (has_bb_) && (index_ct == index_ct_bb_))) {
-      cl_[index_md][(index_l * ic_ic_size_[index_md] + index_ic1_ic2) * ct_size_ + index_ct] = 0.;
+    double clvalue = 0.;
+    for (int index_q = 0; index_q < q_size_limber; index_q++) {
+      clvalue += limber_integration_weights[index_q] * integrand[index_q];
     }
-    /* for non-zero spectra, integrate over q */
-    else {
-      if (use_full_limber_pp && index_ct == index_ct_pp_) {
-        clvalue = 0.;
-        for (int index_q_limber = 0; index_q_limber < transfer_module_->q_size_limber_;
-             index_q_limber++) {
-          clvalue += limber_integration_weights[index_q_limber] *
-                     cl_integrand_limber[index_q_limber * limber_num_columns + 1];
-        }
 
-        if (pba->sgnK == 1) {
-          clvalue += cl_integrand_limber[1] * transfer_module_->q_limber_[0] /
-                     transfer_module_->k_limber_[index_md][0] * sqrt(pba->K) / 2.;
-        }
-
-        cl_[index_md][(index_l * ic_ic_size_[index_md] + index_ic1_ic2) * ct_size_ + index_ct] =
-            clvalue;
-        continue;
-      }
-
-      /* the spline integral over the whole range of k's (trapezoidal below the flat approximation
-         in the closed case), with the weights of spectra_cls */
-      clvalue = 0.;
-      for (index_q = 0; index_q < transfer_module_->q_size_; index_q++) {
-        clvalue += integration_weights[index_q] *
-                   cl_integrand[index_q * cl_integrand_num_columns + 1 + index_ct];
-      }
-
-      /* in the closed case, instead of an integral, we have a
-         discrete sum. In practice, this does not matter: the previous
-         routine does give a correct approximation of the discrete
-         sum, both in the trapezoidal and spline regions. The only
-         error comes from the first point: the previous routine
-         assumes a weight for the first point which is too small
-         compared to what it would be in the an actual discrete
-         sum. The line below correct this problem in an exact way.
-      */
-
-      if (pba->sgnK == 1) {
-        clvalue += cl_integrand[1 + index_ct] * transfer_module_->q_[0] /
-                   transfer_module_->k_[index_md][0] * sqrt(pba->K) / 2.;
-      }
-
-      /* we have the correct C_l now. We can store it in the transfer structure. */
-
-      cl_[index_md][(index_l * ic_ic_size_[index_md] + index_ic1_ic2) * ct_size_ + index_ct] =
-          clvalue;
+    if (pba->sgnK == 1) {
+      clvalue += integrand[0] * ptra.q_limber_[0] / ptra.k_limber_[index_md][0] * sqrt(pba->K) / 2.;
     }
+
+    cl[index_ct_pp_] = clvalue;
   }
 }

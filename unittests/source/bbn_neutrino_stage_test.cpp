@@ -19,6 +19,7 @@
 #include "../tools/bbn_fortepiano_writer.h"
 #include "bbn_solver.h"
 #include "cosmology.h"
+#include "test_util.h"
 #include "thermodynamics_module.h"
 
 namespace {
@@ -34,14 +35,10 @@ FileContent Input() {
 }
 
 bool Refused(FileContent fc) {
-  try {
+  return Throws([&]() {
     Cosmology cosmology{fc};
     cosmology.GetThermodynamicsModule();
-  }
-  catch (const std::exception&) {
-    return true;
-  }
-  return false;
+  });
 }
 
 }  // namespace

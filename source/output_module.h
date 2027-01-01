@@ -42,17 +42,18 @@ class OutputModule : public BaseModule {
   void output_primordial();
   /** A table as the .dat files have it: '#', the numbered column titles, then one line per
    *  row. */
-  void output_print_table(FILE* out, const OutputTable& table);
-  void output_open_cl_file(FILE** clfile,
-                           const std::string& filename,
-                           const char* first_line,
-                           int lmax);
-  void output_one_line_of_cl(FILE* clfile, double l, const double* cl, int ct_size);
-  void output_open_pk_file(FILE** pkfile,
-                           const std::string& filename,
-                           const char* first_line,
-                           double z);
-  void output_one_line_of_pk(FILE* pkfile, double one_k, double one_pk);
+  static void output_print_table(FILE* out, const OutputTable& table);
+  /** The notes of a table, as comment lines. */
+  static void output_notes(FILE* out, const OutputTable& table);
+  /** The comment lines with the range and number of wavenumbers of a mode. */
+  void output_k_range(FILE* out, int index_md) const;
+  /** Opens the file <root><name> for writing. */
+  FILE* open_file(const std::string& name) const;
+  /** "z<i>_" in the file names when there are several output redshifts, "" when there is one. */
+  std::string redshift_prefix(int index_z) const;
+  FILE* output_open_cl_file(const std::string& name, const std::string& first_line, int lmax) const;
+  void output_one_line_of_cl(FILE* clfile, double l, const double* cl) const;
+  FILE* output_open_pk_file(const std::string& name, const std::string& first_line, double z) const;
 
   BackgroundModulePtr background_module_;
   ThermodynamicsModulePtr thermodynamics_module_;

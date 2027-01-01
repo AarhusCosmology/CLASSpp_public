@@ -23,6 +23,7 @@
 #include "species/dncdm_proxy_species.h"
 #include "species/ncdm_base_species.h"
 #include "species/species_build_context.h"
+#include "test_util.h"
 
 // A proxy instance at the shipped defaults. Deliberately small grids: nothing here
 // integrates anything, the tests only read back parsed configuration.
@@ -117,15 +118,6 @@ static double CurlyFExact(double x) {
   return 0.5 * std::exp(-x) * (-1. + x - std::exp(x) * (x * x - 2.) * E1(x));
 }
 
-static int failures = 0;
-
-static void Check(bool ok, const char* what) {
-  if (!ok) {
-    std::fprintf(stderr, "FAIL: %s\n", what);
-    ++failures;
-  }
-}
-
 static void CheckClose(double got, double want, double rtol, const char* what) {
   const double denom = std::max(std::fabs(want), 1e-300);
   const double rel   = std::fabs(got - want) / denom;
@@ -170,21 +162,21 @@ int main() {
     // The paper's two stated magnitudes are round numbers, so they are checked as
     // such: eq. (14) gives 21.96 and 1.407 at these points (the series agrees), and
     // the paper rounds them to "~20" and "~1".
-    Check(DNCDMProxySpecies::CurlyF(1e-10) > 15. && DNCDMProxySpecies::CurlyF(1e-10) < 25.,
-          "CurlyF(1e-10) is the paper's ~20");
-    Check(DNCDMProxySpecies::CurlyF(0.1) > 1. && DNCDMProxySpecies::CurlyF(0.1) < 2.,
-          "CurlyF(0.1) is the paper's ~1");
+    expect(DNCDMProxySpecies::CurlyF(1e-10) > 15. && DNCDMProxySpecies::CurlyF(1e-10) < 25.,
+           "CurlyF(1e-10) is the paper's ~20");
+    expect(DNCDMProxySpecies::CurlyF(0.1) > 1. && DNCDMProxySpecies::CurlyF(0.1) < 2.,
+           "CurlyF(0.1) is the paper's ~1");
     double prev = DNCDMProxySpecies::CurlyF(1e-6);
     for (double x = 1e-5; x < 20.; x *= 1.3) {
       const double cur = DNCDMProxySpecies::CurlyF(x);
-      Check(cur > 0. && cur < prev, "CurlyF is positive and strictly decreasing");
+      expect(cur > 0. && cur < prev, "CurlyF is positive and strictly decreasing");
       prev = cur;
     }
     // Guarded, not evaluated, outside the domain: x <= 0 has no 𝓕, and past x = 40
     // the parent is so non-relativistic that inverse decay is shut.
-    Check(DNCDMProxySpecies::CurlyF(0.) == 0., "CurlyF(0) is guarded to zero");
-    Check(DNCDMProxySpecies::CurlyF(-1.) == 0., "CurlyF(negative) is guarded to zero");
-    Check(DNCDMProxySpecies::CurlyF(41.) == 0., "CurlyF past the cutoff is zero");
+    expect(DNCDMProxySpecies::CurlyF(0.) == 0., "CurlyF(0) is guarded to zero");
+    expect(DNCDMProxySpecies::CurlyF(-1.) == 0., "CurlyF(negative) is guarded to zero");
+    expect(DNCDMProxySpecies::CurlyF(41.) == 0., "CurlyF past the cutoff is zero");
   }
 
   // ── α_ℓ: eq. (16) ─────────────────────────────────────────────────────────
@@ -204,8 +196,8 @@ int main() {
       CheckClose(DNCDMProxySpecies::AlphaL(l), want, 1e-14, msg);
     }
     for (int l = 2; l < 20; ++l) {
-      Check(DNCDMProxySpecies::AlphaL(l + 1) > DNCDMProxySpecies::AlphaL(l),
-            "AlphaL increases with l above the conservation floor");
+      expect(DNCDMProxySpecies::AlphaL(l + 1) > DNCDMProxySpecies::AlphaL(l),
+             "AlphaL increases with l above the conservation floor");
     }
   }
 
@@ -216,20 +208,20 @@ int main() {
 
     FileContent fc;
     SetProxyBase(fc);
-    Check(BuildProxy(fc, pba, settings)->rta_form() == DNCDMProxySpecies::RtaForm::kStructured,
-          "dr_rta_form defaults to the structured form");
+    expect(BuildProxy(fc, pba, settings)->rta_form() == DNCDMProxySpecies::RtaForm::kStructured,
+           "dr_rta_form defaults to the structured form");
 
     FileContent fc_powers;
     SetProxyBase(fc_powers);
     fc_powers.set("dncdm1.dr_rta_form", "powers");
-    Check(BuildProxy(fc_powers, pba, settings)->rta_form() == DNCDMProxySpecies::RtaForm::kPowers,
-          "dr_rta_form = powers selects the fitted form");
+    expect(BuildProxy(fc_powers, pba, settings)->rta_form() == DNCDMProxySpecies::RtaForm::kPowers,
+           "dr_rta_form = powers selects the fitted form");
 
     FileContent fc_copw;
     SetProxyBase(fc_copw);
     fc_copw.set("dncdm1.dr_rta_form", "copw");
-    Check(BuildProxy(fc_copw, pba, settings)->rta_form() == DNCDMProxySpecies::RtaForm::kCOPW,
-          "dr_rta_form = copw selects the analytic form");
+    expect(BuildProxy(fc_copw, pba, settings)->rta_form() == DNCDMProxySpecies::RtaForm::kCOPW,
+           "dr_rta_form = copw selects the analytic form");
 
     // A misspelt form must not silently fall back to the default: the two forms
     // differ by more than the effect being measured, so a typo that ran anyway
@@ -237,14 +229,8 @@ int main() {
     FileContent fc_bad;
     SetProxyBase(fc_bad);
     fc_bad.set("dncdm1.dr_rta_form", "paper");
-    bool threw = false;
-    try {
-      BuildProxy(fc_bad, pba, settings);
-    }
-    catch (const std::invalid_argument&) {
-      threw = true;
-    }
-    Check(threw, "an unknown dr_rta_form is rejected rather than defaulted");
+    expect(Throws<std::invalid_argument>([&]() { BuildProxy(fc_bad, pba, settings); }),
+           "an unknown dr_rta_form is rejected rather than defaulted");
   }
 
   // ── TransportRate under copw IS eq. (13) ──────────────────────────────────
@@ -363,9 +349,9 @@ int main() {
     pv_p[powers->parent().bg_number_index()] = number;
     pv_p[powers->bg_rho_sec_index()]         = rho_sec;
     pv_p[powers->bg_eps_ne_index()]          = 0.5;
-    Check(std::fabs(powers->TransportRate(4, a, pv_p.data()) -
-                    proxy->TransportRate(4, a, pvecback.data())) > 1e-30,
-          "the two forms give different rates on the same row");
+    expect(std::fabs(powers->TransportRate(4, a, pv_p.data()) -
+                     proxy->TransportRate(4, a, pvecback.data())) > 1e-30,
+           "the two forms give different rates on the same row");
   }
 
   // ── alpha_l^eff: the tabulated, momentum-integrated l-dependence ───────────
@@ -388,15 +374,15 @@ int main() {
         const double v = DNCDMProxySpecies::AlphaLEff(l, X);
         char msg[128];
         std::snprintf(msg, sizeof(msg), "AlphaLEff increasing in l at X = %g, l = %d", X, l);
-        Check(v > prev, msg);
+        expect(v > prev, msg);
         std::snprintf(msg, sizeof(msg), "AlphaLEff < AlphaL at X = %g, l = %d", X, l);
-        Check(v < DNCDMProxySpecies::AlphaL(l), msg);
+        expect(v < DNCDMProxySpecies::AlphaL(l), msg);
         prev = v;
       }
     }
     // Falling in X at fixed l: less boost, less able to wipe fine angular structure.
-    Check(DNCDMProxySpecies::AlphaLEff(17, 1e-3) > DNCDMProxySpecies::AlphaLEff(17, 0.1),
-          "AlphaLEff(17, .) decreasing in X");
+    expect(DNCDMProxySpecies::AlphaLEff(17, 1e-3) > DNCDMProxySpecies::AlphaLEff(17, 0.1),
+           "AlphaLEff(17, .) decreasing in X");
     // Clamped, not extrapolated, outside the table.
     CheckClose(DNCDMProxySpecies::AlphaLEff(17, 1e-12),
                DNCDMProxySpecies::AlphaLEff(17, 1e-6),
@@ -413,8 +399,8 @@ int main() {
                "AlphaLEff falls back to AlphaL above l_max");
     // The published values it is meant to replace, at the campaign's own X.
     CheckClose(DNCDMProxySpecies::AlphaL(17), 8041.0, 1e-9, "AlphaL(17) = 8041");
-    Check(DNCDMProxySpecies::AlphaLEff(17, 0.01) < 0.5 * DNCDMProxySpecies::AlphaL(17),
-          "AlphaLEff(17) is less than half the quartic at X = 0.01");
+    expect(DNCDMProxySpecies::AlphaLEff(17, 0.01) < 0.5 * DNCDMProxySpecies::AlphaL(17),
+           "AlphaLEff(17) is less than half the quartic at X = 0.01");
   }
 
   // ── the structured form's two shape functions ─────────────────────────────
@@ -459,14 +445,14 @@ int main() {
       const double n2 = DNCDMProxySpecies::PhiNLO(X);
       char msg[128];
       std::snprintf(msg, sizeof(msg), "PhiLO decreasing at X = %g", X);
-      Check(l2 < pl && l2 > 0., msg);
+      expect(l2 < pl && l2 > 0., msg);
       std::snprintf(msg, sizeof(msg), "PhiNLO decreasing at X = %g", X);
-      Check(n2 < pn && n2 > 0., msg);
+      expect(n2 < pn && n2 > 0., msg);
       pl = l2;
       pn = n2;
     }
-    Check(DNCDMProxySpecies::PhiLO(30.) < 1e-12 * DNCDMProxySpecies::PhiLO(1.),
-          "PhiLO has collapsed by X = 30");
+    expect(DNCDMProxySpecies::PhiLO(30.) < 1e-12 * DNCDMProxySpecies::PhiLO(1.),
+           "PhiLO has collapsed by X = 30");
     // And the form is reachable.
     NcdmSettings settings = TestSettings();
     background pba        = MakeBackground();
@@ -474,8 +460,8 @@ int main() {
     SetProxyBase(fcs);
     fcs.set("dncdm1.dr_rta_form", "structured");
     auto st = BuildProxy(fcs, pba, settings);
-    Check(st->rta_form() == DNCDMProxySpecies::RtaForm::kStructured,
-          "dr_rta_form = structured selects the structured form");
+    expect(st->rta_form() == DNCDMProxySpecies::RtaForm::kStructured,
+           "dr_rta_form = structured selects the structured form");
 
     // The ASSEMBLY, on a hand-filled row -- the Phi's being right does not make
     // (1/12) X^3 Phi_2 and (1/12) X^5 Phi_4 right, and this is the piece a refit
@@ -530,20 +516,14 @@ int main() {
     catch (const std::invalid_argument&) {
       threw = true;
     }
-    Check(!threw, "dr_rta_beta = legs is accepted (it is what is hard-coded)");
+    expect(!threw, "dr_rta_beta = legs is accepted (it is what is hard-coded)");
     // ... and one asking for the removed l(l+1)/6 fails rather than silently
     // running a different model.
     FileContent fcl;
     SetProxyBase(fcl);
     fcl.set("dncdm1.dr_rta_beta", "legendre");
-    threw = false;
-    try {
-      BuildProxy(fcl, pba, settings);
-    }
-    catch (const std::invalid_argument&) {
-      threw = true;
-    }
-    Check(threw, "dr_rta_beta = legendre is rejected");
+    expect(Throws<std::invalid_argument>([&]() { BuildProxy(fcl, pba, settings); }),
+           "dr_rta_beta = legendre is rejected");
   }
 
   // ── the background gather: defaults, coupling, override, rejection ─────────
@@ -560,36 +540,32 @@ int main() {
     };
 
     const auto def = build({})->kernel_config();
-    Check(def.balanced_gather && !def.lumped_loss,
-          "proxy defaults to the balanced gather with the exact (unlumped) loss");
+    expect(def.balanced_gather && !def.lumped_loss,
+           "proxy defaults to the balanced gather with the exact (unlumped) loss");
 
     const auto lin = build({{"dncdm1.balanced_gather", "no"}})->kernel_config();
-    Check(!lin.balanced_gather && lin.lumped_loss,
-          "balanced_gather = no restores the linear gather with the lumped loss");
+    expect(!lin.balanced_gather && lin.lumped_loss,
+           "balanced_gather = no restores the linear gather with the lumped loss");
 
     const auto ovr = build({{"dncdm1.lumped_loss", "yes"}})->kernel_config();
-    Check(ovr.balanced_gather && ovr.lumped_loss, "an explicit lumped_loss overrides the coupling");
+    expect(ovr.balanced_gather && ovr.lumped_loss,
+           "an explicit lumped_loss overrides the coupling");
 
     // The log-odds gather is exact only at the QUANTUM equilibrium, so without
     // quantum statistics the default falls back to the linear gather ...
     const auto cls = build({{"dncdm1.quantum_statistics", "no"}})->kernel_config();
-    Check(!cls.balanced_gather && cls.lumped_loss,
-          "quantum_statistics = no defaults to the linear gather");
+    expect(!cls.balanced_gather && cls.lumped_loss,
+           "quantum_statistics = no defaults to the linear gather");
     // ... unless asked for.
     const auto cls_bal = build({{"dncdm1.quantum_statistics", "no"},
                                 {"dncdm1.balanced_gather", "yes"}})
                              ->kernel_config();
-    Check(cls_bal.balanced_gather, "balanced_gather = yes is honoured without quantum statistics");
+    expect(cls_bal.balanced_gather, "balanced_gather = yes is honoured without quantum statistics");
 
     // The exact split under the linear gather drives empty bins negative: refused.
-    bool threw = false;
-    try {
-      build({{"dncdm1.balanced_gather", "no"}, {"dncdm1.lumped_loss", "no"}});
-    }
-    catch (const std::invalid_argument&) {
-      threw = true;
-    }
-    Check(threw, "lumped_loss = no without balanced_gather is rejected");
+    expect(Throws<std::invalid_argument>(
+               [&]() { build({{"dncdm1.balanced_gather", "no"}, {"dncdm1.lumped_loss", "no"}}); }),
+           "lumped_loss = no without balanced_gather is rejected");
   }
 
   // ── dr_rta_alpha defaults per form ────────────────────────────────────────
@@ -598,13 +574,13 @@ int main() {
     background pba        = MakeBackground();
     FileContent fs;
     SetProxyBase(fs);
-    Check(BuildProxy(fs, pba, settings)->alpha_form() == DNCDMProxySpecies::AlphaForm::kIntegrated,
-          "dr_rta_alpha defaults to integrated");
+    expect(BuildProxy(fs, pba, settings)->alpha_form() == DNCDMProxySpecies::AlphaForm::kIntegrated,
+           "dr_rta_alpha defaults to integrated");
     FileContent fc;
     SetProxyBase(fc);
     fc.set("dncdm1.dr_rta_form", "copw");
-    Check(BuildProxy(fc, pba, settings)->alpha_form() == DNCDMProxySpecies::AlphaForm::kQuartic,
-          "dr_rta_alpha defaults to the paper's quartic under copw");
+    expect(BuildProxy(fc, pba, settings)->alpha_form() == DNCDMProxySpecies::AlphaForm::kQuartic,
+           "dr_rta_alpha defaults to the paper's quartic under copw");
   }
 
   // ── channel multiplicity: the weights, and the guard that keeps them honest ──
@@ -672,8 +648,8 @@ int main() {
       // l <= 1 stays identically zero -- those collision integrals vanish by
       // energy/momentum conservation, and a multiplicity must not resurrect them.
       for (int l : {0, 1}) {
-        Check(two->TransportRate(l, aT, pv2.data()) == 0.,
-              "dr_n_daughter does not give l <= 1 a transport rate");
+        expect(two->TransportRate(l, aT, pv2.data()) == 0.,
+               "dr_n_daughter does not give l <= 1 a transport rate");
       }
     }
 
@@ -710,14 +686,8 @@ int main() {
       FileContent fx{};
       SetProxyBaseDeg(fx, deg);
       fx.set("dncdm1.dr_n_parent", "2");
-      bool rejected = false;
-      try {
-        auto bad = BuildProxy(fx, pba, st);
-      }
-      catch (const std::exception&) {
-        rejected = true;
-      }
-      Check(rejected, "dr_n_parent > 1 is rejected (deg cannot carry a species count)");
+      expect(Throws([&]() { auto bad = BuildProxy(fx, pba, st); }),
+             "dr_n_parent > 1 is rejected (deg cannot carry a species count)");
     }
     // n_parent = 1 stays spellable, so the key is not simply dead.
     FileContent f5{};
@@ -730,7 +700,7 @@ int main() {
     catch (const std::exception&) {
       ok1 = false;
     }
-    Check(ok1, "dr_n_parent = 1 is accepted");
+    expect(ok1, "dr_n_parent = 1 is accepted");
   }
 
   if (failures > 0) {

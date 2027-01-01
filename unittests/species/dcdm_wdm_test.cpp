@@ -17,6 +17,7 @@
 #include "parser.h"
 #include "species/dcdm_wdm_species.h"
 #include "species/wdm_decay_product.h"
+#include "test_util.h"
 
 static FileContent BaseFc() {
   FileContent fc;
@@ -32,16 +33,11 @@ static WdmDecayProductSpecies::Kinematics Kin(FileContent& fc) {
   return WdmDecayProductSpecies::DcdmWdmKinematics(&fc, "ddm");
 }
 
-static bool Throws(FileContent& fc) {
+static bool Rejects(FileContent& fc) {
   background pba{};
   pba.H0 = 2.2e-4;
-  try {
-    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr, Kin(fc));
-    return false;
-  }
-  catch (const std::invalid_argument&) {
-    return true;
-  }
+  return Throws<std::invalid_argument>(
+      [&]() { WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr, Kin(fc)); });
 }
 
 // Value checks (numeric ranges on epsilon/vkick/momenta_bins): the
@@ -50,13 +46,8 @@ static bool Throws(FileContent& fc) {
 static bool ThrowsComputation(FileContent& fc) {
   background pba{};
   pba.H0 = 2.2e-4;
-  try {
-    WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr, Kin(fc));
-    return false;
-  }
-  catch (const std::runtime_error&) {
-    return true;
-  }
+  return Throws<std::runtime_error>(
+      [&]() { WdmDecayProductSpecies sp(&fc, "ddm", TestSettings(), &pba, nullptr, Kin(fc)); });
 }
 
 int main() {
@@ -150,7 +141,7 @@ int main() {
   {
     FileContent fc = BaseFc();
     fc.set("ddm.epsilon", "0.5");  // both epsilon and vkick -> reject
-    assert(Throws(fc));
+    assert(Rejects(fc));
   }
   {
     FileContent fc;
@@ -163,19 +154,19 @@ int main() {
   {
     FileContent fc = BaseFc();
     fc.set("ddm.m", "0.1");  // thermal-NCDM key -> reject
-    assert(Throws(fc));
+    assert(Rejects(fc));
   }
   {
     FileContent fc;  // no Gamma at all
     fc.set("ddm.type", "dcdm_wdm");
     fc.set("ddm.vkick", "0.1");
     fc.set("ddm.Omega_ini", "0.05");
-    assert(Throws(fc));
+    assert(Rejects(fc));
   }
   {
     FileContent fc = BaseFc();
     fc.set("ddm.Omega_dcdmwdm", "0.1");  // conflicts with Omega_ini outside shooting
-    assert(Throws(fc));
+    assert(Rejects(fc));
   }
   // ── Injection kernel: exact energy sum rule ────────────────────────────────
   {

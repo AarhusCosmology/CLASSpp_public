@@ -243,7 +243,7 @@ class DrPsdSpecies : public NCDMBaseSpecies {
                                    const precision* ppr,
                                    int& index_pt,
                                    const perturb_workspace* ppw,
-                                   int gauge) override;
+                                   possible_gauges gauge) override;
   void PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                      double tau,
                      const double* y,
@@ -270,7 +270,7 @@ class DrPsdSpecies : public NCDMBaseSpecies {
                                          const precision* /*ppr*/,
                                          int& /*index_pt*/,
                                          const perturb_workspace* /*ppw*/,
-                                         int /*gauge*/) override {}
+                                         possible_gauges /*gauge*/) override {}
   /** The shift of F = delta f at a fixed physical momentum. Needs the published rate. */
   void PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout& base,
                                      double* y,

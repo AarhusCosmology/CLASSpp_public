@@ -109,19 +109,19 @@ class PhotonsSpecies : public BaseSpecies {
                                    const precision* ppr,
                                    int& index_pt,
                                    const perturb_workspace* ppw,
-                                   int gauge) override       = 0;
+                                   possible_gauges gauge) override       = 0;
   void RegisterVectorPerturbationIndices(BaseSpecies::PerturbLayout& base,
                                          perturb_vector* pv,
                                          const precision* ppr,
                                          int& index_pt,
                                          const perturb_workspace* ppw,
-                                         int gauge) override = 0;
+                                         possible_gauges gauge) override = 0;
   void RegisterTensorPerturbationIndices(BaseSpecies::PerturbLayout& base,
                                          perturb_vector* pv,
                                          const precision* ppr,
                                          int& index_pt,
                                          const perturb_workspace* ppw,
-                                         int gauge) override = 0;
+                                         possible_gauges gauge) override = 0;
 
   void PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                      double tau,

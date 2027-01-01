@@ -49,9 +49,8 @@ struct GBQuadParams {
   double x_times_alpha = 0.;
 };
 
-/** A function of the momentum q, writing its value to the second argument: the
- *  distribution function f0(q) takes this shape. */
-using QuadratureFunction = FunctionRef<void(double q, double* value)>;
+/** A function of the momentum q: the distribution function f0(q) takes this shape. */
+using QuadratureFunction = FunctionRef<double(double q)>;
 
 /** Orthonormal polynomials p_0, p_1, ... of a weight given as points t with masses mu, and the
  *  Gauss rules of that weight.

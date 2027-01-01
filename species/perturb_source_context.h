@@ -9,6 +9,7 @@ struct perturb_workspace;
 struct perturb_vector;
 struct precision;
 class PerturbationsModule;
+enum class possible_gauges;
 
 // ── PerturbScalarContext ─────────────────────────────────────────────────────
 /**
@@ -34,8 +35,7 @@ struct PerturbScalarContext {
   int idr_nature = 0;
   /** 4/3 * rho_g / rho_b, photon-baryon momentum ratio */
   double R = 0.;
-  /** gauge: 0 = newtonian, 1 = synchronous (mirrors possible_gauges enum) */
-  int gauge = 0;
+  possible_gauges gauge{};
 };
 
 /**
@@ -43,9 +43,9 @@ struct PerturbScalarContext {
  * slots to register. Plain const input, not per-k state (see issue #309).
  */
 struct SourceRequestContext {
-  bool wants_density;   // ppt->has_density_transfers
-  bool wants_velocity;  // ppt->has_velocity_transfers
-  int gauge;            // possible_gauges; CDM registers theta only when != synchronous
+  bool wants_density;     // ppt->has_density_transfers
+  bool wants_velocity;    // ppt->has_velocity_transfers
+  possible_gauges gauge;  // CDM registers theta only when != synchronous
 };
 
 // ── PerturbSourceContext ─────────────────────────────────────────────────────
@@ -99,7 +99,7 @@ struct PerturbIcContext {
   // Kinematics
   double k = 0., tau = 0., a = 0., a_prime_over_a = 0.;
   int index_ic = 0;
-  int gauge    = 0;
+  possible_gauges gauge{};
   // Pointers
   perturb_workspace* ppw           = nullptr;
   const precision* ppr             = nullptr;

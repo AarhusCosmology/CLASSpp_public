@@ -8,8 +8,8 @@
 
 int main() {
   background pba{};
-  pba.H0         = 1e-4;
-  const int sync = static_cast<int>(possible_gauges::synchronous);
+  pba.H0          = 1e-4;
+  const auto sync = possible_gauges::synchronous;
 
   // Uncoupled CDM in synchronous gauge: no theta variable.
   {

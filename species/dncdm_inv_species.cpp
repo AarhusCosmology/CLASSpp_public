@@ -689,14 +689,10 @@ void DNCDMInvSpecies::BuildReducedTable(const double* background_table,
     probe->PrepareTransitions(a, m, Gamma, fH.data(), &bg[fbase], &bg[bbase], aH);
     probe->CollisionDiagonal(diagH.data(), diagl.data(), diagp.data());
     double rate = 0.;
-    for (double d : diagH) {
-      rate = std::fmax(rate, std::fabs(d));
-    }
-    for (double d : diagl) {
-      rate = std::fmax(rate, std::fabs(d));
-    }
-    for (double d : diagp) {
-      rate = std::fmax(rate, std::fabs(d));
+    for (const auto* diag : {&diagH, &diagl, &diagp}) {
+      for (double d : *diag) {
+        rate = std::fmax(rate, std::fabs(d));
+      }
     }
     // ONE condition, on the EARLY side only. The window runs from the first active row
     // to the end of the table.
@@ -817,8 +813,6 @@ void DNCDMInvSpecies::BuildReducedTable(const double* background_table,
       const double* bg = background_table + static_cast<size_t>(row) * row_stride;
       // sub == 0 reads the row itself, so the last row -- which has no successor -- is only
       // ever reached there and bg1 is never formed past the end of the table.
-      const double* bg1 = (sub == 0) ? bg
-                                     : background_table + static_cast<size_t>(row + 1) * row_stride;
       double a;
       double aH;
       const double* f_l_src;
@@ -833,6 +827,7 @@ void DNCDMInvSpecies::BuildReducedTable(const double* background_table,
         f_phi_src = &bg[bbase];
       }
       else {
+        const double* bg1 = bg + row_stride;
         const double lna0 = std::log(bg[bgm_->index_bg_a_]);
         const double lnH0 = std::log(bg[bgm_->index_bg_H_]);
         a                 = std::exp(lna0 + t * (std::log(bg1[bgm_->index_bg_a_]) - lna0));
@@ -1337,8 +1332,7 @@ void DNCDMInvSpecies::AddCouplingDerivs(double /*tau*/,
   // l_max_dncdm_col truncates the collision. Clamped to the layout's own l_max here
   // rather than validated at input: the hierarchy length is what the indexing can
   // actually reach, and a collision multipole above it has nothing to write to.
-  int l_max_col = ppr->l_max_dncdm_col;
-  l_max_col     = std::min(l_max_col, p_lay.l_max);
+  const int l_max_col = std::min(ppr->l_max_dncdm_col, p_lay.l_max);
 
   // Per-k working memory (see Scratch): one private kernel + gather buffers per
   // k-mode, so concurrent modes cannot corrupt each other's transition geometry
@@ -1373,8 +1367,7 @@ void DNCDMInvSpecies::PerturbDerivsDiagonal(const BaseSpecies::PerturbLayout& /*
   const NCDMBaseSpecies::PerturbLayout& f_lay = fermion_layout(my);
   const NCDMBaseSpecies::PerturbLayout& b_lay = boson_layout(my);
 
-  int l_max_col = ppr->l_max_dncdm_col;
-  l_max_col     = std::min(l_max_col, p_lay.l_max);
+  const int l_max_col = std::min(ppr->l_max_dncdm_col, p_lay.l_max);
 
   // `a` comes from the pvecback the DIAGONAL callback just interpolated, NOT from
   // ppw->scalar_ctx: scalar_ctx.a is written by perturb_derivs, and on a
@@ -1538,9 +1531,8 @@ void DNCDMInvSpecies::AddPerturbationOutput(OutputTable& row,
   double gamma_H   = 0.;
   auto* scratch    = static_cast<Scratch*>(ppw->species_scratch[collection_index_].get());
   if (scratch != nullptr && scratch->kernel_pt != nullptr) {
-    const auto& p_lay = parent_layout(my);
-    int l_max_col     = mod.GetPrecision()->l_max_dncdm_col;
-    l_max_col         = std::min(l_max_col, p_lay.l_max);
+    const auto& p_lay   = parent_layout(my);
+    const int l_max_col = std::min(mod.GetPrecision()->l_max_dncdm_col, p_lay.l_max);
     // Zeroed every call: ApplyKernelPerturbDerivs ACCUMULATES into dy (it is
     // written to be one contributor among several on the real RHS), so a stale
     // buffer would silently sum sampling points together.

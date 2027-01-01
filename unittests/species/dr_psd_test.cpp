@@ -290,14 +290,7 @@ int main() {
     {
       FileContent fc = BaseFc();
       fc.set("drx.dr_f_ini_l", "-1");
-      bool threw = false;
-      try {
-        MakeDrPsd(fc, Statistics::Fermion);
-      }
-      catch (const std::runtime_error&) {
-        threw = true;
-      }
-      assert(threw);
+      assert(Throws<std::runtime_error>([&]() { MakeDrPsd(fc, Statistics::Fermion); }));
     }
   }
 
@@ -475,15 +468,8 @@ int main() {
     {  // garbage statistics -> class_test_severe (invalid_argument)
       FileContent fc = BaseFc();
       fc.set("drx.statistics", "tachyon");
-      auto ctx   = make_ctx(fc);
-      bool threw = false;
-      try {
-        DrPsdSpecies::CreateAll(ctx);
-      }
-      catch (const std::invalid_argument&) {
-        threw = true;
-      }
-      assert(threw);
+      auto ctx = make_ctx(fc);
+      assert(Throws<std::invalid_argument>([&]() { DrPsdSpecies::CreateAll(ctx); }));
     }
   }
 

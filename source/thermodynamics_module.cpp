@@ -100,10 +100,6 @@ void ThermodynamicsModule::thermodynamics_recfast_output(
 
 void ThermodynamicsModule::thermodynamics_at_z(
     double z, short inter_mode, int* last_index, const double* pvecback, double* pvecthermo) const {
-  /** Summary: */
-
-  /** - define local variables */
-
   /* - the fact that z is in the pre-computed range 0 <= z <= z_initial
      will be checked in the interpolation routines below. Before
      trying to interpolate, allow the routine to deal with the case z
@@ -121,33 +117,34 @@ void ThermodynamicsModule::thermodynamics_at_z(
     *last_index = tt_size_ - 1;
 
     /* ionization fraction assumed to remain constant at large z */
-    double x0                = thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_xe_];
+    const double* last_row   = &thermodynamics_table_[(tt_size_ - 1) * th_size_];
+    const double* row_before = last_row - th_size_;
+    const double z_last      = z_table_[tt_size_ - 1];
+    const double x0          = last_row[index_th_xe_];
     pvecthermo[index_th_xe_] = x0;
+
+    const double a       = pvecback[background_module_->index_bg_a_];
+    const double H       = pvecback[background_module_->index_bg_H_];
+    const double H_prime = pvecback[background_module_->index_bg_H_prime_];
 
     /* Calculate dkappa/dtau (dkappa/dtau = a n_e x_e sigma_T = a^{-2} n_e(today) x_e sigma_T in units of 1/Mpc) */
     pvecthermo[index_th_dkappa_] = (1. + z) * (1. + z) * n_e_ * x0 * _sigma_ * _Mpc_over_m_ *
                                    FundamentalConstantsAt(z).ThomsonRescale();
 
     /* tau_d scales like (1+z)**2 */
-    pvecthermo[index_th_tau_d_] =
-        thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_tau_d_] *
-        pow((1 + z) / (1. + z_table_[tt_size_ - 1]), 2);
+    pvecthermo[index_th_tau_d_] = last_row[index_th_tau_d_] * pow((1 + z) / (1. + z_last), 2);
 
     if (pth->compute_damping_scale) {
       /* r_d scales like (1+z)**-3/2 */
-      pvecthermo[index_th_r_d_] = thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_r_d_] *
-                                  pow((1 + z) / (1. + z_table_[tt_size_ - 1]), -1.5);
+      pvecthermo[index_th_r_d_] = last_row[index_th_r_d_] * pow((1 + z) / (1. + z_last), -1.5);
     }
 
     /* Calculate d2kappa/dtau2 = dz/dtau d/dz[dkappa/dtau] given that [dkappa/dtau] proportional to (1+z)^2 and dz/dtau = -H */
-    pvecthermo[index_th_ddkappa_] = -pvecback[background_module_->index_bg_H_] * 2. / (1. + z) *
-                                    pvecthermo[index_th_dkappa_];
+    pvecthermo[index_th_ddkappa_] = -H * 2. / (1. + z) * pvecthermo[index_th_dkappa_];
 
     /* Calculate d3kappa/dtau3 given that [dkappa/dtau] proportional to (1+z)^2 */
-    pvecthermo[index_th_dddkappa_] = (pvecback[background_module_->index_bg_H_] *
-                                          pvecback[background_module_->index_bg_H_] / (1. + z) -
-                                      pvecback[background_module_->index_bg_H_prime_]) *
-                                     2. / (1. + z) * pvecthermo[index_th_dkappa_];
+    pvecthermo[index_th_dddkappa_] = (H * H / (1. + z) - H_prime) * 2. / (1. + z) *
+                                     pvecthermo[index_th_dkappa_];
 
     /* \f$ exp^{-\kappa}, g, g', g'' \f$ can be set to zero: they are
        used only for computing the source functions in the
@@ -176,14 +173,10 @@ void ThermodynamicsModule::thermodynamics_at_z(
     /* derivatives of baryon sound speed (only computed if some non-minimal tight-coupling schemes is requested) */
     if (pth->compute_cb2_derivatives) {
       /* since cb2 proportional to (1+z) or 1/a, its derivative wrt conformal time is given by dcb2 = - a H cb2 */
-      pvecthermo[index_th_dcb2_] = -pvecback[background_module_->index_bg_H_] *
-                                   pvecback[background_module_->index_bg_a_] *
-                                   pvecthermo[index_th_cb2_];
+      pvecthermo[index_th_dcb2_] = -H * a * pvecthermo[index_th_cb2_];
 
       /* then its second derivative is given by ddcb2 = - a H' cb2 */
-      pvecthermo[index_th_ddcb2_] = -pvecback[background_module_->index_bg_H_prime_] *
-                                    pvecback[background_module_->index_bg_a_] *
-                                    pvecthermo[index_th_cb2_];
+      pvecthermo[index_th_ddcb2_] = -H_prime * a * pvecthermo[index_th_cb2_];
     }
 
     /* in this regime, variation rate = dkappa/dtau */
@@ -191,49 +184,33 @@ void ThermodynamicsModule::thermodynamics_at_z(
 
     /* quantities related to DM interacting with DR */
     if (idm_dr_idr_) {
-      const auto& idm_dr_comp           = *idm_dr_idr_;
-      const double Omega0_idm_dr_thermo = idm_dr_comp.idm_dr().GetOmega0();
-      const double Omega0_idr_thermo    = idm_dr_comp.idr().GetOmega0();
-      const double T_idr                = idm_dr_comp.idr().T_idr();
-      /* calculate dmu_idm_dr and approximate its derivatives as zero */
-      pvecthermo[index_th_dmu_idm_dr_]  = idm_dr_comp.idm_dr().a_idm_dr() *
-                                          pow((1. + z) / 1.e7,
-                                              idm_dr_comp.idm_dr().nindex_idm_dr()) *
-                                          Omega0_idm_dr_thermo * pow(pba->h, 2);
-      pvecthermo[index_th_ddmu_idm_dr_] = -pvecback[background_module_->index_bg_H_] *
-                                          idm_dr_comp.idm_dr().nindex_idm_dr() / (1 + z) *
-                                          pvecthermo[index_th_dmu_idm_dr_];
-      pvecthermo[index_th_dddmu_idm_dr_] =
-          (pvecback[background_module_->index_bg_H_] * pvecback[background_module_->index_bg_H_] /
-               (1. + z) -
-           pvecback[background_module_->index_bg_H_prime_]) *
-          idm_dr_comp.idm_dr().nindex_idm_dr() / (1. + z) * pvecthermo[index_th_dmu_idm_dr_];
+      const auto& idm_dr  = idm_dr_idr_->idm_dr();
+      const auto& idr     = idm_dr_idr_->idr();
+      const double nindex = idm_dr.nindex_idm_dr();
+      const double T_idr  = idr.T_idr();
+      /* calculate dmu_idm_dr and its derivatives */
+      pvecthermo[index_th_dmu_idm_dr_]   = idm_dr.a_idm_dr() * pow((1. + z) / 1.e7, nindex) *
+                                           idm_dr.GetOmega0() * pow(pba->h, 2);
+      pvecthermo[index_th_ddmu_idm_dr_]  = -H * nindex / (1 + z) * pvecthermo[index_th_dmu_idm_dr_];
+      pvecthermo[index_th_dddmu_idm_dr_] = (H * H / (1. + z) - H_prime) * nindex / (1. + z) *
+                                           pvecthermo[index_th_dmu_idm_dr_];
 
       /* calculate dmu_idr (self interaction) */
-      pvecthermo[index_th_dmu_idr_] = idm_dr_comp.idr().b_idr() *
-                                      pow((1. + z) / 1.e7, idm_dr_comp.idm_dr().nindex_idm_dr()) *
-                                      Omega0_idr_thermo * pow(pba->h, 2);
+      pvecthermo[index_th_dmu_idr_] = idr.b_idr() * pow((1. + z) / 1.e7, nindex) * idr.GetOmega0() *
+                                      pow(pba->h, 2);
 
       /* extrapolate optical depth of idm_dr and idr */
-      pvecthermo[index_th_tau_idm_dr_] =
-          thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_tau_idm_dr_] +
-          (thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_tau_idm_dr_] -
-           thermodynamics_table_[(tt_size_ - 2) * th_size_ + index_th_tau_idm_dr_]) *
-              (z - z_table_[tt_size_ - 1]) / (z_table_[tt_size_ - 1] - z_table_[tt_size_ - 2]);
-
-      pvecthermo[index_th_tau_idr_] =
-          thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_tau_idr_] +
-          (thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_tau_idr_] -
-           thermodynamics_table_[(tt_size_ - 2) * th_size_ + index_th_tau_idr_]) *
-              (z - z_table_[tt_size_ - 1]) / (z_table_[tt_size_ - 1] - z_table_[tt_size_ - 2]);
+      for (const int index_th : {index_th_tau_idm_dr_, index_th_tau_idr_}) {
+        pvecthermo[index_th] = last_row[index_th] + (last_row[index_th] - row_before[index_th]) *
+                                                        (z - z_last) /
+                                                        (z_last - z_table_[tt_size_ - 2]);
+      }
 
       /* extrapolate idm_dr visibility function */
-      pvecthermo[index_th_g_idm_dr_] =
-          thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_g_idm_dr_];
+      pvecthermo[index_th_g_idm_dr_] = last_row[index_th_g_idm_dr_];
 
       /* calculate interacting dark matter sound speed */
-      pvecthermo[index_th_cidm_dr2_] = 4 * _k_B_ * T_idr * (1. + z) / _eV_ / 3. /
-                                       idm_dr_comp.idm_dr().m_idm();
+      pvecthermo[index_th_cidm_dr2_] = 4 * _k_B_ * T_idr * (1. + z) / _eV_ / 3. / idm_dr.m_idm();
 
       /* calculate interacting dark matter temperature (equal to idr temperature at this redhsift) */
       pvecthermo[index_th_Tidm_dr_] = T_idr * (1. + z);
@@ -259,31 +236,27 @@ void ThermodynamicsModule::thermodynamics_at_z(
     }
 
     /* in the "normal" case, use spline interpolation */
-    else {
-      if (inter_mode == inter_normal_) {
-        array_interpolate_spline(z_table_.data(),
-                                 tt_size_,
-                                 thermodynamics_table_.data(),
-                                 d2thermodynamics_dz2_table_.data(),
-                                 th_size_,
-                                 z,
-                                 last_index,
-                                 pvecthermo,
-                                 th_size_);
-      }
-
-      if (inter_mode == inter_closeby_) {
-        array_interpolate_spline_growing_closeby(z_table_.data(),
-                                                 tt_size_,
-                                                 thermodynamics_table_.data(),
-
-                                                 d2thermodynamics_dz2_table_.data(),
-                                                 th_size_,
-                                                 z,
-                                                 last_index,
-                                                 pvecthermo,
-                                                 th_size_);
-      }
+    else if (inter_mode == inter_normal_) {
+      array_interpolate_spline(z_table_.data(),
+                               tt_size_,
+                               thermodynamics_table_.data(),
+                               d2thermodynamics_dz2_table_.data(),
+                               th_size_,
+                               z,
+                               last_index,
+                               pvecthermo,
+                               th_size_);
+    }
+    else if (inter_mode == inter_closeby_) {
+      array_interpolate_spline_growing_closeby(z_table_.data(),
+                                               tt_size_,
+                                               thermodynamics_table_.data(),
+                                               d2thermodynamics_dz2_table_.data(),
+                                               th_size_,
+                                               z,
+                                               last_index,
+                                               pvecthermo,
+                                               th_size_);
     }
   }
 }
@@ -294,29 +267,6 @@ void ThermodynamicsModule::thermodynamics_at_z(
  */
 void ThermodynamicsModule::thermodynamics_init() {
   /** Summary: */
-
-  /** - define local variables */
-
-  /* index running over time*/
-  int index_tau;
-  /* vector of background values for calling background_at_tau() */
-  std::vector<double> pvecback;
-  /* index for calling background_at_tau() */
-  int last_index_back;
-  /* temporary table of values of tau associated with z values in z_table_ */
-  std::vector<double> tau_table;
-  /* same ordered in growing time rather than growing redshift */
-  std::vector<double> tau_table_growing;
-  /* R = (3./4.)*(rho_b/rho_g) */
-  double R;
-  /* structures for storing temporarily information on recombination
-     and reionization */
-  struct recombination reco;
-  struct reionization reio;
-  struct recombination* preco;
-  struct reionization* preio;
-
-  double tau;
 
   tau_reionization_ = pth->tau_reio;
   z_reionization_   = pth->z_reio;
@@ -349,10 +299,8 @@ void ThermodynamicsModule::thermodynamics_init() {
           "    cosmological lithium problem, not a failure of this calculation.\n");
     }
   }
-  else {
-    if (pth->thermodynamics_verbose > 0) {
-      printf("\n");
-    }
+  else if (pth->thermodynamics_verbose > 0) {
+    printf("\n");
   }
 
   /* A varying fine-structure constant shifts the helium yield of BBN, linearly in
@@ -393,24 +341,21 @@ void ThermodynamicsModule::thermodynamics_init() {
 
   /* Today's density of the dark matter that annihilates or decays into the plasma: every
      cold species but the baryons. */
-  {
-    std::vector<double> pvecback_today(background_module_->bg_size_);
-    double tau_today;
-    background_module_->background_tau_of_z(0., &tau_today);
-    int last_index_today = background_module_->bt_size_ - 1;
-    background_module_->background_at_tau(tau_today,
-                                          pba->normal_info,
-                                          pba->inter_closeby,
-                                          &last_index_today,
-                                          pvecback_today.data());
-    double rho_dm_today = 0.;
-    for (const auto& sp : all_species_) {
-      if (sp.get() != &all_species_.baryons()) {
-        rho_dm_today += sp->ColdMatterRho(pvecback_today.data());
-      }
+  /* vector of background values for calling background_at_tau() */
+  std::vector<double> pvecback(background_module_->bg_size_);
+  int last_index_back = background_module_->bt_size_ - 1;
+  background_module_->background_at_tau(background_module_->background_tau_of_z(0.),
+                                        pba->normal_info,
+                                        pba->inter_closeby,
+                                        &last_index_back,
+                                        pvecback.data());
+  double rho_dm_today = 0.;
+  for (const auto& sp : all_species_) {
+    if (sp.get() != &all_species_.baryons()) {
+      rho_dm_today += sp->ColdMatterRho(pvecback.data());
     }
-    Omega0_dm_ = rho_dm_today / pba->H0 / pba->H0;
   }
+  Omega0_dm_ = rho_dm_today / pba->H0 / pba->H0;
 
   class_test((pth->annihilation > 0) && (Omega0_dm_ == 0.),
              "Dark matter annihilation needs dark matter: a cold species other than the baryons");
@@ -447,44 +392,33 @@ void ThermodynamicsModule::thermodynamics_init() {
   class_test(_not4_ == 0., "stop to avoid division by zero");
   class_test(YHe_ == 1., "stop to avoid division by zero");
 
-  /** - initialize pointers */
+  /** - assign values to all indices in the structures storing temporarily information on
+      recombination and reionization, with thermodynamics_indices()*/
 
-  preco = &reco;
-  preio = &reio;
-
-  /** - assign values to all indices in the structures with thermodynamics_indices()*/
-
-  thermodynamics_indices(preco, preio);
-
-  /** - allocate background vector */
-
-  pvecback.resize(background_module_->bg_size_);
+  recombination reco;
+  reionization reio;
+  thermodynamics_indices(&reco, &reio);
 
   /** - solve recombination and store values of \f$ z, x_e, d \kappa / d \tau, T_b, c_b^2 \f$ with thermodynamics_recombination() */
 
-  thermodynamics_recombination(preco, pvecback.data());
+  thermodynamics_recombination(&reco, pvecback.data());
 
   /** - if there is reionization, solve reionization and store values of \f$ z, x_e, d \kappa / d \tau, T_b, c_b^2 \f$ with thermodynamics_reionization()*/
 
   if (pth->reio_parametrization != reio_none) {
-    thermodynamics_reionization(preco, preio, pvecback.data());
-  }
-  else {
-    preio->rt_size                    = 0;
-    preio->index_reco_when_reio_start = -1;
+    thermodynamics_reionization(&reco, &reio, pvecback.data());
   }
 
   /** - merge tables in recombination and reionization structures into
       a single table in thermo structure */
 
-  thermodynamics_merge_reco_and_reio(preco, preio);
+  thermodynamics_merge_reco_and_reio(&reco, &reio);
 
   /** - compute table of corresponding conformal times */
 
-  tau_table.resize(tt_size_);
-
-  for (index_tau = 0; index_tau < tt_size_; index_tau++) {
-    background_module_->background_tau_of_z(z_table_[index_tau], tau_table.data() + index_tau);
+  std::vector<double> tau_table(tt_size_);
+  for (int index_tau = 0; index_tau < tt_size_; index_tau++) {
+    tau_table[index_tau] = background_module_->background_tau_of_z(z_table_[index_tau]);
   }
 
   /** - store initial value of conformal time in the structure */
@@ -510,51 +444,41 @@ void ThermodynamicsModule::thermodynamics_init() {
   // the hunt, which would hide the next caller that confuses the two sizes.
   last_index_back = background_module_->bt_size_ - 1;
 
-  for (index_tau = 0; index_tau < tt_size_; index_tau++) {
+  for (int index_tau = 0; index_tau < tt_size_; index_tau++) {
+    double* row = &thermodynamics_table_[index_tau * th_size_];
     background_module_->background_at_tau(tau_table[index_tau],
                                           pba->normal_info,
                                           pba->inter_closeby,
                                           &last_index_back,
                                           pvecback.data());
 
-    R = 3. / 4. * all_species_.baryons().Rho(pvecback.data()) /
-        all_species_.photons().Rho(pvecback.data());
+    const double R = 3. / 4. * all_species_.baryons().Rho(pvecback.data()) /
+                     all_species_.photons().Rho(pvecback.data());
 
-    thermodynamics_table_[index_tau * th_size_ + index_th_ddkappa_] =
-        -1. / R * thermodynamics_table_[index_tau * th_size_ + index_th_dkappa_];
+    row[index_th_ddkappa_] = -1. / R * row[index_th_dkappa_];
 
     if (idm_dr_idr_) {
-      const auto& idm_idr              = *idm_dr_idr_;
-      const double Omega0_idm_dr_table = idm_idr.idm_dr().GetOmega0();
-      const double Omega0_idr_table    = idm_idr.idr().GetOmega0();
+      const auto& idm_dr = idm_dr_idr_->idm_dr();
+      const auto& idr    = idm_dr_idr_->idr();
       /* - --> idr interaction rate with idm_dr (i.e. idr opacity to idm_dr scattering) */
-      thermodynamics_table_[index_tau * th_size_ + index_th_dmu_idm_dr_] =
-          idm_idr.idm_dr().a_idm_dr() *
-          pow((1. + z_table_[index_tau]) / 1.e7, idm_idr.idm_dr().nindex_idm_dr()) *
-          Omega0_idm_dr_table * pow(pba->h, 2);
+      row[index_th_dmu_idm_dr_] = idm_dr.a_idm_dr() *
+                                  pow((1. + z_table_[index_tau]) / 1.e7, idm_dr.nindex_idm_dr()) *
+                                  idm_dr.GetOmega0() * pow(pba->h, 2);
 
       /* - --> idm_dr interaction rate with idr (i.e. idm_dr opacity
                to idr scattering), [Sinv*dmu_idm_dr] with Sinv = (4
                rho_idr) / (3 rho_idm_dr), stored temporarily in
                ddmu_idm_dr */
-      {
-        const double rho_idr    = idm_idr.idr().Rho(pvecback.data());
-        const double rho_idm_dr = idm_idr.idm_dr().Rho(pvecback.data());
-        if (rho_idr > 0. && rho_idm_dr > 0.) {
-          thermodynamics_table_[index_tau * th_size_ + index_th_ddmu_idm_dr_] =
-              4. / 3. * rho_idr / rho_idm_dr *
-              thermodynamics_table_[index_tau * th_size_ + index_th_dmu_idm_dr_];
-        }
-        else {
-          thermodynamics_table_[index_tau * th_size_ + index_th_ddmu_idm_dr_] = 0.;
-        }
-      }
+      const double rho_idr       = idr.Rho(pvecback.data());
+      const double rho_idm_dr    = idm_dr.Rho(pvecback.data());
+      row[index_th_ddmu_idm_dr_] = (rho_idr > 0. && rho_idm_dr > 0.)
+                                       ? 4. / 3. * rho_idr / rho_idm_dr * row[index_th_dmu_idm_dr_]
+                                       : 0.;
 
       /* - --> idr self-interaction rate */
-      thermodynamics_table_[index_tau * th_size_ + index_th_dmu_idr_] =
-          idm_idr.idr().b_idr() *
-          pow((1. + z_table_[index_tau]) / 1.e7, idm_idr.idm_dr().nindex_idm_dr()) *
-          Omega0_idr_table * pow(pba->h, 2);
+      row[index_th_dmu_idr_] = idr.b_idr() *
+                               pow((1. + z_table_[index_tau]) / 1.e7, idm_dr.nindex_idm_dr()) *
+                               idr.GetOmega0() * pow(pba->h, 2);
     }
   }
 
@@ -630,10 +554,11 @@ void ThermodynamicsModule::thermodynamics_init() {
       the factor 16/15 in CT is 4/5 in WH */
 
   if (pth->compute_damping_scale) {
-    tau_table_growing.resize(tt_size_);
+    /* tau_table in growing time rather than growing redshift */
+    std::vector<double> tau_table_growing(tt_size_);
 
     /* compute integrand and store temporarily in column "ddkappa" */
-    for (index_tau = 0; index_tau < tt_size_; index_tau++) {
+    for (int index_tau = 0; index_tau < tt_size_; index_tau++) {
       tau_table_growing[index_tau] = tau_table[tt_size_ - 1 - index_tau];
 
       background_module_->background_at_tau(tau_table_growing[index_tau],
@@ -642,8 +567,8 @@ void ThermodynamicsModule::thermodynamics_init() {
                                             &last_index_back,
                                             pvecback.data());
 
-      R = 3. / 4. * all_species_.baryons().Rho(pvecback.data()) /
-          all_species_.photons().Rho(pvecback.data());
+      const double R = 3. / 4. * all_species_.baryons().Rho(pvecback.data()) /
+                       all_species_.photons().Rho(pvecback.data());
 
       thermodynamics_table_[index_tau * th_size_ + index_th_ddkappa_] =
           1. / 6. /
@@ -676,13 +601,12 @@ void ThermodynamicsModule::thermodynamics_init() {
        int_0^{tau_ini} dtau / kappa' = tau_ini / 3 / kappa'_ini
        Thus r_d = 2pi * sqrt( 16/(15*6*3) * (tau_ini/ kappa'_ini) * integral) */
 
-    double tau_ini    = tau_table[tt_size_ - 1];
     double dkappa_ini = thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_dkappa_];
 
-    for (index_tau = 0; index_tau < tt_size_; index_tau++) {
+    for (int index_tau = 0; index_tau < tt_size_; index_tau++) {
       thermodynamics_table_[index_tau * th_size_ + index_th_r_d_] =
           2. * _PI_ *
-          sqrt(16. / (15. * 6. * 3.) * tau_ini / dkappa_ini +
+          sqrt(16. / (15. * 6. * 3.) * tau_ini_ / dkappa_ini +
                thermodynamics_table_[(tt_size_ - 1 - index_tau) * th_size_ + index_th_g_]);
     }
 
@@ -739,59 +663,38 @@ void ThermodynamicsModule::thermodynamics_init() {
   /** - --> compute visibility: \f$ g= (d \kappa/d \tau) e^{- \kappa} \f$ */
 
   /* loop on z (decreasing z, increasing time) */
-  for (index_tau = tt_size_ - 1; index_tau >= 0; index_tau--) {
-    /** - ---> compute g */
-    double g = thermodynamics_table_[index_tau * th_size_ + index_th_dkappa_] *
-               exp(thermodynamics_table_[index_tau * th_size_ + index_th_g_]);
+  for (int index_tau = tt_size_ - 1; index_tau >= 0; index_tau--) {
+    double* row           = &thermodynamics_table_[index_tau * th_size_];
+    const double dkappa   = row[index_th_dkappa_];
+    const double ddkappa  = row[index_th_ddkappa_];
+    const double dddkappa = row[index_th_dddkappa_];
 
     /** - ---> compute exp(-kappa) */
-    thermodynamics_table_[index_tau * th_size_ + index_th_exp_m_kappa_] = exp(
-        thermodynamics_table_[index_tau * th_size_ + index_th_g_]);
+    const double exp_m_kappa   = exp(row[index_th_g_]);
+    row[index_th_exp_m_kappa_] = exp_m_kappa;
+
+    /** - ---> compute g, which replaces -kappa in its column */
+    row[index_th_g_] = dkappa * exp_m_kappa;
 
     /** - ---> compute g' (the plus sign of the second term is correct, see def of -kappa in thermodynamics module!) */
-    thermodynamics_table_[index_tau * th_size_ + index_th_dg_] =
-        (thermodynamics_table_[index_tau * th_size_ + index_th_ddkappa_] +
-         thermodynamics_table_[index_tau * th_size_ + index_th_dkappa_] *
-             thermodynamics_table_[index_tau * th_size_ + index_th_dkappa_]) *
-        exp(thermodynamics_table_[index_tau * th_size_ + index_th_g_]);
+    row[index_th_dg_] = (ddkappa + dkappa * dkappa) * exp_m_kappa;
 
     /** - ---> compute g''  */
-    thermodynamics_table_[index_tau * th_size_ + index_th_ddg_] =
-        (thermodynamics_table_[index_tau * th_size_ + index_th_dddkappa_] +
-         thermodynamics_table_[index_tau * th_size_ + index_th_dkappa_] *
-             thermodynamics_table_[index_tau * th_size_ + index_th_ddkappa_] * 3. +
-         thermodynamics_table_[index_tau * th_size_ + index_th_dkappa_] *
-             thermodynamics_table_[index_tau * th_size_ + index_th_dkappa_] *
-             thermodynamics_table_[index_tau * th_size_ + index_th_dkappa_]) *
-        exp(thermodynamics_table_[index_tau * th_size_ + index_th_g_]);
-
-    /** - ---> store g */
-    thermodynamics_table_[index_tau * th_size_ + index_th_g_] = g;
+    row[index_th_ddg_] = (dddkappa + dkappa * ddkappa * 3. + dkappa * dkappa * dkappa) *
+                         exp_m_kappa;
 
     /** - ---> compute variation rate */
-    class_test(thermodynamics_table_[index_tau * th_size_ + index_th_dkappa_] == 0.,
-               "variation rate diverges");
+    class_test(dkappa == 0., "variation rate diverges");
 
-    thermodynamics_table_[index_tau * th_size_ + index_th_rate_] = sqrt(
-        pow(thermodynamics_table_[index_tau * th_size_ + index_th_dkappa_], 2) +
-        pow(thermodynamics_table_[index_tau * th_size_ + index_th_ddkappa_] /
-                thermodynamics_table_[index_tau * th_size_ + index_th_dkappa_],
-            2) +
-        fabs(thermodynamics_table_[index_tau * th_size_ + index_th_dddkappa_] /
-             thermodynamics_table_[index_tau * th_size_ + index_th_dkappa_]));
+    row[index_th_rate_] = sqrt(pow(dkappa, 2) + pow(ddkappa / dkappa, 2) + fabs(dddkappa / dkappa));
 
     /* - ---> restore correct sign for idm_dr and idr optical depth, and calculate idm_dr visibility function */
     if (idm_dr_idr_) {
-      /* restore the correct sign for tau_idm_dr */
-      thermodynamics_table_[index_tau * th_size_ + index_th_tau_idm_dr_] *= -1.;
-
-      /* restore the correct sign for tau_idr */
-      thermodynamics_table_[index_tau * th_size_ + index_th_tau_idr_] *= -1.;
+      row[index_th_tau_idm_dr_] *= -1.;
+      row[index_th_tau_idr_]    *= -1.;
 
       /* visibility function for idm_dr : g_idm_dr = [Sinv*dmu_idm_dr] * exp(-tau_idm_dr) */
-      thermodynamics_table_[index_tau * th_size_ + index_th_g_idm_dr_] =
-          thermodynamics_table_[index_tau * th_size_ + index_th_ddmu_idm_dr_] *
-          exp(-thermodynamics_table_[index_tau * th_size_ + index_th_tau_idm_dr_]);
+      row[index_th_g_idm_dr_] = row[index_th_ddmu_idm_dr_] * exp(-row[index_th_tau_idm_dr_]);
     }
   }
 
@@ -805,13 +708,13 @@ void ThermodynamicsModule::thermodynamics_init() {
 
   /* - ---> fill columns for ddmu_idm_dr and dddmu_idm_dr with true values, and compute idm_dr temperature and sound speed */
   if (idm_dr_idr_) {
-    const auto& comp_ref          = *idm_dr_idr_;
-    const double Omega0_idr_local = comp_ref.idr().GetOmega0();
-    const double T_idr_param      = comp_ref.idr().T_idr();
-    double Gamma_heat_idm_dr      = 0.;
-    double aH                     = 0.;
-    double T_idr                  = 0.;
-    double z                      = 0.;
+    const auto& idm_dr       = idm_dr_idr_->idm_dr();
+    const double Omega0_idr  = idm_dr_idr_->idr().GetOmega0();
+    const double T_idr_param = idm_dr_idr_->idr().T_idr();
+    double Gamma_heat_idm_dr = 0.;
+    double aH                = 0.;
+    double T_idr             = 0.;
+    double z                 = 0.;
     double dTdz_idm_dr;
     double T_idm_dr;
 
@@ -819,11 +722,10 @@ void ThermodynamicsModule::thermodynamics_init() {
     auto move_to = [&](double z_new) {
       z                 = z_new;
       T_idr             = T_idr_param * (1. + z);
-      Gamma_heat_idm_dr = 2. * Omega0_idr_local * pow(pba->h, 2) * comp_ref.idm_dr().a_idm_dr() *
-                          pow((1. + z), (comp_ref.idm_dr().nindex_idm_dr() + 1.)) /
-                          pow(1.e7, comp_ref.idm_dr().nindex_idm_dr());
-      background_module_->background_tau_of_z(z, &tau);
-      background_module_->background_at_tau(tau,
+      Gamma_heat_idm_dr = 2. * Omega0_idr * pow(pba->h, 2) * idm_dr.a_idm_dr() *
+                          pow((1. + z), (idm_dr.nindex_idm_dr() + 1.)) /
+                          pow(1.e7, idm_dr.nindex_idm_dr());
+      background_module_->background_at_tau(background_module_->background_tau_of_z(z),
                                             pba->short_info,
                                             pba->inter_normal,
                                             &last_index_back,
@@ -851,6 +753,13 @@ void ThermodynamicsModule::thermodynamics_init() {
 
     /** - --> now compute idm_dr temperature and sound speed in various regimes */
 
+    auto store = [&](int index_tau) {
+      double* row             = &thermodynamics_table_[index_tau * th_size_];
+      row[index_th_Tidm_dr_]  = T_idm_dr;
+      row[index_th_cidm_dr2_] = _k_B_ * T_idm_dr / _eV_ / idm_dr.m_idm() *
+                                (1. + dTdz_idm_dr / 3. / T_idm_dr);
+    };
+
     /* (A) - initial value of T_idm_dr at the maximum z (minimum tau) */
 
     move_to(z_table_[tt_size_ - 1]);
@@ -870,9 +779,7 @@ void ThermodynamicsModule::thermodynamics_init() {
                                         (T_idr - T_idm_dr);
     }
 
-    thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_Tidm_dr_] = T_idm_dr;
-    thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_cidm_dr2_] =
-        _k_B_ * T_idm_dr / _eV_ / comp_ref.idm_dr().m_idm() * (1. + dTdz_idm_dr / 3. / T_idm_dr);
+    store(tt_size_ - 1);
 
     /* T_adia and z_adia will be used later. They are defined as "the
        last T_idm_dr(z) at which the temperature was evaluated
@@ -887,7 +794,7 @@ void ThermodynamicsModule::thermodynamics_init() {
        quantities: T_idr, T_idm_dr, Gamma_heat_idm_dr, a, H, dT_idm_dr,/dz,
        c_s_idm_dr^2. They all needed to be known from step to step, even
        if the final goal is only to store T_idm_dr, c_s_idm^2 */
-    for (index_tau = tt_size_ - 2; index_tau >= 0; index_tau--) {
+    for (int index_tau = tt_size_ - 2; index_tau >= 0; index_tau--) {
       /* (B1) --> tight-coupling solution: Gamma >> H implies T_idm_dr=T_idr=xi*T_gamma */
       if (Gamma_heat_idm_dr > 1.e3 * aH) {
         move_to(z_table_[index_tau]);
@@ -926,9 +833,7 @@ void ThermodynamicsModule::thermodynamics_init() {
         dTdz_idm_dr = 2. / (1 + z) * T_idm_dr;
       }
 
-      thermodynamics_table_[index_tau * th_size_ + index_th_Tidm_dr_] = T_idm_dr;
-      thermodynamics_table_[index_tau * th_size_ + index_th_cidm_dr2_] =
-          _k_B_ * T_idm_dr / _eV_ / comp_ref.idm_dr().m_idm() * (1. + dTdz_idm_dr / 3. / T_idm_dr);
+      store(index_tau);
     }
   }
 
@@ -943,7 +848,7 @@ void ThermodynamicsModule::thermodynamics_init() {
 
   /** - find maximum of g */
 
-  index_tau = tt_size_ - 1;
+  int index_tau = tt_size_ - 1;
   while (z_table_[index_tau] > _Z_REC_MAX_) {
     index_tau--;
   }
@@ -983,7 +888,7 @@ void ThermodynamicsModule::thermodynamics_init() {
 
   /** - find conformal recombination time using background_tau_of_z() **/
 
-  background_module_->background_tau_of_z(z_rec_, &(tau_rec_));
+  tau_rec_ = background_module_->background_tau_of_z(z_rec_);
 
   background_module_->background_at_tau(tau_rec_,
                                         pba->long_info,
@@ -1009,60 +914,34 @@ void ThermodynamicsModule::thermodynamics_init() {
   /** - find time (always after recombination) at which tau_c/tau
       falls below some threshold, defining tau_free_streaming */
 
-  background_module_->background_tau_of_z(z_table_[index_tau], &tau);
+  tau_free_streaming_ = background_module_->background_tau_of_z(z_table_[index_tau]);
 
-  while ((1. / thermodynamics_table_[index_tau * th_size_ + index_th_dkappa_] / tau <
-          ppr->radiation_streaming_trigger_tau_c_over_tau) &&
-         (index_tau > 0)) {
+  while (
+      (1. / thermodynamics_table_[index_tau * th_size_ + index_th_dkappa_] / tau_free_streaming_ <
+       ppr->radiation_streaming_trigger_tau_c_over_tau) &&
+      (index_tau > 0)) {
     index_tau--;
-
-    background_module_->background_tau_of_z(z_table_[index_tau], &tau);
+    tau_free_streaming_ = background_module_->background_tau_of_z(z_table_[index_tau]);
   }
 
-  tau_free_streaming_ = tau;
-
   /** - Find interacting dark radiation free-streaming time */
-  int index_tau_fs = index_tau;
-
-  double tau_idm_dr_fs = 0.;
 
   if (idm_dr_idr_) {
-    const auto& comp = *idm_dr_idr_;
-    if (comp.has_idm_dr()) {
-      if (comp.idm_dr().nindex_idm_dr() >= 2) {
-        index_tau = index_tau_fs - 1;
-        /* comment: using index_tau_max (index_tau_fs) instead of tt_size_ - 1 ensures that the switch is always after recombination (free streaming) */
-      }
-      else {
-        index_tau = 0;
-      }
+    const bool has_idm_dr = idm_dr_idr_->has_idm_dr();
+    /* The search starts today for a rate that falls too slowly (nindex < 2). Otherwise it starts
+       at the photons' free streaming, which ensures that the switch is always after recombination. */
+    const bool from_today = has_idm_dr && (idm_dr_idr_->idm_dr().nindex_idm_dr() < 2);
 
-      background_module_->background_tau_of_z(z_table_[index_tau], &tau);
+    index_tau               = from_today ? 0 : index_tau - 1;
+    tau_idr_free_streaming_ = background_module_->background_tau_of_z(z_table_[index_tau]);
 
-      while ((1. / thermodynamics_table_[index_tau * th_size_ + index_th_dmu_idm_dr_] / tau <
-              ppr->idr_streaming_trigger_tau_c_over_tau) &&
-             ((comp.idm_dr().nindex_idm_dr() >= 2 && index_tau > 0) ||
-              (comp.idm_dr().nindex_idm_dr() < 2 && index_tau < tt_size_ - 1))) {
-        if (comp.idm_dr().nindex_idm_dr() >= 2) {
-          index_tau--;
-        }
-        else {
-          index_tau++;
-        }
-
-        background_module_->background_tau_of_z(z_table_[index_tau], &tau);
-      }
-
-      tau_idm_dr_fs           = tau;
-      tau_idr_free_streaming_ = tau;
-    }
-
-    /* case of idr alone without idm_dr */
-    else {
-      index_tau = index_tau_fs - 1;
-      background_module_->background_tau_of_z(z_table_[index_tau], &tau);
-      tau_idm_dr_fs           = tau;
-      tau_idr_free_streaming_ = tau;
+    while (has_idm_dr &&
+           (1. / thermodynamics_table_[index_tau * th_size_ + index_th_dmu_idm_dr_] /
+                tau_idr_free_streaming_ <
+            ppr->idr_streaming_trigger_tau_c_over_tau) &&
+           (from_today ? (index_tau < tt_size_ - 1) : (index_tau > 0))) {
+      index_tau               += from_today ? 1 : -1;
+      tau_idr_free_streaming_  = background_module_->background_tau_of_z(z_table_[index_tau]);
     }
   }
 
@@ -1084,7 +963,7 @@ void ThermodynamicsModule::thermodynamics_init() {
 
   z_star_ = z_of_value(index_th_exp_m_kappa_, 1. / _E_);
 
-  background_module_->background_tau_of_z(z_star_, &(tau_star_));
+  tau_star_ = background_module_->background_tau_of_z(z_star_);
 
   background_module_->background_at_tau(tau_star_,
                                         pba->long_info,
@@ -1109,7 +988,7 @@ void ThermodynamicsModule::thermodynamics_init() {
 
   z_d_ = z_of_value(index_th_tau_d_, 1.);
 
-  background_module_->background_tau_of_z(z_d_, &(tau_d_));
+  tau_d_ = background_module_->background_tau_of_z(z_d_);
 
   background_module_->background_at_tau(tau_d_,
                                         pba->long_info,
@@ -1120,17 +999,6 @@ void ThermodynamicsModule::thermodynamics_init() {
   rs_d_ = pvecback[background_module_->index_bg_rs_];
   ds_d_ = rs_d_ / (1. + z_d_);
 
-  /** - find idm_dr and idr drag times */
-  double tau_idm_dr = 0.0;
-  double tau_idr    = 0.0;
-  if (idm_dr_idr_) {
-    if ((thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_tau_idm_dr_] > 1.) &&
-        (thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_tau_idr_] > 1.)) {
-      background_module_->background_tau_of_z(z_of_value(index_th_tau_idm_dr_, 1.), &tau_idm_dr);
-      background_module_->background_tau_of_z(z_of_value(index_th_tau_idr_, 1.), &tau_idr);
-    }
-  }
-
   /** - find time above which visibility falls below a given fraction of its maximum */
 
   index_tau = index_tau_max;
@@ -1140,7 +1008,7 @@ void ThermodynamicsModule::thermodynamics_init() {
     index_tau--;
   }
 
-  background_module_->background_tau_of_z(z_table_[index_tau], &(tau_cut_));
+  tau_cut_ = background_module_->background_tau_of_z(z_table_[index_tau]);
 
   /** - if verbose flag set to next-to-minimum value, print the main results */
 
@@ -1148,8 +1016,10 @@ void ThermodynamicsModule::thermodynamics_init() {
     if (idm_dr_idr_) {
       if ((thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_tau_idm_dr_] > 1.) &&
           (thermodynamics_table_[(tt_size_ - 1) * th_size_ + index_th_tau_idr_] > 1.)) {
-        printf(" -> idr decouples at tau_idr = %e Mpc\n", tau_idr);
-        printf(" -> idm_dr decouples at tau_idm_dr = %e Mpc\n", tau_idm_dr);
+        printf(" -> idr decouples at tau_idr = %e Mpc\n",
+               background_module_->background_tau_of_z(z_of_value(index_th_tau_idr_, 1.)));
+        printf(" -> idm_dr decouples at tau_idm_dr = %e Mpc\n",
+               background_module_->background_tau_of_z(z_of_value(index_th_tau_idm_dr_, 1.)));
       }
       else {
         printf(
@@ -1178,9 +1048,8 @@ void ThermodynamicsModule::thermodynamics_init() {
       if (pth->reio_z_or_tau == reio_z) {
         printf(" -> reionization with optical depth = %f\n", tau_reionization_);
       }
-      double tau_reio;
-      background_module_->background_tau_of_z(z_reionization_, &tau_reio);
-      printf("    corresponding to conformal time = %f Mpc\n", tau_reio);
+      printf("    corresponding to conformal time = %f Mpc\n",
+             background_module_->background_tau_of_z(z_reionization_));
     }
     if (pth->reio_parametrization == reio_bins_tanh) {
       printf(" -> binned reionization gives optical depth = %f\n", tau_reionization_);
@@ -1197,7 +1066,7 @@ void ThermodynamicsModule::thermodynamics_init() {
     }
     if (idm_dr_idr_ && (pth->thermodynamics_verbose > 1)) {
       printf(" -> dark free-streaming approximation can be turned on as soon as tau=%g Mpc\n",
-             tau_idm_dr_fs);
+             tau_idr_free_streaming_);
     }
   }
 }
@@ -1214,13 +1083,8 @@ void ThermodynamicsModule::thermodynamics_init() {
 void ThermodynamicsModule::thermodynamics_indices(recombination* preco, reionization* preio) {
   /** Summary: */
 
-  /** - define local variables */
-
-  /* a running index for the vector of thermodynamics quantities */
-  int index;
-
   /** - initialization of all indices and flags in thermo structure */
-  index = 0;
+  int index = 0;
 
   index_th_xe_          = index++;
   index_th_dkappa_      = index++;
@@ -1308,28 +1172,16 @@ void ThermodynamicsModule::thermodynamics_indices(recombination* preco, reioniza
     preio->index_helium_fullreio_width    = index++;
   }
 
-  /* case where x_e(z) is binned */
-  if (pth->reio_parametrization == reio_bins_tanh) {
-    /* the code will not only copy here the "bin centers" passed in
+  /* cases where x_e(z) is binned, or has many tanh jumps */
+  if ((pth->reio_parametrization == reio_bins_tanh) ||
+      (pth->reio_parametrization == reio_many_tanh)) {
+    /* the code will not only copy here the bin or jump centers passed in
        input. It will add an initial and final value for (z,xe). So
-       this array has a dimension bigger than the bin center array */
+       this array has a dimension bigger than the array of centers */
 
-    preio->reio_num_z = pth->binned_reio_num + 2; /* add two values: beginning and end of reio */
-
-    preio->index_reio_first_z         = index;
-    index                            += preio->reio_num_z;
-    preio->index_reio_first_xe        = index;
-    index                            += preio->reio_num_z;
-    preio->index_reio_step_sharpness  = index++;
-  }
-
-  /* case where x_e(z) has many tanh jumps */
-  if (pth->reio_parametrization == reio_many_tanh) {
-    /* the code will not only copy here the "jump centers" passed in
-       input. It will add an initial and final value for (z,xe). So
-       this array has a dimension bigger than the jump center array */
-
-    preio->reio_num_z = pth->many_tanh_num + 2; /* add two values: beginning and end of reio */
+    preio->reio_num_z = ((pth->reio_parametrization == reio_bins_tanh) ? pth->binned_reio_num
+                                                                       : pth->many_tanh_num) +
+                        2; /* add two values: beginning and end of reio */
 
     preio->index_reio_first_z         = index;
     index                            += preio->reio_num_z;
@@ -1349,11 +1201,6 @@ void ThermodynamicsModule::thermodynamics_indices(recombination* preco, reioniza
   }
 
   preio->reio_num_params = index;
-
-  /* flags for calling the interpolation routine */
-
-  inter_normal_  = 0;
-  inter_closeby_ = 1;
 }
 
 /**
@@ -1371,12 +1218,7 @@ double ThermodynamicsModule::thermodynamics_delta_neff_at_bbn() {
   int last_index;
   std::vector<double> pvecback(background_module_->bg_size_);
 
-  double z_bbn = RedshiftOfBbn();
-
-  double tau_bbn;
-  background_module_->background_tau_of_z(z_bbn, &tau_bbn);
-
-  background_module_->background_at_tau(tau_bbn,
+  background_module_->background_at_tau(background_module_->background_tau_of_z(RedshiftOfBbn()),
                                         pba->long_info,
                                         pba->inter_normal,
                                         &last_index,
@@ -1505,23 +1347,6 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn_network() {
  * be introduced here later.
  */
 void ThermodynamicsModule::thermodynamics_helium_from_bbn() {
-  std::string line;
-  const char* left;
-
-  int num_omegab = 0;
-  int num_deltaN = 0;
-
-  std::vector<double> omegab;
-  std::vector<double> deltaN;
-  std::vector<double> YHe;
-  std::vector<double> ddYHe;
-  std::vector<double> YHe_at_deltaN;
-  std::vector<double> ddYHe_at_deltaN;
-
-  int array_line = 0;
-  double omega_b;
-  int last_index;
-
   /**Summary: */
   /** - Infer effective number of neutrinos at the time of BBN */
   const double DeltaNeff = thermodynamics_delta_neff_at_bbn();
@@ -1541,10 +1366,18 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn() {
   std::ifstream bbn_file(ppr->sBBN_file);
   class_test(!bbn_file.is_open(), "could not open BBN file with name %s", ppr->sBBN_file.c_str());
 
+  int num_omegab = 0;
+  int num_deltaN = 0;
+  int array_line = 0;
+  std::vector<double> omegab;
+  std::vector<double> deltaN;
+  std::vector<double> YHe;
+
   /* go through each line */
+  std::string line;
   while (std::getline(bbn_file, line)) {
     /* eliminate blank spaces at beginning of line */
-    left = line.c_str();
+    const char* left = line.c_str();
     while (left[0] == ' ') {
       left++;
     }
@@ -1573,10 +1406,6 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn() {
         omegab.resize(num_omegab);
         deltaN.resize(num_deltaN);
         YHe.resize(num_omegab * num_deltaN);
-        ddYHe.resize(num_omegab * num_deltaN);
-        YHe_at_deltaN.resize(num_omegab);
-        ddYHe_at_deltaN.resize(num_omegab);
-        array_line = 0;
       }
       else {
         /* read (omegab, deltaN, YHe) */
@@ -1593,6 +1422,7 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn() {
   }
 
   /** - spline in one dimension (along deltaN) */
+  std::vector<double> ddYHe(num_omegab * num_deltaN);
   array_spline_table_lines(deltaN.data(),
                            num_deltaN,
                            YHe.data(),
@@ -1600,24 +1430,21 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn() {
                            ddYHe.data(),
                            _SPLINE_NATURAL_);
 
-  omega_b = pba->Omega0_b * pba->h * pba->h;
+  const double omega_b = pba->Omega0_b * pba->h * pba->h;
 
   class_test(omega_b < omegab[0],
-
              "You have asked for an unrealistic small value omega_b = %e. The corresponding value "
              "of the primordial helium fraction cannot be found in the interpolation table. If you "
              "really want this value, you should fix YHe to a given value rather than to BBN",
              omega_b);
 
   class_test(omega_b > omegab[num_omegab - 1],
-
              "You have asked for an unrealistic high value omega_b = %e. The corresponding value "
              "of the primordial helium fraction cannot be found in the interpolation table. If you "
              "really want this value, you should fix YHe to a given value rather than to BBN",
              omega_b);
 
   class_test(DeltaNeff < deltaN[0],
-
              "You have asked for an unrealistic small value of Delta N_eff = %e. The corresponding "
              "value of the primordial helium fraction cannot be found in the interpolation table. "
              "If you really want this value, you should fix YHe to a given value rather than to "
@@ -1625,7 +1452,6 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn() {
              DeltaNeff);
 
   class_test(DeltaNeff > deltaN[num_deltaN - 1],
-
              "You have asked for an unrealistic high value of Delta N_eff = %e. The corresponding "
              "value of the primordial helium fraction cannot be found in the interpolation table. "
              "If you really want this value, you should fix YHe to a given value rather than to "
@@ -1633,6 +1459,8 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn() {
              DeltaNeff);
 
   /** - interpolate in one dimension (along deltaN) */
+  int last_index;
+  std::vector<double> YHe_at_deltaN(num_omegab);
   array_interpolate_spline(deltaN.data(),
                            num_deltaN,
                            YHe.data(),
@@ -1644,6 +1472,7 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn() {
                            num_omegab);
 
   /** - spline in remaining dimension (along omegab) */
+  std::vector<double> ddYHe_at_deltaN(num_omegab);
   array_spline_table_lines(omegab.data(),
                            num_omegab,
                            YHe_at_deltaN.data(),
@@ -1661,8 +1490,6 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn() {
                            &last_index,
                            &(YHe_),
                            1);
-
-  /** - deallocate arrays */
 }
 
 /**
@@ -1672,11 +1499,10 @@ void ThermodynamicsModule::thermodynamics_helium_from_bbn() {
  * annihilation or decay.
  *
  * @param z Input: redshift
- * @param energy_rate Output: energy density injection rate
+ * @return energy density injection rate, in J/m^3/s
  */
 
-void ThermodynamicsModule::thermodynamics_onthespot_energy_injection(double z,
-                                                                     double* energy_rate) {
+double ThermodynamicsModule::thermodynamics_onthespot_energy_injection(double z) const {
   /*redshift-dependent annihilation parameter*/
 
   double annihilation_at_z;
@@ -1710,10 +1536,10 @@ void ThermodynamicsModule::thermodynamics_onthespot_energy_injection(double z,
                         0.000972 * u_min * u_min * u_min + 0.078108 * u_min * u_min * u_min * u_min,
                     -4);
 
-  *energy_rate = pow(rho_cdm_today, 2) / _c_ / _c_ * pow((1 + z), 3) *
-                     (pow((1. + z), 3) * annihilation_at_z + pth->annihilation_f_halo * erfc) +
-                 rho_cdm_today * pow((1 + z), 3) * pth->decay;
   /* energy density rate in J/m^3/s (remember that annihilation_at_z is in m^3/s/Kg and decay in s^-1) */
+  return pow(rho_cdm_today, 2) / _c_ / _c_ * pow((1 + z), 3) *
+             (pow((1. + z), 3) * annihilation_at_z + pth->annihilation_f_halo * erfc) +
+         rho_cdm_today * pow((1 + z), 3) * pth->decay;
 }
 
 /**
@@ -1723,53 +1549,40 @@ void ThermodynamicsModule::thermodynamics_onthespot_energy_injection(double z,
  * come e.g. from dark matter annihilation or decay.
  *
  * @param z Input: redshift
- * @param energy_rate Output: energy density injection rate
+ * @return energy density injection rate, in J/m^3/s
  */
 
-void ThermodynamicsModule::thermodynamics_energy_injection(double z, double* energy_rate) {
-  if ((pth->annihilation > 0) || (pth->decay > 0)) {
-    double result;
-
-    if (!pth->has_on_the_spot) {
-      /* factor = c sigma_T n_H(0) / (H(0) \sqrt(Omega_m)) (dimensionless) */
-      double factor = _sigma_ * n_e_ / pba->H0 * _Mpc_over_m_ / sqrt(pba->Omega0_b + Omega0_dm_);
-
-      /* integral over z'(=zp) with step dz */
-      double dz = 1.;
-
-      /* first point in trapezoidal integral */
-      double zp = z;
-      double onthespot;
-      thermodynamics_onthespot_energy_injection(zp, &onthespot);
-      double first_integrand =
-          factor * pow(1 + z, 8) / pow(1 + zp, 7.5) *
-          exp(2. / 3. * factor * (pow(1 + z, 1.5) - pow(1 + zp, 1.5))) *
-          onthespot;  // beware: versions before 2.4.3, there were wrong exponents: 6 and 5.5 instead of 8 and 7.5
-      result = 0.5 * dz * first_integrand;
-
-      /* other points in trapezoidal integral */
-      double integrand;
-      do {
-        zp += dz;
-        thermodynamics_onthespot_energy_injection(zp, &onthespot);
-        integrand =
-            factor * pow(1 + z, 8) / pow(1 + zp, 7.5) *
-            exp(2. / 3. * factor * (pow(1 + z, 1.5) - pow(1 + zp, 1.5))) *
-            onthespot;  // beware: versions before 2.4.3, there were wrong exponents: 6 and 5.5 instead of 8 and 7.5
-        result += dz * integrand;
-
-      } while (integrand / first_integrand > 0.02);
-    }
-    else {
-      thermodynamics_onthespot_energy_injection(z, &result);
-    }
-
-    /* effective energy density rate in J/m^3/s  */
-    *energy_rate = result;
+double ThermodynamicsModule::thermodynamics_energy_injection(double z) const {
+  if (!(pth->annihilation > 0) && !(pth->decay > 0)) {
+    return 0.;
   }
-  else {
-    *energy_rate = 0.;
+  if (pth->has_on_the_spot) {
+    return thermodynamics_onthespot_energy_injection(z);
   }
+
+  /* factor = c sigma_T n_H(0) / (H(0) \sqrt(Omega_m)) (dimensionless) */
+  const double factor = _sigma_ * n_e_ / pba->H0 * _Mpc_over_m_ / sqrt(pba->Omega0_b + Omega0_dm_);
+
+  /* beware: versions before 2.4.3, there were wrong exponents: 6 and 5.5 instead of 8 and 7.5 */
+  auto integrand_at = [&](double zp) {
+    return factor * pow(1 + z, 8) / pow(1 + zp, 7.5) *
+           exp(2. / 3. * factor * (pow(1 + z, 1.5) - pow(1 + zp, 1.5))) *
+           thermodynamics_onthespot_energy_injection(zp);
+  };
+
+  /* trapezoidal integral over z'(=zp) with step dz */
+  const double dz              = 1.;
+  double zp                    = z;
+  const double first_integrand = integrand_at(zp);
+  double result                = 0.5 * dz * first_integrand;
+  double integrand;
+  do {
+    zp        += dz;
+    integrand  = integrand_at(zp);
+    result    += dz * integrand;
+  } while (integrand / first_integrand > 0.02);
+
+  return result;
 }
 
 /**
@@ -1779,128 +1592,92 @@ void ThermodynamicsModule::thermodynamics_energy_injection(double z, double* ene
  *
  * @param z     Input: redshift
  * @param preio Input: pointer to reionization structure, containing the parameters of the function \f$ X_e(z) \f$
- * @param xe    Output: \f$ X_e(z) \f$
+ * @return \f$ X_e(z) \f$
  */
 
-void ThermodynamicsModule::thermodynamics_reionization_function(double z,
-                                                                reionization* preio,
-                                                                double* xe) {
+double ThermodynamicsModule::thermodynamics_reionization_function(double z,
+                                                                  const reionization* preio) const {
   /** Summary: */
 
-  /** - define local variables */
-  double argument;
+  const double* parameters = preio->reionization_parameters.data();
 
   /** - implementation of ionization function similar to the one in CAMB */
 
   if ((pth->reio_parametrization == reio_camb) || (pth->reio_parametrization == reio_half_tanh)) {
+    const double z_reio    = parameters[preio->index_reio_redshift];
+    const double exponent  = parameters[preio->index_reio_exponent];
+    const double xe_before = parameters[preio->index_reio_xe_before];
+    const double xe_after  = parameters[preio->index_reio_xe_after];
+
     /** - --> case z > z_reio_start */
 
-    if (z > preio->reionization_parameters[preio->index_reio_start]) {
-      *xe = preio->reionization_parameters[preio->index_reio_xe_before];
+    if (z > parameters[preio->index_reio_start]) {
+      return xe_before;
     }
 
-    else {
-      /** - --> case z < z_reio_start: hydrogen contribution (tanh of complicated argument) */
+    /** - --> case z < z_reio_start: hydrogen contribution (tanh of complicated argument) */
 
-      argument =
-          (pow((1. + preio->reionization_parameters[preio->index_reio_redshift]),
-               preio->reionization_parameters[preio->index_reio_exponent]) -
-           pow((1. + z), preio->reionization_parameters[preio->index_reio_exponent])) /
-          (preio->reionization_parameters[preio->index_reio_exponent]
-           /* no possible segmentation fault: checked to be non-zero in thermodynamics_reionization() */
-           * pow((1. + preio->reionization_parameters[preio->index_reio_redshift]),
-                 (preio->reionization_parameters[preio->index_reio_exponent] - 1.))) /
-          preio->reionization_parameters[preio->index_reio_width];
-      /* no possible segmentation fault: checked to be non-zero in thermodynamics_reionization() */
+    /* no possible division by zero: exponent and width checked to be non-zero in thermodynamics_reionization() */
+    const double argument = (pow((1. + z_reio), exponent) - pow((1. + z), exponent)) /
+                            (exponent * pow((1. + z_reio), (exponent - 1.))) /
+                            parameters[preio->index_reio_width];
 
-      if (pth->reio_parametrization == reio_camb) {
-        *xe = (preio->reionization_parameters[preio->index_reio_xe_after] -
-               preio->reionization_parameters[preio->index_reio_xe_before]) *
-                  (tanh(argument) + 1.) / 2. +
-              preio->reionization_parameters[preio->index_reio_xe_before];
-      }
-      else {
-        *xe = (preio->reionization_parameters[preio->index_reio_xe_after] -
-               preio->reionization_parameters[preio->index_reio_xe_before]) *
-                  tanh(argument) +
-              preio->reionization_parameters[preio->index_reio_xe_before];
-      }
-
-      /** - --> case z < z_reio_start: helium contribution (tanh of simpler argument) */
-
-      if (pth->reio_parametrization == reio_camb) {
-        argument = (preio->reionization_parameters[preio->index_helium_fullreio_redshift] - z) /
-                   preio->reionization_parameters[preio->index_helium_fullreio_width];
-        /* no possible segmentation fault: checked to be non-zero in thermodynamics_reionization() */
-        *xe += preio->reionization_parameters[preio->index_helium_fullreio_fraction] *
-               (tanh(argument) + 1.) / 2.;
-      }
+    if (pth->reio_parametrization == reio_half_tanh) {
+      return (xe_after - xe_before) * tanh(argument) + xe_before;
     }
 
-    return;
+    /** - --> case z < z_reio_start: helium contribution (tanh of simpler argument) */
+
+    /* no possible division by zero: width checked to be non-zero in thermodynamics_reionization() */
+    const double helium_argument = (parameters[preio->index_helium_fullreio_redshift] - z) /
+                                   parameters[preio->index_helium_fullreio_width];
+    return (xe_after - xe_before) * (tanh(argument) + 1.) / 2. + xe_before +
+           parameters[preio->index_helium_fullreio_fraction] * (tanh(helium_argument) + 1.) / 2.;
   }
+
+  /* the points (z_i, xe_i) of the other schemes */
+  const double* z_i  = parameters + preio->index_reio_first_z;
+  const double* xe_i = parameters + preio->index_reio_first_xe;
+  const int last     = preio->reio_num_z - 1;
 
   /** - implementation of binned ionization function similar to astro-ph/0606552 */
 
   if (pth->reio_parametrization == reio_bins_tanh) {
     /** - --> case z > z_reio_start */
 
-    if (z > preio->reionization_parameters[preio->index_reio_first_z + preio->reio_num_z - 1]) {
-      *xe = preio->reionization_parameters[preio->index_reio_first_xe + preio->reio_num_z - 1];
+    if (z > z_i[last]) {
+      return xe_i[last];
+    }
+    if (z < z_i[0]) {
+      return xe_i[0];
     }
 
-    else if (z < preio->reionization_parameters[preio->index_reio_first_z]) {
-      *xe = preio->reionization_parameters[preio->index_reio_first_xe];
+    int i = 0;
+    while (z_i[i + 1] < z) {
+      i++;
     }
 
-    else {
-      int i = 0;
-      while (preio->reionization_parameters[preio->index_reio_first_z + i + 1] < z) {
-        i++;
-      }
+    /* This is the expression of the tanh-like jumps of the
+       reio_bins_tanh scheme until the 10.06.2015. It appeared to be
+       not robust enough. It could lead to a kink in xe(z) near the
+       maximum value of z at which reionisation is sampled. It has
+       been replaced by the simpler and more robust expression
+       below.
 
-      /* This is the expression of the tanh-like jumps of the
-         reio_bins_tanh scheme until the 10.06.2015. It appeared to be
-         not robust enough. It could lead to a kink in xe(z) near the
-         maximum value of z at which reionisation is sampled. It has
-         been replaced by the simpler and more robust expression
-         below.
+       xe = xe_i[i]
+       +0.5*(tanh((2.*(z-z_i[i])/(z_i[i+1]-z_i[i])-1.)/step_sharpness)
+       /tanh(1./step_sharpness)+1.)
+       *(xe_i[i+1]-xe_i[i]);
+    */
 
-         *xe = preio->reionization_parameters[preio->index_reio_first_xe+i]
-         +0.5*(tanh((2.*(z-preio->reionization_parameters[preio->index_reio_first_z+i])
-         /(preio->reionization_parameters[preio->index_reio_first_z+i+1]
-         -preio->reionization_parameters[preio->index_reio_first_z+i])-1.)
-         /preio->reionization_parameters[preio->index_reio_step_sharpness])
-         /tanh(1./preio->reionization_parameters[preio->index_reio_step_sharpness])+1.)
-         *(preio->reionization_parameters[preio->index_reio_first_xe+i+1]
-         -preio->reionization_parameters[preio->index_reio_first_xe+i]);
-      */
+    /* compute the central redshift value of the tanh jump */
+    const double z_jump = (i == last - 1) ? z_i[i] + 0.5 * (z_i[i] - z_i[i - 1])
+                                          : 0.5 * (z_i[i + 1] + z_i[i]);
 
-      /* compute the central redshift value of the tanh jump */
-
-      double z_jump;
-      if (i == preio->reio_num_z - 2) {
-        z_jump = preio->reionization_parameters[preio->index_reio_first_z + i] +
-                 0.5 * (preio->reionization_parameters[preio->index_reio_first_z + i] -
-                        preio->reionization_parameters[preio->index_reio_first_z + i - 1]);
-      }
-      else {
-        z_jump = 0.5 * (preio->reionization_parameters[preio->index_reio_first_z + i + 1] +
-                        preio->reionization_parameters[preio->index_reio_first_z + i]);
-      }
-
-      /* implementation of the tanh jump */
-
-      *xe = preio->reionization_parameters[preio->index_reio_first_xe + i] +
-            0.5 *
-                (tanh((z - z_jump) /
-                      preio->reionization_parameters[preio->index_reio_step_sharpness]) +
-                 1.) *
-                (preio->reionization_parameters[preio->index_reio_first_xe + i + 1] -
-                 preio->reionization_parameters[preio->index_reio_first_xe + i]);
-    }
-
-    return;
+    /* implementation of the tanh jump */
+    return xe_i[i] + 0.5 *
+                         (tanh((z - z_jump) / parameters[preio->index_reio_step_sharpness]) + 1.) *
+                         (xe_i[i + 1] - xe_i[i]);
   }
 
   /** - implementation of many tanh jumps */
@@ -1908,36 +1685,22 @@ void ThermodynamicsModule::thermodynamics_reionization_function(double z,
   if (pth->reio_parametrization == reio_many_tanh) {
     /** - --> case z > z_reio_start */
 
-    if (z > preio->reionization_parameters[preio->index_reio_first_z + preio->reio_num_z - 1]) {
-      *xe = preio->reionization_parameters[preio->index_reio_first_xe + preio->reio_num_z - 1];
+    if (z > z_i[last]) {
+      return xe_i[last];
+    }
+    if (z <= z_i[0]) {
+      return xe_i[0];
     }
 
-    else if (z > preio->reionization_parameters[preio->index_reio_first_z]) {
-      *xe = preio->reionization_parameters[preio->index_reio_first_xe + preio->reio_num_z - 1];
-
-      for (int jump = 1; jump < preio->reio_num_z - 1; jump++) {
-        double center = preio->reionization_parameters[preio->index_reio_first_z +
-                                                       preio->reio_num_z - 1 - jump];
-        // before and after are meant with respect to growing z, not growing time
-        double before =
-            preio->reionization_parameters[preio->index_reio_first_xe + preio->reio_num_z - 1 -
-                                           jump] -
-            preio->reionization_parameters[preio->index_reio_first_xe + preio->reio_num_z - jump];
-        double after = 0.;
-        double width = preio->reionization_parameters[preio->index_reio_step_sharpness];
-
-        double one_jump;
-        thermodynamics_tanh(z, center, before, after, width, &one_jump);
-
-        *xe += one_jump;
-      }
+    const double width = parameters[preio->index_reio_step_sharpness];
+    double xe          = xe_i[last];
+    for (int i = last - 1; i > 0; i--) {
+      // before and after are meant with respect to growing z, not growing time
+      const double before  = xe_i[i] - xe_i[i + 1];
+      const double after   = 0.;
+      xe                  += before + (after - before) * (tanh((z - z_i[i]) / width) + 1.) / 2.;
     }
-
-    else {
-      *xe = preio->reionization_parameters[preio->index_reio_first_xe];
-    }
-
-    return;
+    return xe;
   }
 
   /** - implementation of reio_inter */
@@ -1945,43 +1708,23 @@ void ThermodynamicsModule::thermodynamics_reionization_function(double z,
   if (pth->reio_parametrization == reio_inter) {
     /** - --> case z > z_reio_start */
 
-    if (z > preio->reionization_parameters[preio->index_reio_first_z + preio->reio_num_z - 1]) {
-      *xe = preio->reionization_parameters[preio->index_reio_first_xe + preio->reio_num_z - 1];
-      class_stop("Check: is it normal that we are here?");
+    class_test(z > z_i[last], "Check: is it normal that we are here?");
+
+    int i = 0;
+    while (z_i[i + 1] < z) {
+      i++;
     }
 
-    else {
-      int i = 0;
-      while (preio->reionization_parameters[preio->index_reio_first_z + i + 1] < z) {
-        i++;
-      }
+    class_test(z < z_i[i], "");
+    class_test(z > z_i[i + 1], "");
 
-      double z_min = preio->reionization_parameters[preio->index_reio_first_z + i];
-      double z_max = preio->reionization_parameters[preio->index_reio_first_z + i + 1];
-
-      class_test(z < z_min, "");
-
-      class_test(z > z_max, "");
-
-      double x = (z - preio->reionization_parameters[preio->index_reio_first_z + i]) /
-                 (preio->reionization_parameters[preio->index_reio_first_z + i + 1] -
-                  preio->reionization_parameters[preio->index_reio_first_z + i]);
-
-      *xe = preio->reionization_parameters[preio->index_reio_first_xe + i] +
-            x * (preio->reionization_parameters[preio->index_reio_first_xe + i + 1] -
-                 preio->reionization_parameters[preio->index_reio_first_xe + i]);
-
-      class_test(*xe < 0.,
-                 "%e %e %e\n",
-                 x,
-                 preio->reionization_parameters[preio->index_reio_first_xe + i],
-                 preio->reionization_parameters[preio->index_reio_first_xe + i + 1]);
-    }
-
-    return;
+    const double x  = (z - z_i[i]) / (z_i[i + 1] - z_i[i]);
+    const double xe = xe_i[i] + x * (xe_i[i + 1] - xe_i[i]);
+    class_test(xe < 0., "%e %e %e\n", x, xe_i[i], xe_i[i + 1]);
+    return xe;
   }
 
-  class_test(0 == 0, "value of reio_parametrization=%d unclear", pth->reio_parametrization);
+  class_stop("value of reio_parametrization=%d unclear", pth->reio_parametrization);
 }
 
 /**
@@ -1991,13 +1734,13 @@ void ThermodynamicsModule::thermodynamics_reionization_function(double z,
  *
  * @param preco Input: pointer to recombination structure
  * @param z     Input: redshift z_reio_start
- * @param xe    Output: \f$ X_e(z) \f$ at z
+ * @return \f$ X_e(z) \f$ at z
  */
 
-void ThermodynamicsModule::thermodynamics_get_xe_before_reionization(recombination* preco,
-                                                                     double z,
-                                                                     double* xe) {
+double ThermodynamicsModule::thermodynamics_get_xe_before_reionization(const recombination* preco,
+                                                                       double z) const {
   int last_index = 0;
+  double xe;
 
   array_interpolate_one_growing_closeby(preco->recombination_table.data(),
                                         preco->re_size,
@@ -2006,7 +1749,8 @@ void ThermodynamicsModule::thermodynamics_get_xe_before_reionization(recombinati
                                         z,
                                         &last_index,
                                         preco->index_re_xe,
-                                        xe);
+                                        &xe);
+  return xe;
 }
 
 /**
@@ -2026,57 +1770,31 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
                                                        double* pvecback) {
   /** Summary: */
 
-  /** - define local variables */
-
-  double z_sup;
-  double z_inf;
-  double tau_sup;
-  double tau_inf;
-
   /** - allocate the vector of parameters defining the function \f$ X_e(z) \f$ */
 
   preio->reionization_parameters.resize(preio->reio_num_params);
+  double* parameters = preio->reionization_parameters.data();
+
+  /* number of helium nuclei per hydrogen nucleus (the denominator was checked to be non-zero) */
+  const double fHe = YHe_ / (_not4_ * (1. - YHe_));
 
   /** - (a) if reionization implemented like in CAMB */
 
   if ((pth->reio_parametrization == reio_camb) || (pth->reio_parametrization == reio_half_tanh)) {
     /** - --> set values of these parameters, excepted those depending on the reionization redshift */
 
-    if (pth->reio_parametrization == reio_camb) {
-      preio->reionization_parameters[preio->index_reio_xe_after] =
-          1. +
-          YHe_ /
-              (_not4_ *
-               (1. -
-                YHe_)); /* xe_after_reio: H + singly ionized He (note: segmentation fault impossible, checked before that denominator is non-zero) */
-    }
-    if (pth->reio_parametrization == reio_half_tanh) {
-      preio->reionization_parameters[preio->index_reio_xe_after] =
-          1.; /* xe_after_reio: neglect He ionization */
-      //+ 2*YHe_/(_not4_*(1.-YHe_));    /* xe_after_reio: H + fully ionized He */
-    }
-    preio->reionization_parameters[preio->index_reio_exponent] =
-        pth->reionization_exponent; /* reio_exponent */
-    preio->reionization_parameters[preio->index_reio_width] =
-        pth->reionization_width; /* reio_width */
-    preio->reionization_parameters[preio->index_helium_fullreio_fraction] =
-        YHe_ /
-        (_not4_ *
-         (1. -
-          YHe_)); /* helium_fullreio_fraction (note: segmentation fault impossible, checked before that denominator is non-zero) */
-    preio->reionization_parameters[preio->index_helium_fullreio_redshift] =
-        pth->helium_fullreio_redshift; /* helium_fullreio_redshift */
-    preio->reionization_parameters[preio->index_helium_fullreio_width] =
-        pth->helium_fullreio_width; /* helium_fullreio_width */
+    /* xe_after_reio: H + singly ionized He, or for the half tanh, neglecting He ionization, H alone */
+    parameters[preio->index_reio_xe_after] = (pth->reio_parametrization == reio_camb) ? 1. + fHe
+                                                                                      : 1.;
+    parameters[preio->index_reio_exponent] = pth->reionization_exponent;
+    parameters[preio->index_reio_width]    = pth->reionization_width;
+    parameters[preio->index_helium_fullreio_fraction] = fHe;
+    parameters[preio->index_helium_fullreio_redshift] = pth->helium_fullreio_redshift;
+    parameters[preio->index_helium_fullreio_width]    = pth->helium_fullreio_width;
 
-    class_test(preio->reionization_parameters[preio->index_reio_exponent] == 0,
-               "stop to avoid division by zero");
-
-    class_test(preio->reionization_parameters[preio->index_reio_width] == 0,
-               "stop to avoid division by zero");
-
-    class_test(preio->reionization_parameters[preio->index_helium_fullreio_width] == 0,
-               "stop to avoid division by zero");
+    class_test(pth->reionization_exponent == 0, "stop to avoid division by zero");
+    class_test(pth->reionization_width == 0, "stop to avoid division by zero");
+    class_test(pth->helium_fullreio_width == 0, "stop to avoid division by zero");
 
     /** - --> redshift at which the history leaves recombination's, for a given reionization redshift */
 
@@ -2096,13 +1814,11 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
       class_test(z_reio_start > ppr->reionization_z_start_max,
                  "starting redshift for reionization > reionization_z_start_max = %e",
                  ppr->reionization_z_start_max);
-      preio->reionization_parameters[preio->index_reio_redshift] = z_reio;
-      preio->reionization_parameters[preio->index_reio_start]    = z_reio_start;
+      parameters[preio->index_reio_redshift] = z_reio;
+      parameters[preio->index_reio_start]    = z_reio_start;
       /* infer xe_before_reio */
-      thermodynamics_get_xe_before_reionization(preco,
-                                                z_reio_start,
-                                                &(preio->reionization_parameters
-                                                      [preio->index_reio_xe_before]));
+      parameters[preio->index_reio_xe_before] =
+          thermodynamics_get_xe_before_reionization(preco, z_reio_start);
       thermodynamics_reionization_sample(preco, preio, pvecback);
     };
 
@@ -2118,7 +1834,7 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
     if (pth->reio_z_or_tau == reio_tau) {
       /* upper value */
 
-      z_sup = ppr->reionization_z_start_max;
+      double z_sup = ppr->reionization_z_start_max;
       if (pth->reio_parametrization == reio_camb) {
         z_sup -= ppr->reionization_start_factor * pth->reionization_width;
       }
@@ -2129,16 +1845,15 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
       /* maximum possible reionization redshift and starting redshift */
       sample(z_sup, ppr->reionization_z_start_max);
 
-      tau_sup = preio->reionization_optical_depth;
+      const double tau_sup = preio->reionization_optical_depth;
 
-      if (tau_sup < tau_reionization_) {
-        class_stop("parameters are such that reionization cannot start after z_start_max");
-      }
+      class_test(tau_sup < tau_reionization_,
+                 "parameters are such that reionization cannot start after z_start_max");
 
       /* lower value */
 
-      z_inf   = 0.;
-      tau_inf = 0.;
+      double z_inf         = 0.;
+      const double tau_inf = 0.;
 
       /* try intermediate values: regula falsi with the Illinois modification, which keeps the
          bracket [z_inf, z_sup] and converges superlinearly in the smooth, growing tau(z). It stops
@@ -2150,13 +1865,12 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
       int side_kept    = 0; /* which end the last two steps kept: +1 z_sup, -1 z_inf */
       double f_inf     = tau_inf - tau_reionization_;
       double f_sup     = tau_sup - tau_reionization_;
-      double tau_error = tau_sup - tau_reionization_;
+      double tau_error = f_sup;
       while (fabs(tau_error) > tau_reionization_ * ppr->reionization_optical_depth_tol) {
         double z_mid = (z_inf * f_sup - z_sup * f_inf) / (f_sup - f_inf);
         sample(z_mid, z_start(z_mid));
 
-        double tau_mid = preio->reionization_optical_depth;
-        tau_error      = tau_mid - tau_reionization_;
+        tau_error = preio->reionization_optical_depth - tau_reionization_;
 
         /* trial: the end that stays twice in a row has its value halved (Illinois) */
 
@@ -2184,21 +1898,26 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
       }
 
       /* store z_reionization in thermodynamics structure */
-      z_reionization_ = preio->reionization_parameters[preio->index_reio_redshift];
+      z_reionization_ = parameters[preio->index_reio_redshift];
     }
 
     return;
   }
 
+  /* the points (z_i, xe_i) of the other schemes */
+  double* z_i    = parameters + preio->index_reio_first_z;
+  double* xe_i   = parameters + preio->index_reio_first_xe;
+  const int last = preio->reio_num_z - 1;
+
   /* x_e as entered for the next schemes, where two negative numbers stand for a state of helium */
   auto decoded_xe = [&](const char* name, int i, double xe) {
     //-1 means "after hydrogen + first helium recombination"
     if ((xe < -0.9) && (xe > -1.1)) {
-      return 1. + YHe_ / (_not4_ * (1. - YHe_));
+      return 1. + fHe;
     }
     //-2 means "after hydrogen + second helium recombination"
     if ((xe < -1.9) && (xe > -2.1)) {
-      return 1. + 2. * YHe_ / (_not4_ * (1. - YHe_));
+      return 1. + 2. * fHe;
     }
     //other negative number is nonsense
     class_test(xe < 0.,
@@ -2230,42 +1949,25 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
        input. It will add an initial and final value for (z,xe).
        First, fill all entries except the first and the last */
 
-    std::ranges::copy(pth->binned_reio_z,
-                      preio->reionization_parameters.begin() + preio->index_reio_first_z + 1);
-    std::ranges::copy(pth->binned_reio_xe,
-                      preio->reionization_parameters.begin() + preio->index_reio_first_xe + 1);
+    std::ranges::copy(pth->binned_reio_z, z_i + 1);
+    std::ranges::copy(pth->binned_reio_xe, xe_i + 1);
 
     /* find largest value of z in the array. We choose to define it as
        z_(i_max) + 2*(the distance between z_(i_max) and z_(i_max-1)). E.g. if
        the bins are in 10,12,14, the largest z will be 18. */
-    preio->reionization_parameters[preio->index_reio_first_z + preio->reio_num_z - 1] =
-        preio->reionization_parameters[preio->index_reio_first_z + preio->reio_num_z - 2] +
-        2. * (preio->reionization_parameters[preio->index_reio_first_z + preio->reio_num_z - 2] -
-              preio->reionization_parameters[preio->index_reio_first_z + preio->reio_num_z - 3]);
+    z_i[last] = z_i[last - 1] + 2. * (z_i[last - 1] - z_i[last - 2]);
 
     /* find smallest value of z in the array. We choose
        to define it as z_0 - (the distance between z_1 and z_0). E.g. if
        the bins are in 10,12,14, the stop redshift will be 8. At least zero. */
 
-    preio->reionization_parameters[preio->index_reio_first_z] =
-        2. * preio->reionization_parameters[preio->index_reio_first_z + 1] -
-        preio->reionization_parameters[preio->index_reio_first_z + 2];
+    z_i[0] = std::max(2. * z_i[1] - z_i[2], 0.);
 
-    if (preio->reionization_parameters[preio->index_reio_first_z] < 0) {
-      preio->reionization_parameters[preio->index_reio_first_z] = 0.;
-    }
-
-    /* infer xe after reio */
-    preio->reionization_parameters[preio->index_reio_first_xe] =
-        1. +
-        YHe_ /
-            (_not4_ *
-             (1. -
-              YHe_)); /* xe_after_reio: H + singly ionized He (note: segmentation fault impossible, checked before that denominator is non-zero) */
+    /* infer xe after reio: H + singly ionized He */
+    xe_i[0] = 1. + fHe;
 
     /* pass step sharpness parameter */
-    preio->reionization_parameters[preio->index_reio_step_sharpness] =
-        pth->binned_reio_step_sharpness;
+    parameters[preio->index_reio_step_sharpness] = pth->binned_reio_step_sharpness;
   }
 
   /** - (c) if reionization implemented with reio_many_tanh scheme */
@@ -2288,41 +1990,28 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
        input. It will add an initial and final value for (z,xe).
        First, fill all entries except the first and the last */
 
-    for (int bin = 1; bin < preio->reio_num_z - 1; bin++) {
-      preio->reionization_parameters[preio->index_reio_first_z + bin] = pth->many_tanh_z[bin - 1];
-
-      preio->reionization_parameters[preio->index_reio_first_xe + bin] =
-          decoded_xe("many_tanh_xe", bin - 1, pth->many_tanh_xe[bin - 1]);
+    for (int bin = 1; bin < last; bin++) {
+      z_i[bin]  = pth->many_tanh_z[bin - 1];
+      xe_i[bin] = decoded_xe("many_tanh_xe", bin - 1, pth->many_tanh_xe[bin - 1]);
     }
 
     /* find largest value of z in the array. We choose to define it as
        z_(i_max) + ppr->reionization_start_factor*step_sharpness. */
-    preio->reionization_parameters[preio->index_reio_first_z + preio->reio_num_z - 1] =
-        preio->reionization_parameters[preio->index_reio_first_z + preio->reio_num_z - 2] +
-        ppr->reionization_start_factor * pth->many_tanh_width;
+    z_i[last] = z_i[last - 1] + ppr->reionization_start_factor * pth->many_tanh_width;
 
     /* find smallest value of z in the array. We choose
        to define it as z_0 - ppr->reionization_start_factor*step_sharpness, but at least zero. */
-
-    preio->reionization_parameters[preio->index_reio_first_z] =
-        preio->reionization_parameters[preio->index_reio_first_z + 1] -
-        ppr->reionization_start_factor * pth->many_tanh_width;
-
-    if (preio->reionization_parameters[preio->index_reio_first_z] < 0) {
-      preio->reionization_parameters[preio->index_reio_first_z] = 0.;
-    }
+    z_i[0] = std::max(z_i[1] - ppr->reionization_start_factor * pth->many_tanh_width, 0.);
 
     /* infer xe after reio */
-
-    preio->reionization_parameters[preio->index_reio_first_xe] =
-        preio->reionization_parameters[preio->index_reio_first_xe + 1];
+    xe_i[0] = xe_i[1];
 
     /* pass step sharpness parameter */
     class_test(pth->many_tanh_width <= 0,
                "many_tanh_width must be strictly positive, you passed %e",
                pth->many_tanh_width);
 
-    preio->reionization_parameters[preio->index_reio_step_sharpness] = pth->many_tanh_width;
+    parameters[preio->index_reio_step_sharpness] = pth->many_tanh_width;
   }
 
   /** - (d) if reionization implemented with reio_inter scheme */
@@ -2359,10 +2048,8 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
     /* copy here the (z,xe) values passed in input. */
 
     for (int point = 0; point < preio->reio_num_z; point++) {
-      preio->reionization_parameters[preio->index_reio_first_z + point] = pth->reio_inter_z[point];
-
-      preio->reionization_parameters[preio->index_reio_first_xe + point] =
-          decoded_xe("reio_inter_xe", point, pth->reio_inter_xe[point]);
+      z_i[point]  = pth->reio_inter_z[point];
+      xe_i[point] = decoded_xe("reio_inter_xe", point, pth->reio_inter_xe[point]);
     }
   }
 
@@ -2372,8 +2059,7 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
 
   /** - for these three schemes, reionization starts at the largest value of z in the array */
 
-  const double z_reio_start =
-      preio->reionization_parameters[preio->index_reio_first_z + preio->reio_num_z - 1];
+  const double z_reio_start = z_i[last];
 
   class_test(z_reio_start > ppr->reionization_z_start_max,
              "starting redshift for reionization = %e, reionization_z_start_max = %e, you must "
@@ -2381,14 +2067,10 @@ void ThermodynamicsModule::thermodynamics_reionization(recombination* preco,
              z_reio_start,
              ppr->reionization_z_start_max);
 
-  preio->reionization_parameters[preio->index_reio_start] = z_reio_start;
+  parameters[preio->index_reio_start] = z_reio_start;
 
   /* infer xe before reio */
-  thermodynamics_get_xe_before_reionization(preco,
-                                            z_reio_start,
-                                            &(preio->reionization_parameters
-                                                  [preio->index_reio_first_xe + preio->reio_num_z -
-                                                   1]));
+  xe_i[last] = thermodynamics_get_xe_before_reionization(preco, z_reio_start);
 
   /* fill reionization table */
   thermodynamics_reionization_sample(preco, preio, pvecback);
@@ -2410,11 +2092,8 @@ void ThermodynamicsModule::thermodynamics_reionization_sample(recombination* pre
                                                               double* pvecback) {
   /** Summary: */
 
-  double Yp = YHe_;
-
   /** - (a) allocate vector of values related to reionization */
-  std::vector<double> reio_vector;
-  reio_vector.resize(preio->re_size);
+  std::vector<double> reio_vector(preio->re_size);
 
   /** - (b) create a growing buffer holding the reionization table rows */
   std::vector<double> reio_buffer;
@@ -2435,24 +2114,21 @@ void ThermodynamicsModule::thermodynamics_reionization_sample(recombination* pre
              "reio_none for a universe without it",
              preio->reionization_parameters[preio->index_reio_start]);
 
+  const double* reco_row = &preco->recombination_table[i * preco->re_size];
+
   /** - --> get redshift */
-  double z = preco->recombination_table[i * preco->re_size + preco->index_re_z];
+  double z                          = reco_row[preco->index_re_z];
   reio_vector[preio->index_re_z]    = z;
   preio->index_reco_when_reio_start = i;
 
   /** - --> get \f$ X_e \f$ */
-  double xe;
-  thermodynamics_reionization_function(z, preio, &xe);
-
+  const double xe                 = thermodynamics_reionization_function(z, preio);
   reio_vector[preio->index_re_xe] = xe;
 
   /** -  --> get \f$ d \kappa / d z = (d \kappa / d \tau) * (d \tau / d z) = - (d \kappa / d \tau) / H \f$ */
 
-  double tau;
-  background_module_->background_tau_of_z(z, &tau);
-
   int last_index_back;
-  background_module_->background_at_tau(tau,
+  background_module_->background_at_tau(background_module_->background_tau_of_z(z),
                                         pba->short_info,
                                         pba->inter_normal,
                                         &last_index_back,
@@ -2471,15 +2147,12 @@ void ThermodynamicsModule::thermodynamics_reionization_sample(recombination* pre
   double dkappadtau = reio_vector[preio->index_re_dkappadtau];
 
   /** - --> get baryon temperature **/
-  double Tb = preco->recombination_table[i * preco->re_size + preco->index_re_Tb];
+  const double Tb                 = reco_row[preco->index_re_Tb];
   reio_vector[preio->index_re_Tb] = Tb;
-
-  /** - --> after recombination, Tb scales like (1+z)**2. Compute constant factor Tb/(1+z)**2. */
-  //Tba2 = Tb/(1+z)/(1+z);
 
   /** - --> get baryon equation of state */
   reio_vector[preio->index_re_wb] = _k_B_ / (_c_ * _c_ * _m_H_) *
-                                    (1. + (1. / _not4_ - 1.) * Yp + xe * (1. - Yp)) * Tb;
+                                    (1. + (1. / _not4_ - 1.) * YHe_ + xe * (1. - YHe_)) * Tb;
 
   /** - --> get baryon adiabatic sound speed */
   reio_vector[preio->index_re_cb2] = 5. / 3. * reio_vector[preio->index_re_wb];
@@ -2488,18 +2161,16 @@ void ThermodynamicsModule::thermodynamics_reionization_sample(recombination* pre
   reio_buffer.insert(reio_buffer.end(), reio_vector.begin(), reio_vector.end());
 
   /** - (d) set the maximum step value (equal to the step in thermodynamics table) */
-  double dz_max = preco->recombination_table[i * preco->re_size + preco->index_re_z] -
-                  preco->recombination_table[(i - 1) * preco->re_size + preco->index_re_z];
+  const double* previous_row = reco_row - preco->re_size;
+  const double dz_max        = z - previous_row[preco->index_re_z];
 
   /** - (e) loop over redshift values in order to find values of z, x_e, kappa' (Tb and cb2 found later by integration). The sampling in z space is found here. */
 
   /* z, x_e, kappa' and d kappa/dz at one redshift, in reio_vector */
   auto evaluate = [&](double z_new) {
-    double xe_new;
-    thermodynamics_reionization_function(z_new, preio, &xe_new);
+    const double xe_new = thermodynamics_reionization_function(z_new, preio);
 
-    background_module_->background_tau_of_z(z_new, &tau);
-    background_module_->background_at_tau(tau,
+    background_module_->background_at_tau(background_module_->background_tau_of_z(z_new),
                                           pba->short_info,
                                           pba->inter_normal,
                                           &last_index_back,
@@ -2578,12 +2249,10 @@ void ThermodynamicsModule::thermodynamics_reionization_sample(recombination* pre
       dz = 0.9 * (ppr->reionization_sampling / relative_variation) * dz;
     }
   }
-  const int number_of_redshifts = static_cast<int>(reio_buffer.size()) / preio->re_size;
 
   /** - (f) allocate reionization_table with correct size */
-  preio->reionization_table.resize(preio->re_size * number_of_redshifts);
-
-  preio->rt_size = number_of_redshifts;
+  preio->rt_size = static_cast<int>(reio_buffer.size()) / preio->re_size;
+  preio->reionization_table.resize(reio_buffer.size());
 
   /** - (g) copy the buffer into it in the opposite order, so that the redshift grows as in the recombination table */
   for (int i = 0; i < preio->rt_size; i++) {
@@ -2595,68 +2264,53 @@ void ThermodynamicsModule::thermodynamics_reionization_sample(recombination* pre
 
   /** - (h) another loop on z, to integrate equation for Tb and to compute cb2 */
   for (int i = preio->rt_size - 1; i > 0; i--) {
-    z = preio->reionization_table[i * preio->re_size + preio->index_re_z];
+    const double* row   = &preio->reionization_table[i * preio->re_size];
+    double* later_row   = &preio->reionization_table[(i - 1) * preio->re_size];
+    const double z_row  = row[preio->index_re_z];
+    const double xe_row = row[preio->index_re_xe];
+    const double Tb_row = row[preio->index_re_Tb];
 
-    background_module_->background_tau_of_z(z, &tau);
-
-    background_module_->background_at_tau(tau,
+    background_module_->background_at_tau(background_module_->background_tau_of_z(z_row),
                                           pba->normal_info,
                                           pba->inter_normal,
                                           &last_index_back,
                                           pvecback);
+    const double H = pvecback[background_module_->index_bg_H_];
 
-    dz = (preio->reionization_table[i * preio->re_size + preio->index_re_z] -
-          preio->reionization_table[(i - 1) * preio->re_size + preio->index_re_z]);
+    const FundamentalConstants constants = FundamentalConstantsAt(z_row);
+    const double opacity = (1. + z_row) * (1. + z_row) * n_e_ * xe_row * _sigma_ * _Mpc_over_m_ *
+                           constants.ThomsonRescale();
 
-    const FundamentalConstants constants = FundamentalConstantsAt(z);
-    double opacity = (1. + z) * (1. + z) * n_e_ *
-                     preio->reionization_table[i * preio->re_size + preio->index_re_xe] * _sigma_ *
-                     _Mpc_over_m_ * constants.ThomsonRescale();
-
-    double mu = _m_H_ /
-                (1. + (1. / _not4_ - 1.) * YHe_ +
-                 preio->reionization_table[i * preio->re_size + preio->index_re_xe] * (1. - YHe_));
+    const double mu = _m_H_ / (1. + (1. / _not4_ - 1.) * YHe_ + xe_row * (1. - YHe_));
 
     /** - --> derivative of baryon temperature */
 
-    double dTdz = 2. / (1 + z) *
-                      preio->reionization_table[i * preio->re_size + preio->index_re_Tb] -
-                  2. * mu / (_m_e_ * constants.me) * 4. * all_species_.photons().Rho(pvecback) /
-                      3. / all_species_.baryons().Rho(pvecback) * opacity *
-                      (pba->T_cmb * (1. + z) -
-                       preio->reionization_table[i * preio->re_size + preio->index_re_Tb]) /
-                      pvecback[background_module_->index_bg_H_];
+    double dTdz = 2. / (1 + z_row) * Tb_row - 2. * mu / (_m_e_ * constants.me) * 4. *
+                                                  all_species_.photons().Rho(pvecback) / 3. /
+                                                  all_species_.baryons().Rho(pvecback) * opacity *
+                                                  (pba->T_cmb * (1. + z_row) - Tb_row) / H;
 
-    double energy_rate;
-    thermodynamics_energy_injection(z, &energy_rate);
+    const double energy_rate = thermodynamics_energy_injection(z_row);
     if (energy_rate > 0.) {
-      xe = preio->reionization_table[i * preio->re_size + preio->index_re_xe];
-      const EnergyDeposition dep = energy_deposition_fractions(pth->chi_type, xe);
+      const EnergyDeposition dep = energy_deposition_fractions(pth->chi_type, xe_row);
 
-      dTdz += -2. / (3. * _k_B_) * energy_rate * dep.heat / (preco->Nnow * pow(1. + z, 3)) /
-              (1. + preco->fHe +
-               preio->reionization_table[i * preio->re_size + preio->index_re_xe]) /
-              (pvecback[background_module_->index_bg_H_] * _c_ / _Mpc_over_m_ *
-               (1. + z)); /* energy injection */
+      dTdz += -2. / (3. * _k_B_) * energy_rate * dep.heat / (preco->Nnow * pow(1. + z_row, 3)) /
+              (1. + preco->fHe + xe_row) /
+              (H * _c_ / _Mpc_over_m_ * (1. + z_row)); /* energy injection */
     }
 
     /** - --> increment baryon temperature */
 
-    preio->reionization_table[(i - 1) * preio->re_size + preio->index_re_Tb] =
-        preio->reionization_table[i * preio->re_size + preio->index_re_Tb] - dTdz * dz;
+    later_row[preio->index_re_Tb] = Tb_row - dTdz * (z_row - later_row[preio->index_re_z]);
 
     /** - --> get baryon equation of state */
 
-    preio->reionization_table[(i - 1) * preio->re_size + preio->index_re_wb] =
-        _k_B_ / (_c_ * _c_ * mu) *
-        preio->reionization_table[(i - 1) * preio->re_size + preio->index_re_Tb];
+    later_row[preio->index_re_wb] = _k_B_ / (_c_ * _c_ * mu) * later_row[preio->index_re_Tb];
 
     /** - --> get baryon adiabatic sound speed */
 
-    preio->reionization_table[(i - 1) * preio->re_size + preio->index_re_cb2] =
-        preio->reionization_table[(i - 1) * preio->re_size + preio->index_re_wb] *
-        (1. + (1 + z) / 3. * dTdz /
-                  preio->reionization_table[(i - 1) * preio->re_size + preio->index_re_Tb]);
+    later_row[preio->index_re_cb2] = later_row[preio->index_re_wb] *
+                                     (1. + (1 + z_row) / 3. * dTdz / later_row[preio->index_re_Tb]);
   }
 
   /** - --> spline \f$ d \tau / dz \f$ with respect to z in view of integrating for optical depth */
@@ -2679,27 +2333,21 @@ void ThermodynamicsModule::thermodynamics_reionization_sample(recombination* pre
                                        &(preio->reionization_optical_depth));
 }
 
-/**
- * Integrate thermodynamics with your favorite recombination code.
- */
-
 /* BBN is taken to happen at 0.1 MeV. */
 double ThermodynamicsModule::RedshiftOfBbn() const {
   return 0.1e6 * _eV_ / (_k_B_ * pba->T_cmb) - 1.0;
 }
 
 FundamentalConstants ThermodynamicsModule::FundamentalConstantsAt(double z) const {
-  switch (pth->varconst_dep) {
-    case varconst_none:
-      break;
-    case varconst_instant:
-      if (z > pth->varconst_transition_redshift) {
-        return {pth->varconst_alpha, pth->varconst_me};
-      }
-      break;
+  if (pth->varconst_dep == varconst_instant && z > pth->varconst_transition_redshift) {
+    return {pth->varconst_alpha, pth->varconst_me};
   }
   return {};
 }
+
+/**
+ * Integrate thermodynamics with your favorite recombination code.
+ */
 
 void ThermodynamicsModule::thermodynamics_recombination(recombination* preco, double* pvecback) {
   /* Both recombination codes go through the same integration: they differ only
@@ -2806,23 +2454,19 @@ double ThermodynamicsModule::thermodynamics_recfast_helium_second_saha_xe(
 
 void ThermodynamicsModule::thermodynamics_recfast_store_row(
     recombination* preco, int sample_index, double z, double xe, double Tb, double dTbdz) const {
-  const int table_index = preco->rt_size - sample_index - 1;
+  double* row = &preco->recombination_table[(preco->rt_size - sample_index - 1) * preco->re_size];
 
-  preco->recombination_table[table_index * preco->re_size + preco->index_re_z]  = z;
-  preco->recombination_table[table_index * preco->re_size + preco->index_re_xe] = xe;
-  preco->recombination_table[table_index * preco->re_size + preco->index_re_Tb] = Tb;
+  row[preco->index_re_z]  = z;
+  row[preco->index_re_xe] = xe;
+  row[preco->index_re_Tb] = Tb;
 
-  preco->recombination_table[table_index * preco->re_size + preco->index_re_wb] =
-      _k_B_ / (_c_ * _c_ * _m_H_) *
-      (1. + (1. / _not4_ - 1.) * preco->YHe + xe * (1. - preco->YHe)) * Tb;
+  row[preco->index_re_wb] = _k_B_ / (_c_ * _c_ * _m_H_) *
+                            (1. + (1. / _not4_ - 1.) * preco->YHe + xe * (1. - preco->YHe)) * Tb;
 
-  preco->recombination_table[table_index * preco->re_size + preco->index_re_cb2] =
-      preco->recombination_table[table_index * preco->re_size + preco->index_re_wb] *
-      (1. + (1. + z) * dTbdz / Tb / 3.);
+  row[preco->index_re_cb2] = row[preco->index_re_wb] * (1. + (1. + z) * dTbdz / Tb / 3.);
 
-  preco->recombination_table[table_index * preco->re_size + preco->index_re_dkappadtau] =
-      (1. + z) * (1. + z) * preco->Nnow * xe * _sigma_ * _Mpc_over_m_ *
-      FundamentalConstantsAt(z).ThomsonRescale();
+  row[preco->index_re_dkappadtau] = (1. + z) * (1. + z) * preco->Nnow * xe * _sigma_ *
+                                    _Mpc_over_m_ * FundamentalConstantsAt(z).ThomsonRescale();
 }
 
 std::array<BaryonClumpingZone, 3> BaryonClumpingZones(double b,
@@ -2949,15 +2593,6 @@ void ThermodynamicsModule::thermodynamics_recombination_integrate(recombination*
                                                                   double density_factor) {
   /** Summary: */
 
-  /** - define local variables */
-
-  /* vector of variables to be integrated: x_H, x_He, Tmat */
-  double y[3];
-  double dy[3];
-
-  /* contains all fixed parameters which should be passed to thermodynamics_recombination_derivs */
-  thermodynamics_parameters_and_workspace tpaw{};
-
   /** - allocate memory for thermodynamics interpolation tables (size known in advance) */
   preco->rt_size = ppr->recfast_Nz0;
   preco->recombination_table.resize(preco->re_size * preco->rt_size);
@@ -2965,7 +2600,7 @@ void ThermodynamicsModule::thermodynamics_recombination_integrate(recombination*
   /** - read a few precision/cosmological parameters */
 
   /* Nz */
-  int Nz = ppr->recfast_Nz0;
+  const int Nz = ppr->recfast_Nz0;
 
   /* preco->H0 is H0 in inverse seconds (while pba->H0 is [H0/c] in inverse Mpcs) */
   preco->H0 = pba->H0 * _c_ / _Mpc_over_m_;
@@ -2980,7 +2615,7 @@ void ThermodynamicsModule::thermodynamics_recombination_integrate(recombination*
   preco->Tnow = pba->T_cmb;
 
   /* z_initial */
-  double zinitial = ppr->recfast_z_initial;
+  const double zinitial = ppr->recfast_z_initial;
 
   /* RECFAST's analytic helium phases start at hard-coded redshifts, which move with
      the ionization energies under varying constants, as in class_public. The hydrogen
@@ -3006,7 +2641,6 @@ void ThermodynamicsModule::thermodynamics_recombination_integrate(recombination*
              "RECFAST error: unknown He fudging scheme");
 
   /* related quantities */
-  double z    = zinitial;
   double mu_H = 1. / (1. - preco->YHe);
   //mu_T = _not4_ /(_not4_ - (_not4_-1.)*preco->YHe); /* recfast 1.4*/
   preco->fHe   = preco->YHe / (_not4_ * (1. - preco->YHe)); /* recfast 1.4 */
@@ -3015,7 +2649,6 @@ void ThermodynamicsModule::thermodynamics_recombination_integrate(recombination*
   preco->Nnow *= density_factor; /* n_e_ stays the mean */
 
   /* quantities related to constants defined in thermodynamics.h */
-  //n = preco->Nnow * pow((1.+z),3);
   double Lalpha    = 1. / _L_H_alpha_;
   double Lalpha_He = 1. / _L_He_2p_;
   double DeltaB    = _h_P_ * _c_ * (_L_H_ion_ - _L_H_alpha_);
@@ -3035,7 +2668,9 @@ void ThermodynamicsModule::thermodynamics_recombination_integrate(recombination*
 
   preco->Bfact = _h_P_ * _c_ * (_L_He_2p_ - _L_He_2s_) / _k_B_;
 
-  /** - define the fields of the 'thermodynamics parameter and workspace' structure */
+  /** - define the fields of the 'thermodynamics parameter and workspace' structure, which contains
+      all fixed parameters to be passed to thermodynamics_recombination_derivs */
+  thermodynamics_parameters_and_workspace tpaw{};
   tpaw.preco    = preco;
   tpaw.pvecback = pvecback;
 
@@ -3079,10 +2714,9 @@ void ThermodynamicsModule::thermodynamics_recombination_integrate(recombination*
              "increase zinitial, otherwise should get initial conditions from recfast's get_init "
              "routine (less precise anyway)");
 
-  y[0] = 1.;
-  y[1] = 1.;
-  double x0;
-  y[2] = preco->Tnow * (1. + z);
+  /* vector of variables to be integrated: x_H, x_He, Tmat */
+  double y[3] = {1., 1., preco->Tnow * (1. + zinitial)};
+  double dy[3];
 
   auto sample_z = [zinitial, Nz](int index_z) {
     return zinitial * static_cast<double>(Nz - index_z - 1) / static_cast<double>(Nz);
@@ -3096,17 +2730,18 @@ void ThermodynamicsModule::thermodynamics_recombination_integrate(recombination*
     return index_z;
   };
 
-  auto recfast_analytic_second_helium_xe = [&](double z_analytic) {
-    const double x0_analytic = thermodynamics_recfast_helium_second_saha_xe(preco, z_analytic);
+  /* smooth step of x_e across the transition at z_phase, of half-width delta_z */
+  auto smoothed = [](double z, double z_phase, double delta_z, double xe_before, double xe_after) {
+    const double s      = (z_phase - z) / delta_z;
+    const double weight = f1(s);
+    return weight * xe_after + (1. - weight) * xe_before;
+  };
 
-    if (z_analytic > z_He_3 - ppr->recfast_delta_z_He_3) {
-      const double x0_previous = 1. + preco->fHe;
-      const double s           = (z_He_3 - z_analytic) / ppr->recfast_delta_z_He_3;
-      const double weight      = f1(s);
-      return weight * x0_analytic + (1. - weight) * x0_previous;
-    }
-
-    return x0_analytic;
+  auto recfast_analytic_second_helium_xe = [&](double z) {
+    const double xe = thermodynamics_recfast_helium_second_saha_xe(preco, z);
+    return (z > z_He_3 - ppr->recfast_delta_z_He_3)
+               ? smoothed(z, z_He_3, ppr->recfast_delta_z_He_3, 1. + preco->fHe, xe)
+               : xe;
   };
 
   /* the redshift between 0 and z_high above which the fraction exceeds its trigger */
@@ -3132,8 +2767,7 @@ void ThermodynamicsModule::thermodynamics_recombination_integrate(recombination*
 
   std::vector<double> minus_z_sampling(Nz);
   for (int i = 0; i < Nz; i++) {
-    const double zend   = sample_z(i);
-    minus_z_sampling[i] = -zend;
+    minus_z_sampling[i] = -sample_z(i);
   }
 
   std::vector<int> used_in_output_full(_RECFAST_INTEG_SIZE_, 1);
@@ -3168,14 +2802,8 @@ void ThermodynamicsModule::thermodynamics_recombination_integrate(recombination*
 
   int i = 0;
   for (; (i < Nz) && (sample_z(i) > z_helium_ode_start); i++) {
-    z = sample_z(i);
-
-    double x_H0        = 1.;
-    double x_He0       = 1.;
-    double x0_previous = 0.;
-    double x0_new      = 0.;
-    double s           = 0.;
-    double weight      = 0.;
+    const double z = sample_z(i);
+    double x0;
 
     /** - --> first approximation: H and Helium fully ionized */
 
@@ -3186,46 +2814,31 @@ void ThermodynamicsModule::thermodynamics_recombination_integrate(recombination*
     /** - --> second approximation: first Helium recombination (analytic approximation) */
 
     else if (z > z_He_2 + ppr->recfast_delta_z_He_2) {
+      x0 = thermodynamics_recfast_helium_first_saha_xe(preco, z);
       if (z > z_He_1 - ppr->recfast_delta_z_He_1) {
-        x0_previous = 1. + 2. * preco->fHe;
-        x0_new      = thermodynamics_recfast_helium_first_saha_xe(preco, z);
-        s           = (z_He_1 - z) / ppr->recfast_delta_z_He_1;
-        weight      = f1(s);
-        x0          = weight * x0_new + (1. - weight) * x0_previous;
-      }
-      else {
-        x0 = thermodynamics_recfast_helium_first_saha_xe(preco, z);
+        x0 = smoothed(z, z_He_1, ppr->recfast_delta_z_He_1, 1. + 2. * preco->fHe, x0);
       }
     }
 
     /** - --> third approximation: first Helium recombination completed */
 
     else if (z > z_He_3 + ppr->recfast_delta_z_He_3) {
+      x0 = 1. + preco->fHe;
       if (z > z_He_2 - ppr->recfast_delta_z_He_2) {
-        x0_previous = thermodynamics_recfast_helium_first_saha_xe(preco, z);
-        x0_new      = 1. + preco->fHe;
-        s           = (z_He_2 - z) / ppr->recfast_delta_z_He_2;
-        weight      = f1(s);
-        x0          = weight * x0_new + (1. - weight) * x0_previous;
-      }
-      else {
-        x0 = 1. + preco->fHe;
+        const double x0_previous = thermodynamics_recfast_helium_first_saha_xe(preco, z);
+        x0                       = smoothed(z, z_He_2, ppr->recfast_delta_z_He_2, x0_previous, x0);
       }
     }
 
     /** - --> fourth approximation: second Helium recombination starts (analytic approximation) */
 
-    else if (y[1] > ppr->recfast_x_He0_trigger) {
-      x0    = recfast_analytic_second_helium_xe(z);
-      x_He0 = (x0 - 1.) / preco->fHe;
-    }
-
     else {
-      class_stop("RECFAST analytic sampling crossed the Helium ODE boundary unexpectedly");
+      class_test(!(y[1] > ppr->recfast_x_He0_trigger),
+                 "RECFAST analytic sampling crossed the Helium ODE boundary unexpectedly");
+      x0   = recfast_analytic_second_helium_xe(z);
+      y[1] = (x0 - 1.) / preco->fHe;
     }
 
-    y[0] = x_H0;
-    y[1] = x_He0;
     y[2] = preco->Tnow * (1. + z);
 
     thermodynamics_recombination_derivs(z, y, dy, &tpaw);
@@ -3339,18 +2952,14 @@ void ThermodynamicsModule::thermodynamics_recombination_derivs(
   double n    = preco->Nnow * (1. + z) * (1. + z) * (1. + z);
   double Trad = preco->Tnow * (1. + z);
 
-  double tau;
-  background_module_->background_tau_of_z(z, &tau);
-
   int last_index_back;
-  background_module_->background_at_tau(tau,
+  background_module_->background_at_tau(background_module_->background_tau_of_z(z),
                                         pba->short_info,
                                         pba->inter_normal,
                                         &last_index_back,
                                         pvecback);
 
-  double energy_rate;
-  thermodynamics_energy_injection(z, &energy_rate);
+  const double energy_rate = thermodynamics_energy_injection(z);
 
   /* Fractions of that rate reaching each deposition channel. Skipped entirely
      when nothing is being injected -- the default -- so the usual path does not
@@ -3396,8 +3005,7 @@ void ThermodynamicsModule::thermodynamics_recombination_derivs(
 
 /**
  * This routine merges the two tables 'recombination_table' and
- * 'reionization_table' inside the table 'thermodynamics_table', and
- * frees the temporary structures 'recombination' and 'reionization'.
+ * 'reionization_table' inside the table 'thermodynamics_table'.
  *
  * @param preco Input: pointer to filled recombination structure
  * @param preio Input: pointer to reionization structure
@@ -3406,11 +3014,6 @@ void ThermodynamicsModule::thermodynamics_recombination_derivs(
 void ThermodynamicsModule::thermodynamics_merge_reco_and_reio(recombination* preco,
                                                               reionization* preio) {
   /** Summary: */
-
-  /** - define local variables */
-
-  int index_th;
-  int index_re;
 
   /** - first, a little check that the two tables match each other and can be merged */
 
@@ -3440,34 +3043,31 @@ void ThermodynamicsModule::thermodynamics_merge_reco_and_reio(recombination* pre
 
   /** - fill these arrays */
 
-  for (int i = 0; i < preio->rt_size; i++) {
-    z_table_[i] = preio->reionization_table[i * preio->re_size + preio->index_re_z];
-    thermodynamics_table_[i * th_size_ + index_th_xe_] =
-        preio->reionization_table[i * preio->re_size + preio->index_re_xe];
-    thermodynamics_table_[i * th_size_ + index_th_dkappa_] =
-        preio->reionization_table[i * preio->re_size + preio->index_re_dkappadtau];
-    thermodynamics_table_[i * th_size_ + index_th_Tb_] =
-        preio->reionization_table[i * preio->re_size + preio->index_re_Tb];
-    thermodynamics_table_[i * th_size_ + index_th_wb_] =
-        preio->reionization_table[i * preio->re_size + preio->index_re_wb];
-    thermodynamics_table_[i * th_size_ + index_th_cb2_] =
-        preio->reionization_table[i * preio->re_size + preio->index_re_cb2];
-  }
-  for (int i = 0; i < ppr->recfast_Nz0 - preio->index_reco_when_reio_start - 1; i++) {
-    index_th           = i + preio->rt_size;
-    index_re           = i + preio->index_reco_when_reio_start + 1;
-    z_table_[index_th] = preco->recombination_table[index_re * preco->re_size + preco->index_re_z];
-    thermodynamics_table_[index_th * th_size_ + index_th_xe_] =
-        preco->recombination_table[index_re * preco->re_size + preco->index_re_xe];
-    thermodynamics_table_[index_th * th_size_ + index_th_dkappa_] =
-        preco->recombination_table[index_re * preco->re_size + preco->index_re_dkappadtau];
-    thermodynamics_table_[index_th * th_size_ + index_th_Tb_] =
-        preco->recombination_table[index_re * preco->re_size + preco->index_re_Tb];
-    thermodynamics_table_[index_th * th_size_ + index_th_wb_] =
-        preco->recombination_table[index_re * preco->re_size + preco->index_re_wb];
-    thermodynamics_table_[index_th * th_size_ + index_th_cb2_] =
-        preco->recombination_table[index_re * preco->re_size + preco->index_re_cb2];
-  }
+  /* takes the first n_rows lines of a table from first_row on, as lines index_th on */
+  auto copy_rows = [&](const auto& re,
+                       const std::vector<double>& table,
+                       int first_row,
+                       int n_rows,
+                       int index_th) {
+    for (int i = 0; i < n_rows; i++) {
+      const double* from     = &table[(first_row + i) * re.re_size];
+      double* to             = &thermodynamics_table_[(index_th + i) * th_size_];
+      z_table_[index_th + i] = from[re.index_re_z];
+      to[index_th_xe_]       = from[re.index_re_xe];
+      to[index_th_dkappa_]   = from[re.index_re_dkappadtau];
+      to[index_th_Tb_]       = from[re.index_re_Tb];
+      to[index_th_wb_]       = from[re.index_re_wb];
+      to[index_th_cb2_]      = from[re.index_re_cb2];
+    }
+  };
+  const int n_reco   = ppr->recfast_Nz0 - preio->index_reco_when_reio_start - 1;
+  const int n_solved = preio->rt_size + n_reco;
+  copy_rows(*preio, preio->reionization_table, 0, preio->rt_size, 0);
+  copy_rows(*preco,
+            preco->recombination_table,
+            preio->index_reco_when_reio_start + 1,
+            n_reco,
+            preio->rt_size);
 
   /** - add more points at larger redshift in presence of interacting
         DM. This is necessary because the value of integrated
@@ -3476,52 +3076,35 @@ void ThermodynamicsModule::thermodynamics_merge_reco_and_reio(recombination* pre
         thermodynamics_at_z() we could not obtain this. */
 
   if (idm_dr_idr_) {
+    const double x0 = thermodynamics_table_[(n_solved - 1) * th_size_ + index_th_xe_];
     for (int i = 0; i < ppr->thermo_Nz2_idm_dr + ppr->thermo_Nz1_idm_dr - 1; i++) {
-      /* with an intermediate step Delta z = (thermo_z_initial_idm_dr-recfast_z_initial)/thermo_Nz1_idm_dr/thermo_Nz1_idm_dr */
+      double z;
+      /* with an intermediate step Delta z = (thermo_z_initial_idm_dr-recfast_z_initial)/thermo_Nz1_idm_dr/thermo_Nz2_idm_dr */
       if (i < ppr->thermo_Nz2_idm_dr - 1) {
-        index_th = i + preio->rt_size + ppr->recfast_Nz0 - preio->index_reco_when_reio_start - 1;
-        z_table_[index_th] = ppr->recfast_z_initial +
-                             (static_cast<double>(i) + 1.) *
-                                 (ppr->thermo_z_initial_idm_dr - ppr->recfast_z_initial) /
-                                 static_cast<double>(ppr->thermo_Nz1_idm_dr) /
-                                 static_cast<double>(ppr->thermo_Nz2_idm_dr);
+        z = ppr->recfast_z_initial + (static_cast<double>(i) + 1.) *
+                                         (ppr->thermo_z_initial_idm_dr - ppr->recfast_z_initial) /
+                                         static_cast<double>(ppr->thermo_Nz1_idm_dr) /
+                                         static_cast<double>(ppr->thermo_Nz2_idm_dr);
       }
-      /* with a large step Delta z  = (thermo_z_initial_idm_dr-recfast_z_initial)/thermo_Nz1_idm_dr */
+      /* with a large step Delta z = (thermo_z_initial_idm_dr-recfast_z_initial)/thermo_Nz1_idm_dr */
       else {
-        index_th           = (i - ppr->thermo_Nz2_idm_dr + 1) + preio->rt_size + ppr->recfast_Nz0 -
-                             preio->index_reco_when_reio_start - 1 + ppr->thermo_Nz2_idm_dr - 1;
-        z_table_[index_th] = ppr->recfast_z_initial +
-                             (static_cast<double>(i - ppr->thermo_Nz2_idm_dr + 1) + 1.) *
-                                 (ppr->thermo_z_initial_idm_dr - ppr->recfast_z_initial) /
-                                 static_cast<double>(ppr->thermo_Nz1_idm_dr);
+        z = ppr->recfast_z_initial + (static_cast<double>(i - ppr->thermo_Nz2_idm_dr + 1) + 1.) *
+                                         (ppr->thermo_z_initial_idm_dr - ppr->recfast_z_initial) /
+                                         static_cast<double>(ppr->thermo_Nz1_idm_dr);
       }
+      z_table_[n_solved + i] = z;
+
       /* same extrapolation formulas as in thermodynamics_at_z() */
-      double x0 = thermodynamics_table_[(preio->rt_size + ppr->recfast_Nz0 -
-                                         preio->index_reco_when_reio_start - 2) *
-                                            th_size_ +
-                                        index_th_xe_];
-      thermodynamics_table_[index_th * th_size_ + index_th_xe_] = x0;
-      thermodynamics_table_[index_th * th_size_ + index_th_dkappa_] =
-          (1. + z_table_[index_th]) * (1. + z_table_[index_th]) * n_e_ * x0 * _sigma_ *
-          _Mpc_over_m_ * FundamentalConstantsAt(z_table_[index_th]).ThomsonRescale();
-      thermodynamics_table_[index_th * th_size_ + index_th_Tb_] = pba->T_cmb *
-                                                                  (1. + z_table_[index_th]);
-      thermodynamics_table_[index_th * th_size_ + index_th_wb_] =
-          _k_B_ / (_c_ * _c_ * _m_H_) * (1. + (1. / _not4_ - 1.) * YHe_ + x0 * (1. - YHe_)) *
-          pba->T_cmb * (1. + z_table_[index_th]);
-      thermodynamics_table_[index_th * th_size_ + index_th_cb2_] =
-          thermodynamics_table_[index_th * th_size_ + index_th_wb_] * 4. / 3.;
+      double* row           = &thermodynamics_table_[(n_solved + i) * th_size_];
+      row[index_th_xe_]     = x0;
+      row[index_th_dkappa_] = (1. + z) * (1. + z) * n_e_ * x0 * _sigma_ * _Mpc_over_m_ *
+                              FundamentalConstantsAt(z).ThomsonRescale();
+      row[index_th_Tb_]     = pba->T_cmb * (1. + z);
+      row[index_th_wb_]     = _k_B_ / (_c_ * _c_ * _m_H_) *
+                              (1. + (1. / _not4_ - 1.) * YHe_ + x0 * (1. - YHe_)) * pba->T_cmb *
+                              (1. + z);
+      row[index_th_cb2_]    = row[index_th_wb_] * 4. / 3.;
     }
-  }
-
-  /** - release the temporary recombination/reionization tables */
-
-  preco->recombination_table.clear();
-  preco->recombination_table.shrink_to_fit();
-
-  if (pth->reio_parametrization != reio_none) {
-    preio->reionization_table.clear();
-    preio->reionization_table.shrink_to_fit();
   }
 }
 
@@ -3536,11 +3119,9 @@ OutputTable ThermodynamicsModule::GetOutputTable() const {
   for (int index_z = 0; index_z < tt_size_; index_z++) {
     const double* pvecthermo = thermodynamics_table_.data() + index_z * th_size_;
     const double z           = z_table_[index_z];
-    double tau               = 0.;
-    background_module_->background_tau_of_z(z, &tau);
 
     table.Set("z", z);
-    table.Set("conf. time [Mpc]", tau);
+    table.Set("conf. time [Mpc]", background_module_->background_tau_of_z(z));
     table.Set("x_e", pvecthermo[index_th_xe_]);
     table.Set("kappa' [Mpc^-1]", pvecthermo[index_th_dkappa_]);
     table.Set("exp(-kappa)", pvecthermo[index_th_exp_m_kappa_]);
@@ -3721,9 +3302,4 @@ std::vector<double> ThermodynamicsModule::GetThermodynamicsAtZ(double z) const {
   int last_index = 0;
   thermodynamics_at_z(z, inter_normal_, &last_index, pvecback.data(), pvecthermo.data());
   return pvecthermo;
-}
-
-void ThermodynamicsModule::thermodynamics_tanh(
-    double x, double center, double before, double after, double width, double* result) {
-  *result = before + (after - before) * (tanh((x - center) / width) + 1.) / 2.;
 }

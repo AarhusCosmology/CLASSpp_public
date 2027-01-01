@@ -157,7 +157,12 @@ class DecayNetwork {
 
   /** Comoving energy a^4 rho of the sector (dimensionless) and its expansion source
    *  d(a^4 rho)/dln a; rho in MeV^4. */
-  void SectorEnergy(double a, const double* y, double& rho, double& Ec, double& dEc) const;
+  struct Sector {
+    double rho;
+    double Ec;
+    double dEc;
+  };
+  Sector SectorEnergy(double a, const double* y) const;
 
   /** The T_nu at which the plasma reaches T_gamma (<= T_start): the plasma's entropy
    *  a^3 s(T_gamma) is conserved, so T_nu = T_start (s(T_gamma)/s(T_start))^{1/3}

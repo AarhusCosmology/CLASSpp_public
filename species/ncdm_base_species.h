@@ -138,8 +138,15 @@ class NCDMBaseSpecies : public BaseSpecies {
   double GetRescalingFactor(const double* lnf_array) const;
 
   // Called from NCDMSpecies/DNCDMSpecies background methods
-  void ComputeMomenta(
-      double z, double* n, double* rho, double* p, double* drho_dM, double* pseudo_p) const;
+  /** Number density, density, pressure, d rho/dM and pseudo-pressure, from the background grid */
+  struct Momenta {
+    double n        = 0.;
+    double rho      = 0.;
+    double p        = 0.;
+    double drho_dM  = 0.;
+    double pseudo_p = 0.;
+  };
+  Momenta ComputeMomenta(double z) const;
 
   /** From the momentum quadrature: a relic still relativistic at a is not matter. */
   double BackgroundDensityOverH0Sq(double a, double H0) const override;
@@ -228,7 +235,7 @@ class NCDMBaseSpecies : public BaseSpecies {
                                    const precision* ppr,
                                    int& index_pt,
                                    const perturb_workspace* ppw,
-                                   int gauge) override;
+                                   possible_gauges gauge) override;
 
   // ── Layout-based tensor register (shared by NCDM and DNCDM) ──────────────
   void RegisterTensorPerturbationIndices(BaseSpecies::PerturbLayout& base,
@@ -236,7 +243,7 @@ class NCDMBaseSpecies : public BaseSpecies {
                                          const precision* ppr,
                                          int& index_pt,
                                          const perturb_workspace* ppw,
-                                         int gauge) override;
+                                         possible_gauges gauge) override;
 
   // ── Layout-based tensor Boltzmann hierarchy ───────────────────────────────
   /** Tensor-mode Boltzmann hierarchy for NCDM species. */
@@ -268,7 +275,7 @@ class NCDMBaseSpecies : public BaseSpecies {
                                          const precision* ppr,
                                          int& index_pt,
                                          const perturb_workspace* ppw,
-                                         int gauge) override;
+                                         possible_gauges gauge) override;
   /** The massless vector hierarchy (2.35 of 1305.3261, m = 1) at speed q/epsilon. */
   void PerturbVectorDerivs(const BaseSpecies::PerturbLayout& base,
                            double tau,
@@ -425,8 +432,7 @@ class NCDMBaseSpecies : public BaseSpecies {
 
   struct DistributionParams {
     const NCDMBaseSpecies* sp = nullptr;
-    // For file-based PSD interpolation:
-    int tablesize = 0;
+    // For file-based PSD interpolation; empty without a file:
     std::vector<double> q, f0, d2f0;
     int last_index = 0;
   };
@@ -435,15 +441,9 @@ class NCDMBaseSpecies : public BaseSpecies {
                                 const std::string& instance_name,
                                 const NcdmSettings& settings);
 
-  void ComputeMomentaMass(double M,
-                          double z,
-                          double* n,
-                          double* rho,
-                          double* p,
-                          double* drho_dM,
-                          double* pseudo_p) const;
+  Momenta ComputeMomentaMass(double M, double z) const;
 
-  static void DistributionFunction(DistributionParams* p, double q, double* f0);
+  static double DistributionFunction(DistributionParams& p, double q);
   static double TableDecay(const DistributionParams& p);
   static std::vector<double> TableKnots(const DistributionParams& p);
 

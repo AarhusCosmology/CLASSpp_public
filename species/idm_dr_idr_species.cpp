@@ -267,11 +267,12 @@ std::vector<double> ReadCoefficients(const FileContent& fc,
   if (!values) {
     values = fc.get<std::vector<double>>(alias);
   }
-  std::vector<double> defaults(n, 1.5);
-  if (!values) {
-    return defaults;
+  if (values) {
+    values->resize(n, values->back());
   }
-  values->resize(n, values->back());
+  else {
+    values.emplace(n, 1.5); /* n = 0 for a fluid with l_max_idr = 1 */
+  }
   return *values;
 }
 
@@ -286,111 +287,108 @@ std::vector<Named> IDM_DR_IDR_Species::CreateAll(const SpeciesBuildContext& ctx)
   }
   const double omega0_idm_dr = ctx.omega_budget->idm_dr.value_or(0.);
   const double omega0_idr    = ctx.omega_budget->idr.value_or(0.);
-  if (omega0_idm_dr != 0. || omega0_idr != 0.) {
-    // Re-homed from the monolith idm/idr parse block: an IDM_DR component
-    // without any IDR density is unphysical (the interaction needs a partner).
-    class_test(omega0_idm_dr > 0. && omega0_idr == 0.,
-               "You have requested interacting DM with DR, this requires a non-zero density of "
-               "interacting DR. Please set either N_idr or xi_idr");
-
-    const double T_idr_local = (ctx.coupled_inputs && ctx.coupled_inputs->T_idr)
-                                   ? *ctx.coupled_inputs->T_idr
-                                   : 0.;
-
-    const int l_max_idr_local = ctx.ppr->l_max_idr;
-
-    // ── Authoritative parse for IDM/IDR interaction parameters.  This is the
-    //    sole site that reads a_idm_dr/nindex_idm_dr/m_idm (onto the IDM_DR
-    //    child) and b_idr/idr_nature/alpha_idm_dr/beta_idr (onto the IDR
-    //    child).  Thermodynamics and perturbation modules consume these values
-    //    via the species' typed accessors. ──
-    const int input_verbose = ctx.pfc->get_or("input_verbose", 0);
-    const double h2         = ctx.pba->h * ctx.pba->h;
-
-    // a_idm_dr / a_dark / Gamma_0_nadm — at most one may be set.
-    const auto a_param = ctx.pfc->get<double>("a_idm_dr");
-    const auto a_dark  = ctx.pfc->get<double>("a_dark");
-    const auto gamma0  = ctx.pfc->get<double>("Gamma_0_nadm");
-    class_test_severe((int) a_param.has_value() + (int) a_dark.has_value() +
-                              (int) gamma0.has_value() >=
-                          2,
-                      "In input file, you can only enter one of a_idm_dr, a_dark or Gamma_0_nadm, "
-                      "choose one");
-    const double a_to_gamma = (4. / 3.) * (h2 * omega0_idr);
-    double a_idm_dr         = 0.;
-    if (a_param || a_dark) {
-      a_idm_dr = a_param ? *a_param : *a_dark;
-      if (input_verbose > 1) {
-        printf(
-            "You passed a_idm_dr = a_dark = %e, this is equivalent to Gamma_0_nadm = %e in the "
-            "NADM notation. \n",
-            a_idm_dr,
-            a_idm_dr * a_to_gamma);
-      }
-    }
-    else if (gamma0) {
-      a_idm_dr = *gamma0 * (3. / 4.) / (h2 * omega0_idr);
-      if (input_verbose > 1) {
-        printf(
-            "You passed Gamma_0_nadm = %e, this is equivalent to a_idm_dr = a_dark = %e in the "
-            "ETHOS notation. \n",
-            *gamma0,
-            a_idm_dr);
-      }
-    }
-
-    double nindex_idm_dr = 4.;                  // thermo struct default
-    int idr_nature       = idr_free_streaming;  // perturbs struct default (== 0)
-    if (gamma0) {
-      // If the user passed Gamma_0_nadm, assume they want nadm parameterisation.
-      nindex_idm_dr = 0.;
-      idr_nature    = idr_fluid;
-      if (input_verbose > 1) {
-        printf("NADM requested. Defaulting on nindex_idm_dr = %e and idr_nature = fluid \n",
-               nindex_idm_dr);
-      }
-    }
-    else {
-      nindex_idm_dr = ReadOneOf(*ctx.pfc, "nindex_dark", "nindex_idm_dr", nindex_idm_dr);
-
-      if (auto nature_opt = ctx.pfc->get<std::string>("idr_nature")) {
-        const std::string& nature = *nature_opt;
-        if (nature.contains("free_streaming") || nature.contains("Free_Streaming") ||
-            nature.contains("Free_streaming") || nature.contains("FREE_STREAMING")) {
-          idr_nature = idr_free_streaming;
-        }
-        if (nature.contains("fluid") || nature.contains("Fluid") || nature.contains("FLUID")) {
-          idr_nature = idr_fluid;
-        }
-      }
-    }
-
-    const double m_idm = ReadOneOf(*ctx.pfc, "m_idm", "m_dm", 1.e11);
-    const double b_idr = ReadOneOf(*ctx.pfc, "b_dark", "b_idr", 0.);
-
-    // Number of l>=2 angular coefficients (one per multipole l = 2..l_max_idr).
-    // Clamp at 0: l_max_idr <= 1 means no such multipoles, so the coefficient
-    // arrays are empty (guards the (l_max_idr - 1) int->size_t underflow).
-    const int n_idr_coeff = (ctx.ppr->l_max_idr > 1) ? ctx.ppr->l_max_idr - 1 : 0;
-
-    std::vector<double> alpha_idm_dr =
-        ReadCoefficients(*ctx.pfc, "alpha_idm_dr", "alpha_dark", n_idr_coeff);
-    std::vector<double> beta_idr = ReadCoefficients(*ctx.pfc, "beta_idr", "beta_dark", n_idr_coeff);
-
-    result.push_back({"IDM_DR_IDR",
-                      std::make_unique<IDM_DR_IDR_Species>(*ctx.pba,
-                                                           omega0_idm_dr,
-                                                           omega0_idr,
-                                                           T_idr_local,
-                                                           l_max_idr_local,
-                                                           a_idm_dr,
-                                                           nindex_idm_dr,
-                                                           m_idm,
-                                                           b_idr,
-                                                           idr_nature,
-                                                           std::move(alpha_idm_dr),
-                                                           std::move(beta_idr))});
+  if (omega0_idm_dr == 0. && omega0_idr == 0.) {
+    return result;
   }
+  // Re-homed from the monolith idm/idr parse block: an IDM_DR component
+  // without any IDR density is unphysical (the interaction needs a partner).
+  class_test(omega0_idm_dr > 0. && omega0_idr == 0.,
+             "You have requested interacting DM with DR, this requires a non-zero density of "
+             "interacting DR. Please set either N_idr or xi_idr");
+
+  const double T_idr = ctx.coupled_inputs ? ctx.coupled_inputs->T_idr.value_or(0.) : 0.;
+
+  // ── Authoritative parse for IDM/IDR interaction parameters.  This is the
+  //    sole site that reads a_idm_dr/nindex_idm_dr/m_idm (onto the IDM_DR
+  //    child) and b_idr/idr_nature/alpha_idm_dr/beta_idr (onto the IDR
+  //    child).  Thermodynamics and perturbation modules consume these values
+  //    via the species' typed accessors. ──
+  const int input_verbose = ctx.pfc->get_or("input_verbose", 0);
+  const double h2         = ctx.pba->h * ctx.pba->h;
+
+  // a_idm_dr / a_dark / Gamma_0_nadm — at most one may be set.
+  const auto a_param = ctx.pfc->get<double>("a_idm_dr");
+  const auto a_dark  = ctx.pfc->get<double>("a_dark");
+  const auto gamma0  = ctx.pfc->get<double>("Gamma_0_nadm");
+  class_test_severe(n_present(a_param, a_dark, gamma0) > 1,
+                    "In input file, you can only enter one of a_idm_dr, a_dark or Gamma_0_nadm, "
+                    "choose one");
+  const double a_to_gamma = (4. / 3.) * (h2 * omega0_idr);
+  double a_idm_dr         = 0.;
+  if (a_param || a_dark) {
+    a_idm_dr = a_param.value_or(a_dark.value_or(0.));
+    if (input_verbose > 1) {
+      printf(
+          "You passed a_idm_dr = a_dark = %e, this is equivalent to Gamma_0_nadm = %e in the "
+          "NADM notation. \n",
+          a_idm_dr,
+          a_idm_dr * a_to_gamma);
+    }
+  }
+  else if (gamma0) {
+    a_idm_dr = *gamma0 * (3. / 4.) / (h2 * omega0_idr);
+    if (input_verbose > 1) {
+      printf(
+          "You passed Gamma_0_nadm = %e, this is equivalent to a_idm_dr = a_dark = %e in the "
+          "ETHOS notation. \n",
+          *gamma0,
+          a_idm_dr);
+    }
+  }
+
+  double nindex_idm_dr = 4.;                  // thermo struct default
+  int idr_nature       = idr_free_streaming;  // perturbs struct default (== 0)
+  if (gamma0) {
+    // If the user passed Gamma_0_nadm, assume they want nadm parameterisation.
+    nindex_idm_dr = 0.;
+    idr_nature    = idr_fluid;
+    if (input_verbose > 1) {
+      printf("NADM requested. Defaulting on nindex_idm_dr = %e and idr_nature = fluid \n",
+             nindex_idm_dr);
+    }
+  }
+  else {
+    nindex_idm_dr = ReadOneOf(*ctx.pfc, "nindex_dark", "nindex_idm_dr", nindex_idm_dr);
+
+    if (auto nature_opt = ctx.pfc->get<std::string>("idr_nature")) {
+      const std::string& nature = *nature_opt;
+      if (contains_any(nature,
+                       {"free_streaming", "Free_Streaming", "Free_streaming", "FREE_STREAMING"})) {
+        idr_nature = idr_free_streaming;
+      }
+      if (contains_any(nature, {"fluid", "Fluid", "FLUID"})) {
+        idr_nature = idr_fluid;
+      }
+    }
+  }
+
+  const double m_idm = ReadOneOf(*ctx.pfc, "m_idm", "m_dm", 1.e11);
+  const double b_idr = ReadOneOf(*ctx.pfc, "b_dark", "b_idr", 0.);
+
+  // Number of l>=2 angular coefficients (one per multipole l = 2..l_max_idr).
+  // Clamp at 0: l_max_idr <= 1 means no such multipoles, so the coefficient
+  // arrays are empty (guards the (l_max_idr - 1) int->size_t underflow).
+  const int n_idr_coeff = std::max(ctx.ppr->l_max_idr - 1, 0);
+
+  result.push_back({"IDM_DR_IDR",
+                    std::make_unique<IDM_DR_IDR_Species>(*ctx.pba,
+                                                         omega0_idm_dr,
+                                                         omega0_idr,
+                                                         T_idr,
+                                                         ctx.ppr->l_max_idr,
+                                                         a_idm_dr,
+                                                         nindex_idm_dr,
+                                                         m_idm,
+                                                         b_idr,
+                                                         idr_nature,
+                                                         ReadCoefficients(*ctx.pfc,
+                                                                          "alpha_idm_dr",
+                                                                          "alpha_dark",
+                                                                          n_idr_coeff),
+                                                         ReadCoefficients(*ctx.pfc,
+                                                                          "beta_idr",
+                                                                          "beta_dark",
+                                                                          n_idr_coeff))});
   return result;
 }
 
@@ -408,13 +406,9 @@ void IDM_DR_IDR_Species::MarkUsedInSources(const BaseSpecies::PerturbLayout& bas
   }
   /* IDR l>=3 multipoles not needed in sources when rsa_idr is off, idr is
      free-streaming, and tca_idm_dr is off. */
-  if (ppw->approx[ppw->index_ap_rsa_idr] != static_cast<int>(rsa_idr_off)) {
-    return;
-  }
-  if (idr_->idr_nature() != idr_free_streaming) {
-    return;
-  }
-  if (ppw->approx[ppw->index_ap_tca_idm_dr] != static_cast<int>(tca_idm_dr_off)) {
+  if (ppw->approx[ppw->index_ap_rsa_idr] != static_cast<int>(rsa_idr_off) ||
+      idr_->idr_nature() != idr_free_streaming ||
+      ppw->approx[ppw->index_ap_tca_idm_dr] != static_cast<int>(tca_idm_dr_off)) {
     return;
   }
 

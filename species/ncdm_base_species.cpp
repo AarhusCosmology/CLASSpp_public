@@ -91,8 +91,7 @@ void NCDMBaseSpecies::ReadParametersByInstance(FileContent* pfc,
   l_max_input_         = input.get_l_max("l_max");
 
   // PSD file: a single-instance flag and an optional filename.
-  int use_psd_file = input.get_or("use_psd_file", 0);
-  got_file_        = (use_psd_file != 0);
+  got_file_ = (input.get_or("use_psd_file", 0) != 0);
   if (got_file_) {
     if (auto filename = input.get<std::string>("psd_filename")) {
       psd_file_ = std::move(*filename);
@@ -128,7 +127,7 @@ void NCDMBaseSpecies::ReadParametersByInstance(FileContent* pfc,
  *  the rate -dlnf0/dq. It is 0, and the distribution ends with the table, if the table is zero at
  *  its end or falls more slowly than 1/q there: a floor has no tail to continue. */
 double NCDMBaseSpecies::TableDecay(const DistributionParams& p) {
-  const int last = p.tablesize - 1;
+  const int last = static_cast<int>(p.q.size()) - 1;
   if (last < 1 || !(p.f0[last] > 0.)) {
     return 0.;
   }
@@ -140,10 +139,10 @@ double NCDMBaseSpecies::TableDecay(const DistributionParams& p) {
  *  exponential tail. Empty without a table. */
 std::vector<double> NCDMBaseSpecies::TableKnots(const DistributionParams& p) {
   std::vector<double> knots;
-  if (p.tablesize == 0) {
+  if (p.q.empty()) {
     return knots;
   }
-  knots.reserve(p.tablesize + 40);
+  knots.reserve(p.q.size() + 40);
   knots.push_back(0.);
   knots.insert(knots.end(), p.q.begin(), p.q.end());
   const double decay = TableDecay(p);
@@ -161,14 +160,13 @@ std::vector<double> NCDMBaseSpecies::TableKnots(const DistributionParams& p) {
 
 void NCDMBaseSpecies::InitQuadrature(const NcdmSettings& settings) {
   DistributionParams pbadist;
-  pbadist.sp        = this;
-  pbadist.tablesize = 0;
+  pbadist.sp = this;
 
   // If file-based PSD, read file and build spline table
   if (got_file_) {
     ReadTwoColumns(psd_file_, pbadist.q, pbadist.f0);
-    pbadist.tablesize = static_cast<int>(pbadist.q.size());
-    for (int i = 0; i < pbadist.tablesize; ++i) {
+    const int tablesize = static_cast<int>(pbadist.q.size());
+    for (int i = 0; i < tablesize; ++i) {
       class_test_severe(pbadist.q[i] < 0. || (i > 0 && !(pbadist.q[i] > pbadist.q[i - 1])),
                         "%s: the momenta in the first column must be positive and increase from "
                         "row to row, unlike q = %g in row %d",
@@ -176,9 +174,9 @@ void NCDMBaseSpecies::InitQuadrature(const NcdmSettings& settings) {
                         pbadist.q[i],
                         i + 1);
     }
-    pbadist.d2f0.resize(pbadist.tablesize);
+    pbadist.d2f0.resize(tablesize);
     array_spline_table_lines(pbadist.q.data(),
-                             pbadist.tablesize,
+                             tablesize,
                              pbadist.f0.data(),
                              1,
                              pbadist.d2f0.data(),
@@ -192,9 +190,7 @@ void NCDMBaseSpecies::InitQuadrature(const NcdmSettings& settings) {
   // their override.
   FillQuadratureParams(gb);  // NOLINT(clang-analyzer-optin.cplusplus.VirtualCall)
 
-  auto distribution_function = [&pbadist](double q, double* f0) {
-    DistributionFunction(&pbadist, q, f0);
-  };
+  auto distribution_function = [&pbadist](double q) { return DistributionFunction(pbadist, q); };
 
   normalise_drivers_ = settings.normalise_drivers;
 
@@ -242,9 +238,7 @@ void NCDMBaseSpecies::InitQuadrature(const NcdmSettings& settings) {
     w                    = std::move(rule.w);
     const double last_dq = w.back();
     for (auto [node, weight] : std::views::zip(q, w)) {
-      double f0;
-      DistributionFunction(&pbadist, node, &f0);
-      weight *= f0;
+      weight *= distribution_function(node);
     }
     return last_dq;
   };
@@ -257,9 +251,8 @@ void NCDMBaseSpecies::InitQuadrature(const NcdmSettings& settings) {
   // Compute dlnf0_dlnq_
   dlnf0_dlnq_.resize(q_.size());
   for (int index_q = 0; index_q < static_cast<int>(q_.size()); index_q++) {
-    double q = q_[index_q];
-    double f0;
-    DistributionFunction(&pbadist, q, &f0);
+    const double q  = q_[index_q];
+    const double f0 = distribution_function(q);
 
     double dq   = 1.;
     double f0m2 = 0.;
@@ -275,24 +268,17 @@ void NCDMBaseSpecies::InitQuadrature(const NcdmSettings& settings) {
         dq = exp(tolexp) * (q_[index_q + 1] - q_[index_q - 1]);
       }
 
-      DistributionFunction(&pbadist, q - 2 * dq, &f0m2);
-      DistributionFunction(&pbadist, q + 2 * dq, &f0p2);
+      f0m2 = distribution_function(q - 2 * dq);
+      f0p2 = distribution_function(q + 2 * dq);
       if (fabs((f0p2 - f0m2) / f0) > sqrt(DBL_EPSILON)) {
         break;
       }
     }
 
-    double f0m1;
-    double f0p1;
-    DistributionFunction(&pbadist, q - dq, &f0m1);
-    DistributionFunction(&pbadist, q + dq, &f0p1);
-    double df0dq = (+f0m2 - 8 * f0m1 + 8 * f0p1 - f0p2) / 12.0 / dq;
-    if (fabs(f0) == 0.) {
-      dlnf0_dlnq_[index_q] = -q;
-    }
-    else {
-      dlnf0_dlnq_[index_q] = q / f0 * df0dq;
-    }
+    const double f0m1    = distribution_function(q - dq);
+    const double f0p1    = distribution_function(q + dq);
+    const double df0dq   = (+f0m2 - 8 * f0m1 + 8 * f0p1 - f0p2) / 12.0 / dq;
+    dlnf0_dlnq_[index_q] = (f0 == 0.) ? -q : q / f0 * df0dq;
   }
   if (!dlnf0_dlnq_.empty()) {
     dlnf0_dlnq_.back() += dlnf0_dlnq_cut_;
@@ -314,113 +300,63 @@ double NCDMBaseSpecies::EvaluatePsdAnalytic(double q) const {
 // DistributionFunction
 // ─────────────────────────────────────────────────────────────────────────────
 
-void NCDMBaseSpecies::DistributionFunction(DistributionParams* p, double q, double* f0) {
-  const NCDMBaseSpecies* sp = p->sp;
-
-  if (p->tablesize > 0) {
-    int lastidx = p->tablesize - 1;
-    if (q < p->q[0]) {
-      *f0 = p->f0[0];
-    }
-    else if (q > p->q[lastidx]) {
-      const double decay = TableDecay(*p);
-      *f0                = (decay > 0.) ? p->f0[lastidx] * exp(-decay * (q - p->q[lastidx])) : 0.;
-    }
-    else {
-      array_interpolate_spline(p->q.data(),
-                               p->tablesize,
-                               p->f0.data(),
-                               p->d2f0.data(),
-                               1,
-                               q,
-                               &p->last_index,
-                               f0,
-                               1);
-    }
-  }
-  else {
+double NCDMBaseSpecies::DistributionFunction(DistributionParams& p, double q) {
+  if (p.q.empty()) {
     // From this class's own constructor this is the Fermi-Dirac distribution, as intended: a
     // subclass with another one defers InitQuadrature (DeferInit).
-    *f0 = sp->EvaluatePsdAnalytic(q);  // NOLINT(clang-analyzer-optin.cplusplus.VirtualCall)
+    return p.sp->EvaluatePsdAnalytic(q);  // NOLINT(clang-analyzer-optin.cplusplus.VirtualCall)
   }
+  if (q < p.q.front()) {
+    return p.f0.front();
+  }
+  if (q > p.q.back()) {
+    const double decay = TableDecay(p);
+    return (decay > 0.) ? p.f0.back() * exp(-decay * (q - p.q.back())) : 0.;
+  }
+  double f0;
+  array_interpolate_spline(p.q.data(),
+                           static_cast<int>(p.q.size()),
+                           p.f0.data(),
+                           p.d2f0.data(),
+                           1,
+                           q,
+                           &p.last_index,
+                           &f0,
+                           1);
+  return f0;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ComputeMomentaMass — background momenta integration at given M
 // ─────────────────────────────────────────────────────────────────────────────
 
-void NCDMBaseSpecies::ComputeMomentaMass(double M,
-                                         double z,
-                                         double* n,
-                                         double* rho,
-                                         double* p,
-                                         double* drho_dM,
-                                         double* pseudo_p) const {
-  double factor2     = factor_ * pow(1 + z, 4);
-  const double* qvec = q_bg_.data();
-  const double* wvec = w_bg_.data();
-  int qsize          = static_cast<int>(q_bg_.size());
-
-  if (n != nullptr) {
-    *n = 0.;
-  }
-  if (rho != nullptr) {
-    *rho = 0.;
-  }
-  if (p != nullptr) {
-    *p = 0.;
-  }
-  if (drho_dM != nullptr) {
-    *drho_dM = 0.;
-  }
-  if (pseudo_p != nullptr) {
-    *pseudo_p = 0.;
+NCDMBaseSpecies::Momenta NCDMBaseSpecies::ComputeMomentaMass(double M, double z) const {
+  Momenta sum;
+  for (const auto& [q, w] : std::views::zip(q_bg_, w_bg_)) {
+    const double q2       = q * q;
+    const double epsilon  = sqrt(q2 + M * M / (1. + z) / (1. + z));
+    sum.n                += q2 * w;
+    sum.rho              += q2 * epsilon * w;
+    sum.p                += q2 * q2 / 3. / epsilon * w;
+    sum.drho_dM          += q2 * M / (1. + z) / (1. + z) / epsilon * w;
+    sum.pseudo_p         += pow(q2 / epsilon, 3) / 3. * w;
   }
 
-  for (int index_q = 0; index_q < qsize; index_q++) {
-    double q2      = qvec[index_q] * qvec[index_q];
-    double epsilon = sqrt(q2 + M * M / (1. + z) / (1. + z));
-    if (n != nullptr) {
-      *n += q2 * wvec[index_q];
-    }
-    if (rho != nullptr) {
-      *rho += q2 * epsilon * wvec[index_q];
-    }
-    if (p != nullptr) {
-      *p += q2 * q2 / 3. / epsilon * wvec[index_q];
-    }
-    if (drho_dM != nullptr) {
-      *drho_dM += q2 * M / (1. + z) / (1. + z) / epsilon * wvec[index_q];
-    }
-    if (pseudo_p != nullptr) {
-      *pseudo_p += pow(q2 / epsilon, 3) / 3. * wvec[index_q];
-    }
-  }
-
-  if (n != nullptr) {
-    *n *= factor2 / (1. + z);
-  }
-  if (rho != nullptr) {
-    *rho *= factor2;
-  }
-  if (p != nullptr) {
-    *p *= factor2;
-  }
-  if (drho_dM != nullptr) {
-    *drho_dM *= factor2;
-  }
-  if (pseudo_p != nullptr) {
-    *pseudo_p *= factor2;
-  }
+  const double factor2  = factor_ * pow(1 + z, 4);
+  sum.n                *= factor2 / (1. + z);
+  sum.rho              *= factor2;
+  sum.p                *= factor2;
+  sum.drho_dM          *= factor2;
+  sum.pseudo_p         *= factor2;
+  return sum;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ComputeMomenta — uses stored M_
 // ─────────────────────────────────────────────────────────────────────────────
 
-void NCDMBaseSpecies::ComputeMomenta(
-    double z, double* n, double* rho, double* p, double* drho_dM, double* pseudo_p) const {
-  ComputeMomentaMass(M_, z, n, rho, p, drho_dM, pseudo_p);
+NCDMBaseSpecies::Momenta NCDMBaseSpecies::ComputeMomenta(double z) const {
+  return ComputeMomentaMass(M_, z);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -428,24 +364,20 @@ void NCDMBaseSpecies::ComputeMomenta(
 // ─────────────────────────────────────────────────────────────────────────────
 
 double NCDMBaseSpecies::MFromOmega(double H0, double Omega0, double tol_M_ncdm) const {
-  int maxiter = 50;
-  double rho0 = H0 * H0 * Omega0;
-  double M    = 0;
-  double rho;
-  double n;
-  ComputeMomentaMass(M, 0., &n, &rho, nullptr, nullptr, nullptr);
+  constexpr int maxiter  = 50;
+  const double rho0      = H0 * H0 * Omega0;
+  const Momenta massless = ComputeMomentaMass(0., 0.);
 
-  class_test(rho0 < rho,
+  class_test(rho0 < massless.rho,
              "The value of Omega for this species, %g, is less than for a massless species! "
              "It should be at least %g. Check your input.",
              Omega0,
-             Omega0 * rho / rho0);
+             Omega0 * massless.rho / rho0);
 
-  M = rho0 / n;  // zeroth order guess (strict NR limit)
+  double M = rho0 / massless.n;  // zeroth order guess (strict NR limit)
   for (int iter = 1; iter <= maxiter; iter++) {
-    double drhodM;
-    ComputeMomentaMass(M, 0., nullptr, &rho, nullptr, &drhodM, nullptr);
-    double deltaM = (rho0 - rho) / drhodM;
+    const Momenta at_M = ComputeMomentaMass(M, 0.);
+    double deltaM      = (rho0 - at_M.rho) / at_M.drho_dM;
     if ((M + deltaM) < 0.0) {
       deltaM = -M / 2.0;
     }
@@ -466,26 +398,18 @@ double NCDMBaseSpecies::GetOmega0() const {
 }
 
 double NCDMBaseSpecies::GetNeff(double z) const {
-  double rho_ncdm_rel;
-  ComputeMomentaMass(0., z, nullptr, &rho_ncdm_rel, nullptr, nullptr, nullptr);
-  return rho_ncdm_rel / rho_nu_rel_;
+  return ComputeMomentaMass(0., z).rho / rho_nu_rel_;
 }
 
 double NCDMBaseSpecies::GetIni(double a, double tol_ncdm_initial_w) const {
-  double rho_ncdm;
-  double p_ncdm;
-  bool converged = false;
   for (int counter = 0; counter < _MAX_IT_; counter++) {
-    ComputeMomenta(1. / a - 1.0, nullptr, &rho_ncdm, &p_ncdm, nullptr, nullptr);
-    if (fabs(p_ncdm / rho_ncdm - 1. / 3.) <= tol_ncdm_initial_w) {
-      converged = true;
-      break;
+    const Momenta momenta = ComputeMomenta(1. / a - 1.0);
+    if (fabs(momenta.p / momenta.rho - 1. / 3.) <= tol_ncdm_initial_w) {
+      return a;
     }
     a *= _SCALE_BACK_;
   }
-  class_test(converged == false,
-             "Search for initial scale factor a such that ncdm species is relativistic failed.");
-  return a;
+  class_stop("Search for initial scale factor a such that ncdm species is relativistic failed.");
 }
 
 double NCDMBaseSpecies::GetRescalingFactor(const double* lnf_array) const {
@@ -502,15 +426,13 @@ double NCDMBaseSpecies::GetRescalingFactor(const double* lnf_array) const {
 
 std::vector<double> NCDMBaseSpecies::ComputeDq() const {
   DistributionParams pbadist;
-  pbadist.sp        = this;
-  pbadist.tablesize = 0;
-  // (file-based PSD would need re-reading; DNCDM always uses Fermi-Dirac so tablesize==0)
+  pbadist.sp = this;
+  // (file-based PSD would need re-reading; DNCDM always uses Fermi-Dirac, without a table)
 
   std::vector<double> dq;
   dq.reserve(q_bg_.size());
   for (const auto& [q, w] : std::views::zip(q_bg_, w_bg_)) {
-    double f0 = 0.;
-    DistributionFunction(&pbadist, q, &f0);
+    const double f0 = DistributionFunction(pbadist, q);
     dq.push_back((f0 != 0.) ? w / f0 : 0.);
   }
   return dq;
@@ -533,9 +455,7 @@ void NCDMBaseSpecies::SetDegAndFactor(double deg) {
 
 void NCDMBaseSpecies::SetDeg_from_Omega_ini(double z_ini, double H0, double Omega_ini) {
   SetDegAndFactor(1.);
-  double rho_deg1;
-  ComputeMomenta(z_ini, nullptr, &rho_deg1, nullptr, nullptr, nullptr);
-  const double Omega_deg1 = rho_deg1 * pow(1 + z_ini, -4.0) / H0 / H0;
+  const double Omega_deg1 = ComputeMomenta(z_ini).rho * pow(1 + z_ini, -4.0) / H0 / H0;
   SetDegAndFactor(Omega_ini / Omega_deg1);
 }
 
@@ -547,14 +467,12 @@ void NCDMBaseSpecies::PrintNeffInfo() const {
   if (got_file_) {
     printf(" -> ncdm species read from file %s\n", psd_file_.c_str());
   }
-  double rho_ncdm_rel;
-  ComputeMomentaMass(0., 0., nullptr, &rho_ncdm_rel, nullptr, nullptr, nullptr);
   printf(
       " -> ncdm species sampled with %d (resp. %d) points for purpose of background "
       "(resp. perturbation) integration. In the relativistic limit it gives Delta N_eff = %g\n",
       static_cast<int>(q_bg_.size()),
       static_cast<int>(q_.size()),
-      rho_ncdm_rel / rho_nu_rel_);
+      GetNeff(0.));
 }
 
 void NCDMBaseSpecies::PrintMassInfo() const {
@@ -607,12 +525,11 @@ void NCDMBaseSpecies::RegisterBackgroundIndices(int& index_bg) {
 }
 
 void NCDMBaseSpecies::ComputeBackground(double a, const double* /*pvecback_B*/, double* pvecback) {
-  ComputeMomenta(1. / a - 1.,
-                 &pvecback[index_bg_number_],
-                 &pvecback[index_bg_rho_],
-                 &pvecback[index_bg_p_],
-                 nullptr,
-                 &pvecback[index_bg_pseudo_p_]);
+  const Momenta momenta        = ComputeMomenta(1. / a - 1.);
+  pvecback[index_bg_number_]   = momenta.n;
+  pvecback[index_bg_rho_]      = momenta.rho;
+  pvecback[index_bg_p_]        = momenta.p;
+  pvecback[index_bg_pseudo_p_] = momenta.pseudo_p;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -634,7 +551,7 @@ void NCDMBaseSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& ba
                                                   const precision* ppr,
                                                   int& index_pt,
                                                   const perturb_workspace* /*ppw*/,
-                                                  int /*gauge*/) {
+                                                  possible_gauges /*gauge*/) {
   static_cast<PerturbLayout&>(base).Assign(LMax(ppr), q_size(), index_pt);
 }
 
@@ -643,7 +560,7 @@ void NCDMBaseSpecies::RegisterTensorPerturbationIndices(BaseSpecies::PerturbLayo
                                                         const precision* ppr,
                                                         int& index_pt,
                                                         const perturb_workspace* /*ppw*/,
-                                                        int /*gauge*/) {
+                                                        possible_gauges /*gauge*/) {
   /* NCDM tensor slots are only reserved when tensor_method == tm_exact.
      Other tensor methods (photons-only, massless approximation) do not
      need NCDM tensor multipoles. */
@@ -846,7 +763,7 @@ void NCDMBaseSpecies::RegisterVectorPerturbationIndices(BaseSpecies::PerturbLayo
                                                         const precision* ppr,
                                                         int& index_pt,
                                                         const perturb_workspace* /*ppw*/,
-                                                        int /*gauge*/) {
+                                                        possible_gauges /*gauge*/) {
   if (ppt_ == nullptr || ppt_->vector_method != vm_exact) {
     return;
   }
@@ -990,7 +907,5 @@ void NCDMBaseSpecies::FillSources(const BaseSpecies::PerturbLayout& layout,
 }
 
 double NCDMBaseSpecies::BackgroundDensityOverH0Sq(double a, double H0) const {
-  double rho = 0.;
-  ComputeMomenta(1. / a - 1., nullptr, &rho, nullptr, nullptr, nullptr);
-  return rho / (H0 * H0);
+  return ComputeMomenta(1. / a - 1.).rho / (H0 * H0);
 }

@@ -83,23 +83,16 @@ void PrimordialModule::primordial_spectrum_at_k(
 ) const {
   /** Summary: */
 
-  /** - define local variables */
-
-  int index_ic1;
-  int index_ic2;
-  int index_ic1_ic2;
-  double lnk;
-  int last_index;
+  const int ic_size    = ic_size_[index_md];
+  const int ic_ic_size = ic_ic_size_[index_md];
+  auto index_of        = [ic_size](int index_ic1, int index_ic2) {
+    return index_symmetric_matrix(index_ic1, index_ic2, ic_size);
+  };
 
   /** - infer ln(k) from input. In linear mode, reject negative value of input k value. */
 
-  if (mode == linear) {
-    class_test(input <= 0., "k = %e", input);
-    lnk = log(input);
-  }
-  else {
-    lnk = input;
-  }
+  class_test((mode == linear) && (input <= 0.), "k = %e", input);
+  const double lnk = (mode == linear) ? log(input) : input;
 
   /** - if ln(k) is not in the interpolation range, return an error, unless
       we are in the case of a analytic spectrum, for which a direct computation is possible */
@@ -113,36 +106,25 @@ void PrimordialModule::primordial_spectrum_at_k(
 
     /* direct computation */
 
-    for (index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
-      for (index_ic2 = index_ic1; index_ic2 < ic_size_[index_md]; index_ic2++) {
-        index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic2, ic_size_[index_md]);
-
-        if (is_non_zero_[index_md][index_ic1_ic2]) {
-          primordial_analytic_spectrum(index_md, index_ic1_ic2, exp(lnk), &(output[index_ic1_ic2]));
-        }
-        else {
-          output[index_ic1_ic2] = 0.;
-        }
-      }
+    for (int index_ic1_ic2 = 0; index_ic1_ic2 < ic_ic_size; index_ic1_ic2++) {
+      output[index_ic1_ic2] = primordial_analytic_spectrum(index_md, index_ic1_ic2, exp(lnk));
     }
 
     /* if mode==linear, output is already in the correct format. Otherwise, apply necessary transformation. */
 
     if (mode == logarithmic) {
       /* the correlations first: they need the auto-spectra, not their logarithms */
-      for (index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
-        for (index_ic2 = index_ic1 + 1; index_ic2 < ic_size_[index_md]; index_ic2++) {
-          index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic2, ic_size_[index_md]);
-          if (is_non_zero_[index_md][index_ic1_ic2]) {
-            output[index_ic1_ic2] /= sqrt(
-                output[index_symmetric_matrix(index_ic1, index_ic1, ic_size_[index_md])] *
-                output[index_symmetric_matrix(index_ic2, index_ic2, ic_size_[index_md])]);
+      for (int index_ic1 = 0; index_ic1 < ic_size; index_ic1++) {
+        for (int index_ic2 = index_ic1 + 1; index_ic2 < ic_size; index_ic2++) {
+          if (is_non_zero_[index_md][index_of(index_ic1, index_ic2)]) {
+            output[index_of(index_ic1, index_ic2)] /= sqrt(output[index_of(index_ic1, index_ic1)] *
+                                                           output[index_of(index_ic2, index_ic2)]);
           }
         }
       }
-      for (index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
-        index_ic1_ic2         = index_symmetric_matrix(index_ic1, index_ic1, ic_size_[index_md]);
-        output[index_ic1_ic2] = log(output[index_ic1_ic2]);
+      for (int index_ic1 = 0; index_ic1 < ic_size; index_ic1++) {
+        double& diagonal = output[index_of(index_ic1, index_ic1)];
+        diagonal         = log(diagonal);
       }
     }
   }
@@ -150,33 +132,33 @@ void PrimordialModule::primordial_spectrum_at_k(
   /** - otherwise, interpolate in the pre-computed table */
 
   else {
+    int last_index;
     array_interpolate_spline(lnk_.data(),
                              lnk_size_,
                              lnpk_[index_md].data(),
                              ddlnpk_[index_md].data(),
-                             ic_ic_size_[index_md],
+                             ic_ic_size,
                              lnk,
                              &last_index,
                              output,
-                             ic_ic_size_[index_md]);
+                             ic_ic_size);
 
     /* if mode==logarithmic, output is already in the correct format. Otherwise, apply necessary transformation. */
 
     if (mode == linear) {
-      for (index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
-        index_ic1_ic2         = index_symmetric_matrix(index_ic1, index_ic1, ic_size_[index_md]);
-        output[index_ic1_ic2] = exp(output[index_ic1_ic2]);
+      for (int index_ic1 = 0; index_ic1 < ic_size; index_ic1++) {
+        double& diagonal = output[index_of(index_ic1, index_ic1)];
+        diagonal         = exp(diagonal);
       }
-      for (index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
-        for (index_ic2 = index_ic1 + 1; index_ic2 < ic_size_[index_md]; index_ic2++) {
-          index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic2, ic_size_[index_md]);
-          if (is_non_zero_[index_md][index_ic1_ic2]) {
-            output[index_ic1_ic2] *= sqrt(
-                output[index_symmetric_matrix(index_ic1, index_ic1, ic_size_[index_md])] *
-                output[index_symmetric_matrix(index_ic2, index_ic2, ic_size_[index_md])]);
+      for (int index_ic1 = 0; index_ic1 < ic_size; index_ic1++) {
+        for (int index_ic2 = index_ic1 + 1; index_ic2 < ic_size; index_ic2++) {
+          double& cross = output[index_of(index_ic1, index_ic2)];
+          if (is_non_zero_[index_md][index_of(index_ic1, index_ic2)]) {
+            cross *= sqrt(output[index_of(index_ic1, index_ic1)] *
+                          output[index_of(index_ic2, index_ic2)]);
           }
           else {
-            output[index_ic1_ic2] = 0.;
+            cross = 0.;
           }
         }
       }
@@ -190,16 +172,6 @@ void PrimordialModule::primordial_spectrum_at_k(
 
 void PrimordialModule::primordial_init() {
   /** Summary: */
-
-  /** - define local variables */
-
-  double k;
-  double k_min;
-  double k_max;
-  int index_ic1_ic2;
-  double pk;
-  double pk1;
-  double pk2;
 
   /** - check that we really need to compute the primordial spectra */
 
@@ -223,10 +195,9 @@ void PrimordialModule::primordial_init() {
 
   /** - get kmin and kmax from perturbation structure. Test that they make sense. */
 
-  k_min = perturbations_module_->k_min_; /* first value, inferred from perturbations structure */
-  k_max = perturbations_module_->k_max_; /* last value, inferred from perturbations structure */
+  const double k_min = perturbations_module_->k_min_;
   /* the CMB lensing source is continued past the last mode, and the spectra integrate it there */
-  k_max = std::max(k_max, ppt->k_max_lensing_extrapolated);
+  const double k_max = std::max(perturbations_module_->k_max_, ppt->k_max_lensing_extrapolated);
 
   class_test(k_min <= 0., "k_min negative or null: stop to avoid segmentation fault");
 
@@ -257,56 +228,34 @@ void PrimordialModule::primordial_init() {
     primordial_analytic_spectrum_init();
 
     for (int index_k = 0; index_k < lnk_size_; index_k++) {
-      k = exp(lnk_[index_k]);
+      const double k = exp(lnk_[index_k]);
 
-      for (int index_md = 0; index_md < perturbations_module_->md_size_; index_md++) {
+      for (int index_md = 0; index_md < md_size_; index_md++) {
+        /* spectrum of a pair of initial conditions, zero if they are uncorrelated */
+        auto pk = [&](int index_ic1, int index_ic2) {
+          return primordial_analytic_spectrum(index_md,
+                                              index_symmetric_matrix(index_ic1,
+                                                                     index_ic2,
+                                                                     ic_size_[index_md]),
+                                              k);
+        };
+        double* lnpk = &lnpk_[index_md][index_k * ic_ic_size_[index_md]];
+
         for (int index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
           for (int index_ic2 = index_ic1; index_ic2 < ic_size_[index_md]; index_ic2++) {
-            index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic2, ic_size_[index_md]);
+            const int index_ic1_ic2 =
+                index_symmetric_matrix(index_ic1, index_ic2, ic_size_[index_md]);
 
-            if (is_non_zero_[index_md][index_ic1_ic2]) {
-              primordial_analytic_spectrum(index_md, index_ic1_ic2, k, &pk);
-
-              if (index_ic1 == index_ic2) {
-                /* diagonal coefficients: ln[P(k)] */
-
-                lnpk_[index_md][index_k * ic_ic_size_[index_md] + index_ic1_ic2] = log(pk);
-              }
-              else {
-                /* non-diagonal coefficients: cosDelta(k) = P(k)_12/sqrt[P(k)_1 P(k)_2] */
-
-                primordial_analytic_spectrum(index_md,
-                                             index_symmetric_matrix(index_ic1,
-                                                                    index_ic1,
-                                                                    ic_size_[index_md]),
-                                             k,
-                                             &pk1);
-
-                primordial_analytic_spectrum(index_md,
-                                             index_symmetric_matrix(index_ic2,
-                                                                    index_ic2,
-                                                                    ic_size_[index_md]),
-                                             k,
-                                             &pk2);
-
-                /* enforce a definite positive correlation matrix */
-
-                if (pk > sqrt(pk1 * pk2)) {
-                  lnpk_[index_md][index_k * ic_ic_size_[index_md] + index_ic1_ic2] = 1.;
-                }
-                else if (pk < -sqrt(pk1 * pk2)) {
-                  lnpk_[index_md][index_k * ic_ic_size_[index_md] + index_ic1_ic2] = -1.;
-                }
-                else {
-                  lnpk_[index_md][index_k * ic_ic_size_[index_md] + index_ic1_ic2] = pk / sqrt(pk1 *
-                                                                                               pk2);
-                }
-              }
+            if (index_ic1 == index_ic2) {
+              /* diagonal coefficients: ln[P(k)] */
+              lnpk[index_ic1_ic2] = log(pk(index_ic1, index_ic1));
             }
-            else {
-              /* non-diagonal coefficients when ic's are uncorrelated */
-
-              lnpk_[index_md][index_k * ic_ic_size_[index_md] + index_ic1_ic2] = 0.;
+            else if (is_non_zero_[index_md][index_ic1_ic2]) {
+              /* non-diagonal coefficients: cosDelta(k) = P(k)_12/sqrt[P(k)_1 P(k)_2], bounded to
+                 enforce a definite positive correlation matrix */
+              const double cos_delta = pk(index_ic1, index_ic2) /
+                                       sqrt(pk(index_ic1, index_ic1) * pk(index_ic2, index_ic2));
+              lnpk[index_ic1_ic2]    = std::clamp(cos_delta, -1., 1.);
             }
           }
         }
@@ -316,9 +265,7 @@ void PrimordialModule::primordial_init() {
 
   /** - deal with case of inflation with given \f$V(\phi)\f$ or \f$H(\phi)\f$ */
 
-  else if ((ppm->primordial_spec_type == inflation_V) ||
-           (ppm->primordial_spec_type == inflation_H) ||
-           (ppm->primordial_spec_type == inflation_V_end)) {
+  else if (has_potential() || (ppm->primordial_spec_type == inflation_H)) {
     if (ppm->primordial_verbose > 0) {
       printf(" (simulating inflation)\n");
     }
@@ -346,7 +293,7 @@ void PrimordialModule::primordial_init() {
   }
 
   else {
-    class_test(0 == 0, "primordial spectrum type not recognized");
+    class_stop("primordial spectrum type not recognized");
   }
 
   /** - compute second derivative of each \f$ \ln{P_k} \f$ versus lnk with spline, in view of interpolation */
@@ -364,7 +311,7 @@ void PrimordialModule::primordial_init() {
       (not used by the rest of the code, but useful to keep in memory for several types of investigation) */
 
   if (ppm->primordial_spec_type != analytic_Pk) {
-    double dlnk = log(10.) / ppr->k_per_decade_primordial;
+    const double dlnk = log(10.) / ppr->k_per_decade_primordial;
     /* ln P(k) of a mode, n steps dlnk away from the pivot scale */
     auto lnpk_at_step = [this, dlnk](int index_md, double n) {
       double lnpk;
@@ -485,19 +432,15 @@ void PrimordialModule::primordial_get_lnk_list(double kmin, double kmax, double 
  */
 
 void PrimordialModule::primordial_analytic_spectrum_init() {
-  int index_md;
-  int index_ic1;
-  int index_ic2;
-  int index_ic1_ic2;
-  int index_ic1_ic1;
-  int index_ic2_ic2;
-  double one_amplitude   = 0.;
-  double one_tilt        = 0.;
-  double one_running     = 0.;
-  double one_correlation = 0.;
-
-  /* the correlated pairs of scalar initial conditions, always index_ic1 < index_ic2; absent ones
+  /* the scalar initial conditions, with their amplitude relative to the adiabatic mode; absent ones
      have index -1 */
+  struct Ic {
+    int index_ic;
+    double f;
+    double tilt;
+    double running;
+  };
+  /* and their correlated pairs, always index_ic1 < index_ic2 */
   struct IcPair {
     int index_ic1;
     int index_ic2;
@@ -506,6 +449,11 @@ void PrimordialModule::primordial_analytic_spectrum_init() {
     double running;
   };
   const PerturbationsModule& ppert = *perturbations_module_;
+  const Ic ics[] = {{ppert.index_ic_ad_, 1., n_s_, alpha_s_},
+                    {ppert.index_ic_bi_, ppm->f_bi, ppm->n_bi, ppm->alpha_bi},
+                    {ppert.index_ic_cdi_, ppm->f_cdi, ppm->n_cdi, ppm->alpha_cdi},
+                    {ppert.index_ic_nid_, ppm->f_nid, ppm->n_nid, ppm->alpha_nid},
+                    {ppert.index_ic_niv_, ppm->f_niv, ppm->n_niv, ppm->alpha_niv}};
   const IcPair ic_pairs[] =
       {{ppert.index_ic_ad_, ppert.index_ic_bi_, ppm->c_ad_bi, ppm->n_ad_bi, ppm->alpha_ad_bi},
        {ppert.index_ic_ad_, ppert.index_ic_cdi_, ppm->c_ad_cdi, ppm->n_ad_cdi, ppm->alpha_ad_cdi},
@@ -536,123 +484,76 @@ void PrimordialModule::primordial_analytic_spectrum_init() {
 
   running_.resize(md_size_);
 
-  for (index_md = 0; index_md < md_size_; index_md++) {
-    amplitude_[index_md].resize(ic_ic_size_[index_md]);
+  for (int index_md = 0; index_md < md_size_; index_md++) {
+    std::vector<double>& amplitude = amplitude_[index_md];
+    std::vector<double>& tilt      = tilt_[index_md];
+    std::vector<double>& running   = running_[index_md];
+    amplitude.resize(ic_ic_size_[index_md]);
+    tilt.resize(ic_ic_size_[index_md]);
+    running.resize(ic_ic_size_[index_md]);
 
-    tilt_[index_md].resize(ic_ic_size_[index_md]);
-
-    running_[index_md].resize(ic_ic_size_[index_md]);
-  }
-
-  for (index_md = 0; index_md < md_size_; index_md++) {
     /* diagonal coefficients */
 
-    for (index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
+    for (int index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
+      const int index_ic1_ic1 = index_symmetric_matrix(index_ic1, index_ic1, ic_size_[index_md]);
+
       if (_scalarsEXT_) {
-        if ((ppt->has_ad) && (index_ic1 == perturbations_module_->index_ic_ad_)) {
-          one_amplitude = A_s_;
-          one_tilt      = n_s_;
-          one_running   = alpha_s_;
-        }
-
-        if ((ppt->has_bi) && (index_ic1 == perturbations_module_->index_ic_bi_)) {
-          one_amplitude = A_s_ * ppm->f_bi * ppm->f_bi;
-          one_tilt      = ppm->n_bi;
-          one_running   = ppm->alpha_bi;
-        }
-
-        if ((ppt->has_cdi) && (index_ic1 == perturbations_module_->index_ic_cdi_)) {
-          one_amplitude = A_s_ * ppm->f_cdi * ppm->f_cdi;
-          one_tilt      = ppm->n_cdi;
-          one_running   = ppm->alpha_cdi;
-        }
-
-        if ((ppt->has_nid) && (index_ic1 == perturbations_module_->index_ic_nid_)) {
-          one_amplitude = A_s_ * ppm->f_nid * ppm->f_nid;
-          one_tilt      = ppm->n_nid;
-          one_running   = ppm->alpha_nid;
-        }
-
-        if ((ppt->has_niv) && (index_ic1 == perturbations_module_->index_ic_niv_)) {
-          one_amplitude = A_s_ * ppm->f_niv * ppm->f_niv;
-          one_tilt      = ppm->n_niv;
-          one_running   = ppm->alpha_niv;
+        for (const Ic& ic : ics) {
+          if (index_ic1 == ic.index_ic) {
+            amplitude[index_ic1_ic1] = A_s_ * ic.f * ic.f;
+            tilt[index_ic1_ic1]      = ic.tilt;
+            running[index_ic1_ic1]   = ic.running;
+          }
         }
       }
 
       if (_vectorsEXT_) {
         /* the same spectrum for both vector initial conditions, 2410.03612 eq. 3.12 */
-        if (((ppt->has_iso_v) && (index_ic1 == perturbations_module_->index_ic_iso_v_)) ||
-            ((ppt->has_oct_v) && (index_ic1 == perturbations_module_->index_ic_oct_v_))) {
-          one_amplitude = A_s_ * ppm->r_v;
-          one_tilt      = ppm->n_v + 1.; /* +1 to match usual definition of n_v (as for n_t) */
-          one_running   = ppm->alpha_v;
-        }
+        amplitude[index_ic1_ic1] = A_s_ * ppm->r_v;
+        tilt[index_ic1_ic1] = ppm->n_v + 1.; /* +1 to match usual definition of n_v (as for n_t) */
+        running[index_ic1_ic1] = ppm->alpha_v;
       }
 
       if (_tensorsEXT_) {
-        if (index_ic1 == perturbations_module_->index_ic_ten_) {
-          one_amplitude = A_s_ * r_;
-          one_tilt    = n_t_ + 1.; /* +1 to match usual definition of n_t (equivalent to n_s - 1) */
-          one_running = alpha_t_;
-        }
+        amplitude[index_ic1_ic1] = A_s_ * r_;
+        tilt[index_ic1_ic1] = n_t_ +
+                              1.; /* +1 to match usual definition of n_t (equivalent to n_s - 1) */
+        running[index_ic1_ic1] = alpha_t_;
       }
 
-      class_test(one_amplitude <= 0.,
+      class_test(amplitude[index_ic1_ic1] <= 0.,
                  "inconsistent input for primordial amplitude: %g for index_md=%d, index_ic=%d\n",
-                 one_amplitude,
+                 amplitude[index_ic1_ic1],
                  index_md,
                  index_ic1);
 
-      index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic1, ic_size_[index_md]);
-
-      is_non_zero_[index_md][index_ic1_ic2] = true;
-      amplitude_[index_md][index_ic1_ic2]   = one_amplitude;
-      tilt_[index_md][index_ic1_ic2]        = one_tilt;
-      running_[index_md][index_ic1_ic2]     = one_running;
+      is_non_zero_[index_md][index_ic1_ic1] = true;
     }
 
-    /* non-diagonal coefficients */
+    /* non-diagonal coefficients: uncorrelated, unless a pair below says otherwise. (The vector iso
+       and oct modes always are.) */
 
-    for (index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
-      for (index_ic2 = index_ic1 + 1; index_ic2 < ic_size_[index_md]; index_ic2++) {
-        /* uncorrelated unless a pair below says otherwise (the vector iso and oct modes) */
-        one_correlation = 0.;
-        one_tilt        = 0.;
-        one_running     = 0.;
-        if (_scalarsEXT_) {
-          for (const IcPair& pair : ic_pairs) {
-            if ((index_ic1 == pair.index_ic1) && (index_ic2 == pair.index_ic2)) {
-              one_correlation = pair.correlation;
-              one_tilt        = pair.tilt;
-              one_running     = pair.running;
-            }
-          }
+    if (_scalarsEXT_) {
+      for (const IcPair& pair : ic_pairs) {
+        if ((pair.index_ic1 < 0) || (pair.index_ic2 < 0)) {
+          continue;
         }
 
-        class_test((one_correlation < -1) || (one_correlation > 1),
+        class_test((pair.correlation < -1) || (pair.correlation > 1),
                    "inconsistent input for isocurvature cross-correlation\n");
 
-        index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic2, ic_size_[index_md]);
-        index_ic1_ic1 = index_symmetric_matrix(index_ic1, index_ic1, ic_size_[index_md]);
-        index_ic2_ic2 = index_symmetric_matrix(index_ic2, index_ic2, ic_size_[index_md]);
+        if (pair.correlation != 0.) {
+          const int ic_size       = ic_size_[index_md];
+          const int index_ic1_ic2 = index_symmetric_matrix(pair.index_ic1, pair.index_ic2, ic_size);
+          const int index_ic1_ic1 = index_symmetric_matrix(pair.index_ic1, pair.index_ic1, ic_size);
+          const int index_ic2_ic2 = index_symmetric_matrix(pair.index_ic2, pair.index_ic2, ic_size);
 
-        if (one_correlation == 0.) {
-          is_non_zero_[index_md][index_ic1_ic2] = false;
-          amplitude_[index_md][index_ic1_ic2]   = 0.;
-          tilt_[index_md][index_ic1_ic2]        = 0.;
-          running_[index_md][index_ic1_ic2]     = 0.;
-        }
-        else {
           is_non_zero_[index_md][index_ic1_ic2] = true;
-          amplitude_[index_md][index_ic1_ic2]   = sqrt(amplitude_[index_md][index_ic1_ic1] *
-                                                       amplitude_[index_md][index_ic2_ic2]) *
-                                                  one_correlation;
-          tilt_[index_md][index_ic1_ic2] =
-              0.5 * (tilt_[index_md][index_ic1_ic1] + tilt_[index_md][index_ic2_ic2]) + one_tilt;
-          running_[index_md][index_ic1_ic2] = 0.5 * (running_[index_md][index_ic1_ic1] +
-                                                     running_[index_md][index_ic2_ic2]) +
-                                              one_running;
+          amplitude[index_ic1_ic2] = sqrt(amplitude[index_ic1_ic1] * amplitude[index_ic2_ic2]) *
+                                     pair.correlation;
+          tilt[index_ic1_ic2]      = 0.5 * (tilt[index_ic1_ic1] + tilt[index_ic2_ic2]) + pair.tilt;
+          running[index_ic1_ic2]   = 0.5 * (running[index_ic1_ic1] + running[index_ic2_ic2]) +
+                                     pair.running;
         }
       }
     }
@@ -667,21 +568,18 @@ void PrimordialModule::primordial_analytic_spectrum_init() {
  * @param index_md     Input: index of mode (scalar, tensor, ...)
  * @param index_ic1_ic2  Input: pair of initial conditions (ic1, ic2)
  * @param k              Input: wavenumber in same units as pivot scale, i.e. in 1/Mpc
- * @param pk             Output: primordial power spectrum A (k/k_pivot)^(n+...)
+ * @return the primordial power spectrum A (k/k_pivot)^(n+...), zero for an uncorrelated pair
  */
 
-void PrimordialModule::primordial_analytic_spectrum(int index_md,
-                                                    int index_ic1_ic2,
-                                                    double k,
-                                                    double* pk) const {
-  if (is_non_zero_[index_md][index_ic1_ic2]) {
-    *pk = amplitude_[index_md][index_ic1_ic2] *
-          exp((tilt_[index_md][index_ic1_ic2] - 1.) * log(k / ppm->k_pivot) +
-              0.5 * running_[index_md][index_ic1_ic2] * pow(log(k / ppm->k_pivot), 2.));
+double PrimordialModule::primordial_analytic_spectrum(int index_md,
+                                                      int index_ic1_ic2,
+                                                      double k) const {
+  if (!is_non_zero_[index_md][index_ic1_ic2]) {
+    return 0.;
   }
-  else {
-    *pk = 0.;
-  }
+  return amplitude_[index_md][index_ic1_ic2] *
+         exp((tilt_[index_md][index_ic1_ic2] - 1.) * log(k / ppm->k_pivot) +
+             0.5 * running_[index_md][index_ic1_ic2] * pow(log(k / ppm->k_pivot), 2.));
 }
 
 /**
@@ -1611,33 +1509,15 @@ double PrimordialModule::primordial_inflation_find_phi_pivot() const {
 void PrimordialModule::primordial_external_spectrum_init() {
   /** Summary: */
 
-  FILE* process;
-  int n_data_guess;
-  int n_data = 0;
   std::vector<double> k;
   std::vector<double> pks;
   std::vector<double> pkt;
-  double this_k;
-  double this_pks;
-  double this_pkt = 0.0;
-  int status;
 
-  /** - Initialization */
-  /* Prepare the data (with some initial size) */
-  n_data_guess = 100;
-  k.reserve(n_data_guess);
-  pks.reserve(n_data_guess);
-  if (ppt->has_tensors) {
-    pkt.reserve(n_data_guess);
-  }
   /* Prepare the command */
   /* If the command is just a "cat", no arguments need to be passed */
-  std::string arguments;
-  if (ppm->command.starts_with("cat ")) {
-    arguments = " ";
-  }
+  std::string arguments = " ";
   /* otherwise pass the list of arguments */
-  else {
+  if (!ppm->command.starts_with("cat ")) {
     char numbuf[256];  // scalar numeric scratch: 10 %g doubles fit easily
     snprintf(numbuf,
              sizeof(numbuf),
@@ -1655,7 +1535,7 @@ void PrimordialModule::primordial_external_spectrum_init() {
     arguments = numbuf;
   }
   /* write the actual command in a string */
-  std::string command_with_arguments = ppm->command + " " + arguments;
+  const std::string command_with_arguments = ppm->command + " " + arguments;
   if (ppm->primordial_verbose > 0) {
     printf(" -> running: %s\n", command_with_arguments.c_str());
   }
@@ -1663,38 +1543,39 @@ void PrimordialModule::primordial_external_spectrum_init() {
   /** - Launch the command and retrieve the output */
   /* Launch the process */
   // external_Pk runs the user's own command by design.
-  process = popen(command_with_arguments.c_str(), "r");  // NOLINT(bugprone-command-processor)
+  FILE* process = popen(command_with_arguments.c_str(), "r");  // NOLINT(bugprone-command-processor)
   class_test(process == nullptr,
              "The program failed to set the environment for the external command. Maybe you ran "
              "out of memory.");
   /* Read output and store it */
+  const int columns = ppt->has_tensors ? 3 : 2;
   std::string line;
   while (read_line(process, line)) {
-    const int columns = ppt->has_tensors ? 3 : 2;
+    double this_k;
+    double this_pks;
+    double this_pkt;
     class_test(sscanf(line.c_str(), "%lf %lf %lf", &this_k, &this_pks, &this_pkt) < columns,
                "line %d of the external primordial spectrum should hold %d numbers, but reads '%s'",
-               n_data + 1,
+               static_cast<int>(k.size()) + 1,
                columns,
                line.c_str());
+    /* Check ascending order of the k's */
+    class_test(!k.empty() && (this_k <= k.back()),
+               "The k's are not strictly sorted in ascending order, "
+               "as it is required for the calculation of the splines.\n");
     /* Store */
     k.push_back(this_k);
     pks.push_back(this_pks);
     if (ppt->has_tensors) {
       pkt.push_back(this_pkt);
     }
-    n_data++;
-    /* Check ascending order of the k's */
-    if ((n_data > 1) && (k[n_data - 1] <= k[n_data - 2])) {
-      class_stop(
-          "The k's are not strictly sorted in ascending order, "
-          "as it is required for the calculation of the splines.\n");
-    }
   }
   /* Close the process */
-  status = pclose(process);
-  class_test(status != 0.,
+  const int status = pclose(process);
+  class_test(status != 0,
              "The attempt to launch the external command was unsuccessful. "
              "Try doing it by hand to check for errors.");
+  const int n_data = static_cast<int>(k.size());
   class_test(n_data < 2,
              "The external command printed %d points of the primordial spectrum; at least 2 are "
              "needed.",
@@ -1731,28 +1612,22 @@ void PrimordialModule::primordial_external_spectrum_init() {
       if (ppt->has_tensors) {
         pkt.push_back(pkt_last * exp(slope_t * ln_k_over_k_last));
       }
-      n_data++;
     }
   }
 
   /** - Store the read results into CLASS structures */
-  lnk_size_ = n_data;
-  /** - Make room */
-  lnk_.resize(lnk_size_);
-  lnpk_[perturbations_module_->index_md_scalars_].resize(lnk_size_);
+  lnk_size_  = static_cast<int>(k.size());
+  auto store = [this](const std::vector<double>& values, std::vector<double>& ln_values) {
+    ln_values.resize(lnk_size_);
+    std::ranges::transform(values, ln_values.begin(), [](double value) { return log(value); });
+  };
+  store(k, lnk_);
+  store(pks, lnpk_[perturbations_module_->index_md_scalars_]);
   ddlnpk_[perturbations_module_->index_md_scalars_].resize(lnk_size_);
   if (ppt->has_tensors) {
-    lnpk_[perturbations_module_->index_md_tensors_].resize(lnk_size_);
+    store(pkt, lnpk_[perturbations_module_->index_md_tensors_]);
     ddlnpk_[perturbations_module_->index_md_tensors_].resize(lnk_size_);
-  };
-  /** - Store values */
-  for (int index_k = 0; index_k < lnk_size_; index_k++) {
-    lnk_[index_k]                                            = log(k[index_k]);
-    lnpk_[perturbations_module_->index_md_scalars_][index_k] = log(pks[index_k]);
-    if (ppt->has_tensors) {
-      lnpk_[perturbations_module_->index_md_tensors_][index_k] = log(pkt[index_k]);
-    }
-  };
+  }
   /** - Tell CLASS that there are scalar (and tensor) modes */
   is_non_zero_[perturbations_module_->index_md_scalars_][perturbations_module_->index_ic_ad_] =
       true;
@@ -1796,12 +1671,10 @@ SlowRoll SlowRollParameters(const PrimordialModule& m) {
   const double n_s     = m.n_s_;
   const double alpha_s = m.alpha_s_;
   const double C       = kEulerGamma + kLogOf2 - 2.0;
-  SlowRoll sr{};
-  sr.eps1  = r * (1. / 16. + C / 16. * (r / 8. + n_s - 1.));
-  sr.eps2  = -n_s + 1. + C * alpha_s - r * (1. / 8. + 1. / 8. * (n_s - 1.) * (C - 1.5)) -
-             (r / 8.) * (r / 8.) * (C - 1.);
-  sr.eps23 = 1. / 8. * (r * r / 8. + (n_s - 1.) * r - 8. * alpha_s);
-  return sr;
+  return {.eps1  = r * (1. / 16. + C / 16. * (r / 8. + n_s - 1.)),
+          .eps2  = -n_s + 1. + C * alpha_s - r * (1. / 8. + 1. / 8. * (n_s - 1.) * (C - 1.5)) -
+                   (r / 8.) * (r / 8.) * (C - 1.),
+          .eps23 = 1. / 8. * (r * r / 8. + (n_s - 1.) * r - 8. * alpha_s)};
 }
 }  // namespace
 

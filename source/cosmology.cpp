@@ -38,7 +38,7 @@ InputModulePtr& Cosmology::GetInputModule() {
 BackgroundModulePtr& Cosmology::GetBackgroundModule() {
   GetInputModule();  // may adopt a converged shooting build, filling the pointers below
   if (!background_module_ptr_) {
-    background_module_ptr_ = BackgroundModulePtr(new BackgroundModule(GetInputModule()));
+    background_module_ptr_ = std::make_shared<BackgroundModule>(GetInputModule());
   }
   return background_module_ptr_;
 }
@@ -46,8 +46,8 @@ BackgroundModulePtr& Cosmology::GetBackgroundModule() {
 ThermodynamicsModulePtr& Cosmology::GetThermodynamicsModule() {
   GetInputModule();  // may adopt a converged shooting build, filling the pointers below
   if (!thermodynamics_module_ptr_) {
-    thermodynamics_module_ptr_ = ThermodynamicsModulePtr(
-        new ThermodynamicsModule(GetInputModule(), GetBackgroundModule()));
+    thermodynamics_module_ptr_ = std::make_shared<ThermodynamicsModule>(GetInputModule(),
+                                                                        GetBackgroundModule());
   }
   return thermodynamics_module_ptr_;
 }
@@ -55,10 +55,9 @@ ThermodynamicsModulePtr& Cosmology::GetThermodynamicsModule() {
 PerturbationsModulePtr& Cosmology::GetPerturbationsModule() {
   GetInputModule();  // may adopt a converged shooting build, filling the pointers below
   if (!perturbations_module_ptr_) {
-    perturbations_module_ptr_ = PerturbationsModulePtr(
-        new PerturbationsModule(GetInputModule(),
-                                GetBackgroundModule(),
-                                GetThermodynamicsModule()));
+    perturbations_module_ptr_ = std::make_shared<PerturbationsModule>(GetInputModule(),
+                                                                      GetBackgroundModule(),
+                                                                      GetThermodynamicsModule());
   }
   return perturbations_module_ptr_;
 }
@@ -68,18 +67,20 @@ PrimordialModulePtr& Cosmology::GetPrimordialModule() {
   if (!primordial_module_ptr_) {
     /** If sigma8 was input, compute local pm and nl module here, compute sigma8, update As and continue*/
     if (GetInputModule()->primordial_.sigma8 > 0) {
-      auto pm = PrimordialModulePtr(
-          new PrimordialModule(GetInputModule(), GetPerturbationsModule()));
-      auto nl =
-          NonlinearModule(GetInputModule(), GetBackgroundModule(), GetPerturbationsModule(), pm);
+      const PrimordialModulePtr pm = std::make_shared<PrimordialModule>(GetInputModule(),
+                                                                        GetPerturbationsModule());
+      const NonlinearModule nl(GetInputModule(),
+                               GetBackgroundModule(),
+                               GetPerturbationsModule(),
+                               pm);
       const double sigma8 = nl.GetSigma8(nl.index_pk_m_);
       // The sigma8 solve rescales A_s once, before the primordial module below reads it.
       // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
       const_cast<primordial*>(&GetInputModule()->primordial_)->A_s *=
           pow(GetInputModule()->primordial_.sigma8 / sigma8, 2);
     }
-    primordial_module_ptr_ = PrimordialModulePtr(
-        new PrimordialModule(GetInputModule(), GetPerturbationsModule()));
+    primordial_module_ptr_ = std::make_shared<PrimordialModule>(GetInputModule(),
+                                                                GetPerturbationsModule());
   }
   return primordial_module_ptr_;
 }
@@ -87,10 +88,10 @@ PrimordialModulePtr& Cosmology::GetPrimordialModule() {
 NonlinearModulePtr& Cosmology::GetNonlinearModule() {
   GetInputModule();  // may adopt a converged shooting build, filling the pointers below
   if (!nonlinear_module_ptr_) {
-    nonlinear_module_ptr_ = NonlinearModulePtr(new NonlinearModule(GetInputModule(),
-                                                                   GetBackgroundModule(),
-                                                                   GetPerturbationsModule(),
-                                                                   GetPrimordialModule()));
+    nonlinear_module_ptr_ = std::make_shared<NonlinearModule>(GetInputModule(),
+                                                              GetBackgroundModule(),
+                                                              GetPerturbationsModule(),
+                                                              GetPrimordialModule());
   }
   return nonlinear_module_ptr_;
 }
@@ -98,12 +99,12 @@ NonlinearModulePtr& Cosmology::GetNonlinearModule() {
 TransferModulePtr& Cosmology::GetTransferModule() {
   GetInputModule();  // may adopt a converged shooting build, filling the pointers below
   if (!transfer_module_ptr_) {
-    transfer_module_ptr_ = TransferModulePtr(new TransferModule(GetInputModule(),
-                                                                GetBackgroundModule(),
-                                                                GetThermodynamicsModule(),
-                                                                GetPerturbationsModule(),
-                                                                GetNonlinearModule(),
-                                                                bessel_cache_));
+    transfer_module_ptr_ = std::make_shared<TransferModule>(GetInputModule(),
+                                                            GetBackgroundModule(),
+                                                            GetThermodynamicsModule(),
+                                                            GetPerturbationsModule(),
+                                                            GetNonlinearModule(),
+                                                            bessel_cache_);
   }
   return transfer_module_ptr_;
 }
@@ -111,11 +112,11 @@ TransferModulePtr& Cosmology::GetTransferModule() {
 SpectraModulePtr& Cosmology::GetSpectraModule() {
   GetInputModule();  // may adopt a converged shooting build, filling the pointers below
   if (!spectra_module_ptr_) {
-    spectra_module_ptr_ = SpectraModulePtr(new SpectraModule(GetInputModule(),
-                                                             GetPerturbationsModule(),
-                                                             GetPrimordialModule(),
-                                                             GetNonlinearModule(),
-                                                             GetTransferModule()));
+    spectra_module_ptr_ = std::make_shared<SpectraModule>(GetInputModule(),
+                                                          GetPerturbationsModule(),
+                                                          GetPrimordialModule(),
+                                                          GetNonlinearModule(),
+                                                          GetTransferModule());
   }
   return spectra_module_ptr_;
 }
@@ -123,7 +124,7 @@ SpectraModulePtr& Cosmology::GetSpectraModule() {
 LensingModulePtr& Cosmology::GetLensingModule() {
   GetInputModule();  // may adopt a converged shooting build, filling the pointers below
   if (!lensing_module_ptr_) {
-    lensing_module_ptr_ = LensingModulePtr(new LensingModule(GetInputModule(), GetSpectraModule()));
+    lensing_module_ptr_ = std::make_shared<LensingModule>(GetInputModule(), GetSpectraModule());
   }
   return lensing_module_ptr_;
 }

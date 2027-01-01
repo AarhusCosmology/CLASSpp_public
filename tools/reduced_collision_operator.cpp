@@ -798,9 +798,7 @@ int ReducedOperatorTable::LowerRow(double a) const {
     // One division. Clamped rather than trusted: log() and the stored ln_a_ need not
     // round identically at a row boundary, and an index off by one past the end would
     // read the next row's block.
-    int i = static_cast<int>((std::log(a) - ln_a_[0]) * inv_dlna_);
-    i     = std::max(i, 0);
-    i     = std::min(i, hi);
+    int i = std::clamp(static_cast<int>((std::log(a) - ln_a_[0]) * inv_dlna_), 0, hi);
     while (i < hi && a_[i + 1] <= a) {
       ++i;
     }

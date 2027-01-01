@@ -54,7 +54,11 @@ struct IdmIdeBackground {
  *    A = -(1 + w + xi/3)(1 + w - 2 xi)/D,   B = -(1 + w + xi/3)/D,   D = 14 + 2w - 12w^2 - 7xi + 3w xi.
  *  It is the initial condition 1910.09853 prints (from Gavela et al. 1005.0295), and CLASS's fluid
  *  initial condition at xi = 0. */
-void IdeAttractorCoefficients(double w, double xi, double& A, double& B);
+struct IdeAttractor {
+  double A;
+  double B;
+};
+IdeAttractor IdeAttractorCoefficients(double w, double xi);
 
 /** The dark matter: dust whose background takes the exchange. Its perturbations are those of CDM
  *  (delta, and theta in Newtonian gauge); IDM_IDE_Species adds the transfer. Synchronous gauge is
@@ -96,7 +100,7 @@ class InteractingDarkMatterSpecies : public DeltaThetaSpecies {
                                    const precision* ppr,
                                    int& index_pt,
                                    const perturb_workspace* ppw,
-                                   int gauge) override;
+                                   possible_gauges gauge) override;
   void PerturbDerivs(const BaseSpecies::PerturbLayout& base,
                      double tau,
                      const double* y,

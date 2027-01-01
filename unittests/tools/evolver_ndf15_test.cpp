@@ -15,6 +15,8 @@
 #include <stdexcept>
 #include <system_error>
 
+#include "test_util.h"
+
 namespace {
 
 void Solve(FunctionRef<void(double* x, int x_size, double* F)> func, double* x) {
@@ -110,14 +112,7 @@ void test_zero_crossing_below_the_resolution_of_x() {
 void test_blow_up_still_stops() {
   const auto derivs = [](double, double* y, double* dy) { dy[0] = y[0] * y[0]; };
   EvolverStats stats;
-  bool stopped = false;
-  try {
-    Integrate(derivs, 0., 2., 1., &stats);
-  }
-  catch (const std::runtime_error&) {
-    stopped = true;
-  }
-  assert(stopped);
+  assert(Throws<std::runtime_error>([&]() { Integrate(derivs, 0., 2., 1., &stats); }));
 }
 
 }  // namespace

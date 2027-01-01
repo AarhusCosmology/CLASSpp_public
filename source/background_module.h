@@ -25,7 +25,7 @@ class BackgroundModule : public BaseModule {
   ~BackgroundModule();
   void background_at_tau(
       double tau, short return_format, short inter_mode, int* last_index, double* pvecback) const;
-  void background_tau_of_z(double z, double* tau) const;
+  double background_tau_of_z(double z) const;
   /** The background table (background.dat), with the species' notes on their columns. */
   OutputTable GetOutputTable() const;
   /** The background vector at redshift z in the long format; index it with index_bg_*. */
@@ -56,10 +56,7 @@ class BackgroundModule : public BaseModule {
   double GetInstanceParameter(const std::string& name,
                               const std::string& instance,
                               const std::string& field) const;
-  void background_w_fld(double a,
-                        double* w_fld,
-                        double* dw_over_da_fld,
-                        double* integral_fld) const;
+  FluidEquationOfState background_w_fld(double a) const;
 
   /** Sum of GetOmega0() across all NCDM-family species (NCDM, NCDMInteracting,
    *  and the DNCDMSpecies child of every DNCDM_DR_Species composite). */

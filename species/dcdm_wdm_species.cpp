@@ -231,7 +231,7 @@ void DCDM_WDM_Species::AddCouplingDerivs(double /*tau*/,
   for (int iq = 0; iq < wdm_lay.q_size; ++iq) {
     dy[wdm_lay.index_per_q[iq]] += pvecback[inj0 + iq] * source;
   }
-  if (ctx.gauge == static_cast<int>(possible_gauges::synchronous)) {
+  if (ctx.gauge == possible_gauges::synchronous) {
     return;  // the parent is at rest
   }
   /* A parent with velocity v emits isotropically in its own frame. The rate per unit time J is

@@ -16,6 +16,7 @@
 #include "species/axion_ncdm_species.h"
 #include "species/ncdm_species.h"
 #include "species/species_build_context.h"
+#include "test_util.h"
 
 static FileContent BaseFc() {
   FileContent fc;
@@ -25,16 +26,11 @@ static FileContent BaseFc() {
   return fc;
 }
 
-static bool Throws(FileContent& fc) {
+static bool Rejects(FileContent& fc) {
   background pba{};
   pba.H0 = 2.2e-4;
-  try {
-    AxionNCDMSpecies sp(&fc, "ax", TestSettings(), &pba, nullptr);
-    return false;
-  }
-  catch (const std::invalid_argument&) {
-    return true;
-  }
+  return Throws<std::invalid_argument>(
+      [&]() { AxionNCDMSpecies sp(&fc, "ax", TestSettings(), &pba, nullptr); });
 }
 
 // Value checks (T <= 0, gstar_dec below today's g*S, ksi != 0): these reject a
@@ -43,13 +39,8 @@ static bool Throws(FileContent& fc) {
 static bool ThrowsComputation(FileContent& fc) {
   background pba{};
   pba.H0 = 2.2e-4;
-  try {
-    AxionNCDMSpecies sp(&fc, "ax", TestSettings(), &pba, nullptr);
-    return false;
-  }
-  catch (const std::runtime_error&) {
-    return true;
-  }
+  return Throws<std::runtime_error>(
+      [&]() { AxionNCDMSpecies sp(&fc, "ax", TestSettings(), &pba, nullptr); });
 }
 
 int main() {
@@ -88,13 +79,13 @@ int main() {
   {
     FileContent fc = BaseFc();
     fc.set("ax.gstar_dec", "30");  // both T and gstar_dec
-    assert(Throws(fc));
+    assert(Rejects(fc));
   }
   {
     FileContent fc;
     fc.set("ax.type", "ncdm_axion");
     fc.set("ax.m", "1.0");  // neither T nor gstar_dec
-    assert(Throws(fc));
+    assert(Rejects(fc));
   }
   {
     FileContent fc;
@@ -111,7 +102,7 @@ int main() {
     FileContent fc = BaseFc();
     fc.set("ax.use_psd_file", "1");  // file PSD contradicts the built-in BE PSD
     fc.set("ax.psd_filename", "psd_FD_single.dat");
-    assert(Throws(fc));
+    assert(Rejects(fc));
   }
   {
     FileContent fc;
@@ -146,9 +137,8 @@ int main() {
     AxionNCDMSpecies sp(&fc, "ax", TestSettings(), &pba, nullptr);
     assert(std::fabs(sp.GetOmega0() / 0.003 - 1.) < 1e-6);
     assert(sp.GetMassInElectronvolt() > 0.);
-    double rho = 0.;
-    sp.ComputeMomenta(0., nullptr, &rho, nullptr, nullptr, nullptr);
-    const double H0 = 0.67 * 1.e5 / _c_;
+    const double rho = sp.ComputeMomenta(0.).rho;
+    const double H0  = 0.67 * 1.e5 / _c_;
     assert(std::fabs(rho / (H0 * H0) / 0.003 - 1.) < 1e-6);
   }
 
@@ -202,10 +192,8 @@ int main() {
   {
     FileContent fc = BaseFc();
     AxionNCDMSpecies sp(&fc, "ax", TestSettings(), &pba, nullptr);
-    double n   = 0.;
-    double rho = 0.;
-    sp.ComputeMomenta(0., &n, &rho, nullptr, nullptr, nullptr);
-    assert(std::fabs(rho / n / sp.M() - 1.) < 1e-6);
+    const auto momenta = sp.ComputeMomenta(0.);
+    assert(std::fabs(momenta.rho / momenta.n / sp.M() - 1.) < 1e-6);
   }
 
   // ── PSD wiring: dlnf0/dlnq = -q/(1 - e^-q) (Bose-Einstein), -> -1 as q -> 0, -> -q at
@@ -283,11 +271,7 @@ int main() {
     fn.set("nu.psd_filename", psd_path);
     NCDMSpecies nu(&fn, "nu", TestSettings(), &pba, nullptr);
     for (double z : {0., 100., 3000.}) {
-      double rho_ax = 0.;
-      double rho_nu = 0.;
-      ax.ComputeMomenta(z, nullptr, &rho_ax, nullptr, nullptr, nullptr);
-      nu.ComputeMomenta(z, nullptr, &rho_nu, nullptr, nullptr, nullptr);
-      assert(std::fabs(rho_ax / rho_nu - 1.) < 1e-4);
+      assert(std::fabs(ax.ComputeMomenta(z).rho / nu.ComputeMomenta(z).rho - 1.) < 1e-4);
     }
     assert(std::fabs(ax.GetOmega0() / nu.GetOmega0() - 1.) < 1e-4);
     std::remove(psd_path.c_str());

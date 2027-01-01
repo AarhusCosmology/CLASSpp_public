@@ -22,8 +22,7 @@ double riemann_zeta(double s) {
   // Target near-machine-epsilon accuracy: the Borwein error scales like
   // (3 + sqrt(8))^(-n), so n = 21 - floor(s) suffices for s <= 20. Clamp to 6
   // (ample for large s, where zeta(s) -> 1 exponentially fast).
-  int n = (s > 0.) ? static_cast<int>(21 - s) : 21;
-  n     = std::max(n, 6);
+  const int n = std::max((s > 0.) ? static_cast<int>(21 - s) : 21, 6);
 
   // Borwein d_k coefficients via the e_j auxiliary array.
   std::vector<double> e(n + 1);
@@ -37,20 +36,10 @@ double riemann_zeta(double s) {
   double S1 = 0.;
   double S2 = 0.;
   for (int k = 1; k <= n; ++k) {
-    if ((k - 1) % 2 == 0) {
-      S1 += 1. / std::pow(k, s);
-    }
-    else {
-      S1 -= 1. / std::pow(k, s);
-    }
+    S1 += (k % 2 == 1 ? 1. : -1.) / std::pow(k, s);
   }
   for (int k = n + 1; k <= 2 * n; ++k) {
-    if ((k - 1) % 2 == 0) {
-      S2 += e[k - n] / std::pow(k, s);
-    }
-    else {
-      S2 -= e[k - n] / std::pow(k, s);
-    }
+    S2 += (k % 2 == 1 ? e[k - n] : -e[k - n]) / std::pow(k, s);
   }
   return (S1 + S2 / std::pow(2.0, n)) / (1. - std::pow(2.0, 1. - s));
 }
@@ -242,21 +231,21 @@ void GreyBodyNCDMSpecies::FillQuadratureParams(GBQuadParams& p) const {
   p.x_times_alpha = gb_.x_times_alpha();
 }
 
-void GreyBodyNCDMSpecies::GreyBodyMoments(double& M2, double& M3, double& M4) const {
+GreyBodyNCDMSpecies::Moments GreyBodyNCDMSpecies::GreyBodyMoments() const {
   // Report the moments of the *actual* sampled distribution (q_bg_/w_bg_, whose
   // weights already fold in f0), not the analytic ones: this reflects
   // what the background integration used, including quadrature resolution.
-  M2 = M3 = M4 = 0.;
+  double M2 = 0.;
+  double M3 = 0.;
+  double M4 = 0.;
   for (const auto& [q, w] : std::views::zip(q_bg_, w_bg_)) {
     const double q2  = q * q;
     M2              += q2 * w;
     M3              += q2 * q * w;
     M4              += q2 * q2 * w;
   }
-  double pref  = 0.5 * std::pow(2. * _PI_, 3);
-  M2          *= pref;
-  M3          *= pref;
-  M4          *= pref;
+  const double pref = 0.5 * std::pow(2. * _PI_, 3);
+  return {M2 * pref, M3 * pref, M4 * pref};
 }
 
 std::optional<double> GreyBodyNCDMSpecies::GetParam(const std::string& name) const {
@@ -269,18 +258,14 @@ std::optional<double> GreyBodyNCDMSpecies::GetParam(const std::string& name) con
   if (name == "x") {
     return gb_.x();
   }
-  if (name == "M_2" || name == "M_3" || name == "M_4") {
-    double M2;
-    double M3;
-    double M4;
-    GreyBodyMoments(M2, M3, M4);
-    if (name == "M_2") {
-      return M2;
-    }
-    if (name == "M_3") {
-      return M3;
-    }
-    return M4;
+  if (name == "M_2") {
+    return GreyBodyMoments().M2;
+  }
+  if (name == "M_3") {
+    return GreyBodyMoments().M3;
+  }
+  if (name == "M_4") {
+    return GreyBodyMoments().M4;
   }
   return BaseSpecies::GetParam(name);
 }

@@ -264,8 +264,7 @@ class PanelMeasure {
     for (int i = 0; i < kPanelPoints; ++i) {
       const double q  = 0.5 * (a + b) + 0.5 * (b - a) * legendre_.x[i];
       const double dq = 0.5 * (b - a) * legendre_.w[i];
-      double f        = 0.;
-      f_(q, &f);
+      double f        = f_(q);
       class_test(IsNonFinite(f), "the distribution function is not finite at q = %g", q);
       if (f < 0.) {
         panel.negative -= dq * f * q * q;
@@ -523,8 +522,7 @@ class WeightPolynomials {
 };
 
 QuadratureRule GaussFermiDirac(int n) {
-  const auto weight = [](double x, double* f) { *f = FermiDirac(x); };
-  WeightPolynomials polynomials(weight, LogarithmicKnots(), 0, [](double x, double /*mean*/) {
+  WeightPolynomials polynomials(FermiDirac, LogarithmicKnots(), 0, [](double x, double /*mean*/) {
     return x;
   });
   QuadratureRule rule;

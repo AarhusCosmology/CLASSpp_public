@@ -194,7 +194,7 @@ double BbnRates::Forward(int reaction, double T9) const {
      The integration cannot simply start below the ceiling instead: at T9 = 10
      the weak rates are only ~1.6 times H, so the n/p ratio is already leaving
      equilibrium and an equilibrium initial condition would be wrong. */
-  const double T9_fit = T9 < kReaclibT9Max ? T9 : kReaclibT9Max;
+  const double T9_fit = std::min(T9, kReaclibT9Max);
   const double log_t9 = std::log(T9_fit);
 
   /* A tabulated rate, held at its value at the ceiling in the same way. A table

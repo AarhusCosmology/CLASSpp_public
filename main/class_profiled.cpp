@@ -101,21 +101,22 @@ int main(int argc, char** argv) {
   for (int loop = 0; loop < num_loops; ++loop) {
     try {
       FileContent fc = fc_master;  // fresh, all-unread copy
-      auto t_total   = Clock::now();
-      std::vector<double> stage_ms(n_stages, 0.0);
+      size_t stage   = 0;
+      auto t         = Clock::now();
+      // Ends the current stage, in the order of the labels, and starts the next.
+      const auto lap = [&]() {
+        samples[stage++].push_back(ms_since(t));
+        t = Clock::now();
+      };
+      const auto t_total = t;
 
-      auto t = Clock::now();
       Cosmology cosmology{fc};
       cosmology.GetInputModule();  // triggers shooting
-      stage_ms[0] = ms_since(t);
-
-      t = Clock::now();
+      lap();
       cosmology.GetBackgroundModule();
-      stage_ms[1] = ms_since(t);
-      t           = Clock::now();
+      lap();
       cosmology.GetThermodynamicsModule();
-      stage_ms[2] = ms_since(t);
-      t           = Clock::now();
+      lap();
       // Step statistics come back from the module itself, summed over every
       // wavenumber and thread. They used to be process-wide atomics incremented
       // once per STEP, which cost enough that CLASS_ERK_NOSTATS existed to switch
@@ -126,27 +127,19 @@ int main(int argc, char** argv) {
       auto& perturbations_module = cosmology.GetPerturbationsModule();
       erk_last                   = perturbations_module->evolver_stats_;
       erk_hist                   = perturbations_module->erk_histograms_;
-      stage_ms[3]                = ms_since(t);
-      t                          = Clock::now();
+      lap();
       cosmology.GetPrimordialModule();
-      stage_ms[4] = ms_since(t);
-      t           = Clock::now();
+      lap();
       cosmology.GetNonlinearModule();
-      stage_ms[5] = ms_since(t);
-      t           = Clock::now();
+      lap();
       cosmology.GetTransferModule();
-      stage_ms[6] = ms_since(t);
-      t           = Clock::now();
+      lap();
       cosmology.GetSpectraModule();
-      stage_ms[7] = ms_since(t);
-      t           = Clock::now();
+      lap();
       cosmology.GetLensingModule();
-      stage_ms[8] = ms_since(t);
+      lap();
 
-      double total = ms_since(t_total);
-      for (size_t i = 0; i < n_stages; ++i) {
-        samples[i].push_back(stage_ms[i]);
-      }
+      const double total = ms_since(t_total);
       totals.push_back(total);
 
       printf("  loop %2d/%d: total %8.2f ms\n", loop + 1, num_loops, total);

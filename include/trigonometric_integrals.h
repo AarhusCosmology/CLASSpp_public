@@ -7,9 +7,9 @@
 
 #include "common.h"
 
-void cosine_integral(double x, double* Ci);
+double cosine_integral(double x);
 
-void sine_integral(double x, double* Si);
+double sine_integral(double x);
 
 /**
  * The Fourier transform of an NFW profile cut at the virial radius r_v = c r_s, at x = k r_s, times

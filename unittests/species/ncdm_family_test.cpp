@@ -18,15 +18,10 @@
 #include "species/axion_ncdm_species.h"
 #include "species/ncdm_species.h"
 #include "species/species_build_context.h"
+#include "test_util.h"
 
 static bool SynthesisThrows(FileContent& fc) {
-  try {
-    SynthesiseNcdmFluidApproximation(&fc);
-    return false;
-  }
-  catch (const std::invalid_argument&) {
-    return true;
-  }
+  return Throws<std::invalid_argument>([&]() { SynthesiseNcdmFluidApproximation(&fc); });
 }
 
 static bool Contains(const std::vector<std::string>& v, const std::string& s) {
@@ -255,14 +250,7 @@ int main() {
     ctx.pba           = &pba;
     ctx.ncdm_settings = &settings;
 
-    bool threw = false;
-    try {
-      NCDMSpecies::CreateAll(ctx);
-    }
-    catch (const std::invalid_argument&) {
-      threw = true;
-    }
-    assert(threw);
+    assert(Throws<std::invalid_argument>([&]() { NCDMSpecies::CreateAll(ctx); }));
   }
 
   printf("ncdm_family_test: all assertions passed\n");

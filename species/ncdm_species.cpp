@@ -4,6 +4,7 @@
 #include <cmath>
 #include <ranges>
 #include <stdexcept>
+#include <string_view>
 
 #include "background_module.h"
 #include "errors.h"
@@ -47,8 +48,7 @@ void NCDMSpecies::ResolveMassOmegaClosure(const NcdmSettings& settings) {
   // applied by DNCDMSpecies::CreateAll (see ApplyDncdmInitialClosure).
   const double H0 = settings.h * 1.e5 / _c_;
   if (m_in_eV_ != 0.0) {
-    double rho_ncdm = 0.;
-    ComputeMomenta(0., nullptr, &rho_ncdm, nullptr, nullptr, nullptr);
+    const double rho_ncdm = ComputeMomenta(0.).rho;
     if (GetOmega0() == 0.0) {
       SetOmega0(rho_ncdm / H0 / H0, settings.h);
     }
@@ -104,23 +104,12 @@ bool any_dot_key_with_prefix(const FileContent& pfc, const std::string& prefix) 
 
 void TransmuteLegacyStandardNcdmToDot(FileContent& pfc) {
   // 1. Resolve N from N_ncdm / N_ncdm_standard.
-  int N1      = 0;
-  int N2      = 0;
-  auto n1_opt = pfc.get<int>("N_ncdm_standard");
-  auto n2_opt = pfc.get<int>("N_ncdm");
-  bool has1   = n1_opt.has_value();
-  bool has2   = n2_opt.has_value();
-  if (has1) {
-    N1 = *n1_opt;
-  }
-  if (has2) {
-    N2 = *n2_opt;
-  }
-
-  class_test_severe(has1 && has2,
+  const auto n1_opt = pfc.get<int>("N_ncdm_standard");
+  const auto n2_opt = pfc.get<int>("N_ncdm");
+  class_test_severe(n1_opt && n2_opt,
                     "In input file, you can only enter one of N_ncdm_standard and N_ncdm, choose "
                     "one");
-  int N = has1 ? N1 : (has2 ? N2 : 0);
+  const int N = n1_opt.value_or(n2_opt.value_or(0));
   if (N <= 0) {
     return;  // nothing to transmute
   }
@@ -154,9 +143,7 @@ void TransmuteLegacyStandardNcdmToDot(FileContent& pfc) {
     if (!raw_opt) {
       continue;
     }
-    const std::string& raw_value = *raw_opt;
-
-    std::vector<std::string> values = FileContent::split_csv(raw_value);
+    const std::vector<std::string> values = FileContent::split_csv(*raw_opt);
     if (values.empty()) {
       continue;
     }
@@ -165,28 +152,21 @@ void TransmuteLegacyStandardNcdmToDot(FileContent& pfc) {
     // use_ncdm_psd_files flag is true, in order. Skip the broadcast/distribute
     // path and assign filenames only to instances that opted in. Counts must
     // match exactly: under- or over-supplying filenames is an error.
-    if (std::string(fm.dot) == "psd_filename") {
-      std::vector<int> use_flags(N, 0);
-      int enabled = 0;
+    if (std::string_view(fm.dot) == "psd_filename") {
+      std::vector<std::string> enabled;
       for (int i = 1; i <= N; ++i) {
-        int flag         = 0;
-        flag             = pfc.get_or("ncdm__" + std::to_string(i) + ".use_psd_file", flag);
-        use_flags[i - 1] = flag;
-        if (flag != 0) {
-          ++enabled;
+        const std::string instance = "ncdm__" + std::to_string(i);
+        if (pfc.get_or(instance + ".use_psd_file", 0) != 0) {
+          enabled.push_back(instance);
         }
       }
-      class_test_severe(static_cast<int>(values.size()) != enabled,
-                        "ncdm_psd_filenames has %zu entries but %d instances have "
+      class_test_severe(values.size() != enabled.size(),
+                        "ncdm_psd_filenames has %zu entries but %zu instances have "
                         "use_ncdm_psd_files=1",
                         values.size(),
-                        enabled);
-      size_t fn_idx = 0;
-      for (int i = 0; i < N; ++i) {
-        if (use_flags[i] != 0) {
-          pfc.set("ncdm__" + std::to_string(i + 1) + ".psd_filename", values[fn_idx]);
-          ++fn_idx;
-        }
+                        enabled.size());
+      for (const auto& [instance, filename] : std::views::zip(enabled, values)) {
+        pfc.set(instance + ".psd_filename", filename);
       }
       continue;  // skip the generic broadcast/distribute path
     }
@@ -239,7 +219,7 @@ void NCDMSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
                                               const precision* ppr,
                                               int& index_pt,
                                               const perturb_workspace* ppw,
-                                              int /*gauge*/) {
+                                              possible_gauges /*gauge*/) {
   auto& layout = static_cast<NCDMBaseSpecies::PerturbLayout&>(base);
 
   const bool fa_on = (ppw->approx[ppw->index_ap_ncdmfa] == static_cast<int>(ncdmfa_on));
@@ -403,31 +383,14 @@ void NCDMSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::PerturbLayout
 
 void NCDMSpecies::AddTransferOutput(OutputTable& row,
                                     const double* tk,
-                                    const PerturbationsModule& mod,
+                                    const PerturbationsModule& /*mod*/,
                                     file_format fmt,
                                     BaseSpecies::TransferColumnSection section) const {
-  const std::string& nm = name();
-
-  if (fmt == file_format::class_format) {
-    const perturbs* ppt = mod.GetPerturbs();
-    if (section != TransferColumnSection::velocity && ppt->has_density_transfers) {
-      if (index_tp_delta_ >= 0) {
-        row.Set("d_" + nm, tk[index_tp_delta_]);
-      }
-    }
-    if (section != TransferColumnSection::density && ppt->has_velocity_transfers) {
-      if (index_tp_theta_ >= 0) {
-        row.Set("t_" + nm, tk[index_tp_theta_]);
-      }
-    }
-  }
-  else if (fmt == file_format::camb_format) {
-    // file_format::camb_format: per-flavor column (intentional change from aggregate, #309)
-    if (section != TransferColumnSection::velocity) {
-      if (index_tp_delta_ >= 0) {
-        row.Set("-T_" + nm + "/k2", tk[index_tp_delta_]);
-      }
-    }
+  AddDeltaThetaColumns(row, tk, fmt, section, index_tp_delta_, index_tp_theta_, name());
+  // file_format::camb_format: per-flavor column (intentional change from aggregate, #309)
+  if (fmt == file_format::camb_format && section != TransferColumnSection::velocity &&
+      index_tp_delta_ >= 0) {
+    row.Set("-T_" + name() + "/k2", tk[index_tp_delta_]);
   }
 }
 
@@ -437,15 +400,8 @@ void NCDMSpecies::AddPerturbationOutput(OutputTable& row,
                                         const double* y,
                                         const PerturbationsModule& mod,
                                         const perturb_workspace* ppw) const {
-  double delta_ncdm = 0.;
-  double theta_ncdm = 0.;
-  double shear_ncdm = 0.;
-  double cs2_ncdm   = 0.;
-  double a4Pi_ncdm  = 0.;
-
   const perturb_vector* pv = ppw->pv.get();
   const double* pvecback   = ppw->pvecback.data();
-  const double* pvecmetric = ppw->pvecmetric.data();
   const double k           = ppw->scalar_ctx.k;
   const double a           = pvecback[mod.GetBackgroundModule()->index_bg_a_];
   const double H           = pvecback[mod.GetBackgroundModule()->index_bg_H_];
@@ -455,10 +411,10 @@ void NCDMSpecies::AddPerturbationOutput(OutputTable& row,
   const double rho_plus_p  = rho_ncdm_bg + p_ncdm_bg;
   const double w_ncdm      = (rho_ncdm_bg > 0.) ? p_ncdm_bg / rho_ncdm_bg : 0.;
 
-  const auto se = StressEnergy(base, pv, y, pvecback, ppw);
-  delta_ncdm    = (rho_ncdm_bg > 0.) ? se.delta_rho / rho_ncdm_bg : 0.;
-  theta_ncdm    = (rho_plus_p > 0.) ? se.rho_plus_p_theta / rho_plus_p : 0.;
-  shear_ncdm    = (rho_plus_p > 0.) ? se.rho_plus_p_shear / rho_plus_p : 0.;
+  const auto se           = StressEnergy(base, pv, y, pvecback, ppw);
+  double delta_ncdm       = (rho_ncdm_bg > 0.) ? se.delta_rho / rho_ncdm_bg : 0.;
+  double theta_ncdm       = (rho_plus_p > 0.) ? se.rho_plus_p_theta / rho_plus_p : 0.;
+  const double shear_ncdm = (rho_plus_p > 0.) ? se.rho_plus_p_shear / rho_plus_p : 0.;
   // a⁴Π ≡ a⁴(ρ̄+p̄)σ — the anisotropic stress that sources k²(φ−ψ) = 12πGa²Π.
   // Deliberately built from the SAME `se.rho_plus_p_shear` that DNCDMInvSpecies
   // uses for its own a4Pi_* columns, rather than reconstructed from the
@@ -467,15 +423,14 @@ void NCDMSpecies::AddPerturbationOutput(OutputTable& row,
   // comparable in magnitude and not merely in shape. a⁴ removes the free
   // radiation redshift, so a free-streaming species oscillates at constant
   // amplitude and collisional isotropisation shows up as a decaying envelope.
-  a4Pi_ncdm                   = a * a * a * a * se.rho_plus_p_shear;
-  const double delta_p_ncdm   = se.delta_p;
+  const double a4Pi_ncdm      = a * a * a * a * se.rho_plus_p_shear;
   const double delta_rho_ncdm = rho_ncdm_bg * delta_ncdm;
   constexpr double eps        = 1e-300;
-  cs2_ncdm = (std::abs(delta_rho_ncdm) > eps) ? delta_p_ncdm / delta_rho_ncdm : 0.;
+  double cs2_ncdm             = (std::abs(delta_rho_ncdm) > eps) ? se.delta_p / delta_rho_ncdm : 0.;
 
   const perturbs* ppt = mod.GetPerturbs();
   if (ppt->gauge == possible_gauges::synchronous) {
-    const double alpha_corr = pvecmetric[ppw->index_mt_alpha];
+    const double alpha_corr = ppw->pvecmetric[ppw->index_mt_alpha];
     // Store pre-correction delta for cs2 update
     const double delta_ncdm_syn  = delta_ncdm;
     delta_ncdm                  -= 3. * a * H * (1. + w_ncdm) * alpha_corr;
@@ -622,17 +577,15 @@ void NCDMSpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout
     const double rho          = Rho(ctx.pvecback);
     const double p            = P(ctx.pvecback);
     const double rho_plus_p   = rho + p;
-    const double M_local      = M_;
     const double factor_local = factor_ * std::pow(1. / a, 4);
 
     const int idx_new = new_l.index_per_q[0];
-    std::ranges::fill_n(new_y + idx_new, 3, 0.0);
 
     double delta = 0.;
     double theta = 0.;
     double shear = 0.;
     for (const auto& [q, w0, idx_old] : std::views::zip(q_, w_, old_l.index_per_q)) {
-      const double epsilon = std::sqrt(q * q + a * a * M_local * M_local);
+      const double epsilon = std::sqrt(q * q + a * a * M_ * M_);
 
       delta += w0 * std::pow(q, 2) * epsilon * old_y[idx_old];
       theta += w0 * std::pow(q, 3) * old_y[idx_old + 1];

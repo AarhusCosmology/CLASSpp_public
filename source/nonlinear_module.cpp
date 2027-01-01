@@ -48,15 +48,19 @@ struct HMcodeNoRadiation {
   double a_nu;
   double Omega_m; /* matter today: 1 - Omega_m - Omega_v - Omega_w is curvature, as in CAMB */
 
-  /* H^2/H0^2, (a''/a)/H0^2 and Omega_m(a) */
-  void at(double a, double* H2, double* AH, double* Om) const {
+  struct Expansion {
+    double H2; /* H^2/H0^2 */
+    double AH; /* (a''/a)/H0^2 */
+    double Om; /* Omega_m(a) */
+  };
+  Expansion at(double a) const {
     double w_de = -1.;
     double X_de = 1.;
     if (Omega_w > 0.) {
-      double dw_over_da;
-      double integral;
-      background->background_w_fld(a, &w_de, &dw_over_da, &integral);
-      X_de = exp(integral); /* rho_fld(a) / rho_fld(today) */
+      const FluidEquationOfState eos = background->background_w_fld(a);
+
+      w_de = eos.w;
+      X_de = exp(eos.integral); /* rho_fld(a) / rho_fld(today) */
     }
     /* rho_Lambda(a) and p_Lambda(a) over rho_Lambda(today): 1 and -1 for a constant Lambda */
     double X_v = 1.;
@@ -69,14 +73,14 @@ struct HMcodeNoRadiation {
     const double a3 = a * a * a;
     const double nu = (a > a_nu) ? Omega_nu / a3 : 0.;
 
-    *AH = -(Omega_cdm / a3 + Omega_b / a3 + nu + Omega_v * (X_v + 3. * X_p) +
-            Omega_w * (1. + 3. * w_de) * X_de) /
-          2.;
-    *H2 = Omega_cdm / a3 + Omega_b / a3 + nu + Omega_v * X_v + Omega_w * X_de +
-          (1. - Omega_m - Omega_v - Omega_w) / a / a;
+    const double AH = -(Omega_cdm / a3 + Omega_b / a3 + nu + Omega_v * (X_v + 3. * X_p) +
+                        Omega_w * (1. + 3. * w_de) * X_de) /
+                      2.;
+    double H2       = Omega_cdm / a3 + Omega_b / a3 + nu + Omega_v * X_v + Omega_w * X_de +
+                      (1. - Omega_m - Omega_v - Omega_w) / a / a;
     /* correction from the inconsistent modelling of neutrinos between X_nu and H2 in HMcode */
-    *H2 += Omega_nu * (pow(1. + pow(0.3173 * a / a_nu, 1.83), 1. / 1.83) - 1.) / a3 / a;
-    *Om  = ((a > a_nu) ? Omega_m : (Omega_cdm + Omega_b)) / a3 / *H2;
+    H2 += Omega_nu * (pow(1. + pow(0.3173 * a / a_nu, 1.83), 1. / 1.83) - 1.) / a3 / a;
+    return {H2, AH, ((a > a_nu) ? Omega_m : (Omega_cdm + Omega_b)) / a3 / H2};
   }
 };
 
@@ -85,10 +89,8 @@ void hmcode_growth_derivs(double a,
                           const double* y,
                           double* dy,
                           const HMcodeNoRadiation& cosmology) {
-  double H2;
-  double AH;
-  double Om;
-  cosmology.at(a, &H2, &AH, &Om);
+  const auto [H2, AH, Om] = cosmology.at(a);
+
   dy[0] = y[1];
   dy[1] = 1.5 * Om * y[0] / (a * a) - (2. + AH / H2) * y[1] / a;
 }
@@ -172,12 +174,6 @@ void NonlinearModule::nonlinear_pk_at_z(
     double* out_pk,    // array out_pk[index_k]
     double* out_pk_ic  // array out_pk_ic[index_k * ic_ic_size_ + index_ic1_ic2]
 ) const {
-  int index_ic1;
-  int index_ic2;
-  int index_ic1_ic1;
-  int index_ic2_ic2;
-  bool do_ic = false;
-
   /* ln_pk_nl_ is allocated only when a non-linear method runs */
   class_test_severe((pk_output == pk_nonlinear) && (pnl->method == nl_none),
                     "A non-linear P(k) was requested, but no non-linear method was asked for. Add "
@@ -185,9 +181,7 @@ void NonlinearModule::nonlinear_pk_at_z(
 
   /** - check whether we need the decomposition into contributions from each initial condition */
 
-  if ((pk_output == pk_linear) && (ic_size_ > 1) && (out_pk_ic != nullptr)) {
-    do_ic = true;
-  }
+  const bool do_ic = (pk_output == pk_linear) && (ic_size_ > 1) && (out_pk_ic != nullptr);
 
   /** - find z in the table: at z=0, and within rounding of its first and last times, the values of
         that time are copied; otherwise interpolate in ln(tau) */
@@ -204,9 +198,8 @@ void NonlinearModule::nonlinear_pk_at_z(
                "(see explanatory.ini)",
                z);
 
-    double tau;
-    background_module_->background_tau_of_z(z, &tau);
-    ln_tau = log(tau);
+    const double tau = background_module_->background_tau_of_z(z);
+    ln_tau           = log(tau);
 
     class_test(ln_tau < ln_tau_[0] - 100. * _EPSILON_,
                "requested z was not inside of tau tabulation range (Requested ln(tau_=%.10e, Min "
@@ -274,26 +267,21 @@ void NonlinearModule::nonlinear_pk_at_z(
       out_pk[index_k] = exp(out_pk[index_k]);
 
       if (do_ic) {
-        /** --> convert contribution of each ic (diagonal elements) */
-        for (index_ic1 = 0; index_ic1 < ic_size_; index_ic1++) {
-          index_ic1_ic1 = index_symmetric_matrix(index_ic1, index_ic1, ic_size_);
+        double* pk_ic = out_pk_ic + index_k * ic_ic_size_;
 
-          out_pk_ic[index_k * ic_ic_size_ + index_ic1_ic1] = exp(
-              out_pk_ic[index_k * ic_ic_size_ + index_ic1_ic1]);
+        /** --> convert contribution of each ic (diagonal elements) */
+        for (int index_ic1 = 0; index_ic1 < ic_size_; index_ic1++) {
+          const int index_ic1_ic1 = index_symmetric_matrix(index_ic1, index_ic1, ic_size_);
+          pk_ic[index_ic1_ic1]    = exp(pk_ic[index_ic1_ic1]);
         }
 
         /** --> convert contribution of each ic (non-diagonal elements) */
-        for (index_ic1 = 0; index_ic1 < ic_size_; index_ic1++) {
-          for (index_ic2 = index_ic1 + 1; index_ic2 < ic_size_; index_ic2++) {
-            index_ic1_ic1     = index_symmetric_matrix(index_ic1, index_ic1, ic_size_);
-            index_ic2_ic2     = index_symmetric_matrix(index_ic2, index_ic2, ic_size_);
-            int index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic2, ic_size_);
-
+        for (int index_ic1 = 0; index_ic1 < ic_size_; index_ic1++) {
+          for (int index_ic2 = index_ic1 + 1; index_ic2 < ic_size_; index_ic2++) {
             /* P_ic1xic2 = cos(angle) * sqrt(P_ic1 * P_ic2) */
-            out_pk_ic[index_k * ic_ic_size_ + index_ic1_ic2] =
-                out_pk_ic[index_k * ic_ic_size_ + index_ic1_ic2] *
-                sqrt(out_pk_ic[index_k * ic_ic_size_ + index_ic1_ic1] *
-                     out_pk_ic[index_k * ic_ic_size_ + index_ic2_ic2]);
+            pk_ic[index_symmetric_matrix(index_ic1, index_ic2, ic_size_)] *= sqrt(
+                pk_ic[index_symmetric_matrix(index_ic1, index_ic1, ic_size_)] *
+                pk_ic[index_symmetric_matrix(index_ic2, index_ic2, ic_size_)]);
           }
         }
       }
@@ -346,18 +334,12 @@ void NonlinearModule::nonlinear_pk_at_k_and_z(enum pk_outputs pk_output,
                                               double* out_pk,    // number *out_pk_l
                                               double* out_pk_ic  // array out_pk_ic_l[index_ic_ic]
 ) const {
-  std::vector<double> out_pk_at_z;
-  std::vector<double> out_pk_ic_at_z;
-  bool do_ic = false;
-
   class_test_severe(!ppt->has_pk_matter,
                     "No power spectrum was computed. Add 'mPk' to the list of outputs.");
 
   /** - preliminary: check whether we need the decomposition into contributions from each initial condition */
 
-  if ((pk_output == pk_linear) && (ic_size_ > 1) && (out_pk_ic != nullptr)) {
-    do_ic = true;
-  }
+  const bool do_ic = (pk_output == pk_linear) && (ic_size_ > 1) && (out_pk_ic != nullptr);
 
   /** - first step: check that k is in valid range [0:kmax]
       (the test for z will be done when calling nonlinear_pk_linear_at_z()) */
@@ -382,118 +364,110 @@ void NonlinearModule::nonlinear_pk_at_k_and_z(enum pk_outputs pk_output,
     if (do_ic) {
       std::ranges::fill_n(out_pk_ic, ic_ic_size_, 0.);
     }
+    return;
   }
 
-  /** - deal with 0 < k <= kmax */
+  /** - deal with 0 < k <= kmax. First, get P(k) at the right z */
+
+  std::vector<double> out_pk_at_z(k_size_);
+  std::vector<double> out_pk_ic_at_z(do_ic ? k_size_ * ic_ic_size_ : 0);
+
+  nonlinear_pk_at_z(linear,
+                    pk_output,
+                    z,
+                    index_pk,
+                    out_pk_at_z.data(),
+                    do_ic ? out_pk_ic_at_z.data() : nullptr);
+
+  /** - deal with standard case kmin <= k <= kmax
+      (just need to interpolate at the right k) */
+
+  if (k > exp(ln_k_[0])) {
+    /* relative to SpectrumShape */
+    auto interpolate = [&](std::vector<double>& table, int columns, double* out) {
+      for (int index_k = 0; index_k < k_size_; index_k++) {
+        const double shape = SpectrumShape(k_[index_k]);
+        for (int column = 0; column < columns; column++) {
+          table[index_k * columns + column] /= shape;
+        }
+      }
+      std::vector<double> dd_table(k_size_ * columns);
+      int last_index;
+      array_spline_table_lines(ln_k_.data(),
+                               k_size_,
+                               table.data(),
+                               columns,
+                               dd_table.data(),
+                               _SPLINE_EST_DERIV_);
+      array_interpolate_spline(ln_k_.data(),
+                               k_size_,
+                               table.data(),
+                               dd_table.data(),
+                               columns,
+                               log(k),
+                               &last_index,
+                               out,
+                               columns);
+      for (int column = 0; column < columns; column++) {
+        out[column] *= SpectrumShape(k);
+      }
+    };
+
+    interpolate(out_pk_at_z, 1, out_pk);
+    if (do_ic) {
+      interpolate(out_pk_ic_at_z, ic_ic_size_, out_pk_ic);
+    }
+  }
+
+  /** --> deal with case 0 < k < kmin that requires extrapolation
+   *    P(k) = [some number] * k  * P_primordial(k)
+   *    so
+   *    P(k) = P(kmin) * (k P_primordial(k)) / (kmin P_primordial(kmin))
+   *    (note that the result is accurate only if kmin is such that [a0 kmin] << H0)
+   *
+   *    This is accurate for the synchronous gauge; TODO: write
+   *    newtonian gauge case. Also, In presence of isocurvature
+   *    modes, we assumes for simplicity that the mode with
+   *    index_ic_ic=0 dominates at small k: exact treatment should be
+   *    written if needed.
+   */
 
   else {
-    /** --> First, get P(k) at the right z */
-
-    out_pk_at_z.resize(k_size_);
+    /* get P(kmin) */
+    *out_pk = out_pk_at_z[0];
 
     if (do_ic) {
-      out_pk_ic_at_z.resize(k_size_ * ic_ic_size_);
+      std::ranges::copy_n(out_pk_ic_at_z.begin(), ic_ic_size_, out_pk_ic);
     }
 
-    nonlinear_pk_at_z(linear,
-                      pk_output,
-                      z,
-                      index_pk,
-                      out_pk_at_z.data(),
-                      do_ic ? out_pk_ic_at_z.data() : nullptr);
+    /* compute P_primordial(k) */
 
-    /** - deal with standard case kmin <= k <= kmax
-        (just need to interpolate at the right k) */
+    std::vector<double> pk_primordial_k(ic_ic_size_);
 
-    if (k > exp(ln_k_[0])) {
-      /* relative to SpectrumShape */
-      auto interpolate = [&](std::vector<double>& table, int columns, double* out) {
-        for (int index_k = 0; index_k < k_size_; index_k++) {
-          const double shape = SpectrumShape(k_[index_k]);
-          for (int column = 0; column < columns; column++) {
-            table[index_k * columns + column] /= shape;
-          }
-        }
-        std::vector<double> dd_table(k_size_ * columns);
-        int last_index;
-        array_spline_table_lines(ln_k_.data(),
-                                 k_size_,
-                                 table.data(),
-                                 columns,
-                                 dd_table.data(),
-                                 _SPLINE_EST_DERIV_);
-        array_interpolate_spline(ln_k_.data(),
-                                 k_size_,
-                                 table.data(),
-                                 dd_table.data(),
-                                 columns,
-                                 log(k),
-                                 &last_index,
-                                 out,
-                                 columns);
-        for (int column = 0; column < columns; column++) {
-          out[column] *= SpectrumShape(k);
-        }
-      };
+    primordial_module_->primordial_spectrum_at_k(index_md_scalars_,
+                                                 linear,
+                                                 k,
+                                                 pk_primordial_k.data());
 
-      interpolate(out_pk_at_z, 1, out_pk);
-      if (do_ic) {
-        interpolate(out_pk_ic_at_z, ic_ic_size_, out_pk_ic);
-      }
-    }
+    /* compute P_primordial(kmin) */
 
-    /** --> deal with case 0 < k < kmin that requires extrapolation
-     *    P(k) = [some number] * k  * P_primordial(k)
-     *    so
-     *    P(k) = P(kmin) * (k P_primordial(k)) / (kmin P_primordial(kmin))
-     *    (note that the result is accurate only if kmin is such that [a0 kmin] << H0)
-     *
-     *    This is accurate for the synchronous gauge; TODO: write
-     *    newtonian gauge case. Also, In presence of isocurvature
-     *    modes, we assumes for simplicity that the mode with
-     *    index_ic_ic=0 dominates at small k: exact treatment should be
-     *    written if needed.
-     */
+    double kmin = exp(ln_k_[0]);
 
-    else {
-      /* get P(kmin) */
-      *out_pk = out_pk_at_z[0];
+    std::vector<double> pk_primordial_kmin(ic_ic_size_);
 
-      if (do_ic) {
-        std::ranges::copy_n(out_pk_ic_at_z.begin(), ic_ic_size_, out_pk_ic);
-      }
+    primordial_module_->primordial_spectrum_at_k(index_md_scalars_,
+                                                 linear,
+                                                 kmin,
+                                                 pk_primordial_kmin.data());
 
-      /* compute P_primordial(k) */
+    /* finally, infer P(k) */
 
-      std::vector<double> pk_primordial_k;
-      pk_primordial_k.resize(ic_ic_size_);
+    *out_pk *= (k * pk_primordial_k[0] / kmin / pk_primordial_kmin[0]);
 
-      primordial_module_->primordial_spectrum_at_k(index_md_scalars_,
-                                                   linear,
-                                                   k,
-                                                   pk_primordial_k.data());
-
-      /* compute P_primordial(kmin) */
-
-      double kmin = exp(ln_k_[0]);
-
-      std::vector<double> pk_primordial_kmin;
-      pk_primordial_kmin.resize(ic_ic_size_);
-
-      primordial_module_->primordial_spectrum_at_k(index_md_scalars_,
-                                                   linear,
-                                                   kmin,
-                                                   pk_primordial_kmin.data());
-
-      /* finally, infer P(k) */
-
-      *out_pk *= (k * pk_primordial_k[0] / kmin / pk_primordial_kmin[0]);
-
-      if (do_ic) {
-        for (int index_ic_ic = 0; index_ic_ic < ic_ic_size_; index_ic_ic++) {
-          out_pk_ic[index_ic_ic] *= (k * pk_primordial_k[index_ic_ic] / kmin /
-                                     pk_primordial_kmin[index_ic_ic]);
-        }
+    if (do_ic) {
+      for (int index_ic_ic = 0; index_ic_ic < ic_ic_size_; index_ic_ic++) {
+        out_pk_ic[index_ic_ic] *= (k * pk_primordial_k[index_ic_ic] / kmin /
+                                   pk_primordial_kmin[index_ic_ic]);
       }
     }
   }
@@ -638,33 +612,14 @@ void NonlinearModule::GetPkGrid(enum pk_outputs pk_output,
   if (pk_output == pk_nonlinear) {
     const int index_tau_pk_min = tau_size_ - ln_tau_size_;
 
-    if (index_tau_min_nl_ > index_tau_pk_min) {
-      std::vector<double> pvecback(background_module_->bg_size_);
-      int last_index = 0;
-
-      background_module_->background_at_tau(tau_[index_tau_min_nl_],
-                                            pba->short_info,
-                                            pba->inter_normal,
-                                            &last_index,
-                                            pvecback.data());
-      const double z_max_nonlinear = 1. / pvecback[background_module_->index_bg_a_] - 1.;
-
-      background_module_->background_at_tau(tau_[index_tau_pk_min],
-                                            pba->short_info,
-                                            pba->inter_normal,
-                                            &last_index,
-                                            pvecback.data());
-      const double z_max_requested = 1. / pvecback[background_module_->index_bg_a_] - 1.;
-
-      class_stop(
-          "the non-linear P(k,z) table was requested up to z=%e, but the non-linear "
-          "corrections could only be computed consistently up to z=%e (k_max is too small "
-          "for the algorithm to find k_NL above that). Increase 'k_max_extrapolated', the k "
-          "up to which the linear spectrum is continued and trusted, or ask for the linear "
-          "table.",
-          z_max_requested,
-          z_max_nonlinear);
-    }
+    class_test(index_tau_min_nl_ > index_tau_pk_min,
+               "the non-linear P(k,z) table was requested up to z=%e, but the non-linear "
+               "corrections could only be computed consistently up to z=%e (k_max is too small "
+               "for the algorithm to find k_NL above that). Increase 'k_max_extrapolated', the k "
+               "up to which the linear spectrum is continued and trusted, or ask for the linear "
+               "table.",
+               background_module_->GetZOfTau(tau_[index_tau_pk_min]),
+               background_module_->GetZOfTau(tau_[index_tau_min_nl_]));
   }
 
   k.assign(k_.begin(), k_.begin() + k_size_);
@@ -727,10 +682,6 @@ double NonlinearModule::GetSigma8(int index_pk) const {
 
 void NonlinearModule::nonlinear_pk_tilt_at_k_and_z(
     enum pk_outputs pk_output, double k, double z, int index_pk, double* pk_tilt) const {
-  double dlnk;
-  double out_pk1;
-  double out_pk2;
-
   class_test_severe(!ppt->has_pk_matter,
                     "No power spectrum was computed. Add 'mPk' to the list of outputs.");
 
@@ -746,7 +697,9 @@ void NonlinearModule::nonlinear_pk_tilt_at_k_and_z(
      dominated by numerical errors and that the P(k,z) is slowly
      varying */
 
-  dlnk = ln_k_[k_size_ - 1] - ln_k_[k_size_ - 2];
+  const double dlnk = ln_k_[k_size_ - 1] - ln_k_[k_size_ - 2];
+  double out_pk1;
+  double out_pk2;
 
   nonlinear_pk_at_k_and_z(pk_output, k / (1. + dlnk), z, index_pk, &out_pk1, nullptr);
 
@@ -826,46 +779,23 @@ void NonlinearModule::nonlinear_k_nl_at_z(double z, double* k_nl, double* k_nl_c
   class_test_severe(pnl->method == nl_none,
                     "the nonlinear scale k_nl is computed only by a nonlinear method; set "
                     "'non_linear' to 'halofit' or 'hmcode'");
-  double tau;
 
   /** - convert input redshift into a conformal time */
 
-  background_module_->background_tau_of_z(z, &tau);
+  const double tau = background_module_->background_tau_of_z(z);
 
   /** - interpolate the precomputed k_nl array at the needed valuetime */
 
-  if (has_pk_m_) {
-    if (tau_size_ == 1) {
-      *k_nl = k_nl_[index_pk_m_][0];
+  auto k_nl_at_tau = [&](int index_pk) {
+    double result = k_nl_[index_pk][0];
+    if (tau_size_ > 1) {
+      array_interpolate_two(tau_.data(), 1, 0, k_nl_[index_pk].data(), tau_size_, tau, &result, 1);
     }
-    else {
-      array_interpolate_two(tau_.data(), 1, 0, k_nl_[index_pk_m_].data(), tau_size_, tau, k_nl, 1);
-    }
-  }
+    return result;
+  };
 
-  /** - if needed, do the same for the baryon part only */
-
-  if (has_pk_cb_) {
-    if (tau_size_ == 1) {
-      *k_nl_cb = k_nl_[index_pk_cb_][0];
-    }
-    else {
-      array_interpolate_two(tau_.data(),
-                            1,
-                            0,
-                            k_nl_[index_pk_cb_].data(),
-                            tau_size_,
-                            tau,
-                            k_nl_cb,
-                            1);
-    }
-  }
-
-  /* otherwise, return the same for k_nl_cb as for k_nl */
-
-  else {
-    *k_nl_cb = *k_nl;
-  }
+  *k_nl    = k_nl_at_tau(index_pk_m_);
+  *k_nl_cb = k_nl_at_tau(index_pk_cluster_); /* the same without warm matter */
 }
 
 /**
@@ -874,18 +804,6 @@ void NonlinearModule::nonlinear_k_nl_at_z(double z, double* k_nl, double* k_nl_c
  */
 
 void NonlinearModule::nonlinear_init() {
-  int index_tau_sources;
-  int index_tau_late;
-  int index_pk;
-
-  std::vector<double> pvecback;
-  int last_index;
-  double a;
-  double z;
-
-  struct nonlinear_workspace nw;
-  struct nonlinear_workspace* pnw = &nw;
-
   /** - preliminary tests */
 
   /** --> This module only makes sense for dealing with scalar perturbations.
@@ -941,12 +859,12 @@ void NonlinearModule::nonlinear_init() {
        the sources array:
     */
 
-    index_tau_sources = perturbations_module_->tau_size_ - perturbations_module_->ln_tau_size_ +
-                        index_tau;
+    const int index_tau_sources = perturbations_module_->tau_size_ -
+                                  perturbations_module_->ln_tau_size_ + index_tau;
 
     /** --> loop over required pk types (_m, _cb) */
 
-    for (index_pk = 0; index_pk < pk_size_; index_pk++) {
+    for (int index_pk = 0; index_pk < pk_size_; index_pk++) {
       /** --> get the linear power spectrum for this time and this type */
 
       nonlinear_pk_linear(index_pk,
@@ -961,7 +879,7 @@ void NonlinearModule::nonlinear_init() {
         second derivatives in view of spline interpolation */
 
   if (ln_tau_size_ > 1) {
-    for (index_pk = 0; index_pk < pk_size_; index_pk++) {
+    for (int index_pk = 0; index_pk < pk_size_; index_pk++) {
       array_spline_table_lines(ln_tau_.data(),
                                ln_tau_size_,
                                ln_pk_l_[index_pk].data(),
@@ -981,7 +899,7 @@ void NonlinearModule::nonlinear_init() {
         spheres of radius 8/h Mpc at z=0, always computed by
         convention using the linear power spectrum) */
 
-  for (index_pk = 0; index_pk < pk_size_; index_pk++) {
+  for (int index_pk = 0; index_pk < pk_size_; index_pk++) {
     nonlinear_sigmas_at_z(8. / pba->h, 0., index_pk, out_sigma, &(sigma8_[index_pk]));
   }
 
@@ -1013,6 +931,8 @@ void NonlinearModule::nonlinear_init() {
 
   /** --> Then go through common preliminary steps to the HALOFIT and HMcode methods */
   else if ((pnl->method == nl_halofit) || (pnl->method == nl_HMcode)) {
+    nonlinear_workspace nw;
+
     if ((pnl->nonlinear_verbose > 0) && (pnl->method == nl_halofit)) {
       printf(
           "Computing non-linear matter power spectrum with Halofit (including update Takahashi et "
@@ -1026,9 +946,9 @@ void NonlinearModule::nonlinear_init() {
     /** --> Then go through preliminary steps specific to HMcode */
 
     if (pnl->method == nl_HMcode) {
-      nonlinear_hmcode_workspace_init(pnw);
+      nonlinear_hmcode_workspace_init(&nw);
 
-      nonlinear_hmcode_dark_energy_correction(pnw);
+      nonlinear_hmcode_dark_energy_correction(&nw);
 
       nonlinear_hmcode_baryonic_feedback();
     }
@@ -1139,7 +1059,7 @@ void NonlinearModule::nonlinear_init() {
                                          &ntw.spectrum[index_pk]);
               /* (preliminary step: fill table of sigma's, only for _cb if there is both _cb and _m) */
               if (index_pk == 0) {
-                nonlinear_hmcode_fill_sigtab(pnw, &ntw);
+                nonlinear_hmcode_fill_sigtab(&nw, &ntw);
               }
 
               nonlinear_hmcode(index_pk,
@@ -1149,7 +1069,7 @@ void NonlinearModule::nonlinear_init() {
                                ddlnpk_l,
                                &(k_nl_[index_pk][index_tau]),
                                &nl_corr_not_computable_at_this_k,
-                               pnw,
+                               &nw,
                                &ntw);
             }
 
@@ -1217,7 +1137,7 @@ void NonlinearModule::nonlinear_init() {
          ensures that index_tau_min_nl is never out of bounds) */
       index_tau_min_nl_ = std::min(tau_size_ - 1, index_tau_failed + 1);
 
-      for (index_pk = 0; index_pk < pk_size_; index_pk++) {
+      for (int index_pk = 0; index_pk < pk_size_; index_pk++) {
         std::ranges::fill_n(nl_corr_density_[index_pk].begin(), index_tau_failed * k_size_, 1.);
         std::ranges::fill_n(nl_corr_density_extra_[index_pk].begin(),
                             index_tau_failed * (k_size_nl_ - k_size_),
@@ -1227,14 +1147,6 @@ void NonlinearModule::nonlinear_init() {
 
       /* send a warning to inform user about the corresponding value of redshift */
       if (pnl->nonlinear_verbose > 0) {
-        pvecback.resize(background_module_->bg_size_);
-        background_module_->background_at_tau(tau_[index_tau_failed],
-                                              pba->short_info,
-                                              pba->inter_normal,
-                                              &last_index,
-                                              pvecback.data());
-        a = pvecback[background_module_->index_bg_a_];
-        z = 1. / a - 1.;
         fprintf(stdout,
                 " -> [WARNING:] Non-linear corrections could not be computed at redshift "
                 "z=%5.2f and higher.\n    This is because k_max is too small for the "
@@ -1242,7 +1154,7 @@ void NonlinearModule::nonlinear_init() {
                 "redshift.\n    If non-linear corrections at such high redshift really "
                 "matter for you,\n    increase k_max_extrapolated, the k up to which the "
                 "linear spectrum is continued and trusted, until reaching the desired z.\n",
-                z);
+                background_module_->GetZOfTau(tau_[index_tau_failed]));
       }
     }
 
@@ -1250,8 +1162,8 @@ void NonlinearModule::nonlinear_init() {
             are supposed to be stored, i.e., such that z(tau < z_max_pk) */
 
     for (int index_tau = tau_size_ - ln_tau_size_; index_tau < tau_size_; index_tau++) {
-      index_tau_late = index_tau - (tau_size_ - ln_tau_size_);
-      for (index_pk = 0; index_pk < pk_size_; index_pk++) {
+      const int index_tau_late = index_tau - (tau_size_ - ln_tau_size_);
+      for (int index_pk = 0; index_pk < pk_size_; index_pk++) {
         for (int index_k = 0; index_k < k_size_; index_k++) {
           ln_pk_nl_[index_pk][index_tau_late * k_size_ + index_k] =
               ln_pk_l_[index_pk][index_tau_late * k_size_ + index_k] +
@@ -1263,7 +1175,7 @@ void NonlinearModule::nonlinear_init() {
     /** --> spline the array of nonlinear power spectrum */
 
     if (ln_tau_size_ > 1) {
-      for (index_pk = 0; index_pk < pk_size_; index_pk++) {
+      for (int index_pk = 0; index_pk < pk_size_; index_pk++) {
         array_spline_table_lines(ln_tau_.data(),
                                  ln_tau_size_,
                                  ln_pk_nl_[index_pk].data(),
@@ -1289,8 +1201,6 @@ void NonlinearModule::nonlinear_init() {
 */
 
 void NonlinearModule::nonlinear_indices() {
-  int index_pk;
-
   /** - define indices for initial conditions (and allocate related arrays) */
   index_md_scalars_ = perturbations_module_->index_md_scalars_;
   ic_size_          = primordial_module_->ic_size_[index_md_scalars_];
@@ -1309,10 +1219,9 @@ void NonlinearModule::nonlinear_indices() {
      index_tp_delta_cb_ source. */
   has_pk_cb_ = all_species_.has_warm_matter();
 
-  index_pk = 0;
-  class_define_index(index_pk_cb_, has_pk_cb_, index_pk, 1);
-  class_define_index(index_pk_m_, has_pk_m_, index_pk, 1);
-  pk_size_ = index_pk;
+  pk_size_ = 0;
+  class_define_index(index_pk_cb_, has_pk_cb_, pk_size_, 1);
+  class_define_index(index_pk_m_, has_pk_m_, pk_size_, 1);
 
   index_pk_cluster_ = has_pk_cb_ ? index_pk_cb_ : index_pk_m_;
 
@@ -1329,7 +1238,7 @@ void NonlinearModule::nonlinear_indices() {
   ln_pk_ic_l_.resize(pk_size_);
   ln_pk_l_.resize(pk_size_);
 
-  for (index_pk = 0; index_pk < pk_size_; index_pk++) {
+  for (int index_pk = 0; index_pk < pk_size_; index_pk++) {
     ln_pk_ic_l_[index_pk].resize(ln_tau_size_ * k_size_ * ic_ic_size_);
     ln_pk_l_[index_pk].resize(ln_tau_size_ * k_size_);
   }
@@ -1341,7 +1250,7 @@ void NonlinearModule::nonlinear_indices() {
     ddln_pk_ic_l_.resize(pk_size_);
     ddln_pk_l_.resize(pk_size_);
 
-    for (index_pk = 0; index_pk < pk_size_; index_pk++) {
+    for (int index_pk = 0; index_pk < pk_size_; index_pk++) {
       ddln_pk_ic_l_[index_pk].resize(ln_tau_size_ * k_size_ * ic_ic_size_);
       ddln_pk_l_[index_pk].resize(ln_tau_size_ * k_size_);
     }
@@ -1366,7 +1275,7 @@ void NonlinearModule::nonlinear_indices() {
       ddln_pk_nl_.resize(pk_size_);
     }
 
-    for (index_pk = 0; index_pk < pk_size_; index_pk++) {
+    for (int index_pk = 0; index_pk < pk_size_; index_pk++) {
       k_nl_[index_pk].resize(tau_size_);
       nl_corr_density_[index_pk].resize(tau_size_ * k_size_);
       nl_corr_density_extra_[index_pk].assign(tau_size_ * (k_size_nl_ - k_size_), 1.);
@@ -1386,13 +1295,8 @@ void NonlinearModule::nonlinear_indices() {
 */
 
 void NonlinearModule::nonlinear_get_k_list() {
-  double k = 0;
-  double k_max;
-  double exponent;
-  int index_k;
-
-  k_size_ = perturbations_module_->k_size_[index_md_scalars_];
-  k_max   = perturbations_module_->k_[index_md_scalars_][k_size_ - 1];
+  k_size_            = perturbations_module_->k_size_[index_md_scalars_];
+  const double k_max = perturbations_module_->k_[index_md_scalars_][k_size_ - 1];
   /* the linear spectrum continued by AsymptoticExtrapolation is trusted up to k_max_extrapolated */
   k_max_trusted_ = std::max(k_max, ppr->k_max_extrapolated);
 
@@ -1423,24 +1327,23 @@ void NonlinearModule::nonlinear_get_k_list() {
   /* the CMB lensing source continued past the last mode needs the correction out there */
   k_extra_max = std::max(k_extra_max, ppt->k_max_lensing_extrapolated);
 
+  /** - number of values: those of the perturbation module, and the extrapolated ones */
+  k_size_extra_ = k_size_;
   if (k_extra_max > k_max) {
-    index_k = 0;
-    while (k < k_extra_max && index_k < _MAX_NUM_EXTRAPOLATION_) {
-      index_k++;
-      k = k_max * pow(10, static_cast<double>(index_k) / ppr->k_per_decade_for_pk);
+    int n_extra = 0;
+    double k    = 0.;
+    while (k < k_extra_max && n_extra < _MAX_NUM_EXTRAPOLATION_) {
+      n_extra++;
+      k = k_max * pow(10, static_cast<double>(n_extra) / ppr->k_per_decade_for_pk);
     }
-    class_test(index_k == _MAX_NUM_EXTRAPOLATION_,
+    class_test(n_extra == _MAX_NUM_EXTRAPOLATION_,
                "could not reach extrapolated value k = %.10e starting from k = %.10e with "
                "k_per_decade of %.10e in _MAX_NUM_INTERPOLATION_=%i steps",
                k_extra_max,
                k_max,
                ppr->k_per_decade_for_pk,
                _MAX_NUM_EXTRAPOLATION_);
-    k_size_extra_ = k_size_ + index_k;
-  }
-  /** - otherwise, same number of values as in perturbation module */
-  else {
-    k_size_extra_ = k_size_;
+    k_size_extra_ += n_extra;
   }
 
   /** - allocate array of k */
@@ -1448,17 +1351,16 @@ void NonlinearModule::nonlinear_get_k_list() {
   ln_k_.resize(k_size_extra_);
 
   /** - fill array of k (not extrapolated) */
-  for (index_k = 0; index_k < k_size_; index_k++) {
-    k              = perturbations_module_->k_[index_md_scalars_][index_k];
-    k_[index_k]    = k;
-    ln_k_[index_k] = log(k);
+  for (int index_k = 0; index_k < k_size_; index_k++) {
+    k_[index_k]    = perturbations_module_->k_[index_md_scalars_][index_k];
+    ln_k_[index_k] = log(k_[index_k]);
   }
 
   /** - fill additional values of k (extrapolated) */
-  for (index_k = k_size_; index_k < k_size_extra_; index_k++) {
-    exponent       = static_cast<double>(index_k - (k_size_ - 1)) / ppr->k_per_decade_for_pk;
-    k_[index_k]    = k * pow(10, exponent);
-    ln_k_[index_k] = log(k) + exponent * log(10.);
+  for (int index_k = k_size_; index_k < k_size_extra_; index_k++) {
+    const double exponent = static_cast<double>(index_k - (k_size_ - 1)) / ppr->k_per_decade_for_pk;
+    k_[index_k]           = k_max * pow(10, exponent);
+    ln_k_[index_k]        = log(k_max) + exponent * log(10.);
   }
 
   /** - P_NL and the correction are also needed beyond k_max, up to the first k at or above
@@ -1523,117 +1425,71 @@ void NonlinearModule::nonlinear_get_tau_list() {
  * @param index_tp        Input: index of required tp value
  * @param index_tau       Input: index of required tau value
  * @param sources         Input: array containing the original sources
- * @param source          Output: desired value of source
+ * @return desired value of source
  */
 
-void NonlinearModule::nonlinear_get_source(int index_k,
-                                           int index_ic,
-                                           int index_tp,
-                                           int index_tau,
-                                           const std::vector<std::vector<double>>& sources,
-                                           double* source) {
-  double k;
-  double k_max;
-  double k_previous;
-  double source_max;
-  double source_previous;
-  double scaled_factor;
+double NonlinearModule::nonlinear_get_source(
+    int index_k,
+    int index_ic,
+    int index_tp,
+    int index_tau,
+    const std::vector<std::vector<double>>& sources) const {
+  const double* source_of_k =
+      sources[index_ic * perturbations_module_->tp_size_[index_md_scalars_] + index_tp].data() +
+      index_tau * k_size_;
 
   /** - use precomputed values */
   if (index_k < k_size_) {
-    *source = sources[index_ic * perturbations_module_->tp_size_[index_md_scalars_] + index_tp]
-                     [index_tau * k_size_ + index_k];
+    return source_of_k[index_k];
   }
+
   /** - extrapolate **/
-  else {
-    k = k_[index_k];
+  const double k = k_[index_k];
 
-    /**
-     * --> Get last source and k, which are used in (almost) all methods
-     */
-    k_max      = k_[k_size_ - 1];
-    source_max = sources[index_ic * perturbations_module_->tp_size_[index_md_scalars_] + index_tp]
-                        [index_tau * k_size_ + k_size_ - 1];
+  /** --> Last source and k, which are used in (almost) all methods */
+  const double k_max      = k_[k_size_ - 1];
+  const double source_max = source_of_k[k_size_ - 1];
 
-    /**
-     * --> Get previous source and k, which are used in best methods
-     */
-    k_previous      = k_[k_size_ - 2];
-    source_previous = sources[index_ic * perturbations_module_->tp_size_[index_md_scalars_] +
-                              index_tp][index_tau * k_size_ + k_size_ - 2];
+  switch (pnl->extrapolation_method) {
+    /** --> Extrapolate by assuming the source to vanish. Has terrible discontinuity */
+    case extrap_zero:
+      return 0.0;
 
-    switch (pnl->extrapolation_method) {
-        /**
-       * --> Extrapolate by assuming the source to vanish Has terrible
-       * discontinuity
-       */
-      case extrap_zero: {
-        *source = 0.0;
-        break;
-      }
-        /**
-       * --> Extrapolate starting from the maximum value, assuming  growth ~ ln(k)
-       * Has a terrible bend in log slope, discontinuity only in derivative
-       */
-      case extrap_only_max: {
-        *source = source_max * (log(k) / log(k_max));
-        break;
-      }
-        /**
-       * --> Extrapolate starting from the maximum value, assuming
-       * growth ~ ln(k) Here we use k in h/Mpc instead of 1/Mpc as it
-       * is done in the CAMB implementation of HMcode Has a terrible
-       * bend in log slope, discontinuity only in derivative
-       */
-      case extrap_only_max_units: {
-        *source = source_max * (log(k / pba->h) / log(k_max / pba->h));
-        break;
-      }
-        /**
-       * --> Extrapolate assuming source ~ ln(a*k) where a is obtained
-       * from the data at k_0 Mostly continuous derivative, quite good
-       */
-      case extrap_max_scaled: {
-        *source = ExtrapolateMaxScaled(k, k_max, k_previous, source_max, source_previous);
-        break;
-      }
-        /**
-       * --> Extrapolate assuming source ~ ln(e+a*k) where a is
-       * estimated like is done in original HMCode
-       */
-      case extrap_hmcode: {
-        scaled_factor = 1.8 / (13.41 * background_module_->a_eq_ * background_module_->H_eq_);
-        *source = source_max * (log(_E_ + scaled_factor * k) / log(_E_ + scaled_factor * k_max));
-        break;
-      }
-        /**
-       * --> If the user has a complicated model and wants to
-       * interpolate differently, they can define their interpolation
-       * here and switch to using it instead
-       */
-      case extrap_user_defined: {
-        class_stop("Method of source extrapolation 'user_defined' was not yet defined.");
-        break;
-      }
-        /**
-       * --> Extrapolate assuming source ~ A ln(k) + B + C/k, the matter-domination form deep
-       * inside the horizon, fitted over [k_max/3, k_max] through the last point
-       */
-      case extrap_asymptotic: {
-        const AsymptoticExtrapolation
-            extrapolation(k_.data(),
-                          sources[index_ic * perturbations_module_->tp_size_[index_md_scalars_] +
-                                  index_tp]
-                                  .data() +
-                              index_tau * k_size_,
-                          k_size_,
-                          1,
-                          0);
-        *source = extrapolation(k);
-        break;
-      }
+    /** --> Extrapolate starting from the maximum value, assuming growth ~ ln(k).
+     * Has a terrible bend in log slope, discontinuity only in derivative */
+    case extrap_only_max:
+      return source_max * (log(k) / log(k_max));
+
+    /** --> The same with k in h/Mpc instead of 1/Mpc, as it is done in the CAMB implementation of
+     * HMcode. Has a terrible bend in log slope, discontinuity only in derivative */
+    case extrap_only_max_units:
+      return source_max * (log(k / pba->h) / log(k_max / pba->h));
+
+    /** --> Extrapolate assuming source ~ ln(a*k) where a is obtained
+     * from the data at k_0. Mostly continuous derivative, quite good */
+    case extrap_max_scaled:
+      return ExtrapolateMaxScaled(k, k_max, k_[k_size_ - 2], source_max, source_of_k[k_size_ - 2]);
+
+    /** --> Extrapolate assuming source ~ ln(e+a*k) where a is
+     * estimated like is done in original HMCode */
+    case extrap_hmcode: {
+      const double scaled_factor = 1.8 /
+                                   (13.41 * background_module_->a_eq_ * background_module_->H_eq_);
+      return source_max * (log(_E_ + scaled_factor * k) / log(_E_ + scaled_factor * k_max));
     }
+
+    /** --> If the user has a complicated model and wants to
+     * interpolate differently, they can define their interpolation
+     * here and switch to using it instead */
+    case extrap_user_defined:
+      class_stop("Method of source extrapolation 'user_defined' was not yet defined.");
+
+    /** --> Extrapolate assuming source ~ A ln(k) + B + C/k, the matter-domination form deep
+     * inside the horizon, fitted over [k_max/3, k_max] through the last point */
+    case extrap_asymptotic:
+      return AsymptoticExtrapolation(k_.data(), source_of_k, k_size_, 1, 0)(k);
   }
+  class_stop("unknown method of source extrapolation %d", pnl->extrapolation_method);
 }
 
 /**
@@ -1717,20 +1573,10 @@ void NonlinearModule::nonlinear_pk_linear(
     double* lnpk,    //lnpk[index_k]
     double* lnpk_ic  //lnpk[index_k * ic_ic_size_ + index_ic1_ic2]
 ) {
-  int index_tp;
-  int index_ic1_ic1;
-  int index_ic1_ic2;
-  int index_ic2_ic2;
-  std::vector<double> primordial_pk;
-  double pk;
-  std::vector<double> pk_ic;
-  std::vector<double> source(ic_size_); /* of each initial condition, at one k */
-
-  /** - allocate temporary vector where the primordial spectrum will be stored */
-
-  primordial_pk.resize(ic_ic_size_);
-
-  pk_ic.resize(ic_ic_size_);
+  /* at one k: the primordial spectrum, P(k), and the source of each initial condition */
+  std::vector<double> primordial_pk(ic_ic_size_);
+  std::vector<double> pk_ic(ic_ic_size_);
+  std::vector<double> source(ic_size_);
 
   const bool extrapolate_primordial_tail = (ppm->primordial_spec_type != analytic_Pk) &&
                                            (k_size > k_size_);
@@ -1755,15 +1601,10 @@ void NonlinearModule::nonlinear_pk_linear(
                                                  primordial_pk_max.data());
   }
 
-  if ((has_pk_m_) && (index_pk == index_pk_m_)) {
-    index_tp = perturbations_module_->index_tp_delta_m_;
-  }
-  else if ((has_pk_cb_) && (index_pk == index_pk_cb_)) {
-    index_tp = perturbations_module_->index_tp_delta_cb_;
-  }
-  else {
-    class_stop("P(k) is set neither to total matter nor to cold dark matter + baryons");
-  }
+  class_test((index_pk != index_pk_m_) && (index_pk != index_pk_cb_),
+             "P(k) is set neither to total matter nor to cold dark matter + baryons");
+  const int index_tp = (index_pk == index_pk_m_) ? perturbations_module_->index_tp_delta_m_
+                                                 : perturbations_module_->index_tp_delta_cb_;
 
   /** - loop over k values */
 
@@ -1779,14 +1620,14 @@ void NonlinearModule::nonlinear_pk_linear(
                                    (ln_k_[k_size_ - 1] - ln_k_[k_size_ - 2]);
 
       for (int index_ic1 = 0; index_ic1 < ic_size_; index_ic1++) {
-        index_ic1_ic1                = index_symmetric_matrix(index_ic1, index_ic1, ic_size_);
+        const int index_ic1_ic1      = index_symmetric_matrix(index_ic1, index_ic1, ic_size_);
         primordial_pk[index_ic1_ic1] = primordial_pk_max[index_ic1_ic1] +
                                        tail_fraction * (primordial_pk_max[index_ic1_ic1] -
                                                         primordial_pk_previous[index_ic1_ic1]);
       }
       for (int index_ic1 = 0; index_ic1 < ic_size_; index_ic1++) {
         for (int index_ic2 = index_ic1 + 1; index_ic2 < ic_size_; index_ic2++) {
-          index_ic1_ic2                = index_symmetric_matrix(index_ic1, index_ic2, ic_size_);
+          const int index_ic1_ic2      = index_symmetric_matrix(index_ic1, index_ic2, ic_size_);
           primordial_pk[index_ic1_ic2] = primordial_pk_max[index_ic1_ic2];
         }
       }
@@ -1799,7 +1640,7 @@ void NonlinearModule::nonlinear_pk_linear(
     }
 
     /** --> initialize a local variable for P_m(k) and P_cb(k) to zero */
-    pk = 0.;
+    double pk = 0.;
 
     /** --> here we recall the relations relevant for the nomalization fo the power spectrum:
         For adiabatic modes, the curvature primordial spectrum thnat we just read was:
@@ -1814,14 +1655,13 @@ void NonlinearModule::nonlinear_pk_linear(
 
     /** --> get contributions to P(k) diagonal in the initial conditions */
     for (int index_ic1 = 0; index_ic1 < ic_size_; index_ic1++) {
-      index_ic1_ic1 = index_symmetric_matrix(index_ic1, index_ic1, ic_size_);
+      const int index_ic1_ic1 = index_symmetric_matrix(index_ic1, index_ic1, ic_size_);
 
-      nonlinear_get_source(index_k,
-                           index_ic1,
-                           index_tp,
-                           index_tau,
-                           perturbations_module_->sources_[index_md_scalars_],
-                           &source[index_ic1]);
+      source[index_ic1] = nonlinear_get_source(index_k,
+                                               index_ic1,
+                                               index_tp,
+                                               index_tau,
+                                               perturbations_module_->sources_[index_md_scalars_]);
 
       pk_ic[index_ic1_ic1] = 2. * _PI_ * _PI_ / exp(3. * ln_k_[index_k]) * source[index_ic1] *
                              source[index_ic1] * exp(primordial_pk[index_ic1_ic1]);
@@ -1836,28 +1676,24 @@ void NonlinearModule::nonlinear_pk_linear(
     /** --> get contributions to P(k) non-diagonal in the initial conditions */
     for (int index_ic1 = 0; index_ic1 < ic_size_; index_ic1++) {
       for (int index_ic2 = index_ic1 + 1; index_ic2 < ic_size_; index_ic2++) {
-        index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic2, ic_size_);
-        index_ic1_ic1 = index_symmetric_matrix(index_ic1, index_ic1, ic_size_);
-        index_ic2_ic2 = index_symmetric_matrix(index_ic2, index_ic2, ic_size_);
+        const int index_ic1_ic2 = index_symmetric_matrix(index_ic1, index_ic2, ic_size_);
+        const int index_ic1_ic1 = index_symmetric_matrix(index_ic1, index_ic1, ic_size_);
+        const int index_ic2_ic2 = index_symmetric_matrix(index_ic2, index_ic2, ic_size_);
 
+        double cosine_correlation = 0.;
         if (is_non_zero_[index_ic1_ic2]) {
-          double cosine_correlation = primordial_pk[index_ic1_ic2] *
-                                      std::copysign(1.0, source[index_ic1]) *
-                                      std::copysign(1.0, source[index_ic2]);
+          cosine_correlation = primordial_pk[index_ic1_ic2] *
+                               std::copysign(1.0, source[index_ic1]) *
+                               std::copysign(1.0, source[index_ic2]);
 
           pk_ic[index_ic1_ic2] = cosine_correlation *
                                  sqrt(pk_ic[index_ic1_ic1] * pk_ic[index_ic2_ic2]);
 
           pk += 2. * pk_ic[index_ic1_ic2];
-
-          if (lnpk_ic != nullptr) {
-            lnpk_ic[index_k * ic_ic_size_ + index_ic1_ic2] = cosine_correlation;
-          }
         }
-        else {
-          if (lnpk_ic != nullptr) {
-            lnpk_ic[index_k * ic_ic_size_ + index_ic1_ic2] = 0.;
-          }
+
+        if (lnpk_ic != nullptr) {
+          lnpk_ic[index_k * ic_ic_size_ + index_ic1_ic2] = cosine_correlation;
         }
       }
     }
@@ -1873,8 +1709,8 @@ void NonlinearModule::nonlinear_pk_linear(
  * At high redshift it is possible that the non-linear corrections are
  * so small that they can be computed only by going to very large
  * wavenumbers. Thius, for some combination of (z, k_max), the
- * calculation is not possible. In this case a false will be
- * returned in the flag halofit_found_k_max.
+ * calculation is not possible. In this case the flag
+ * nl_corr_not_computable_at_this_k is set to true.
  *
  * @param tau         Input: conformal time at which we want to do the calculation
  * @param pk_nl       Output: non linear spectrum at the relevant time
@@ -1893,81 +1729,15 @@ void NonlinearModule::nonlinear_halofit(int index_pk,
                                         bool* nl_corr_not_computable_at_this_k) {
   double Omega_m;
   double Omega_v; /* dark energy */
-  double fnu;
-  double w; /* its equation of state */
+  double w;       /* its equation of state */
 
-  /** Determine non linear ratios (from pk) **/
-
-  double pk_lin;
-  double pk_quasi;
-  double pk_halo;
-  double rk;
-  double sigma;
-  double rknl;
-  double rneff;
-  double rncur;
-  double d1;
-  double d2;
-  double diff;
-  double xlogr1;
-  double xlogr2;
-  double rmid;
-
-  double gam;
-  double a;
-  double b;
-  double c;
-  double xmu;
-  double xnu;
-  double alpha;
-  double beta;
-  double f1;
-  double f2;
-  double f3;
-  double pk_linaa;
-  double y;
-  double f1a;
-  double f2a;
-  double f3a;
-  double f1b;
-  double f2b;
-  double f3b;
-  double frac;
-
-  std::vector<double> pvecback;
+  class_test((index_pk != index_pk_m_) && (index_pk != index_pk_cb_),
+             "P(k) is set neither to total matter nor to cold dark matter + baryons");
+  const double fnu = (index_pk == index_pk_m_)
+                         ? background_module_->GetOmega0NcdmTot() / background_module_->Omega0_m_
+                         : 0.;
 
   int last_index = 0;
-  double sum1;
-  double sum2;
-  double sum3;
-  double anorm;
-
-  std::vector<double> integrand_array;
-  int integrand_size;
-  int index_ia_k;
-  int index_ia_pk;
-  int ia_size;
-  int index_ia;
-
-  double k_integrand;
-  double lnpk_integrand;
-
-  double R;
-
-  std::vector<double> w_and_Omega;
-
-  pvecback.resize(background_module_->bg_size_);
-
-  if ((has_pk_m_) && (index_pk == index_pk_m_)) {
-    fnu = background_module_->GetOmega0NcdmTot() / background_module_->Omega0_m_;
-  }
-  else if ((has_pk_cb_) && (index_pk == index_pk_cb_)) {
-    fnu = 0.;
-  }
-  else {
-    class_stop("P(k) is set neither to total matter nor to cold dark matter + baryons");
-  }
-
   if (!pnl->has_pk_eq) {
     /* default method: Omega_m, Omega_v and w at tau, with Omega_v and w those of the dark energy
        the background sums (every species of type DarkEnergy and any other while its pressure is
@@ -1977,6 +1747,7 @@ void NonlinearModule::nonlinear_halofit(int index_pk,
        et al. (2012) fitted constant w; for w0-wa, w(a) matched N-body simulations better than
        w0 (Mead et al. 2016, sec. 3), and CAMB and class_public (since v2.9.4) use w(a). See
        docs/superpowers/specs/2026-10-27-halofit-dark-energy-design.md. */
+    std::vector<double> pvecback(background_module_->bg_size_);
     background_module_->background_at_tau(tau,
                                           pba->long_info,
                                           pba->inter_normal,
@@ -1996,7 +1767,7 @@ void NonlinearModule::nonlinear_halofit(int index_pk,
        within tabulated arrays, to get them at the
        current tau value. */
 
-    w_and_Omega.resize(pk_eq_size_);
+    std::vector<double> w_and_Omega(pk_eq_size_);
 
     /* The table runs from z = 0 to pk_eq_z_max (5), but the lensing potential asks for halofit up
        to where sigma(R) falls below 1, beyond z = 7: there the values at pk_eq_z_max stand in, dark
@@ -2020,68 +1791,50 @@ void NonlinearModule::nonlinear_halofit(int index_pk,
     Omega_v = 1. - Omega_m;
   }
 
-  anorm = 1. / (2 * pow(_PI_, 2));
+  const double anorm = 1. / (2 * pow(_PI_, 2));
 
   /*      Until the 17.02.2015 the values of k used for integrating sigma(R) quantities needed by Halofit where the same as in the perturbation module.
           Since then, we sample these integrals on more values, in order to get more precise integrals (thanks Matteo Zennaro for noticing the need for this).
 
-          We create a temporary integrand_array which columns will be:
-          - k in 1/Mpc
-          - just linear P(k) in Mpc**3
-          - 1/(2(pi**2)) P(k) k**2 exp(-(kR)**2), or that times 2 (kR)**2, or that
-            times 4 (kR)**2 (1-(kR)**2), for integral one/two/three respectively.
-            The (kR)**4 in the third one is why it needs a larger kR than sigma:
-            see nonlinear_get_k_list.
-          - second derivative of previous line with spline
+          The integrands are 1/(2(pi**2)) P(k) k**2 exp(-(kR)**2), or that times 2 (kR)**2, or that
+          times 4 (kR)**2 (1-(kR)**2), for integral one/two/three respectively.
+          The (kR)**4 in the third one is why it needs a larger kR than sigma:
+          see nonlinear_get_k_list.
   */
-
-  index_ia = 0;
-  class_define_index(index_ia_k, true, index_ia, 1);
-  class_define_index(index_ia_pk, true, index_ia, 1);
-  ia_size = index_ia;
 
   /* the integrand runs over the extended grid (see nonlinear_get_k_list): above
      k_[k_size_ - 1] the linear P(k) is the analytic extrapolation, which is what
      the tail of the sigma-derivative integrals needs. */
-  integrand_size = static_cast<int>(log(k_[k_size_extra_ - 1] / k_[0]) / log(10.) *
-                                    ppr->halofit_k_per_decade) +
-                   1;
+  const int integrand_size = static_cast<int>(log(k_[k_size_extra_ - 1] / k_[0]) / log(10.) *
+                                              ppr->halofit_k_per_decade) +
+                             1;
 
-  integrand_array.resize(integrand_size * ia_size);
-
-  /* we fill integrand_array with values of k and P(k) using interpolation */
+  /* k in 1/Mpc and the linear P(k) in Mpc**3, using interpolation */
+  std::vector<double> k_integrand(integrand_size);
+  std::vector<double> pk_integrand(integrand_size);
 
   last_index = 0;
 
   for (int index_k = 0; index_k < integrand_size; index_k++) {
-    k_integrand = k_[0] * pow(10., index_k / ppr->halofit_k_per_decade);
-
-    if (index_k == 0) {
-      lnpk_integrand = lnpk_l[0];
-    }
-    else {
+    k_integrand[index_k]  = k_[0] * pow(10., index_k / ppr->halofit_k_per_decade);
+    double lnpk_integrand = lnpk_l[0];
+    if (index_k > 0) {
       array_interpolate_spline(ln_k_.data(),
                                k_size_extra_,
                                lnpk_l,
                                ddlnpk_l,
                                1,
-                               log(k_integrand),
+                               log(k_integrand[index_k]),
                                &last_index,
                                &lnpk_integrand,
                                1);
     }
-
-    integrand_array[index_k * ia_size + index_ia_k]  = k_integrand;
-    integrand_array[index_k * ia_size + index_ia_pk] = exp(lnpk_integrand);
+    pk_integrand[index_k] = exp(lnpk_integrand);
   }
 
   /* the spline integrals over this k grid, as weights: every integral below is then a sum */
-  std::vector<double> k_integrand_grid(integrand_size);
-  for (int index_k = 0; index_k < integrand_size; index_k++) {
-    k_integrand_grid[index_k] = integrand_array[index_k * ia_size + index_ia_k];
-  }
   std::vector<double> integration_weights(integrand_size);
-  array_spline_integration_weights(k_integrand_grid.data(),
+  array_spline_integration_weights(k_integrand.data(),
                                    integrand_size,
                                    0,
                                    _SPLINE_NATURAL_,
@@ -2109,32 +1862,21 @@ void NonlinearModule::nonlinear_halofit(int index_pk,
      up to k_max_extrapolated. Stopping at a lower redshift switches the correction off
      abruptly there (R_NL ~ 1.08 -> 1 at k ~ 0.3/Mpc for k_max = 5.8/Mpc), which put C_L^phiphi
      2% low at L ~ 2300. */
-  R = sqrt(-log(ppr->halofit_sigma_precision)) / k_max_trusted_;
+  const double R_min = sqrt(-log(ppr->halofit_sigma_precision)) / k_max_trusted_;
 
-  nonlinear_halofit_integrate(integrand_array.data(),
-                              integrand_size,
-                              ia_size,
-                              index_ia_k,
-                              index_ia_pk,
-                              integration_weights.data(),
-                              R,
-                              &sum1,
-                              &sum2,
-                              &sum3);
-
-  sigma = sqrt(sum1);
-
+  HalofitIntegrals sums =
+      nonlinear_halofit_integrate(k_integrand, pk_integrand, integration_weights, R_min);
   /* Don't abort when sigma < 1: at high z this is expected. Return
      normally with the flag set so the caller skips P_NL(k,z) for
      this redshift without treating it as an error. */
 
-  if (sigma < 1.) {
+  if (sqrt(sums.sum1) < 1.) {
     *nl_corr_not_computable_at_this_k = true;
     return;
   }
   *nl_corr_not_computable_at_this_k = false;
 
-  xlogr1 = log(R) / log(10.);
+  double xlogr1 = log(R_min) / log(10.);
 
   /* maximum value of R in the bisection algorithm leading to the
      determination of R_nl.  For this value we can make a
@@ -2145,21 +1887,12 @@ void NonlinearModule::nonlinear_halofit(int index_pk,
      sigma(1/halofit_min_k_nonlinear) must be <<1 (and if it is not
      the test below will alert us) */
 
-  R = 1. / ppr->halofit_min_k_nonlinear;
+  const double R_max = 1. / ppr->halofit_min_k_nonlinear;
 
   /* corresponding value of sigma_R */
-  nonlinear_halofit_integrate(integrand_array.data(),
-                              integrand_size,
-                              ia_size,
-                              index_ia_k,
-                              index_ia_pk,
-                              integration_weights.data(),
-                              R,
-                              &sum1,
-                              &sum2,
-                              &sum3);
+  sums = nonlinear_halofit_integrate(k_integrand, pk_integrand, integration_weights, R_max);
 
-  sigma = sqrt(sum1);
+  double sigma = sqrt(sums.sum1);
 
   class_test(sigma > 1.,
              "Your input value for the precision parameter halofit_min_k_nonlinear=%e is too "
@@ -2168,7 +1901,7 @@ void NonlinearModule::nonlinear_halofit(int index_pk,
              ppr->halofit_min_k_nonlinear,
              sigma);
 
-  xlogr2 = log(R) / log(10.);
+  double xlogr2 = log(R_max) / log(10.);
 
   /* R_nl, where sigma(R_nl) = 1: Newton's method on ln sigma^2 as a function of ln R, whose
      derivative -sum2/sum1 comes from the same integrand, with a bisection step whenever Newton
@@ -2176,55 +1909,46 @@ void NonlinearModule::nonlinear_halofit(int index_pk,
      replaces (2026-10), which needed ~20 integrals per time step where this needs ~4, and the
      integrals at R_nl come out of the last step. */
   double xlogr = (xlogr2 + xlogr1) / 2.0;
-  int counter  = 0;
+  double rmid;
+  int counter = 0;
   do {
     rmid = pow(10, xlogr);
     counter++;
 
-    nonlinear_halofit_integrate(integrand_array.data(),
-                                integrand_size,
-                                ia_size,
-                                index_ia_k,
-                                index_ia_pk,
-                                integration_weights.data(),
-                                rmid,
-                                &sum1,
-                                &sum2,
-                                &sum3);
-
-    sigma = sqrt(sum1);
-
-    diff = sigma - 1.0;
+    sums  = nonlinear_halofit_integrate(k_integrand, pk_integrand, integration_weights, rmid);
+    sigma = sqrt(sums.sum1);
 
     /* sigma decreases with R */
-    if (diff > 0.) {
+    if (sigma - 1.0 > 0.) {
       xlogr1 = xlogr;
     }
     else {
       xlogr2 = xlogr;
     }
-    const double xlogr_newton = xlogr + log(sum1) * sum1 / sum2 / log(10.);
+    const double xlogr_newton = xlogr + log(sums.sum1) * sums.sum1 / sums.sum2 / log(10.);
     xlogr = ((xlogr_newton > xlogr1) && (xlogr_newton < xlogr2)) ? xlogr_newton
                                                                  : (xlogr2 + xlogr1) / 2.0;
 
     class_test(counter > _MAX_IT_,
                "could not converge within maximum allowed number of iterations");
-  } while (fabs(diff) > ppr->halofit_tol_sigma);
+  } while (fabs(sigma - 1.0) > ppr->halofit_tol_sigma);
 
-  d1 = -sum2 / sum1;
-  d2 = -sum2 * sum2 / sum1 / sum1 - sum3 / sum1;
+  const auto [sum1, sum2, sum3] = sums;
 
-  rknl  = 1. / rmid;
-  rneff = -3. - d1;
-  rncur = -d2;
+  const double d1 = -sum2 / sum1;
+  const double d2 = -sum2 * sum2 / sum1 / sum1 - sum3 / sum1;
+
+  const double rknl  = 1. / rmid;
+  const double rneff = -3. - d1;
+  const double rncur = -d2;
 
   *k_nl = rknl;
 
   for (int index_k = 0; index_k < k_size_nl_; index_k++) {
-    rk = k_[index_k];
+    const double rk = k_[index_k];
 
     if (rk > ppr->halofit_min_k_nonlinear) {
-      pk_lin = exp(lnpk_l[index_k]) * pow(k_[index_k], 3) * anorm;
+      const double pk_lin = exp(lnpk_l[index_k]) * pow(k_[index_k], 3) * anorm;
 
       /* in original halofit, this is the beginning of the function halofit() */
 
@@ -2235,47 +1959,48 @@ void NonlinearModule::nonlinear_halofit(int index_pk,
       /*SPB14: This version of halofit is an updated version of the fit to the massive neutrinos
        * based on the results of Takahashi 2012, (arXiv:1208.2701).
        */
-      gam   = 0.1971 - 0.0843 * rneff + 0.8460 * rncur;
-      a     = 1.5222 + 2.8553 * rneff + 2.3706 * rneff * rneff + 0.9903 * rneff * rneff * rneff +
-              0.2250 * rneff * rneff * rneff * rneff - 0.6038 * rncur + 0.1749 * Omega_v * (1. + w);
-      a     = pow(10, a);
-      b     = pow(10,
-                  (-0.5642 + 0.5864 * rneff + 0.5716 * rneff * rneff - 1.5474 * rncur +
-                   0.2279 * Omega_v * (1. + w)));
-      c     = pow(10, 0.3698 + 2.0404 * rneff + 0.8161 * rneff * rneff + 0.5869 * rncur);
-      xmu   = 0.;
-      xnu   = pow(10, 5.2105 + 3.6902 * rneff);
-      alpha = fabs(6.0835 + 1.3373 * rneff - 0.1959 * rneff * rneff - 5.5274 * rncur);
-      beta  = 2.0379 - 0.7354 * rneff + 0.3157 * pow(rneff, 2) + 1.2490 * pow(rneff, 3) +
-              0.3980 * pow(rneff, 4) - 0.1682 * rncur + fnu * (1.081 + 0.395 * pow(rneff, 2));
+      const double gam = 0.1971 - 0.0843 * rneff + 0.8460 * rncur;
+      double a = 1.5222 + 2.8553 * rneff + 2.3706 * rneff * rneff + 0.9903 * rneff * rneff * rneff +
+                 0.2250 * rneff * rneff * rneff * rneff - 0.6038 * rncur +
+                 0.1749 * Omega_v * (1. + w);
+      a        = pow(10, a);
+      const double b   = pow(10,
+                             (-0.5642 + 0.5864 * rneff + 0.5716 * rneff * rneff - 1.5474 * rncur +
+                              0.2279 * Omega_v * (1. + w)));
+      const double c   = pow(10, 0.3698 + 2.0404 * rneff + 0.8161 * rneff * rneff + 0.5869 * rncur);
+      const double xmu = 0.;
+      const double xnu = pow(10, 5.2105 + 3.6902 * rneff);
+      const double alpha = fabs(6.0835 + 1.3373 * rneff - 0.1959 * rneff * rneff - 5.5274 * rncur);
+      const double beta  = 2.0379 - 0.7354 * rneff + 0.3157 * pow(rneff, 2) +
+                           1.2490 * pow(rneff, 3) + 0.3980 * pow(rneff, 4) - 0.1682 * rncur +
+                           fnu * (1.081 + 0.395 * pow(rneff, 2));
 
+      double f1 = 1.;
+      double f2 = 1.;
+      double f3 = 1.;
       if (fabs(1 - Omega_m) > 0.01) { /*then omega evolution */
-        f1a  = pow(Omega_m, (-0.0732));
-        f2a  = pow(Omega_m, (-0.1423));
-        f3a  = pow(Omega_m, 0.0725);
-        f1b  = pow(Omega_m, (-0.0307));
-        f2b  = pow(Omega_m, (-0.0585));
-        f3b  = pow(Omega_m, 0.0743);
-        frac = Omega_v / (1. - Omega_m);
-        f1   = frac * f1b + (1 - frac) * f1a;
-        f2   = frac * f2b + (1 - frac) * f2a;
-        f3   = frac * f3b + (1 - frac) * f3a;
-      }
-      else {
-        f1 = 1.;
-        f2 = 1.;
-        f3 = 1.;
+        const double f1a  = pow(Omega_m, (-0.0732));
+        const double f2a  = pow(Omega_m, (-0.1423));
+        const double f3a  = pow(Omega_m, 0.0725);
+        const double f1b  = pow(Omega_m, (-0.0307));
+        const double f2b  = pow(Omega_m, (-0.0585));
+        const double f3b  = pow(Omega_m, 0.0743);
+        const double frac = Omega_v / (1. - Omega_m);
+        f1                = frac * f1b + (1 - frac) * f1a;
+        f2                = frac * f2b + (1 - frac) * f2a;
+        f3                = frac * f3b + (1 - frac) * f3a;
       }
 
-      y       = (rk / rknl);
-      pk_halo = a * pow(y, f1 * 3.) / (1. + b * pow(y, f2) + pow(f3 * c * y, 3. - gam));
+      const double y = (rk / rknl);
+      double pk_halo = a * pow(y, f1 * 3.) / (1. + b * pow(y, f2) + pow(f3 * c * y, 3. - gam));
       /* Until 2026-10-27 the last factor was (1 + fnu (0.977 - 18.015 (Omega0_m - 0.3))), Bird et
          al.'s correction, which CAMB no longer applies and class_public removed in v2.9.4. */
       pk_halo = pk_halo / (1 + xmu * pow(y, -1) + xnu * pow(y, -2)) * (1 + fnu * 0.977);
       // rk is in 1/Mpc, 47.48and 1.5 in Mpc**-2, so we need an h**2 here (Credits Antonio J. Cuesta)
-      pk_linaa = pk_lin * (1 + fnu * 47.48 * pow(rk / pba->h, 2) / (1 + 1.5 * pow(rk / pba->h, 2)));
-      pk_quasi = pk_lin * pow((1 + pk_linaa), beta) / (1 + pk_linaa * alpha) *
-                 exp(-y / 4.0 - pow(y, 2) / 8.0);
+      const double pk_linaa = pk_lin * (1 + fnu * 47.48 * pow(rk / pba->h, 2) /
+                                                (1 + 1.5 * pow(rk / pba->h, 2)));
+      const double pk_quasi = pk_lin * pow((1 + pk_linaa), beta) / (1 + pk_linaa * alpha) *
+                              exp(-y / 4.0 - pow(y, 2) / 8.0);
 
       pk_nl[index_k] = (pk_halo + pk_quasi) / pow(k_[index_k], 3) / anorm;
 
@@ -2292,48 +2017,31 @@ void NonlinearModule::nonlinear_halofit(int index_pk,
  * equivalent to the function wint(). It performs convolutions of the
  * linear spectrum with two window functions.
  *
- * @param integrand_size  Input: one dimension of that array
- * @param ia_size         Input: other dimension of that array
- * @param index_ia_k      Input: index for k
- * @param index_ia_pk     Input: index for pk
- * @param integration_weights Input: weights of the natural-spline integral over the k column
+ * @param k                   Input: wavenumbers
+ * @param pk                  Input: linear P(k)
+ * @param integration_weights Input: weights of the natural-spline integral over k
  *                        (array_spline_integration_weights)
- * @param R               Input: radius
- * @param sum1            Output: the integral with the window exp(-(kR)^2), sigma^2(R)
- * @param sum2            Output: with that window times 2 (kR)^2, -sum1 d ln sigma^2 / d ln R
- * @param sum3            Output: with that window times 4 (kR)^2 (1 - (kR)^2)
+ * @param R                   Input: radius
+ * @return the integrals (see HalofitIntegrals)
  */
 
-void NonlinearModule::nonlinear_halofit_integrate(const double* integrand_array,
-                                                  int integrand_size,
-                                                  int ia_size,
-                                                  int index_ia_k,
-                                                  int index_ia_pk,
-                                                  const double* integration_weights,
-                                                  double R,
-                                                  double* sum1,
-                                                  double* sum2,
-                                                  double* sum3) {
-  double k;
-  double pk;
-  double x2;
-  double integrand;
-  double anorm = 1. / (2 * pow(_PI_, 2));
+NonlinearModule::HalofitIntegrals NonlinearModule::nonlinear_halofit_integrate(
+    const std::vector<double>& k,
+    const std::vector<double>& pk,
+    const std::vector<double>& integration_weights,
+    double R) {
+  const double anorm = 1. / (2 * pow(_PI_, 2));
 
   /* the natural-spline integrals over k, as sums with their weights; one exp for all three */
-  *sum1 = 0.;
-  *sum2 = 0.;
-  *sum3 = 0.;
-  for (int index_k = 0; index_k < integrand_size; index_k++) {
-    k  = integrand_array[index_k * ia_size + index_ia_k];
-    pk = integrand_array[index_k * ia_size + index_ia_pk];
-    x2 = k * k * R * R;
-
-    integrand  = integration_weights[index_k] * pk * k * k * anorm * exp(-x2);
-    *sum1     += integrand;
-    *sum2     += integrand * 2. * x2;
-    *sum3     += integrand * 4. * x2 * (1. - x2);
+  HalofitIntegrals sums;
+  for (size_t i = 0; i < k.size(); i++) {
+    const double x2         = k[i] * k[i] * R * R;
+    const double integrand  = integration_weights[i] * pk[i] * k[i] * k[i] * anorm * exp(-x2);
+    sums.sum1              += integrand;
+    sums.sum2              += integrand * 2. * x2;
+    sums.sum3              += integrand * 4. * x2 * (1. - x2);
   }
+  return sums;
 }
 
 /**
@@ -2431,83 +2139,15 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
   const bool unfitted = (version == HMcodeVersion::v2020_unfitted);
   const double T_heat = pnl->log10T_heat_hmcode - 7.8;
 
-  /* integers */
-  int index_mass;
-  int ng;
-  int nsig;
-  int last_index = 0;
-  int index_pk_cb;
-  int index_nl;
-
-  /* Background parameters */
-  double Omega_m;
-  double fnu;
-  double Omega0_m;
-  double z_at_tau;
-  double rho_crit_today_in_msun_mpc3;
-  double growth;
-  double anorm;
-
-  /* temporary numbers */
-  double m;
-  double r;
-  double nu;
-  double sig;
-  double sigf;
-
-  /* HMcode parameters */
-  double mmin;
-  double mmax;
-  double nu_min;
-
-  double sigma_disp;
-  double sigma_disp100;
-  double sigma8;
-  double sigma8_cb = 0.;
-  double delta_c;
-  double Delta_v;
-  double fraction;
-
-  double sigma_nl;
-  double nu_nl;
-  double r_nl;
-  double sigma_prime;
-  double dlnsigdlnR;
-  double n_eff;
-  double alpha;
-
-  double z_form;
-  double g_form;
-
-  double A_conc;
-  double eta;
-  double k_star;
-  double fdamp;
-  double kdamp = 0.;
-  double gst;
-  double fac;
-  double pk_lin;
-  double pk_2h;
-  double pk_1h;
-
-  /* data fields */
-  std::vector<double> pvecback;
-  std::vector<double> conc;
-  std::vector<double> mass;
-  std::vector<double> sigmaf_r;
-  std::vector<double> r_virial;
-  std::vector<double> r_real;
-  std::vector<double> nu_arr;
-  std::vector<double> window_factor; /* HMcode 2020 with feedback: mass fraction in haloes */
-
-  /** include precision parameters that control the number of entries in the growth and sigma tables */
-  ng   = ppr->n_hmcode_tables;
-  nsig = ppr->n_hmcode_tables;
+  /** Number of masses in the P1H integral, and of entries in the growth and sigma tables */
+  const int n_mass  = ppr->nsteps_for_p1h_integral;
+  const int n_table = ppr->n_hmcode_tables;
+  int last_index    = 0;
 
   /** Compute background quantitites today */
 
-  Omega0_m = background_module_->Omega0_m_;
-  fnu      = background_module_->GetOmega0NcdmTot() / Omega0_m;
+  double Omega0_m  = background_module_->Omega0_m_;
+  const double fnu = background_module_->GetOmega0NcdmTot() / Omega0_m;
 
   /** If index_pk_cb, choose Omega0_cb as the matter density parameter.
    * If index_pk_m, choose Omega0_cbn as the matter density parameter. */
@@ -2515,10 +2155,10 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
     Omega0_m = Omega0_m - background_module_->GetOmega0NcdmTot();
   }
 
-  anorm = 1. / (2 * pow(_PI_, 2));
+  const double anorm = 1. / (2 * pow(_PI_, 2));
 
   /** Call all the relevant background parameters at this tau */
-  pvecback.resize(background_module_->bg_size_);
+  std::vector<double> pvecback(background_module_->bg_size_);
 
   background_module_->background_at_tau(tau,
                                         pba->long_info,
@@ -2526,17 +2166,17 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
                                         &last_index,
                                         pvecback.data());
 
-  Omega_m = pvecback
-      [background_module_
-           ->index_bg_Omega_m_];  //TBC (i.e. check if for P_cb here we should use Omega_cb) here the total time varying Omega_m is used for delta_c and for Delta_v according to the Mead fit of the Massara simulations.
+  //TBC (i.e. check if for P_cb here we should use Omega_cb) here the total time varying Omega_m is used for delta_c and for Delta_v according to the Mead fit of the Massara simulations.
+  const double Omega_m = pvecback[background_module_->index_bg_Omega_m_];
 
   /* (a today can exceed 1 by rounding, beyond the growth tables of HMcode 2020) */
   const double a_at_tau = std::min(pvecback[background_module_->index_bg_a_], 1.);
-  z_at_tau              = 1. / a_at_tau - 1.;
+  const double z_at_tau = 1. / a_at_tau - 1.;
 
   /* growth: the one of the background for 2016; for 2020, the one of the cosmology without
      radiation of HMcode (normalised to 1 today), with g/a, the accumulated growth and Omega_m */
   double norad[3] = {0., 0., 0.};
+  double growth   = pvecback[background_module_->index_bg_D_];
   if (hm2020) {
     growth = nonlinear_hmcode_growth_norad(pnw, a_at_tau);
     array_interpolate_spline(pnw->a_norad.data(),
@@ -2549,64 +2189,42 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
                              norad,
                              3);
   }
-  else {
-    growth = pvecback[background_module_->index_bg_D_];
-  }
 
   /* The number below is the critical density today, rho_c = 3 * H0^2 / 8*pi*G, in units of M_sun over Mpc^3 */
-  rho_crit_today_in_msun_mpc3 = 3. * pow(1.e5 * pba->h, 2) / 8. / _PI_ / _G_ * _Mpc_over_m_ /
-                                _M_SUN_;
+  const double rho_crit_today_in_msun_mpc3 = 3. * pow(1.e5 * pba->h, 2) / 8. / _PI_ / _G_ *
+                                             _Mpc_over_m_ / _M_SUN_;
 
-  /** Test whether pk_cb has to be taken into account (only if we have massive neutrinos)*/
-  if (has_pk_cb_) {
-    index_pk_cb = index_pk_cb_;
-  }
-  else {
-    index_pk_cb = index_pk;
-  }
-
-  /** Get sigma(R=8 Mpc/h), sigma_disp(R=0), sigma_disp(R=100 Mpc/h) and write them into pnl structure */
+  /** Get sigma(R=8 Mpc/h), sigma_disp(R=0), sigma_disp(R=100 Mpc/h) */
 
   const SigmaIntegrals& integrals             = *pnw->sigma_integrals;
   const SigmaIntegrals::Spectrum& spectrum    = pntw->spectrum[index_pk];
-  const SigmaIntegrals::Spectrum& spectrum_cb = pntw->spectrum[index_pk_cb];
+  const SigmaIntegrals::Spectrum& spectrum_cb = pntw->spectrum[index_pk_cluster_];
 
-  sigma8 = integrals.Sigma(spectrum, pnw->squared_window_8.data());
+  const double sigma8 = integrals.Sigma(spectrum, pnw->squared_window_8.data());
 
   /* HMcode 2020 parameters depend on sigma8 of the cold matter */
-  if (hm2020) {
-    sigma8_cb = integrals.Sigma(spectrum_cb, pnw->squared_window_8.data());
-  }
+  const double sigma8_cb = hm2020 ? integrals.Sigma(spectrum_cb, pnw->squared_window_8.data()) : 0.;
 
-  sigma_disp    = integrals.SigmaDisp(spectrum, 0.);
-  sigma_disp100 = integrals.SigmaDisp(spectrum, pnw->squared_window_100.data());
+  const double sigma_disp    = integrals.SigmaDisp(spectrum, 0.);
+  const double sigma_disp100 = integrals.SigmaDisp(spectrum, pnw->squared_window_100.data());
 
-  /** Initialisation steps for the 1-Halo Power Integral */
-  mmin = ppr->mmin_for_p1h_integral /
-         pba->h;  //Minimum mass for integration; (unit conversion from  m[Msun/h] to m[Msun]  )
-  mmax = ppr->mmax_for_p1h_integral / pba->h;  //Maximum mass for integration;
-
-  mass.resize(ppr->nsteps_for_p1h_integral);
-  r_real.resize(ppr->nsteps_for_p1h_integral);
-  r_virial.resize(ppr->nsteps_for_p1h_integral);
-  sigmaf_r.resize(ppr->nsteps_for_p1h_integral);
-  nu_arr.resize(ppr->nsteps_for_p1h_integral);
+  /** Mass range of the 1-Halo Power Integral (unit conversion from  m[Msun/h] to m[Msun]  ) */
+  const double mmin = ppr->mmin_for_p1h_integral / pba->h;
+  const double mmax = ppr->mmax_for_p1h_integral / pba->h;
 
   // Linear theory density perturbation threshold for spherical collapse, and virialized overdensity
+  double delta_c;
+  double Delta_v;
   if (!hm2020) {
     delta_c = 1.59 + 0.0314 * log(sigma8);  //Mead et al. (2015; arXiv 1505.07833)
-    delta_c =
-        delta_c *
-        (1. +
-         0.0123 *
-             log10(
-                 Omega_m));  //Nakamura & Suto (1997) fitting formula for LCDM models (as in Mead 2016)
-    delta_c = delta_c *
-              (1. + 0.262 * fnu);  //Mead et al. (2016; arXiv 1602.02154) neutrino addition
+    //Nakamura & Suto (1997) fitting formula for LCDM models (as in Mead 2016)
+    delta_c = delta_c * (1. + 0.0123 * log10(Omega_m));
+    //Mead et al. (2016; arXiv 1602.02154) neutrino addition
+    delta_c = delta_c * (1. + 0.262 * fnu);
 
     Delta_v = 418. * pow(Omega_m, -0.352);  //Mead et al. (2015; arXiv 1505.07833)
-    Delta_v = Delta_v *
-              (1. + 0.916 * fnu);  //Mead et al. (2016; arXiv 1602.02154) neutrino addition
+    //Mead et al. (2016; arXiv 1602.02154) neutrino addition
+    Delta_v = Delta_v * (1. + 0.916 * fnu);
   }
   else {
     /* Mead et al. (2021), eqs. (A1)-(A2), fits in Omega_m(a), g(a)/a and the accumulated growth
@@ -2632,7 +2250,7 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
   }
 
   // mass or radius fraction respectively
-  fraction = pow(0.01, 1. / 3.);
+  const double fraction = pow(0.01, 1. / 3.);
 
   /* Fill the arrays needed for the P1H Integral: mass, r_real, r_virial, nu_arr, sigmaf_r
    * The P1H Integral is an integral over nu=delta_c/sigma(M), where M is connected to R via R=(3M)/(4*pi*rho_m).
@@ -2640,44 +2258,40 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
    * NFW profile, Rv = R/Delta_v^(1/3) and Sheth-Thormen halo mass function f.
    * The halo concentration-mass-relation c(M) will be found later.  */
 
-  for (index_mass = 0; index_mass < ppr->nsteps_for_p1h_integral; index_mass++) {
-    m = exp(log(mmin) + log(mmax / mmin) * index_mass / (ppr->nsteps_for_p1h_integral - 1));
-    r = pow((3. * m / (4. * _PI_ * rho_crit_today_in_msun_mpc3 * Omega0_m)), (1. / 3.));
-    mass[index_mass]     = m;
-    r_real[index_mass]   = r;
-    r_virial[index_mass] = r_real[index_mass] / pow(Delta_v, 1. / 3.);
-
+  std::vector<double> mass(n_mass);
+  std::vector<double> r_real(n_mass);
+  std::vector<double> r_virial(n_mass);
+  std::vector<double> nu_arr(n_mass);
+  std::vector<double> sigmaf_r(n_mass);
+  auto sigma_of_r = [&](double r) {
+    double sigma;
     array_interpolate_spline(pnw->rtab.data(),
-                             nsig,
+                             n_table,
                              pntw->stab.data(),
                              pntw->ddstab.data(),
                              1,
                              r,
                              &last_index,
-                             &sig,
+                             &sigma,
                              1);
-
-    array_interpolate_spline(pnw->rtab.data(),
-                             nsig,
-                             pntw->stab.data(),
-                             pntw->ddstab.data(),
-                             1,
-                             r * fraction,
-                             &last_index,
-                             &sigf,
-                             1);
-
-    nu                   = delta_c / sig;
-    sigmaf_r[index_mass] = sigf;
-    nu_arr[index_mass]   = nu;
+    return sigma;
+  };
+  for (int index_mass = 0; index_mass < n_mass; index_mass++) {
+    const double m       = exp(log(mmin) + log(mmax / mmin) * index_mass / (n_mass - 1));
+    const double r       = pow((3. * m / (4. * _PI_ * rho_crit_today_in_msun_mpc3 * Omega0_m)),
+                               (1. / 3.));
+    mass[index_mass]     = m;
+    r_real[index_mass]   = r;
+    r_virial[index_mass] = r / pow(Delta_v, 1. / 3.);
+    nu_arr[index_mass]   = delta_c / sigma_of_r(r);
+    sigmaf_r[index_mass] = sigma_of_r(r * fraction);
   }
 
   /** find nonlinear scales k_nl and r_nl and the effective spectral index n_eff */
-  nu_nl  = 1.;
-  nu_min = nu_arr[0];
+  const double nu_nl = 1.;
 
   /* stop calculating the nonlinear correction if the nonlinear scale is not reached in the table: */
-  if (nu_min > nu_nl) {
+  if (nu_arr[0] > nu_nl) {
     if (pnl->nonlinear_verbose > 0) {
       fprintf(stdout,
               " -> [WARNING:] the minimum mass in the mass-table is too large to find the "
@@ -2688,30 +2302,25 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
   }
 
   /* make a first guess for the nonlinear scale */
-  array_interpolate_two_arrays_one_column(nu_arr.data(),
-                                          r_real.data(),
-                                          0,
-                                          ppr->nsteps_for_p1h_integral,
-                                          nu_nl,
-                                          &r_nl);
+  double r_nl;
+  array_interpolate_two_arrays_one_column(nu_arr.data(), r_real.data(), 0, n_mass, nu_nl, &r_nl);
 
-  array_search_bisect(ppr->nsteps_for_p1h_integral, nu_arr.data(), nu_nl, &index_nl);
+  const int index_nl = array_search_bisect(n_mass, nu_arr.data(), nu_nl);
 
   /* solve sigma(r_nl) = delta_c, with the slope of sigma across the mass cell that holds nu = 1 */
-  {
-    const double dlnr_dsigma = log(r_real[index_nl + 1] / r_real[index_nl]) /
-                               (delta_c / nu_arr[index_nl + 1] - delta_c / nu_arr[index_nl]);
-    auto excess              = [&](double ln_r) {
-      sigma_nl = integrals.Sigma(spectrum_cb, exp(ln_r));
-      return sigma_nl - delta_c;
-    };
-    int fevals = 0;
-    /* (the last evaluation is at the root, so sigma_nl is sigma there) */
-    r_nl = exp(fzero_Brent(excess, log(r_nl), dlnr_dsigma, ppr->hmcode_tol_sigma, &fevals));
+  const double dlnr_dsigma = log(r_real[index_nl + 1] / r_real[index_nl]) /
+                             (delta_c / nu_arr[index_nl + 1] - delta_c / nu_arr[index_nl]);
+  double sigma_nl;
+  auto excess = [&](double ln_r) {
+    sigma_nl = integrals.Sigma(spectrum_cb, exp(ln_r));
+    return sigma_nl - delta_c;
+  };
+  int fevals = 0;
+  /* (the last evaluation is at the root, so sigma_nl is sigma there) */
+  r_nl = exp(fzero_Brent(excess, log(r_nl), dlnr_dsigma, ppr->hmcode_tol_sigma, &fevals));
 
-    if (pnl->nonlinear_verbose > 5) {
-      fprintf(stdout, "number of evaluations for r_nl at z = %e: %d\n", z_at_tau, fevals);
-    }
+  if (pnl->nonlinear_verbose > 5) {
+    fprintf(stdout, "number of evaluations for r_nl at z = %e: %d\n", z_at_tau, fevals);
   }
   *k_nl = 1. / r_nl;
 
@@ -2723,13 +2332,18 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
 
   /* call sigma_prime function at r_nl to find the effective spectral index n_eff */
 
-  sigma_prime = integrals.SigmaPrime(spectrum_cb, r_nl);
-
-  dlnsigdlnR = r_nl * pow(sigma_nl, -2) * sigma_prime;
-  n_eff      = -3. - dlnsigdlnR;
+  const double sigma_prime = integrals.SigmaPrime(spectrum_cb, r_nl);
+  const double dlnsigdlnR  = r_nl * pow(sigma_nl, -2) * sigma_prime;
+  const double n_eff       = -3. - dlnsigdlnR;
 
   /** Halo parameters: concentration amplitude, halo bloating, damping of the 1-halo term at large
       scales (k_star) and of the 2-halo term (fdamp, kdamp), smoothing of the transition (alpha). */
+  double A_conc;
+  double alpha;
+  double eta;
+  double k_star;
+  double fdamp;
+  double kdamp = 0.;
   if (!hm2020) {
     A_conc = c_min_;
     alpha  = 3.24 * pow(1.85, n_eff);
@@ -2758,8 +2372,7 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
     }
   }
   if (!(feedback || unfitted)) {
-    fdamp = std::max(fdamp, 1.e-3);
-    fdamp = std::min(fdamp, 0.99);
+    fdamp = std::clamp(fdamp, 1.e-3, 0.99);
   }
 
   /** Calculate halo concentration-mass relation conc(mass) (Bullock et al. 2001), with the dark
@@ -2770,23 +2383,23 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
   if (z_at_tau < pnl->z_infinity) {
     dark_energy_correction = pnw->dark_energy_correction;
     if (hm2020) {
-      double g_lcdm;
-      nonlinear_hmcode_growint(a_at_tau, -1., 0., 0., 1. - background_module_->Omega0_m_, &g_lcdm);
-      dark_energy_correction *= g_lcdm / growth;
+      dark_energy_correction *=
+          nonlinear_hmcode_growint(a_at_tau, -1., 0., 0., 1. - background_module_->Omega0_m_) /
+          growth;
     }
   }
-  conc.resize(ppr->nsteps_for_p1h_integral);
+  std::vector<double> conc(n_mass);
 
-  for (index_mass = 0; index_mass < ppr->nsteps_for_p1h_integral; index_mass++) {
+  for (int index_mass = 0; index_mass < n_mass; index_mass++) {
     //find growth rate at formation
-    g_form = delta_c * growth / sigmaf_r[index_mass];
-    g_form = std::min(g_form, 1.);
+    const double g_form = std::min(delta_c * growth / sigmaf_r[index_mass], 1.);
 
+    double z_form;
     if (!hm2020) {
       array_interpolate_two_arrays_one_column(pnw->growtable.data(),
                                               pnw->ztable.data(),
                                               0,
-                                              ng,
+                                              n_table,
                                               g_form,
                                               &z_form);
     }
@@ -2817,6 +2430,7 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
   /** HMcode 2020 with feedback: fraction of the halo mass in matter (Mead et al. 2021, eq. 25),
       gas expelled below a mass mb, and the stars added below */
   double f_star = 0.;
+  std::vector<double> window_factor;
   if (feedback) {
     const double fb = pba->Omega0_b / background_module_->Omega0_m_;
     const double fc = background_module_->GetOmega0Species("CDM") / background_module_->Omega0_m_;
@@ -2824,8 +2438,8 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
                       fb);
     const double mb = pow(10., 1.81 * T_heat + 13.87) *
                       pow(10., z_at_tau * (0.195 * T_heat - 0.108));
-    window_factor.resize(ppr->nsteps_for_p1h_integral);
-    for (index_mass = 0; index_mass < ppr->nsteps_for_p1h_integral; index_mass++) {
+    window_factor.resize(n_mass);
+    for (int index_mass = 0; index_mass < n_mass; index_mass++) {
       const double ratio        = pow(pba->h * mass[index_mass] / mb, 2.);
       window_factor[index_mass] = fc + (fb - f_star) * ratio / (1. + ratio);
     }
@@ -2833,14 +2447,14 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
 
   /** The 1-halo integral over nu, with the trapezoidal rule: of the mass times the halo mass
       function times the squared window, at k nu^eta. */
-  const int n_mass = ppr->nsteps_for_p1h_integral;
   std::vector<double> mass_weight(n_mass);
   double mass_weight_total = 0.;
-  for (index_mass = 0; index_mass < n_mass; index_mass++) {
-    const double nu_before = nu_arr[std::max(index_mass - 1, 0)];
-    const double nu_after  = nu_arr[std::min(index_mass + 1, n_mass - 1)];
-    nonlinear_hmcode_halomassfunction(nu_arr[index_mass], &gst);
-    mass_weight[index_mass]  = mass[index_mass] * gst * (nu_after - nu_before) / 2.;
+  for (int index_mass = 0; index_mass < n_mass; index_mass++) {
+    const double nu_before   = nu_arr[std::max(index_mass - 1, 0)];
+    const double nu_after    = nu_arr[std::min(index_mass + 1, n_mass - 1)];
+    mass_weight[index_mass]  = mass[index_mass] *
+                               nonlinear_hmcode_halomassfunction(nu_arr[index_mass]) *
+                               (nu_after - nu_before) / 2.;
     mass_weight_total       += mass_weight[index_mass];
   }
 
@@ -2860,7 +2474,7 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
   std::vector<double> ln_x_over_k(index_cut);
   std::vector<double> ln_1_plus_c(index_cut);
   std::vector<double> window_norm(index_cut);
-  for (index_mass = 0; index_mass < index_cut; index_mass++) {
+  for (int index_mass = 0; index_mass < index_cut; index_mass++) {
     const double c          = conc[index_mass];
     x_over_k[index_mass]    = pow(nu_arr[index_mass], eta) * r_virial[index_mass] / c;
     ln_x_over_k[index_mass] = log(x_over_k[index_mass]);
@@ -2881,7 +2495,7 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
     const double ln_k = pnw->ln_k_1h[index_k];
     const double k    = exp(ln_k);
     double integral   = 0.;
-    for (index_mass = 0; index_mass < index_cut; index_mass++) {
+    for (int index_mass = 0; index_mass < index_cut; index_mass++) {
       double window_nfw = window_norm[index_mass] *
                           nfw_window_integral(k * x_over_k[index_mass],
                                               ln_k + ln_x_over_k[index_mass],
@@ -2905,7 +2519,8 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
   for (int index_k = 0; index_k < k_size_nl_; index_k++) {
     const double k = k_[index_k];
 
-    pk_lin = exp(lnpk_l[index_pk][index_k]) * pow(k, 3) * anorm;  //convert P_k to Delta_k^2
+    const double pk_lin = exp(lnpk_l[index_pk][index_k]) * pow(k, 3) *
+                          anorm;  //convert P_k to Delta_k^2
 
     double ln_1h_at_k;
     array_interpolate_spline(pnw->ln_k_1h.data(),
@@ -2917,38 +2532,26 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
                              &last_index,
                              &ln_1h_at_k,
                              1);
-    pk_1h = exp(ln_1h_at_k);
 
     /* damping of the 1-halo term at large scales */
+    double fac = 1.;
     if (!hm2020) {
-      if (pow(k / k_star, 2) > 7.) {
-        fac = 0.;  //prevents problems if (k/k*)^2 is large
-      }
-      else {
-        fac = exp(-pow((k / k_star), 2.));
-      }
-      fac = 1. - fac;
+      const double x = pow(k / k_star, 2);
+      fac            = 1. - ((x > 7.) ? 0. : exp(-x));  //prevents problems if (k/k*)^2 is large
     }
     else if (k_star > 0.) {
       fac = pow(k / k_star, 4) / (1. + pow(k / k_star, 4));
     }
-    else {
-      fac = 1.;
-    }
 
-    pk_1h = pk_1h * anorm * pow(k, 3) * fac /
-            (rho_crit_today_in_msun_mpc3 * Omega0_m);  // dimensionless power
+    const double pk_1h = exp(ln_1h_at_k) * anorm * pow(k, 3) * fac /
+                         (rho_crit_today_in_msun_mpc3 * Omega0_m);  // dimensionless power
 
     /* 2-halo term: damped linear spectrum; for the fitted 2020, with damped wiggles (the
        unfitted and feedback variants use the linear spectrum, as HMcode in CAMB does) */
+    double pk_2h = pk_lin;
     if (!hm2020) {
-      if (fdamp == 0) {
-        pk_2h = pk_lin;
-      }
-      else {
-        pk_2h = pk_lin *
-                (1. - fdamp * pow(tanh(k * sigma_disp / sqrt(fdamp)), 2.));  //dimensionless power
-      }
+      pk_2h = pk_lin *
+              (1. - fdamp * pow(tanh(k * sigma_disp / sqrt(fdamp)), 2.));  //dimensionless power
     }
     else if (version == HMcodeVersion::v2020) {
       double pk_wiggle  = 0.;
@@ -2969,9 +2572,6 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
       pk_2h          = (pk_lin + (exp(-k * k * sigma_disp * sigma_disp) - 1.) * pk_wiggle) *
                        (1. - fdamp * x / (1. + x));
     }
-    else {
-      pk_2h = pk_lin;
-    }
     pk_2h          = std::max(pk_2h, 0.);
     pk_nl[index_k] = pow((pow(pk_1h, alpha) + pow(pk_2h, alpha)), (1. / alpha)) / pow(k, 3) /
                      anorm;  //converted back to P_k
@@ -2986,16 +2586,14 @@ void NonlinearModule::nonlinear_hmcode_compute(HMcodeVersion version,
     fprintf(stdout, "    sigd100 [Mpc/h]:    %e\n", sigma_disp100 * pba->h);
     fprintf(stdout, "    sigma8:		%e\n", sigma8);
     fprintf(stdout, "    nu min:		%e\n", nu_arr[0]);
-    fprintf(stdout, "    nu max:		%e\n", nu_arr[ppr->nsteps_for_p1h_integral - 1]);
+    fprintf(stdout, "    nu max:		%e\n", nu_arr[n_mass - 1]);
     fprintf(stdout, "    r_v min [Mpc/h]:    %e\n", r_virial[0] * pba->h);
-    fprintf(stdout,
-            "    r_v max [Mpc/h]:    %e\n",
-            r_virial[ppr->nsteps_for_p1h_integral - 1] * pba->h);
+    fprintf(stdout, "    r_v max [Mpc/h]:    %e\n", r_virial[n_mass - 1] * pba->h);
     fprintf(stdout, "    r_nl [Mpc/h]:	%e\n", r_nl * pba->h);
     fprintf(stdout, "    k_nl [h/Mpc]:	%e\n", *k_nl / pba->h);
     fprintf(stdout, "    sigma_nl:		%e\n", sigma_nl / delta_c);
     fprintf(stdout, "    neff:		%e\n", n_eff);
-    fprintf(stdout, "    c min:		%e\n", conc[ppr->nsteps_for_p1h_integral - 1]);
+    fprintf(stdout, "    c min:		%e\n", conc[n_mass - 1]);
     fprintf(stdout, "    c max:		%e\n", conc[0]);
     fprintf(stdout, "    Dv:			%e\n", Delta_v);
     fprintf(stdout, "    dc:			%e\n", delta_c);
@@ -3063,11 +2661,7 @@ void NonlinearModule::nonlinear_hmcode_noradiation_growth(struct nonlinear_works
   pnw->a_norad[a_size - 1] = a_end;
 
   /* growing mode in matter domination, corrected for the dark energy fraction */
-  double H2;
-  double AH;
-  double Om;
-  cosmology.at(a_ini, &H2, &AH, &Om);
-  const double f = 1. - Om;
+  const double f = 1. - cosmology.at(a_ini).Om;
   double y[2]    = {pow(a_ini, 1. - 3. * f / 5.), (1. - 3. * f / 5.) * pow(a_ini, -3. * f / 5.)};
 
   std::vector<double> g(a_size); /* g(a) at the output values of a */
@@ -3090,9 +2684,8 @@ void NonlinearModule::nonlinear_hmcode_noradiation_growth(struct nonlinear_works
      (built in one table with the splines interleaved, as the integration helper wants) */
   std::vector<double> table(a_size * 6, 0.);
   for (int i = 0; i < a_size; i++) {
-    cosmology.at(pnw->a_norad[i], &H2, &AH, &Om);
     table[i * 6 + 0] = g[i] / pnw->a_norad[i];
-    table[i * 6 + 4] = Om;
+    table[i * 6 + 4] = cosmology.at(pnw->a_norad[i]).Om;
   }
   array_spline_table_line_to_line(pnw->a_norad.data(),
                                   a_size,
@@ -3386,8 +2979,7 @@ void NonlinearModule::nonlinear_hmcode_workspace_init(struct nonlinear_workspace
 void NonlinearModule::nonlinear_hmcode_dark_energy_correction(struct nonlinear_workspace* pnw) {
   const double a_infinity = 1. / (1. + pnl->z_infinity);
   const double Omega0_m   = background_module_->Omega0_m_;
-  double g_lcdm;
-  nonlinear_hmcode_growint(a_infinity, -1., 0., 0., 1. - Omega0_m, &g_lcdm);
+  const double g_lcdm     = nonlinear_hmcode_growint(a_infinity, -1., 0., 0., 1. - Omega0_m);
 
   /** - HMcode 2020: the growth without radiation (in LCDM too, since the two growth functions
         are different approximations) */
@@ -3406,18 +2998,13 @@ void NonlinearModule::nonlinear_hmcode_dark_energy_correction(struct nonlinear_w
   double w0 = -1.;
   double wa = 0.;
   if (all_species_.contains("Fluid")) {
-    double dw_over_da_fld;
-    double integral_fld;
-    background_module_->background_w_fld(1., &w0, &dw_over_da_fld, &integral_fld);
-    wa = -dw_over_da_fld;
+    const FluidEquationOfState today = background_module_->background_w_fld(1.);
+
+    w0 = today.w;
+    wa = -today.dw_over_da;
   }
-  double g_actual;
-  nonlinear_hmcode_growint(a_infinity,
-                           w0,
-                           wa,
-                           pba->Omega0_k,
-                           1. - Omega0_m - pba->Omega0_k,
-                           &g_actual);
+  const double g_actual =
+      nonlinear_hmcode_growint(a_infinity, w0, wa, pba->Omega0_k, 1. - Omega0_m - pba->Omega0_k);
   pnw->dark_energy_correction = pow(g_actual / g_lcdm, 1.5);
 }
 
@@ -3427,42 +3014,31 @@ void NonlinearModule::nonlinear_hmcode_dark_energy_correction(struct nonlinear_w
 
 void NonlinearModule::nonlinear_hmcode_baryonic_feedback() {
   switch (pnl->feedback) {
-    case nl_emu_dmonly: {
+    case nl_emu_dmonly:
       eta_0_ = 0.603;
       c_min_ = 3.13;
       break;
-    }
-
-    case nl_owls_dmonly: {
+    case nl_owls_dmonly:
       eta_0_ = 0.64;
       c_min_ = 3.43;
       break;
-    }
-
-    case nl_owls_ref: {
+    case nl_owls_ref:
       eta_0_ = 0.68;
       c_min_ = 3.91;
       break;
-    }
-
-    case nl_owls_agn: {
+    case nl_owls_agn:
       eta_0_ = 0.76;
       c_min_ = 2.32;
       break;
-    }
-
-    case nl_owls_dblim: {
+    case nl_owls_dblim:
       eta_0_ = 0.70;
       c_min_ = 3.01;
       break;
-    }
-
-    case nl_user_defined: {
+    case nl_user_defined:
       /* eta_0 and c_min passed in input */
       eta_0_ = pnl->eta_0;
       c_min_ = pnl->c_min;
       break;
-    }
   }
 }
 
@@ -3501,17 +3077,16 @@ void NonlinearModule::nonlinear_hmcode_fill_sigtab(const struct nonlinear_worksp
  */
 
 void NonlinearModule::nonlinear_hmcode_fill_growtab(struct nonlinear_workspace* pnw) {
-  int ng       = ppr->n_hmcode_tables;
-  double ainit = ppr->ainit_for_growtab;
-  double amax  = ppr->amax_for_growtab;
+  const int ng       = ppr->n_hmcode_tables;
+  const double ainit = ppr->ainit_for_growtab;
+  const double amax  = ppr->amax_for_growtab;
 
   pnw->growtable.resize(ng);
   pnw->ztable.resize(ng);
 
   int last_index = 0;
 
-  std::vector<double> pvecback;
-  pvecback.resize(background_module_->bg_size_);
+  std::vector<double> pvecback(background_module_->bg_size_);
 
   for (int index_scalefactor = 0; index_scalefactor < ng; index_scalefactor++) {
     double scalefactor = ainit + (amax - ainit) * index_scalefactor / (ng - 1);
@@ -3519,8 +3094,7 @@ void NonlinearModule::nonlinear_hmcode_fill_growtab(struct nonlinear_workspace* 
 
     pnw->ztable[index_scalefactor] = z;
 
-    double tau_growth;
-    background_module_->background_tau_of_z(z, &tau_growth);
+    const double tau_growth = background_module_->background_tau_of_z(z);
 
     background_module_->background_at_tau(tau_growth,
                                           pba->long_info,
@@ -3542,95 +3116,79 @@ void NonlinearModule::nonlinear_hmcode_fill_growtab(struct nonlinear_workspace* 
  * @param wa  Input: dark energy equation of state varying with a: w=w0+(1-a)wa
  * @param Omega_k  Input: curvature density today (0 for the flat LCDM reference of HMcode 2020)
  * @param Omega_de Input: dark energy density today (1 - Omega_m for that reference)
- * @param growth Output: scale independent growth factor at a
+ * @return scale independent growth factor at a
  */
 
-void NonlinearModule::nonlinear_hmcode_growint(
-    double a, double w0, double wa, double Omega_k, double Omega_de, double* growth) {
-  std::vector<double> integrand;
-
-  int ng =
-      1024;  // number of growth values (stepsize of the integral), should not be hardcoded and replaced by a precision parameter
-  double ainit = a;
-  double amax  = 1.;
-
-  int i       = 0;
-  int index_a = i;
-  i++;
-  int index_growth = i;
-  i++;
-  int index_ddgrowth = i;
-  i++;
-  int index_gcol = i;
-
-  integrand.resize(ng * index_gcol);
-
-  if (ainit == amax) {
-    *growth = 1.;
+double NonlinearModule::nonlinear_hmcode_growint(
+    double a, double w0, double wa, double Omega_k, double Omega_de) const {
+  const double amax = 1.;
+  if (a == amax) {
+    return 1.;
   }
-  else {
-    for (int index_scalefactor = 0; index_scalefactor < ng; index_scalefactor++) {
-      double scalefactor = ainit + (amax - ainit) * index_scalefactor / (ng - 1);
-      double z           = 1. / scalefactor - 1.;
 
-      /* This will compute Omega_m(z) for the input values of w0 and wa, to let the user compare the wCDM and LCDM cases. This is why we cannot extract Omega_m(z) fromn the background module in this place. */
-      double X_de    = pow(scalefactor, -3. * (1. + w0 + wa)) * exp(-3. * wa * (1. - scalefactor));
-      double Hubble2 = background_module_->Omega0_m_ * pow((1. + z), 3) +
-                       Omega_k * pow((1. + z), 2) + Omega_de * X_de;
-      double Omega_m = background_module_->Omega0_m_ * pow((1. + z), 3) / Hubble2;
-      /* Samuel brieden: TBC: check that the matching between the
-         background quantity and this fitting formula improves by
-         using Omega_cb (as it is done in background). Carefull:
-         Hubble remains with Omega0_m */
+  // number of growth values (stepsize of the integral), should not be hardcoded and replaced by a precision parameter
+  const int ng = 1024;
 
-      double gamma = 0.;
-      if (w0 == -1.) {
-        gamma = 0.55;
-      }
-      else if (w0 < -1.) {
-        gamma = 0.55 + 0.02 * (1 + w0);
-      }
-      else {
-        gamma = 0.55 + 0.05 * (1 + w0);
-      }
-      integrand[index_scalefactor * index_gcol + index_a]      = scalefactor;
-      integrand[index_scalefactor * index_gcol + index_growth] = -pow(Omega_m, gamma) / scalefactor;
-    }
+  /* columns of the table of the integrand */
+  enum { index_a, index_growth, index_ddgrowth, index_gcol };
+  std::vector<double> integrand(ng * index_gcol);
 
-    array_spline(integrand.data(),
-                 index_gcol,
-                 ng,
-                 index_a,
-                 index_growth,
-                 index_ddgrowth,
-                 _SPLINE_EST_DERIV_);
+  const double gamma = (w0 == -1.)  ? 0.55
+                       : (w0 < -1.) ? 0.55 + 0.02 * (1 + w0)
+                                    : 0.55 + 0.05 * (1 + w0);
 
-    array_integrate_all_trapzd_or_spline(integrand.data(),
-                                         index_gcol,
-                                         ng,
-                                         0,  //ng-1,
-                                         index_a,
-                                         index_growth,
-                                         index_ddgrowth,
-                                         growth);
+  for (int index_scalefactor = 0; index_scalefactor < ng; index_scalefactor++) {
+    const double scalefactor = a + (amax - a) * index_scalefactor / (ng - 1);
+    const double z           = 1. / scalefactor - 1.;
 
-    *growth = exp(*growth);
+    /* This will compute Omega_m(z) for the input values of w0 and wa, to let the user compare the wCDM and LCDM cases. This is why we cannot extract Omega_m(z) fromn the background module in this place. */
+    const double X_de = pow(scalefactor, -3. * (1. + w0 + wa)) * exp(-3. * wa * (1. - scalefactor));
+    const double Hubble2 = background_module_->Omega0_m_ * pow((1. + z), 3) +
+                           Omega_k * pow((1. + z), 2) + Omega_de * X_de;
+    const double Omega_m = background_module_->Omega0_m_ * pow((1. + z), 3) / Hubble2;
+    /* Samuel brieden: TBC: check that the matching between the
+       background quantity and this fitting formula improves by
+       using Omega_cb (as it is done in background). Carefull:
+       Hubble remains with Omega0_m */
+
+    integrand[index_scalefactor * index_gcol + index_a]      = scalefactor;
+    integrand[index_scalefactor * index_gcol + index_growth] = -pow(Omega_m, gamma) / scalefactor;
   }
+
+  array_spline(integrand.data(),
+               index_gcol,
+               ng,
+               index_a,
+               index_growth,
+               index_ddgrowth,
+               _SPLINE_EST_DERIV_);
+
+  double ln_growth;
+  array_integrate_all_trapzd_or_spline(integrand.data(),
+                                       index_gcol,
+                                       ng,
+                                       0,  //ng-1,
+                                       index_a,
+                                       index_growth,
+                                       index_ddgrowth,
+                                       &ln_growth);
+
+  return exp(ln_growth);
 }
 
 /**
  * This is the Sheth-Tormen halo mass function (1999, MNRAS, 308, 119)
  *
  * @param nu   Input: the \f$ \nu \f$ parameter that depends on the halo mass via \f$ \nu(M) = \delta_c/\sigma(M) \f$
- * @param hmf  Output: Value of the halo mass function at this \f$ \nu \f$
+ * @return Value of the halo mass function at this \f$ \nu \f$
  */
 
-void NonlinearModule::nonlinear_hmcode_halomassfunction(double nu, double* hmf) {
-  double p = 0.3;
-  double q = 0.707;
-  double A = 0.21616;
+double NonlinearModule::nonlinear_hmcode_halomassfunction(double nu) {
+  const double p = 0.3;
+  const double q = 0.707;
+  const double A = 0.21616;
 
-  *hmf = A * (1. + (pow(q * nu * nu, -p))) * exp(-q * nu * nu / 2.);
+  return A * (1. + (pow(q * nu * nu, -p))) * exp(-q * nu * nu / 2.);
 }
 
 /**
@@ -3649,45 +3207,34 @@ void NonlinearModule::nonlinear_hmcode_halomassfunction(double nu, double* hmf) 
 void NonlinearModule::prepare_pk_eq() {
   /** Summary: */
 
-  /** - define local variables */
-
-  double tau_of_z;
-  double delta_tau;
-  double error;
-  double delta_tau_eq;
-  std::vector<double> pvecback;
-  int last_index = 0;
-  int index_pk_eq_z;
-  int index_eq;
-  std::vector<double> z;
-
   /** - allocate indices and arrays for storing the results */
 
   pk_eq_tau_size_ = 10;
   pk_eq_tau_.resize(pk_eq_tau_size_);
-  z.resize(pk_eq_tau_size_);
+  std::vector<double> z(pk_eq_tau_size_);
 
-  index_eq = 0;
-  class_define_index(index_pk_eq_w_, true, index_eq, 1);
-  class_define_index(index_pk_eq_Omega_m_, true, index_eq, 1);
-  pk_eq_size_ = index_eq;
+  pk_eq_size_ = 0;
+  class_define_index(index_pk_eq_w_, true, pk_eq_size_, 1);
+  class_define_index(index_pk_eq_Omega_m_, true, pk_eq_size_, 1);
   pk_eq_w_and_Omega_.resize(pk_eq_tau_size_ * pk_eq_size_);
   pk_eq_ddw_and_ddOmega_.resize(pk_eq_tau_size_ * pk_eq_size_);
 
-  /** - call the background module in order to fill a table of tau_i[z_i] */
-  std::unique_ptr<InputModule> input = std::make_unique<InputModule>(input_module_->file_content_);
   /** - the fake calls of the background and thermodynamics module will be done in non-verbose mode */
-  input->background_.background_verbose         = 0;
-  input->thermodynamics_.thermodynamics_verbose = 0;
-  Cosmology cosmology{std::move(input)};
-  BackgroundModulePtr background_module         = cosmology.GetBackgroundModule();
-  ThermodynamicsModulePtr thermodynamics_module = cosmology.GetThermodynamicsModule();
-  const double tau_rec = thermodynamics_module->tau_rec_; /* of the true model */
+  auto quiet_cosmology = [](FileContent& fc) {
+    auto input                                    = std::make_unique<InputModule>(fc);
+    input->background_.background_verbose         = 0;
+    input->thermodynamics_.thermodynamics_verbose = 0;
+    return std::make_unique<Cosmology>(std::move(input));
+  };
 
-  for (index_pk_eq_z = 0; index_pk_eq_z < pk_eq_tau_size_; index_pk_eq_z++) {
+  /** - call the background module in order to fill a table of tau_i[z_i] */
+  const auto true_model = quiet_cosmology(input_module_->file_content_);
+  const double tau_rec  = true_model->GetThermodynamicsModule()->tau_rec_;
+
+  for (int index_pk_eq_z = 0; index_pk_eq_z < pk_eq_tau_size_; index_pk_eq_z++) {
     z[index_pk_eq_z] = exp(log(1. + ppr->pk_eq_z_max) / (pk_eq_tau_size_ - 1) * index_pk_eq_z) - 1.;
-    background_module->background_tau_of_z(z[index_pk_eq_z], &tau_of_z);
-    pk_eq_tau_[index_pk_eq_z] = tau_of_z;
+    pk_eq_tau_[index_pk_eq_z] = true_model->GetBackgroundModule()->background_tau_of_z(
+        z[index_pk_eq_z]);
   }
 
   /** - loop over z_i values. For each of them, we will call the
@@ -3701,13 +3248,13 @@ void NonlinearModule::prepare_pk_eq() {
       tau_rec for each of them. Once the eqauivalent model is found we
       compute and store Omega_m_effa[z_i] of the equivalent model */
 
-  for (index_pk_eq_z = 0; index_pk_eq_z < pk_eq_tau_size_; index_pk_eq_z++) {
+  for (int index_pk_eq_z = 0; index_pk_eq_z < pk_eq_tau_size_; index_pk_eq_z++) {
     if (pnl->nonlinear_verbose > 2) {
       printf("    * computing Pk_equal parameters at z=%e\n", z[index_pk_eq_z]);
     }
 
     /* get chi = (tau[z_i] - tau_rec) in true model */
-    delta_tau = pk_eq_tau_[index_pk_eq_z] - tau_rec;
+    const double delta_tau = pk_eq_tau_[index_pk_eq_z] - tau_rec;
 
     /* launch iterations in order to coverge to effective model with wa=0 but the same chi = (tau[z_i] - tau_rec) */
 
@@ -3725,20 +3272,17 @@ void NonlinearModule::prepare_pk_eq() {
       oss << std::setprecision(17) << v;
       return oss.str();
     };
+    double error;
+    double tau_of_z;
+    BackgroundModulePtr background_module;
     do {
       fc_local.set("w0_fld", format_double(w0_fld));
       fc_local.set("wa_fld", format_double(0.0));
-      input                                         = std::make_unique<InputModule>(fc_local);
-      input->background_.background_verbose         = 0;
-      input->thermodynamics_.thermodynamics_verbose = 0;
+      const auto cosmology = quiet_cosmology(fc_local);
+      background_module    = cosmology->GetBackgroundModule();
+      tau_of_z             = background_module->background_tau_of_z(z[index_pk_eq_z]);
 
-      Cosmology cosmology{std::move(input)};
-      background_module     = cosmology.GetBackgroundModule();
-      thermodynamics_module = cosmology.GetThermodynamicsModule();
-
-      background_module->background_tau_of_z(z[index_pk_eq_z], &tau_of_z);
-
-      delta_tau_eq = tau_of_z - thermodynamics_module->tau_rec_;
+      const double delta_tau_eq = tau_of_z - cosmology->GetThermodynamicsModule()->tau_rec_;
 
       error   = 1. - delta_tau_eq / delta_tau;
       w0_fld *= pow(1. + error, 10.);
@@ -3749,7 +3293,8 @@ void NonlinearModule::prepare_pk_eq() {
 
     pk_eq_w_and_Omega_[pk_eq_size_ * index_pk_eq_z + index_pk_eq_w_] = w0_fld;
 
-    pvecback.resize(background_module->bg_size_);
+    int last_index = 0;
+    std::vector<double> pvecback(background_module->bg_size_);
     background_module->background_at_tau(tau_of_z,
                                          pba->long_info,
                                          pba->inter_normal,
@@ -3764,7 +3309,7 @@ void NonlinearModule::prepare_pk_eq() {
   if (pnl->nonlinear_verbose > 1) {
     fprintf(stdout, "    Effective parameters for Pk_equal:\n");
 
-    for (index_pk_eq_z = 0; index_pk_eq_z < pk_eq_tau_size_; index_pk_eq_z++) {
+    for (int index_pk_eq_z = 0; index_pk_eq_z < pk_eq_tau_size_; index_pk_eq_z++) {
       fprintf(stdout,
               "    * at z=%e, tau=%e w=%e Omega_m=%e\n",
               z[index_pk_eq_z],

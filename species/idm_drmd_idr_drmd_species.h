@@ -92,8 +92,13 @@ class IDM_DRMD_IDR_DRMD_Species : public CompositeSpecies {
   }
 
   void RegisterBackgroundIndices(int& index_bg) override;
-  void ComputeIdmDrmd(
-      double a, double rho_idm_over_rho_idr, double* Rint, double* csp2, double* Gint) const;
+  /** R = (3/4) rho_idm/rho_idr, the sound speed squared of the coupled fluid and the rate. */
+  struct Coupling {
+    double Rint;
+    double csp2;
+    double Gint;
+  };
+  Coupling ComputeIdmDrmd(double a, double rho_idm_over_rho_idr) const;
   void InitializeDrmdBackground(double rho_tot, double H, double a, const double* pvecback);
   void FinalizeBackground(double a, double H, const double* pvecback_B, double* pvecback) override;
   void ProcessBackgroundTable(const double* background_table,

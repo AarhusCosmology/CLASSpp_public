@@ -114,12 +114,7 @@ void PerturbationsModule::perturb_sources_at_tau(
     int index_md, int index_ic, int index_tp, double tau, double* psource) const {
   /** Summary: */
 
-  /** - define local variables */
-
-  int last_index;
-  double logtau;
-
-  logtau = log(tau);
+  const double logtau = log(tau);
 
   /** - interpolate in pre-computed table contained in ppt */
 
@@ -130,7 +125,6 @@ void PerturbationsModule::perturb_sources_at_tau(
     array_interpolate_two_bis(tau_sampling_.data(),
                               1,
                               0,
-
                               sources_[index_md][index_ic * tp_size_[index_md] + index_tp].data(),
                               k_size_[index_md],
                               tau_size_,
@@ -144,10 +138,10 @@ void PerturbationsModule::perturb_sources_at_tau(
         functions T(k,z) or power spectra P(k,z) */
 
   else {
+    int last_index;
     array_interpolate_spline(ln_tau_.data(),
                              ln_tau_size_,
                              late_sources_[index_md][index_ic * tp_size_[index_md] + index_tp],
-
                              ddlate_sources_[index_md][index_ic * tp_size_[index_md] + index_tp]
                                  .data(),
                              k_size_[index_md],
@@ -159,7 +153,29 @@ void PerturbationsModule::perturb_sources_at_tau(
 }
 
 /**
- * The source functions \f$ S^{X} (k, \tau) \f$ of the scalar mode at the conformal time tau
+ * The source functions of a row of the table sources_, for every k, initial condition and type, in the
+ * order of perturb_transfers_at_z.
+ *
+ * @param index_tau Input: index in tau_sampling_
+ */
+
+std::vector<double> PerturbationsModule::perturb_transfers_of_row(int index_tau,
+                                                                  int index_md) const {
+  std::vector<double> tkfull(k_size_[index_md] * ic_size_[index_md] * tp_size_[index_md]);
+  for (int index_k = 0; index_k < k_size_[index_md]; index_k++) {
+    for (int index_tp = 0; index_tp < tp_size_[index_md]; index_tp++) {
+      for (int index_ic = 0; index_ic < ic_size_[index_md]; index_ic++) {
+        tkfull[(index_k * ic_size_[index_md] + index_ic) * tp_size_[index_md] + index_tp] =
+            sources_[index_md][index_ic * tp_size_[index_md] + index_tp]
+                    [index_tau * k_size_[index_md] + index_k];
+      }
+    }
+  }
+  return tkfull;
+}
+
+/**
+ * The source functions \f$ S^{X} (k, \tau) \f$ of a mode at the conformal time tau
  * of redshift z, for every k, initial condition and type: tkfull[(index_k * ic_size +
  * index_ic) * tp_size + index_tp]. At z = 0 the stored table is read directly; at z > 0 it
  * is interpolated in the late-time sampling.
@@ -168,59 +184,41 @@ void PerturbationsModule::perturb_sources_at_tau(
  */
 
 std::vector<double> PerturbationsModule::perturb_transfers_at_z(double z, int index_md) const {
-  std::vector<double> tkfull;
-  std::vector<double> pvecsources;
-
-  double tau;
-
-  if (k_size_[index_md] * ic_size_[index_md] * tp_size_[index_md] > 0) {
-    tkfull.resize(k_size_[index_md] * ic_size_[index_md] * tp_size_[index_md]);
-  }
-
   /* if z_pk = 0, no interpolation needed */
 
   if (z == 0.) {
-    for (int index_k = 0; index_k < k_size_[index_md]; index_k++) {
-      for (int index_tp = 0; index_tp < tp_size_[index_md]; index_tp++) {
-        for (int index_ic = 0; index_ic < ic_size_[index_md]; index_ic++) {
-          tkfull[(index_k * ic_size_[index_md] + index_ic) * tp_size_[index_md] + index_tp] =
-              sources_[index_md][index_ic * tp_size_[index_md] + index_tp]
-                      [(tau_size_ - 1) * k_size_[index_md] + index_k];
-        }
-      }
-    }
+    return perturb_transfers_of_row(tau_size_ - 1, index_md);
   }
 
-  /* if 0 <= z_pk <= z_max_pk, interpolation needed, */
-  else {
-    /* ln_tau_ is filled only when there is a late-time sampling to interpolate in. */
-    class_test_severe(ln_tau_size_ <= 1,
-                      "there is no late-time sampling to interpolate in at z=%g: the sources were "
-                      "stored at z=0 only. Pass either a list of redshifts in 'z_pk' or one "
-                      "non-zero value in 'z_max_pk'.",
-                      z);
+  /* if 0 <= z_pk <= z_max_pk, interpolation needed: ln_tau_ is filled only when there is a
+     late-time sampling to interpolate in. */
+  class_test_severe(ln_tau_size_ <= 1,
+                    "there is no late-time sampling to interpolate in at z=%g: the sources were "
+                    "stored at z=0 only. Pass either a list of redshifts in 'z_pk' or one "
+                    "non-zero value in 'z_max_pk'.",
+                    z);
 
-    /* check the time corresponding to the highest redshift requested in output plus one */
-    background_module_->background_tau_of_z(z, &tau);
+  /* check the time corresponding to the highest redshift requested in output plus one */
+  const double tau = background_module_->background_tau_of_z(z);
 
-    class_test(log(tau) < ln_tau_[0],
-               "Asking sources at a z bigger than z_max_pk, something probably went wrong\n");
+  class_test(log(tau) < ln_tau_[0],
+             "Asking sources at a z bigger than z_max_pk, something probably went wrong\n");
 
-    pvecsources.resize(k_size_[index_md]);
+  std::vector<double> tkfull(k_size_[index_md] * ic_size_[index_md] * tp_size_[index_md]);
+  std::vector<double> pvecsources(k_size_[index_md]);
 
-    /* perturb_sources_at_tau interpolates the source for every k in one call,
-       so it belongs outside the k loop. With it inside, the routine did
-       k_size*tp_size*ic_size full-array interpolations and discarded all but one
-       value from each -- a factor of k_size (~600) of pure waste. Same
-       interpolant read at the same points, so the output is unchanged. */
-    for (int index_tp = 0; index_tp < tp_size_[index_md]; index_tp++) {
-      for (int index_ic = 0; index_ic < ic_size_[index_md]; index_ic++) {
-        perturb_sources_at_tau(index_md, index_ic, index_tp, tau, pvecsources.data());
+  /* perturb_sources_at_tau interpolates the source for every k in one call,
+     so it belongs outside the k loop. With it inside, the routine did
+     k_size*tp_size*ic_size full-array interpolations and discarded all but one
+     value from each -- a factor of k_size (~600) of pure waste. Same
+     interpolant read at the same points, so the output is unchanged. */
+  for (int index_tp = 0; index_tp < tp_size_[index_md]; index_tp++) {
+    for (int index_ic = 0; index_ic < ic_size_[index_md]; index_ic++) {
+      perturb_sources_at_tau(index_md, index_ic, index_tp, tau, pvecsources.data());
 
-        for (int index_k = 0; index_k < k_size_[index_md]; index_k++) {
-          tkfull[(index_k * ic_size_[index_md] + index_ic) * tp_size_[index_md] + index_tp] =
-              pvecsources[index_k];
-        }
+      for (int index_k = 0; index_k < k_size_[index_md]; index_k++) {
+        tkfull[(index_k * ic_size_[index_md] + index_ic) * tp_size_[index_md] + index_tp] =
+            pvecsources[index_k];
       }
     }
   }
@@ -242,13 +240,8 @@ std::vector<double> PerturbationsModule::perturb_transfers_at_z(double z, int in
 
 std::vector<double> PerturbationsModule::perturb_transfers_at_index_tau(int index_tau,
                                                                         int index_md) const {
-  std::vector<double> tkfull;
-
-  /* late_sources_ is filled only when there is a late-time sampling to point
-     into (perturb_indices_of_perturbs); with ln_tau_size_ == 1 its entries are
-     still null, so the one-point case has to be refused rather than indexed.
-     That case carries no node anyway: z=0 is reached through
-     GetTransferTables(format, 0.), which reads sources_ directly. */
+  /* With ln_tau_size_ == 1 there is no late-time sampling, so the one-point case has to be refused
+     rather than indexed: z=0 is reached through GetTransferTables(format, 0.). */
   class_test_severe(ln_tau_size_ <= 1,
                     "there is no late-time sampling to index: the sources were stored at z=0 "
                     "only. Pass either a list of redshifts in 'z_pk' or one non-zero value in "
@@ -259,21 +252,8 @@ std::vector<double> PerturbationsModule::perturb_transfers_at_index_tau(int inde
                     index_tau,
                     ln_tau_size_);
 
-  if (k_size_[index_md] * ic_size_[index_md] * tp_size_[index_md] > 0) {
-    tkfull.resize(k_size_[index_md] * ic_size_[index_md] * tp_size_[index_md]);
-  }
-
-  for (int index_k = 0; index_k < k_size_[index_md]; index_k++) {
-    for (int index_tp = 0; index_tp < tp_size_[index_md]; index_tp++) {
-      for (int index_ic = 0; index_ic < ic_size_[index_md]; index_ic++) {
-        tkfull[(index_k * ic_size_[index_md] + index_ic) * tp_size_[index_md] + index_tp] =
-            late_sources_[index_md][index_ic * tp_size_[index_md] + index_tp]
-                         [index_tau * k_size_[index_md] + index_k];
-      }
-    }
-  }
-
-  return tkfull;
+  /* the late-time sampling is the end of tau_sampling_ */
+  return perturb_transfers_of_row(tau_size_ - ln_tau_size_ + index_tau, index_md);
 }
 
 /**
@@ -529,22 +509,6 @@ std::vector<double> PerturbationsModule::GetLateTimeRedshifts() const {
 void PerturbationsModule::perturb_init() {
   /** Summary: */
 
-  /** - define local variables */
-
-  /* running index for modes */
-  int index_md;
-  /* running index for initial conditions */
-  int index_ic;
-  /* running index for wavenumbers */
-  int index_k;
-  /* running index for type of perturbation */
-  int index_tp;
-  /* background quantities */
-  double w_fld_ini;
-  double w_fld_0;
-  double dw_over_da_fld;
-  double integral_fld;
-
   /** - perform preliminary checks */
 
   if (!ppt->has_perturbations) {
@@ -600,24 +564,21 @@ void PerturbationsModule::perturb_init() {
                "perturbations.h",
                ppr->ncdm_fluid_approximation);
 
-    if (ppt->has_nc_density) {
-      if (ppt->perturbations_verbose > 0) {
-        fprintf(stdout,
-                " -> [WARNING:] You request the number count Cl's in presence of non-cold dark "
-                "matter.\n    Like in all previous CLASS and CLASSgal versions, this will be "
-                "inferred from the total matter density,\n    but it could make much more sense "
-                "physically to compute it from the CDM+baryon density only.\n    To get the latter "
-                "behavior you would just need to change one line in transfer_module.cpp:\n    "
-                "search there "
-                "for a comment starting with 'use here delta_cb'\n");
-      }
+    if (ppt->has_nc_density && (ppt->perturbations_verbose > 0)) {
+      printf(
+          " -> [WARNING:] You request the number count Cl's in presence of non-cold dark "
+          "matter.\n    Like in all previous CLASS and CLASSgal versions, this will be "
+          "inferred from the total matter density,\n    but it could make much more sense "
+          "physically to compute it from the CDM+baryon density only.\n    To get the latter "
+          "behavior you would just need to change one line in transfer_module.cpp:\n    "
+          "search there for a comment starting with 'use here delta_cb'\n");
     }
   }
 
   if (resolved_.fluid) {
     /* check values of w_fld at initial time and today */
-    background_module_->background_w_fld(0., &w_fld_ini, &dw_over_da_fld, &integral_fld);
-    background_module_->background_w_fld(1., &w_fld_0, &dw_over_da_fld, &integral_fld);
+    const double w_fld_ini           = background_module_->background_w_fld(0.).w;
+    const FluidEquationOfState today = background_module_->background_w_fld(1.);
 
     class_test(w_fld_ini >= 0.,
                "The fluid is meant to be negligible at early time, and unimportant for defining "
@@ -632,7 +593,7 @@ void PerturbationsModule::perturb_init() {
                  "PPF scheme: use_ppf = yes");
 
       /* the next check is meaningful at least for w(a) = w0 + wa*(1-a/a0); for general formulas and with use_ppf=no, you may prefer to comment it out... */
-      class_test((w_fld_0 == -1.) && (dw_over_da_fld == 0.),
+      class_test((today.w == -1.) && (today.dw_over_da == 0.),
                  "Your choice of a fluid with (w0,wa)=(-1,0) is not valid due to instabilities in "
                  "the unphysical perturbations of such a fluid. Try instead with a plain "
                  "cosmological constant or with PPF scheme: use_ppf = yes");
@@ -703,15 +664,11 @@ void PerturbationsModule::perturb_init() {
         break;
 
       case tm_massless_approximation:
-        if (!resolved_.ur.empty() || all_species_.has_ncdm()) {
-          evolve_tensor_ur_ = true;
-        }
+        evolve_tensor_ur_ = !resolved_.ur.empty() || all_species_.has_ncdm();
         break;
 
       case tm_exact:
-        if (!resolved_.ur.empty()) {
-          evolve_tensor_ur_ = true;
-        }
+        evolve_tensor_ur_ = !resolved_.ur.empty();
         if (all_species_.has_ncdm()) {
           // The exact tensor-NCDM path only handles plain NCDMSpecies; the
           // decaying composites (DNCDMSector) would be
@@ -785,21 +742,21 @@ void PerturbationsModule::perturb_init() {
   Tools::TaskSystem task_system(pba->number_of_threads);
   std::vector<std::future<void>> future_output;
 
-  for (index_md = 0; index_md < md_size_; index_md++) {
+  for (int index_md = 0; index_md < md_size_; index_md++) {
     if (ppt->perturbations_verbose > 1) {
       printf("Evolving mode %d/%d\n", index_md + 1, md_size_);
     }
 
     /** - --> (c) loop over initial conditions and wavenumbers; for each of them, evolve perturbations and compute source functions with perturb_solve() */
 
-    for (index_ic = 0; index_ic < ic_size_[index_md]; index_ic++) {
+    for (int index_ic = 0; index_ic < ic_size_[index_md]; index_ic++) {
       if (ppt->perturbations_verbose > 1) {
         printf("Evolving ic %d/%d\n", index_ic + 1, ic_size_[index_md]);
         printf("evolving %d wavenumbers\n", k_size_[index_md]);
       }
 
       /* integrating backwards is slightly more optimal for parallel runs */
-      for (index_k = k_size_[index_md] - 1; index_k >= 0; index_k--) {
+      for (int index_k = k_size_[index_md] - 1; index_k >= 0; index_k--) {
         future_output.push_back(task_system.AsyncTask([this, index_md, index_ic, index_k]() {
           if (ppt->perturbations_verbose > 2) {
             printf("evolving mode k=%e /Mpc  (%d/%d)",
@@ -813,10 +770,9 @@ void PerturbationsModule::perturb_init() {
             }
             printf("\n");
           }
-          struct perturb_workspace pw;
+          perturb_workspace pw;
           perturb_workspace_init(index_md, &pw);
           perturb_solve(index_md, index_ic, index_k, &pw);
-          return;
         }));
 
       } /* end of loop over wavenumbers */
@@ -832,22 +788,17 @@ void PerturbationsModule::perturb_init() {
   future_output.clear();
 
   if (ln_tau_size_ > 1) {
-    for (index_md = 0; index_md < md_size_; index_md++) {
-      for (index_ic = 0; index_ic < ic_size_[index_md]; index_ic++) {
-        for (index_tp = 0; index_tp < tp_size_[index_md]; index_tp++) {
+    for (int index_md = 0; index_md < md_size_; index_md++) {
+      for (int index_ic = 0; index_ic < ic_size_[index_md]; index_ic++) {
+        for (int index_tp = 0; index_tp < tp_size_[index_md]; index_tp++) {
           future_output.push_back(task_system.AsyncTask([this, index_md, index_tp, index_ic]() {
-            {
-              array_spline_table_lines(ln_tau_.data(),
-                                       ln_tau_size_,
-                                       late_sources_[index_md]
-                                                    [index_ic * tp_size_[index_md] + index_tp],
-                                       k_size_[index_md],
-                                       ddlate_sources_[index_md]
-                                                      [index_ic * tp_size_[index_md] + index_tp]
-                                                          .data(),
-                                       _SPLINE_EST_DERIV_);
-            }
-            return;
+            const int index = index_ic * tp_size_[index_md] + index_tp;
+            array_spline_table_lines(ln_tau_.data(),
+                                     ln_tau_size_,
+                                     late_sources_[index_md][index],
+                                     k_size_[index_md],
+                                     ddlate_sources_[index_md][index].data(),
+                                     _SPLINE_EST_DERIV_);
           }));
         }
 
@@ -868,22 +819,14 @@ void PerturbationsModule::perturb_init() {
 void PerturbationsModule::perturb_indices_of_perturbs() {
   /** Summary: */
 
-  /** - define local variables */
-
-  int index_type;
-  int index_md;
-  int index_ic;
-  int index_type_common;
-
   /** - count modes (scalar, vector, tensor) and assign corresponding indices */
 
-  index_md = 0;
-  class_define_index(index_md_scalars_, ppt->has_scalars, index_md, 1);
-  class_define_index(index_md_vectors_, ppt->has_vectors, index_md, 1);
-  class_define_index(index_md_tensors_, ppt->has_tensors, index_md, 1);
-  md_size_ = index_md;
+  md_size_ = 0;
+  class_define_index(index_md_scalars_, ppt->has_scalars, md_size_, 1);
+  class_define_index(index_md_vectors_, ppt->has_vectors, md_size_, 1);
+  class_define_index(index_md_tensors_, ppt->has_tensors, md_size_, 1);
 
-  class_test(index_md == 0, "you should have at least one out of {scalars, vectors, tensors} !!!");
+  class_test(md_size_ == 0, "you should have at least one out of {scalars, vectors, tensors} !!!");
 
   /** - allocate array of number of types for each mode, tp_size_[index_md] */
 
@@ -905,20 +848,14 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
       for scalars and vectors. For polarization, the term e is always
       non-zero, while the term b is only for vectors and tensors. */
 
-  if (ppt->has_cl_cmb_temperature) {
-    has_source_t_ = true;
-    has_cmb_      = true;
-  }
+  has_source_t_ = ppt->has_cl_cmb_temperature;
+  has_source_p_ = ppt->has_cl_cmb_polarization;
+  has_cmb_      = has_source_t_ || has_source_p_;
 
-  if (ppt->has_cl_cmb_polarization) {
-    has_source_p_ = true;
-    has_cmb_      = true;
-  }
-
-  index_type = 0;
+  int index_type = 0;
   class_define_index(index_tp_t2_, has_source_t_, index_type, 1);
   class_define_index(index_tp_p_, has_source_p_, index_type, 1);
-  index_type_common = index_type;
+  const int index_type_common = index_type;
 
   /** - define k values with perturb_get_k_list() */
 
@@ -926,7 +863,7 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
 
   /** - loop over modes. Initialize flags and indices which are specific to each mode. */
 
-  for (index_md = 0; index_md < md_size_; index_md++) {
+  for (int index_md = 0; index_md < md_size_; index_md++) {
     /** - (a) scalars */
 
     if (_scalars_) {
@@ -944,9 +881,7 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
         /* P_cb differs from P_m exactly when a warm-matter species is present
            (clusters in delta_m but not delta_cb): plain NCDM, but also warm
            composite children such as the dcdm_wdm daughter. */
-        if (all_species_.has_warm_matter()) {
-          has_source_delta_cb_ = true;
-        }
+        has_source_delta_cb_ = all_species_.has_warm_matter();
       }
 
       if (ppt->has_density_transfers) {
@@ -972,12 +907,10 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
         }
         if (ppt->has_nc_rsd) {
           has_source_theta_m_ = true;
-          if (all_species_.has_warm_matter()) {
-            /* we may not need theta_cb at all, rsd always defined for
-               the total matter, but at least this is made
-               available */
-            has_source_theta_cb_ = true;
-          }
+          /* we may not need theta_cb at all, rsd always defined for
+             the total matter, but at least this is made
+             available */
+          has_source_theta_cb_ = all_species_.has_warm_matter();
         }
 
         if (ppt->has_nc_lens) {
@@ -1045,7 +978,7 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
       // dynamic_cast loops (issue #309).
       const SourceRequestContext src_ctx{ppt->has_density_transfers,
                                          ppt->has_velocity_transfers,
-                                         static_cast<int>(ppt->gauge)};
+                                         ppt->gauge};
       // Record which species actually emit a transfer-source column: index_type
       // advances iff the species registered at least one. This flag (k-independent)
       // drives the per-pv source_species list and hence the per-sample FillSources
@@ -1075,7 +1008,7 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
 
       /** - --> count scalar initial conditions (for scalars: ad, cdi, nid, niv; for tensors: only one) and assign corresponding indices */
 
-      index_ic = 0;
+      int index_ic = 0;
       class_define_index(index_ic_ad_, ppt->has_ad, index_ic, 1);
       class_define_index(index_ic_bi_, ppt->has_bi, index_ic, 1);
       class_define_index(index_ic_cdi_, ppt->has_cdi, index_ic, 1);
@@ -1115,7 +1048,7 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
 
       /** - --> initial conditions for vectors (2410.03612 section 3) */
 
-      index_ic = 0;
+      int index_ic = 0;
       class_define_index(index_ic_iso_v_, ppt->has_iso_v, index_ic, 1);
       class_define_index(index_ic_oct_v_, ppt->has_oct_v, index_ic, 1);
       ic_size_[index_md] = index_ic;
@@ -1125,15 +1058,13 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
     if (_tensors_) {
       /** - --> source flags and indices, for sources that are specific to tensors */
 
-      index_type = index_type_common;
       /* nothing specific, unlike for vectors and scalars! */
-      tp_size_[index_md] = index_type;
+      tp_size_[index_md] = index_type_common;
 
       /** - --> only one initial condition for tensors*/
 
-      index_ic = 0;
-      class_define_index(index_ic_ten_, true, index_ic, 1);
-      ic_size_[index_md] = index_ic;
+      index_ic_ten_      = 0;
+      ic_size_[index_md] = 1;
     }
 
     /** - (d) for each mode, allocate array of arrays of source functions for each initial conditions and wavenumber, (ppt->source[index_md])[index_ic][index_type] */
@@ -1160,9 +1091,6 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
              "The precision parameter perturbations_sampling_boost_above_age_fraction should be "
              "between 0 and 1, not %e",
              ppr->perturbations_sampling_boost_above_age_fraction);
-
-  double timescale_source;
-  double a_prime_over_a;
 
   /** - allocate background/thermodynamics vectors */
 
@@ -1231,7 +1159,7 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
   }
   else {
     /* check the time corresponding to the highest redshift requested in output plus one */
-    background_module_->background_tau_of_z(ppt->z_max_pk + 1, &tau_ini);
+    tau_ini = background_module_->background_tau_of_z(ppt->z_max_pk + 1);
 
     /* the CMB lensing potential should be known for tau >= tau_rec. Take a small margin
        below tau_rec for safe interpolation: tau_ini = (1-epsilon) tau_rec, with epsilon = 10
@@ -1274,27 +1202,23 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
                                                 pvecback.data(),
                                                 pvecthermo.data());
 
+    /* variation rate given by Hubble time */
+    const double a_prime_over_a = pvecback[background_module_->index_bg_H_] *
+                                  pvecback[background_module_->index_bg_a_];
+    double rate                 = a_prime_over_a;
+
     if (has_cmb_) {
       /* variation rate of thermodynamics variables */
-      double rate_thermo = pvecthermo[thermodynamics_module_->index_th_rate_];
+      const double rate_thermo = pvecthermo[thermodynamics_module_->index_th_rate_];
 
       /* variation rate of metric due to late ISW effect (important at late times) */
-      a_prime_over_a             = pvecback[background_module_->index_bg_H_] *
-                                   pvecback[background_module_->index_bg_a_];
-      double a_primeprime_over_a = pvecback[background_module_->index_bg_H_prime_] *
-                                       pvecback[background_module_->index_bg_a_] +
-                                   2. * a_prime_over_a * a_prime_over_a;
-      double rate_isw_squared    = fabs(2. * a_primeprime_over_a - a_prime_over_a * a_prime_over_a);
+      const double a_primeprime_over_a = pvecback[background_module_->index_bg_H_prime_] *
+                                             pvecback[background_module_->index_bg_a_] +
+                                         2. * a_prime_over_a * a_prime_over_a;
+      const double rate_isw_squared    = fabs(2. * a_primeprime_over_a -
+                                              a_prime_over_a * a_prime_over_a);
 
-      /* compute rate */
-      timescale_source = sqrt(rate_thermo * rate_thermo + rate_isw_squared);
-    }
-    else {
-      /* variation rate given by Hubble time */
-      a_prime_over_a = pvecback[background_module_->index_bg_H_] *
-                       pvecback[background_module_->index_bg_a_];
-
-      timescale_source = a_prime_over_a;
+      rate = sqrt(rate_thermo * rate_thermo + rate_isw_squared);
     }
 
     /* a species whose contribution to the sources varies faster (an oscillating field) */
@@ -1302,13 +1226,13 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
     for (const auto& sp : all_species_) {
       rate_species = std::max(rate_species, sp->SourceSamplingRate(pvecback.data()));
     }
-    timescale_source = sqrt(timescale_source * timescale_source + rate_species * rate_species);
+    rate = sqrt(rate * rate + rate_species * rate_species);
 
     /* check it is non-zero */
-    class_test(timescale_source == 0., "null evolution rate, integration is diverging");
+    class_test(rate == 0., "null evolution rate, integration is diverging");
 
     /* compute inverse rate */
-    timescale_source = 1. / timescale_source;
+    double timescale_source = 1. / rate;
 
     if (tau >
         background_module_->conformal_age_ * ppr->perturbations_sampling_boost_above_age_fraction) {
@@ -1339,8 +1263,7 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
   for (const auto& sp : all_species_) {
     for (const double ln_a : sp->PerturbationBreaks()) {
       if (ln_a > ln_a_table_start && ln_a < -kMinBreakDistance) {
-        double tau_break;
-        background_module_->background_tau_of_z(std::expm1(-ln_a), &tau_break);
+        const double tau_break = background_module_->background_tau_of_z(std::expm1(-ln_a));
         tau_breaks_.push_back(tau_break);
       }
     }
@@ -1366,8 +1289,7 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
   else {
     /* find the first relevant value of tau (last value in the table tau_sampling before tau(z_max)) and infer the number of values of tau at which P(k) must be stored */
 
-    double tau_lower;
-    background_module_->background_tau_of_z(ppt->z_max_pk, &tau_lower);
+    const double tau_lower = background_module_->background_tau_of_z(ppt->z_max_pk);
 
     int index_tau = 0;
     class_test((tau_lower <= tau_sampling_[index_tau]),
@@ -1426,16 +1348,6 @@ void PerturbationsModule::perturb_timesampling_for_sources() {
  */
 
 void PerturbationsModule::perturb_get_k_list() {
-  int index_mode;
-  double k;
-  double k_min = 0.;
-  double step;
-  double tau1;
-  std::vector<double> k_max_cmb;
-  std::vector<double> k_max_cl;
-  double k_max = 0.;
-  double scale2;
-
   /** Summary: */
 
   class_test(ppr->k_step_transition == 0., "stop to avoid division by zero");
@@ -1449,8 +1361,11 @@ void PerturbationsModule::perturb_get_k_list() {
   k_size_.resize(md_size_);
   k_.resize(md_size_);
 
-  k_max_cmb.assign(md_size_, 0.0);
-  k_max_cl.assign(md_size_, 0.0);
+  std::vector<double> k_max_cmb(md_size_, 0.0);
+  std::vector<double> k_max_cl(md_size_, 0.0);
+
+  /* running value of k */
+  double k = 0.;
 
   /* comoving wavenumber corresponding to the sound horizon at recombination */
   const double k_rec = 2. * _PI_ / thermodynamics_module_->rs_rec_;
@@ -1492,9 +1407,10 @@ void PerturbationsModule::perturb_get_k_list() {
          horizon at recombination (associated to the comoving wavenumber
          k_rec) */
 
-      step = (ppr->k_step_super + 0.5 * (tanh((k - k_rec) / k_rec / ppr->k_step_transition) + 1.) *
-                                      (ppr->k_step_sub - ppr->k_step_super)) *
-             k_rec;
+      double step = (ppr->k_step_super +
+                     0.5 * (tanh((k - k_rec) / k_rec / ppr->k_step_transition) + 1.) *
+                         (ppr->k_step_sub - ppr->k_step_super)) *
+                    k_rec;
 
       /* there is one other thing to take into account in the step
          size. There are two other characteristic scales that matter for
@@ -1507,7 +1423,7 @@ void PerturbationsModule::perturb_get_k_list() {
          stepsize is still fixed by k_step_super, this is just a
          reduction factor. */
 
-      scale2 = pow(pba->H0, 2) + fabs(pba->K);
+      const double scale2 = pow(pba->H0, 2) + fabs(pba->K);
 
       step *= (k * k / scale2 + 1.) / (k * k / scale2 + 1. / ppr->k_step_super_reduction);
 
@@ -1539,13 +1455,13 @@ void PerturbationsModule::perturb_get_k_list() {
   /** - scalar modes */
 
   if (ppt->has_scalars) {
-    k_min = first_k(0);
+    const double k_min = first_k(0);
 
     /** - --> find k_max (as well as k_max_cmb[index_md_scalars_], k_max_cl[index_md_scalars_]) */
 
     k_max_cmb[index_md_scalars_] = k_min;
     k_max_cl[index_md_scalars_]  = k_min;
-    k_max                        = k_min;
+    double k_max                 = k_min;
 
     if (ppt->has_cls) {
       /* k_max follows the multipoles asked for, not the lensing margin above them: those only
@@ -1571,7 +1487,7 @@ void PerturbationsModule::perturb_get_k_list() {
          ClE would be marginally affected. */
 
       if ((ppt->has_cl_number_count) || (ppt->has_cl_lensing_potential)) {
-        background_module_->background_tau_of_z(ppt->selection_mean[0], &tau1);
+        const double tau1 = background_module_->background_tau_of_z(ppt->selection_mean[0]);
 
         k_max_cl[index_md_scalars_] = std::max(
             k_max_cl[index_md_scalars_],
@@ -1753,7 +1669,7 @@ void PerturbationsModule::perturb_get_k_list() {
     index_k_output_values_.resize(md_size_ * ppt->k_output_values_num);
 
     /** - --> Insert k_output_values into each sorted k list and remember their indices. */
-    for (index_mode = 0; index_mode < md_size_; index_mode++) {
+    for (int index_mode = 0; index_mode < md_size_; index_mode++) {
       int index_k = 0;
       for (int index_k_output = 0; index_k_output < ppt->k_output_values_num; index_k_output++) {
         const double k_output = ppt->k_output_values[index_k_output];
@@ -1794,11 +1710,6 @@ void PerturbationsModule::perturb_get_k_list() {
 void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace* ppw) {
   /** Summary: */
 
-  /** - define local variables */
-
-  int index_mt = 0;
-  int index_ap;
-
   /** - per-species per-k working memory. This workspace is a stack local of the
       per-k task, so one allocation here is one private copy per k-mode for the
       whole integration — which is what lets a species keep hot-path scratch
@@ -1831,7 +1742,7 @@ void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace
     /* the vector relativistic-neutrino hierarchy, owned by pv like the tensor one below */
     ppw->max_l_max = std::max(ppw->max_l_max, ppr->l_max_ur_vec + 1);
   }
-  if (_tensors_) {
+  if (_tensors_ && evolve_tensor_ur_) {
     /* The tensor relativistic-neutrino hierarchy is owned by pv rather than by a
        species, and always runs to l_max_ur -- including when it is fed by
        massless-approximated ncdm instead of by a UR species (see the
@@ -1839,9 +1750,7 @@ void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace
        Sizing s_l from the species present alone therefore left it l_max_ncdm + 1
        entries long whenever N_ur = 0 with a massive neutrino, while the
        hierarchy indexed it to l_max_ur. */
-    if (evolve_tensor_ur_) {
-      ppw->max_l_max = std::max(ppw->max_l_max, ppr->l_max_ur);
-    }
+    ppw->max_l_max = std::max(ppw->max_l_max, ppr->l_max_ur);
   }
 
   /** - Allocate \f$ s_l\f$[ ] array for freestreaming of multipoles (see arXiv:1305.3261) and initialize
@@ -1855,6 +1764,8 @@ void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace
       approximation scheme, unlike the vector of quantities to
       be integrated, which is allocated separately in
       perturb_vector_init) */
+
+  int index_mt = 0;
 
   if (_scalars_) {
     /* newtonian gauge */
@@ -1900,7 +1811,7 @@ void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace
   ppw->pvecmetric.resize(ppw->mt_size);
 
   /** - count number of approximations, initialize their indices, and allocate their flags */
-  index_ap = 0;
+  int index_ap = 0;
 
   class_define_index(ppw->index_ap_tca, true, index_ap, 1);
   class_define_index(ppw->index_ap_rsa, true, index_ap, 1);
@@ -1922,10 +1833,7 @@ void PerturbationsModule::perturb_workspace_init(int index_md, perturb_workspace
   }
 
   ppw->ap_size = index_ap;
-
-  if (ppw->ap_size > 0) {
-    ppw->approx.resize(ppw->ap_size);
-  }
+  ppw->approx.resize(ppw->ap_size);
 }
 
 /**
@@ -1953,62 +1861,19 @@ void PerturbationsModule::perturb_solve(int index_md,
                                         perturb_workspace* ppw) {
   /** Summary: */
 
-  /** - define local variables */
-
-  /* contains all fixed parameters, indices and workspaces used by the perturb_derivs function */
-  perturb_parameters_and_workspace ppaw(this);
-
-  /* conformal time */
-  double tau;
-  double tau_lower;
-  double tau_upper;
-  double tau_mid;
-
-  /* multipole */
-  int l;
-
-  /* Fourier mode */
-  double k;
-
-  /* number of time intervals where the approximation scheme is uniform */
-  int interval_number;
-
-  /* index running over such time intervals */
-  int index_interval;
-
-  /* number of time intervals where each particular approximation is uniform */
-  std::vector<int> interval_number_of;
-
-  /* edge of intervals where approximation scheme is uniform: tau_ini, tau_switch_1, ..., tau_end */
-  std::vector<double> interval_limit;
-
-  /* array of approximation scheme within each interval: interval_approx[index_interval][index_ap] */
-  std::vector<std::vector<int>> interval_approx;
-
-  /* index running over approximations */
-
-  /* approximation scheme within previous interval: previous_approx[index_ap] */
-  int* previous_approx;
-
-  bool is_early_enough;
-
-  /* Related to the perturbation output */
-  bool print_variables_for_k = false;
-  int index_ikout;
-
   /** - initialize indices relevant for back/thermo tables search */
   ppw->last_index_back   = 0;
   ppw->last_index_thermo = 0;
   ppw->inter_mode        = pba->inter_normal;
 
   /** - get wavenumber value */
-  k = k_[index_md][index_k];
+  const double k = k_[index_md][index_k];
 
   class_test(k == 0., "stop to avoid division by zero");
 
   /** - If non-zero curvature, update array of free-streaming coefficients ppw->s_l */
   if (pba->sgnK != 0) {
-    for (l = 0; l <= ppw->max_l_max; l++) {
+    for (int l = 0; l <= ppw->max_l_max; l++) {
       ppw->s_l[l] = sqrt(std::max(1.0 - pba->K * (l * l - 1.0) / k / k, 0.));
     }
     ppw->streaming.Set(ppw->s_l);
@@ -2018,7 +1883,7 @@ void PerturbationsModule::perturb_solve(int index_md,
       wavenumber is integrated */
 
   /* will be at least the first time in the background table */
-  tau_lower = background_module_->tau_table_[0];
+  double tau_lower = background_module_->tau_table_[0];
 
   background_module_->background_at_tau(tau_lower,
                                         pba->normal_info,
@@ -2091,11 +1956,11 @@ void PerturbationsModule::perturb_solve(int index_md,
   }
 
   /* is at most the time at which sources must be sampled */
-  tau_upper = tau_sampling_[0];
+  double tau_upper = tau_sampling_[0];
 
   /* start bisection */
   /* bisection kept inline: stops on the relative (tau_upper - tau_lower)/tau_lower, and ppw->last_index_back/thermo + pvecback from the final iteration are read afterward */
-  tau_mid = 0.5 * (tau_lower + tau_upper);
+  double tau_mid = 0.5 * (tau_lower + tau_upper);
 
   while ((tau_upper - tau_lower) / tau_lower > ppr->tol_tau_approx) {
     background_module_->background_at_tau(tau_mid,
@@ -2106,7 +1971,7 @@ void PerturbationsModule::perturb_solve(int index_md,
 
     /* if there are non-cold relics or a stepped dark radiation, check that they are
        relativistic enough */
-    is_early_enough = std::ranges::all_of(all_species_, [&](const auto& sp) {
+    bool is_early_enough = std::ranges::all_of(all_species_, [&](const auto& sp) {
       return sp->DeviationFromRadiation(ppw->pvecback.data()) <= ppr->tol_ncdm_initial_w;
     });
 
@@ -2158,54 +2023,43 @@ void PerturbationsModule::perturb_solve(int index_md,
     tau_mid = 0.5 * (tau_lower + tau_upper);
   }
 
-  tau = tau_mid;
-
-  /** - find the number of intervals over which approximation scheme is constant */
-
-  interval_number_of.resize(ppw->ap_size);
+  /** - find the intervals over which the approximation scheme is constant: their edges tau_ini,
+      tau_switch_1, ..., tau_end, and the approximations within each,
+      interval_approx[index_interval][index_ap] */
 
   ppw->inter_mode = pba->inter_normal;
 
-  perturb_find_approximation_number(index_md,
-                                    k,
-                                    ppw,
-                                    tau,
-                                    tau_sampling_[tau_size_ - 1],
-                                    &interval_number,
-                                    interval_number_of.data());
+  const double tau_end = tau_sampling_[tau_size_ - 1];
 
-  interval_limit.resize(interval_number + 1);
+  /* number of time intervals where each particular approximation is uniform */
+  std::vector<int> interval_number_of(ppw->ap_size);
+  const int interval_number =
+      perturb_find_approximation_number(index_md, k, ppw, tau_mid, tau_end, interval_number_of);
 
-  interval_approx.assign(interval_number, std::vector<int>(ppw->ap_size));
-
-  {
-    std::vector<int*> interval_approx_ptrs(interval_number);
-    for (int ii = 0; ii < interval_number; ii++) {
-      interval_approx_ptrs[ii] = interval_approx[ii].data();
-    }
-    perturb_find_approximation_switches(index_md,
-                                        k,
-                                        ppw,
-                                        tau,
-                                        tau_sampling_[tau_size_ - 1],
-                                        ppr->tol_tau_approx,
-                                        interval_number,
-                                        interval_number_of.data(),
-                                        interval_limit.data(),
-                                        interval_approx_ptrs.data());
-  }
+  std::vector<double> interval_limit(interval_number + 1);
+  std::vector<std::vector<int>> interval_approx(interval_number);
+  perturb_find_approximation_switches(index_md,
+                                      k,
+                                      ppw,
+                                      tau_mid,
+                                      tau_end,
+                                      ppr->tol_tau_approx,
+                                      interval_number_of,
+                                      interval_limit,
+                                      interval_approx);
 
   /** - fill the structure containing all fixed parameters, indices
       and workspaces needed by perturb_derivs */
 
-  ppaw.index_md               = index_md;
-  ppaw.index_ic               = index_ic;
-  ppaw.index_k                = index_k;
-  ppaw.k                      = k;
-  ppaw.ppw                    = ppw;
-  ppaw.ppw->inter_mode        = pba->inter_closeby;
-  ppaw.ppw->last_index_back   = 0;
-  ppaw.ppw->last_index_thermo = 0;
+  perturb_parameters_and_workspace ppaw(this);
+  ppaw.index_md          = index_md;
+  ppaw.index_ic          = index_ic;
+  ppaw.index_k           = index_k;
+  ppaw.k                 = k;
+  ppaw.ppw               = ppw;
+  ppw->inter_mode        = pba->inter_closeby;
+  ppw->last_index_back   = 0;
+  ppw->last_index_thermo = 0;
 
   /** - the evolver callbacks: each carries this module and ppaw */
 
@@ -2224,16 +2078,15 @@ void PerturbationsModule::perturb_solve(int index_md,
   /** - check whether we need to print perturbations to a file for this wavenumber */
 
   ppw->index_ikout = -1;
-  for (index_ikout = 0; index_ikout < ppt->k_output_values_num; index_ikout++) {
+  for (int index_ikout = 0; index_ikout < ppt->k_output_values_num; index_ikout++) {
     if (index_k_output_values_[index_md * ppt->k_output_values_num + index_ikout] == index_k) {
-      ppw->index_ikout      = index_ikout;
-      print_variables_for_k = true;
+      ppw->index_ikout = index_ikout;
     }
   }
 
   /** - loop over intervals over which approximation scheme is uniform. For each interval: */
 
-  for (index_interval = 0; index_interval < interval_number; index_interval++) {
+  for (int index_interval = 0; index_interval < interval_number; index_interval++) {
     /** - --> (a) fix the approximation scheme */
 
     ppw->approx = interval_approx[index_interval];
@@ -2244,12 +2097,8 @@ void PerturbationsModule::perturb_solve(int index_md,
         function perturb_vector_init() knows that perturbations must
         be initialized */
 
-    if (index_interval == 0) {
-      previous_approx = nullptr;
-    }
-    else {
-      previous_approx = interval_approx[index_interval - 1].data();
-    }
+    const int* previous_approx = (index_interval == 0) ? nullptr
+                                                       : interval_approx[index_interval - 1].data();
 
     /** - --> (c) define the vector of perturbations to be integrated
         over. If the current interval starts from the initial time
@@ -2283,7 +2132,7 @@ void PerturbationsModule::perturb_solve(int index_md,
     options.x_sampling_size = tau_size_;
     options.used_in_output  = ppw->pv->used_in_sources.data();
     options.output          = sources;
-    if (print_variables_for_k) {
+    if (ppw->index_ikout >= 0) {
       options.print_variables = print_variables;
     }
 
@@ -2372,8 +2221,6 @@ void PerturbationsModule::perturb_solve(int index_md,
   /** - free quantities allocated at the beginning of the routine */
 
   ppw->pv.reset();
-
-  /* RAII: interval_approx, interval_limit cleaned up automatically */
 }
 
 /**
@@ -2408,51 +2255,42 @@ void PerturbationsModule::perturb_prepare_k_output() {
  * @param ppw                Input: pointer to perturb_workspace structure containing index values and workspaces
  * @param tau_ini            Input: initial time of the perturbation integration
  * @param tau_end            Input: final time of the perturbation integration
- * @param interval_number    Output: total number of intervals
- * @param interval_number_of Output: number of intervals with respect to each particular approximation
+ * @param interval_number_of Output: number of intervals with respect to each particular approximation (already allocated)
+ * @return total number of intervals
  */
 
-void PerturbationsModule::perturb_find_approximation_number(
-    int index_md,
-    double k,
-    perturb_workspace* ppw,
-    double tau_ini,
-    double tau_end,
-    int* interval_number,
-    int* interval_number_of /* interval_number_of[index_ap] (already allocated) */
-) {
+int PerturbationsModule::perturb_find_approximation_number(int index_md,
+                                                           double k,
+                                                           perturb_workspace* ppw,
+                                                           double tau_ini,
+                                                           double tau_end,
+                                                           std::vector<int>& interval_number_of) {
   /** Summary: */
-  /* index running over approximations */
-  int index_ap;
 
-  /* value of a given approximation at tau_ini and tau_end */
-  int flag_ini;
-  int flag_end;
+  /** - the approximations at tau_ini and tau_end */
 
-  /** - fix default number of intervals to one (if no approximation switch) */
+  perturb_approximations(index_md, k, tau_ini, ppw);
+  const std::vector<int> approx_ini = ppw->approx;
+  perturb_approximations(index_md, k, tau_end, ppw);
 
-  *interval_number = 1;
+  /** - one interval if there is no approximation switch */
+
+  int interval_number = 1;
 
   /** - loop over each approximation and add the number of approximation switching times */
 
-  for (index_ap = 0; index_ap < ppw->ap_size; index_ap++) {
-    perturb_approximations(index_md, k, tau_ini, ppw);
+  for (int index_ap = 0; index_ap < ppw->ap_size; index_ap++) {
+    const int num_switch = ppw->approx[index_ap] - approx_ini[index_ap];
 
-    flag_ini = ppw->approx[index_ap];
-
-    perturb_approximations(index_md, k, tau_end, ppw);
-
-    flag_end = ppw->approx[index_ap];
-
-    class_test(flag_end < flag_ini,
+    class_test(num_switch < 0,
                "For each approximation scheme, the declaration of approximation labels in the "
                "enumeration must follow chronological order, e.g: enum approx_flags {flag1, flag2, "
                "flag3} with flag1 being the initial one and flag3 the final one");
 
-    *interval_number += flag_end - flag_ini;
-
-    interval_number_of[index_ap] = flag_end - flag_ini + 1;
+    interval_number              += num_switch;
+    interval_number_of[index_ap]  = num_switch + 1;
   }
+  return interval_number;
 }
 
 /**
@@ -2465,10 +2303,9 @@ void PerturbationsModule::perturb_find_approximation_number(
  * @param tau_ini            Input: initial time of the perturbation integration
  * @param tau_end            Input: final time of the perturbation integration
  * @param precision          Input: tolerance on output values
- * @param interval_number    Input: total number of intervals
  * @param interval_number_of Input: number of intervals with respect to each particular approximation
- * @param interval_limit     Output: value of time at the boundary of the intervals: tau_ini, tau_switch1, ..., tau_end
- * @param interval_approx    Output: value of approximations in each interval
+ * @param interval_limit     Output: value of time at the boundary of the intervals: tau_ini, tau_switch1, ..., tau_end (already allocated)
+ * @param interval_approx    Output: value of approximations in each interval, interval_approx[index_interval][index_ap] (one entry per interval)
  */
 
 void PerturbationsModule::perturb_find_approximation_switches(
@@ -2478,16 +2315,12 @@ void PerturbationsModule::perturb_find_approximation_switches(
     double tau_ini,
     double tau_end,
     double precision,
-    int interval_number,
-    const int* interval_number_of,
-    double* interval_limit, /* interval_limit[index_interval] (already allocated) */
-    int** interval_approx   /* interval_approx[index_interval][index_ap] (already allocated) */
-) {
+    const std::vector<int>& interval_number_of,
+    std::vector<double>& interval_limit,
+    std::vector<std::vector<int>>& interval_approx) {
   /** Summary: */
 
-  int index_ap;
-  int index_switch;
-  int index_switch_tot;
+  const int interval_number = static_cast<int>(interval_approx.size());
 
   /** - write in output arrays the initial time and approximation */
 
@@ -2495,7 +2328,7 @@ void PerturbationsModule::perturb_find_approximation_switches(
 
   perturb_approximations(index_md, k, tau_ini, ppw);
 
-  std::ranges::copy(ppw->approx, interval_approx[0]);
+  interval_approx[0] = ppw->approx;
 
   /** - if there are no approximation switches, just write final time and return */
 
@@ -2508,55 +2341,45 @@ void PerturbationsModule::perturb_find_approximation_switches(
       array tau_switch[ ], sorted in the end */
 
   else {
-    std::vector<double> tau_switch(interval_number - 1);
+    std::vector<double> tau_switch;
 
-    index_switch_tot = 0;
+    for (int index_ap = 0; index_ap < ppw->ap_size; index_ap++) {
+      double tau_min     = tau_ini;
+      const int flag_ini = interval_approx[0][index_ap];
 
-    for (index_ap = 0; index_ap < ppw->ap_size; index_ap++) {
-      if (interval_number_of[index_ap] > 1) {
-        int num_switch = interval_number_of[index_ap] - 1;
-
-        double tau_min = tau_ini;
-
-        int flag_ini = interval_approx[0][index_ap];
-
-        for (index_switch = 0; index_switch < num_switch; index_switch++) {
-          double mid = bisect_value(tau_min, tau_end, precision, [&](double m) {
-            perturb_approximations(index_md, k, m, ppw);
-            return ppw->approx[index_ap] > flag_ini + index_switch;
-          });
-
-          tau_switch[index_switch_tot] = mid;
-          index_switch_tot++;
-
-          tau_min = mid;
-        }
+      for (int index_switch = 0; index_switch < interval_number_of[index_ap] - 1; index_switch++) {
+        tau_min = bisect_value(tau_min, tau_end, precision, [&](double m) {
+          perturb_approximations(index_md, k, m, ppw);
+          return ppw->approx[index_ap] > flag_ini + index_switch;
+        });
+        tau_switch.push_back(tau_min);
       }
     }
 
-    class_test(index_switch_tot != (interval_number - 1),
+    class_test(static_cast<int>(tau_switch.size()) != (interval_number - 1),
                "bug in approximation switch search routine: should have %d = %d",
-               index_switch_tot,
+               static_cast<int>(tau_switch.size()),
                interval_number - 1);
 
     /** - now sort interval limits in correct order */
 
     std::ranges::sort(tau_switch);
-    std::ranges::copy(tau_switch, interval_limit + 1);
+    std::ranges::copy(tau_switch, interval_limit.begin() + 1);
     interval_limit[interval_number] = tau_end;
 
     /** - store each approximation in chronological order */
 
-    for (index_switch = 1; index_switch < interval_number; index_switch++) {
+    for (int index_switch = 1; index_switch < interval_number; index_switch++) {
       perturb_approximations(index_md,
                              k,
                              0.5 *
                                  (interval_limit[index_switch] + interval_limit[index_switch + 1]),
                              ppw);
 
-      for (index_ap = 0; index_ap < ppw->ap_size; index_ap++) {
-        interval_approx[index_switch][index_ap] = ppw->approx[index_ap];
+      interval_approx[index_switch] = ppw->approx;
 
+      int num_switching_at_given_time = 0;
+      for (int index_ap = 0; index_ap < ppw->ap_size; index_ap++) {
         /* check here that approximation does not go backward (remember
            that by definition the value of an approximation can only
            increase) */
@@ -2570,16 +2393,13 @@ void PerturbationsModule::perturb_find_approximation_switches(
                    k,
                    0.5 * (interval_limit[index_switch - 1] + interval_limit[index_switch]),
                    0.5 * (interval_limit[index_switch] + interval_limit[index_switch + 1]));
-      }
-
-      /* check here that more than one approximation is not switched on at a given time */
-      int num_switching_at_given_time = 0;
-      for (index_ap = 0; index_ap < ppw->ap_size; index_ap++) {
         if (interval_approx[index_switch][index_ap] !=
             interval_approx[index_switch - 1][index_ap]) {
           num_switching_at_given_time++;
         }
       }
+
+      /* check here that more than one approximation is not switched on at a given time */
       class_test(num_switching_at_given_time != 1,
                  "for k=%e, at tau=%g, you switch %d approximations at the same time, this cannot "
                  "be handled. Usually happens in two cases: triggers for different approximations "
@@ -2699,35 +2519,31 @@ void PerturbationsModule::perturb_vector_init(
 
   int index_pt = 0;
 
+  /* Per-species registration for the mode: a species that adds indices is active. */
+  auto register_species = [&](auto register_indices) {
+    for (const auto& [species, layout] : std::views::zip(all_species_, ppv->species_layouts)) {
+      const int before = index_pt;
+      (species.get()->*register_indices)(*layout, ppv.get(), ppr, index_pt, ppw, ppt->gauge);
+      if (index_pt > before) {
+        ppv->active_species.push_back({species.get(), layout.get()});
+      }
+    }
+  };
+
   if (_scalars_) {
     /* Per-species perturbation registration — single dispatch loop.
        Each species reads its own ppr->l_max_* values and fills its layout.
        Composites (IDM_DR_IDR, IDM_DRMD_IDR_DRMD, DCDM_DR, DNCDM_DR) register
        all children at their lex position in all_species_. */
-    {
-      for (const auto& [species, layout] : std::views::zip(all_species_, ppv->species_layouts)) {
-        const int before = index_pt;
-        species->RegisterPerturbationIndices(*layout,
-                                             ppv.get(),
-                                             ppr,
-                                             index_pt,
-                                             ppw,
-                                             static_cast<int>(ppt->gauge));
-        if (index_pt > before) {
-          ppv->active_species.push_back({species.get(), layout.get()});
-        }
-      }
-    }
+    register_species(&BaseSpecies::RegisterPerturbationIndices);
 
     /* Source-dispatch view: the species that emit a per-species transfer source
        (k-independent membership precomputed in species_emits_source_), paired
        with this pv's layouts. Empty without dTk/mTk/k_output. */
-    {
-      for (const auto& [emits_source, species, layout] :
-           std::views::zip(species_emits_source_, all_species_, ppv->species_layouts)) {
-        if (emits_source) {
-          ppv->source_species.push_back({species.get(), layout.get()});
-        }
+    for (const auto& [emits_source, species, layout] :
+         std::views::zip(species_emits_source_, all_species_, ppv->species_layouts)) {
+      if (emits_source) {
+        ppv->source_species.push_back({species.get(), layout.get()});
       }
     }
 
@@ -2753,21 +2569,7 @@ void PerturbationsModule::perturb_vector_init(
   }
 
   if (_vectors_) {
-    /* Per-species vector-mode registration. */
-    {
-      for (const auto& [species, layout] : std::views::zip(all_species_, ppv->species_layouts)) {
-        const int before = index_pt;
-        species->RegisterVectorPerturbationIndices(*layout,
-                                                   ppv.get(),
-                                                   ppr,
-                                                   index_pt,
-                                                   ppw,
-                                                   static_cast<int>(ppt->gauge));
-        if (index_pt > before) {
-          ppv->active_species.push_back({species.get(), layout.get()});
-        }
-      }
-    }
+    register_species(&BaseSpecies::RegisterVectorPerturbationIndices);
 
     /* Vector relativistic-neutrino hierarchy (ur, and ncdm in the massless approximation), owned
        by pv like the tensor one. Not evolved under radiation streaming: class_public v3.4.0 drops
@@ -2789,20 +2591,7 @@ void PerturbationsModule::perturb_vector_init(
        Each species self-gates: NCDMBaseSpecies::RegisterTensorPerturbationIndices
        early-returns when ppt_->tensor_method != tm_exact, so no module-side
        type check is needed. */
-    {
-      for (const auto& [species, layout] : std::views::zip(all_species_, ppv->species_layouts)) {
-        const int before = index_pt;
-        species->RegisterTensorPerturbationIndices(*layout,
-                                                   ppv.get(),
-                                                   ppr,
-                                                   index_pt,
-                                                   ppw,
-                                                   static_cast<int>(ppt->gauge));
-        if (index_pt > before) {
-          ppv->active_species.push_back({species.get(), layout.get()});
-        }
-      }
-    }
+    register_species(&BaseSpecies::RegisterTensorPerturbationIndices);
 
     /* Tensor relativistic-neutrino hierarchy (massless ur or massless-approximated
        ncdm). Owned by pv, not a species: register its slots directly. Same slot
@@ -2867,13 +2656,20 @@ void PerturbationsModule::perturb_vector_init(
       fprintf(stdout, "Mode k=%e: initializing vector at tau=%e\n", k, tau);
     }
 
+    /** - --> (a) check that current approximation scheme is consistent
+        with initial conditions */
+
+    const char* mode = _scalars_ ? "scalar" : (_vectors_ ? "vector" : "tensor");
+
+    class_test(ppw->approx[ppw->index_ap_tca] == (int) tca_off,
+               "%s initial conditions assume tight-coupling approximation turned on",
+               mode);
+
+    class_test(ppw->approx[ppw->index_ap_rsa] == (int) rsa_on,
+               "%s initial conditions assume radiation streaming approximation turned off",
+               mode);
+
     if (_scalars_) {
-      /** - --> (a) check that current approximation scheme is consistent
-          with initial conditions */
-
-      class_test(ppw->approx[ppw->index_ap_rsa] == (int) rsa_on,
-                 "scalar initial conditions assume radiation streaming approximation turned off");
-
       if (resolved_.idm_dr_idr) {
         class_test(ppw->approx[ppw->index_ap_rsa_idr] == (int) rsa_idr_on,
                    "scalar initial conditions assume dark radiation approximation turned off");
@@ -2890,25 +2686,6 @@ void PerturbationsModule::perturb_vector_init(
         class_test(ppw->approx[ppw->index_ap_ncdmfa] == (int) ncdmfa_on,
                    "scalar initial conditions assume ncdm fluid approximation turned off");
       }
-
-      class_test(ppw->approx[ppw->index_ap_tca] == (int) tca_off,
-                 "scalar initial conditions assume tight-coupling approximation turned on");
-    }
-
-    if (_vectors_) {
-      class_test(ppw->approx[ppw->index_ap_tca] == (int) tca_off,
-                 "vector initial conditions assume tight-coupling approximation turned on");
-
-      class_test(ppw->approx[ppw->index_ap_rsa] == (int) rsa_on,
-                 "vector initial conditions assume radiation streaming approximation turned off");
-    }
-
-    if (_tensors_) {
-      class_test(ppw->approx[ppw->index_ap_tca] == (int) tca_off,
-                 "tensor initial conditions assume tight-coupling approximation turned on");
-
-      class_test(ppw->approx[ppw->index_ap_rsa] == (int) rsa_on,
-                 "tensor initial conditions assume radiation streaming approximation turned off");
     }
 
     /** - --> (b) let ppw-->pv points towards the perturb_vector structure
@@ -2927,23 +2704,29 @@ void PerturbationsModule::perturb_vector_init(
     double phi_step = 0.;
     // Dispatch per-species CopyPerturbationsAcrossSwitch. Each migrated species
     // performs its own slot-by-slot copy or non-trivial migration (NCDM fa-collapse).
-    {
-      PerturbSwitchContext switch_ctx;
-      switch_ctx.k          = k;
-      switch_ctx.a          = ppw->pvecback[background_module_->index_bg_a_];
-      switch_ctx.pvecback   = ppw->pvecback.data();
-      switch_ctx.ppw        = ppw;
-      switch_ctx.old_approx = pa_old;
-      switch_ctx.phi_step   = &phi_step;
-      for (const auto& [species, old_layout, new_layout] :
-           std::views::zip(all_species_, ppw->pv->species_layouts, ppv->species_layouts)) {
-        species->CopyPerturbationsAcrossSwitch(*old_layout,
-                                               *new_layout,
-                                               ppw->pv->y.data(),
-                                               ppv->y.data(),
-                                               switch_ctx);
-      }
+    PerturbSwitchContext switch_ctx;
+    switch_ctx.k          = k;
+    switch_ctx.a          = ppw->pvecback[background_module_->index_bg_a_];
+    switch_ctx.pvecback   = ppw->pvecback.data();
+    switch_ctx.ppw        = ppw;
+    switch_ctx.old_approx = pa_old;
+    switch_ctx.phi_step   = &phi_step;
+    for (const auto& [species, old_layout, new_layout] :
+         std::views::zip(all_species_, ppw->pv->species_layouts, ppv->species_layouts)) {
+      species->CopyPerturbationsAcrossSwitch(*old_layout,
+                                             *new_layout,
+                                             ppw->pv->y.data(),
+                                             ppv->y.data(),
+                                             switch_ctx);
     }
+
+    /* all modes: tight coupling can only be switched off */
+    const bool tca_was_on = pa_old[ppw->index_ap_tca] == static_cast<int>(tca_on);
+    const bool tca_is_on  = ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_on);
+    class_test(!tca_was_on && tca_is_on,
+               "at tau=%g: the tight-coupling approximation can be switched off, not on",
+               tau);
+    const bool tca_ends = tca_was_on && !tca_is_on;
 
     /** - --> (a) for the scalar mode: */
 
@@ -2952,11 +2735,6 @@ void PerturbationsModule::perturb_vector_init(
           sense (note: before calling this routine there is already a
           check that we wish to change only one approximation flag at
           a time) */
-
-      class_test((pa_old[ppw->index_ap_tca] == (int) tca_off) &&
-                     (ppw->approx[ppw->index_ap_tca] == (int) tca_on),
-                 "at tau=%g: the tight-coupling approximation can be switched off, not on",
-                 tau);
 
       if (resolved_.idm_dr_idr) {
         class_test((pa_old[ppw->index_ap_tca_idm_dr] == (int) tca_idm_dr_off) &&
@@ -2984,8 +2762,7 @@ void PerturbationsModule::perturb_vector_init(
          approximation. Provide correct initial conditions to new set
          of variables */
 
-      if ((pa_old[ppw->index_ap_tca] == static_cast<int>(tca_on)) &&
-          (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_off))) {
+      if (tca_ends) {
         const auto& new_g_lay = static_cast<const PhotonsSpecies::PerturbLayout&>(
             *ppv->photon_layout);
         resolved_.photons
@@ -2998,9 +2775,8 @@ void PerturbationsModule::perturb_vector_init(
         /* perturbed recombination */
         /* the initial conditions are set when tca is switched off (current block) */
         if (ppt->has_perturbed_recombination) {
-          const size_t b_pr_i  = all_species_.baryons_index();
           const auto& b_pr_lay = static_cast<const BaryonsSpecies::PerturbLayout&>(
-              *ppv->species_layouts[b_pr_i]);
+              *ppv->baryon_layout);
           ppv->y[ppv->index_pt_perturbed_recombination_delta_temp] = 1. / 3. *
                                                                      ppv->y[b_pr_lay.idx_delta];
           ppv->y[ppv->index_pt_perturbed_recombination_delta_chi]  = 0.;
@@ -3011,8 +2787,7 @@ void PerturbationsModule::perturb_vector_init(
       /* perturbed recombination */
       /* For any other transition in the approximation scheme, we should just copy the value of the perturbations, provided tca is already off (otherwise the indices are not yet allocated). For instance, we do not want to copy the values in the (k,tau) region where both UFA and TCA are engaged.*/
 
-      if ((ppt->has_perturbed_recombination) &&
-          (pa_old[ppw->index_ap_tca] == static_cast<int>(tca_off))) {
+      if (ppt->has_perturbed_recombination && !tca_was_on) {
         ppv->y[ppv->index_pt_perturbed_recombination_delta_temp] =
             ppw->pv->y[ppw->pv->index_pt_perturbed_recombination_delta_temp];
         ppv->y[ppv->index_pt_perturbed_recombination_delta_chi] =
@@ -3046,17 +2821,7 @@ void PerturbationsModule::perturb_vector_init(
     /** - --> (b) for the vector mode */
 
     if (_vectors_) {
-      /** - ---> (b.1.) check that the change of approximation scheme makes
-          sense (note: before calling this routine there is already a
-          check that we wish to change only one approximation flag at
-          a time) */
-
-      class_test((pa_old[ppw->index_ap_tca] == (int) tca_off) &&
-                     (ppw->approx[ppw->index_ap_tca] == (int) tca_on),
-                 "at tau=%g: the tight-coupling approximation can be switched off, not on",
-                 tau);
-
-      /** - ---> (b.2.) V and the baryon slot are not affected by any approximation, nor is the ur
+      /** - ---> V and the baryon slot are not affected by any approximation, nor is the ur
           hierarchy while it is evolved on both sides. */
 
       ppv->y[ppv->index_pt_V] = ppw->pv->y[ppw->pv->index_pt_V];
@@ -3079,8 +2844,7 @@ void PerturbationsModule::perturb_vector_init(
          R = 3 rho_b/(4 rho_g), and the slip v_b - v_g is tca_slip_vector (2410.03612 eqs. 2.31,
          2.34, 2.36): hand the baryons and the photon hierarchy their own velocities. */
 
-      if ((pa_old[ppw->index_ap_tca] == static_cast<int>(tca_on)) &&
-          (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_off))) {
+      if (tca_ends) {
         background_module_->background_at_tau(tau,
                                               pba->normal_info,
                                               pba->inter_normal,
@@ -3103,17 +2867,7 @@ void PerturbationsModule::perturb_vector_init(
     /** - --> (c) for the tensor mode */
 
     if (_tensors_) {
-      /** - ---> (c.1.) check that the change of approximation scheme makes
-          sense (note: before calling this routine there is already a
-          check that we wish to change only one approximation flag at
-          a time) */
-
-      class_test((pa_old[ppw->index_ap_tca] == (int) tca_off) &&
-                     (ppw->approx[ppw->index_ap_tca] == (int) tca_on),
-                 "at tau=%g: the tight-coupling approximation can be switched off, not on",
-                 tau);
-
-      /** - ---> (c.2.) some variables (gw, gwdot, ...) are not affected by
+      /** - ---> some variables (gw, gwdot, ...) are not affected by
           any approximation. They need to be reconducted whatever
           the approximation switching is. We treat them here. Below
           we will treat other variables case by case. */
@@ -3138,8 +2892,7 @@ void PerturbationsModule::perturb_vector_init(
          approximation. Provide correct initial conditions to new set
          of variables */
 
-      if ((pa_old[ppw->index_ap_tca] == static_cast<int>(tca_on)) &&
-          (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_off))) {
+      if (tca_ends) {
         /* Hand the exact hierarchy the state tight coupling was standing in for. */
         /* gw'' of this moment: perturb_solve ends every interval with a call of the right-hand
            side. */
@@ -3318,8 +3071,7 @@ void PerturbationsModule::perturb_initial_conditions(
   /** --> For scalars */
 
   if (_scalars_) {
-    double eta   = 0.;
-    double alpha = 0.;
+    double eta = 0.;
 
     /** - (a) compute relevant background quantities: compute rho_r,
         rho_m, rho_nu (= all relativistic except photons), and their
@@ -3331,9 +3083,8 @@ void PerturbationsModule::perturb_initial_conditions(
                                           &(ppw->last_index_back),
                                           ppw->pvecback.data());
 
-    double a = ppw->pvecback[background_module_->index_bg_a_];
-
-    double a_prime_over_a = ppw->pvecback[background_module_->index_bg_H_] * a;
+    const double a              = ppw->pvecback[background_module_->index_bg_a_];
+    const double a_prime_over_a = ppw->pvecback[background_module_->index_bg_H_] * a;
 
     /* 8piG/3 rho_r(t_i), rho_m(t_i) and rho_nu(t_i) (all neutrinos and collisionless relics being
        relativistic at that time) */
@@ -3354,10 +3105,7 @@ void PerturbationsModule::perturb_initial_conditions(
     double fracb = all_species_.baryons().Rho(ppw->pvecback.data()) / rho_m;
 
     /* f_cdm = Omega_cdm(t_i) / Omega_m(t_i) */
-    double fraccdm = 0.;
-    if (resolved_.cdm) {
-      fraccdm = resolved_.cdm->Rho(ppw->pvecback.data()) / rho_m;
-    }
+    const double fraccdm = resolved_.cdm ? resolved_.cdm->Rho(ppw->pvecback.data()) / rho_m : 0.;
 
     /* omega = Omega_m(t_i) a(t_i) H(t_i) / sqrt(Omega_r(t_i))
        = Omega_m(t_0) a(t_0) H(t_0) / sqrt(Omega_r(t_0)) assuming rho_m in a-3 and rho_r in a^-4
@@ -3391,7 +3139,7 @@ void PerturbationsModule::perturb_initial_conditions(
     ic_ctx.a              = a;
     ic_ctx.a_prime_over_a = a_prime_over_a;
     ic_ctx.index_ic       = index_ic;
-    ic_ctx.gauge          = static_cast<int>(ppt->gauge);
+    ic_ctx.gauge          = ppt->gauge;
     ic_ctx.ppw            = ppw;
     ic_ctx.ppr            = ppr;
     ic_ctx.p_mod          = this;
@@ -3567,7 +3315,7 @@ void PerturbationsModule::perturb_initial_conditions(
          scalar field correctly returns 0 from its zero IC field perturbation (its
          Newtonian-branch metric terms would need workspace state not valid at IC).
          scalar_ctx is re-set in perturb_total_stress_energy before the ODE uses it. */
-      ppw->scalar_ctx.gauge = static_cast<int>(possible_gauges::synchronous);
+      ppw->scalar_ctx.gauge = possible_gauges::synchronous;
       ppw->scalar_ctx.a     = a;
       ppw->scalar_ctx.a2    = a * a;
       ppw->scalar_ctx.k     = k;
@@ -3575,24 +3323,22 @@ void PerturbationsModule::perturb_initial_conditions(
 
       double delta_rho_ic        = 0.;
       double rho_plus_p_theta_ic = 0.;
-      {
-        for (const auto& [species, layout] :
-             std::views::zip(all_species_, ppw->pv->species_layouts)) {
-          if (species->energy_type() == BaseSpecies::EnergyType::DarkEnergy) {
-            continue;
-          }
-          const auto se        = species->StressEnergy(*layout,
-                                                       ppw->pv.get(),
-                                                       ppw->pv->y.data(),
-                                                       ppw->pvecback.data(),
-                                                       ppw);
-          delta_rho_ic        += se.delta_rho;
-          rho_plus_p_theta_ic += se.rho_plus_p_theta;
+      for (const auto& [species, layout] :
+           std::views::zip(all_species_, ppw->pv->species_layouts)) {
+        if (species->energy_type() == BaseSpecies::EnergyType::DarkEnergy) {
+          continue;
         }
+        const auto se        = species->StressEnergy(*layout,
+                                                     ppw->pv.get(),
+                                                     ppw->pv->y.data(),
+                                                     ppw->pvecback.data(),
+                                                     ppw);
+        delta_rho_ic        += se.delta_rho;
+        rho_plus_p_theta_ic += se.rho_plus_p_theta;
       }
       const ModifiedGravity* gravity = resolved_.gravity;
-      alpha = gravity
-                  ? gravity->InitialAlpha(k,
+      const double alpha =
+          gravity ? gravity->InitialAlpha(k,
                                           eta,
                                           delta_rho_ic,
                                           rho_plus_p_theta_ic,
@@ -3616,7 +3362,6 @@ void PerturbationsModule::perturb_initial_conditions(
       }
     } /* end of gauge transformation to newtonian gauge */
   }
-  /** --> For tensors */
 
   /** --> For vectors: Cyril Pitrou's initial conditions, 2410.03612 section 3 (class_public
       v3.4.0), written in the synchronous frame and moved once into the Newtonian frame. */
@@ -3730,6 +3475,8 @@ void PerturbationsModule::perturb_initial_conditions(
                                             pvecback);
     }
   }
+
+  /** --> For tensors */
 
   if (_tensors_) {
     /** tensor initial conditions take into account the fact that
@@ -3943,20 +3690,11 @@ void PerturbationsModule::perturb_approximations(int index_md,
                                                  perturb_workspace* ppw) {
   /** Summary: */
 
-  /** - define local variables */
-
-  /* (a) time scale of Fourier mode, \f$ \tau_k = 1/k \f$ */
-  double tau_k;
-  /* (b) time scale of expansion, \f$ \tau_h = a/a' \f$ */
-  double tau_h;
-  /* (c) time scale of recombination, \f$ \tau_{\gamma} = 1/\kappa' \f$ */
-  double tau_c;
-
   /** - compute Fourier mode time scale = \f$ \tau_k = 1/k \f$ */
 
   class_test(k == 0., "stop to avoid division by zero");
 
-  tau_k = 1. / k;
+  const double tau_k = 1. / k;
 
   /** - evaluate background quantities with background_at_tau() and
       Hubble time scale \f$ \tau_h = a/a' \f$ */
@@ -3972,8 +3710,8 @@ void PerturbationsModule::perturb_approximations(int index_md,
                  0.,
              "aH=0, stop to avoid division by zero");
 
-  tau_h = 1. / (ppw->pvecback[background_module_->index_bg_H_] *
-                ppw->pvecback[background_module_->index_bg_a_]);
+  const double tau_h = 1. / (ppw->pvecback[background_module_->index_bg_H_] *
+                             ppw->pvecback[background_module_->index_bg_a_]);
 
   /** - evaluate thermodynamical quantities with thermodynamics_module_->thermodynamics_at_z() */
 
@@ -3991,7 +3729,8 @@ void PerturbationsModule::perturb_approximations(int index_md,
   ppw->approx[ppw->index_ap_tca] = static_cast<int>(tca_off);
 
   if (ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_] != 0.) {
-    tau_c = 1. / ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_];
+    /* time scale of recombination */
+    const double tau_c = 1. / ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_];
 
     class_test(tau_c < 0.,
                "tau_c = 1/kappa' should always be positive unless there is something wrong in "
@@ -4021,79 +3760,54 @@ void PerturbationsModule::perturb_approximations(int index_md,
 
   /** - radiation streaming approximation */
 
-  if ((tau / tau_k > ppr->radiation_streaming_trigger_tau_over_tau_k) &&
-      (tau > thermodynamics_module_->tau_free_streaming_) &&
-      (ppr->radiation_streaming_approximation != static_cast<int>(rsa_method::rsa_none))) {
-    ppw->approx[ppw->index_ap_rsa] = static_cast<int>(rsa_on);
-  }
-  else {
-    ppw->approx[ppw->index_ap_rsa] = static_cast<int>(rsa_off);
-  }
+  const bool rsa = (tau / tau_k > ppr->radiation_streaming_trigger_tau_over_tau_k) &&
+                   (tau > thermodynamics_module_->tau_free_streaming_) &&
+                   (ppr->radiation_streaming_approximation !=
+                    static_cast<int>(rsa_method::rsa_none));
+  ppw->approx[ppw->index_ap_rsa] = static_cast<int>(rsa ? rsa_on : rsa_off);
 
   /** - for scalar modes, the approximations of the other species: */
 
   if (_scalars_) {
     if (resolved_.idm_dr_idr) {
       const auto& idm_dr_idr = *resolved_.idm_dr_idr;
-      if (ppw->pvecthermo[thermodynamics_module_->index_th_dmu_idm_dr_] == 0.) {
-        ppw->approx[ppw->index_ap_tca_idm_dr] = static_cast<int>(tca_idm_dr_off);
-      }
-      else {
-        class_test(1. / ppw->pvecthermo[thermodynamics_module_->index_th_dmu_idm_dr_] < 0.,
-                   "negative tau_idm_dr=1/dmu_idm_dr=%e at z=%e, conformal time=%e.\n",
-                   1. / ppw->pvecthermo[thermodynamics_module_->index_th_dmu_idm_dr_],
-                   1. / ppw->pvecback[background_module_->index_bg_a_] - 1.,
-                   tau);
+      const double dmu       = ppw->pvecthermo[thermodynamics_module_->index_th_dmu_idm_dr_];
+      class_test(dmu < 0.,
+                 "negative tau_idm_dr=1/dmu_idm_dr=%e at z=%e, conformal time=%e.\n",
+                 1. / dmu,
+                 1. / ppw->pvecback[background_module_->index_bg_a_] - 1.,
+                 tau);
 
-        if ((1. / tau_h / ppw->pvecthermo[thermodynamics_module_->index_th_dmu_idm_dr_] <
-             ppr->idm_dr_tight_coupling_trigger_tau_c_over_tau_h) &&
-            (1. / tau_k / ppw->pvecthermo[thermodynamics_module_->index_th_dmu_idm_dr_] <
-             ppr->idm_dr_tight_coupling_trigger_tau_c_over_tau_k) &&
-            (idm_dr_idr.idm_dr().nindex_idm_dr() >= 2) &&
-            (idm_dr_idr.idr().idr_nature() == idr_free_streaming)) {
-          ppw->approx[ppw->index_ap_tca_idm_dr] = static_cast<int>(tca_idm_dr_on);
-        }
-        else {
-          ppw->approx[ppw->index_ap_tca_idm_dr] = static_cast<int>(tca_idm_dr_off);
-        }
-      }
-    }
+      const bool tca_idm_dr =
+          (dmu != 0.) && (1. / tau_h / dmu < ppr->idm_dr_tight_coupling_trigger_tau_c_over_tau_h) &&
+          (1. / tau_k / dmu < ppr->idm_dr_tight_coupling_trigger_tau_c_over_tau_k) &&
+          (idm_dr_idr.idm_dr().nindex_idm_dr() >= 2) &&
+          (resolved_.idr_nature == idr_free_streaming);
+      ppw->approx[ppw->index_ap_tca_idm_dr] = static_cast<int>(tca_idm_dr ? tca_idm_dr_on
+                                                                          : tca_idm_dr_off);
 
-    /* interacting dark radiation free streaming approximation*/
-    if (resolved_.idm_dr_idr) {
-      const auto& idm_idr = *resolved_.idm_dr_idr;
-      /* a fluid never streams freely, and neither does radiation that couples late
-         (nindex_idm_dr < 2) */
-      if ((resolved_.idr_nature == idr_free_streaming) &&
+      /* interacting dark radiation free streaming approximation: a fluid never streams freely, and
+         neither does radiation that couples late (nindex_idm_dr < 2) */
+      const bool rsa_idr =
+          (resolved_.idr_nature == idr_free_streaming) &&
           (tau / tau_k > ppr->idr_streaming_trigger_tau_over_tau_k) &&
           (tau > thermodynamics_module_->tau_idr_free_streaming_) &&
-          (!idm_idr.has_idm_dr() || (idm_idr.idm_dr().nindex_idm_dr() >= 2)) &&
-          (ppr->idr_streaming_approximation != static_cast<int>(rsa_idr_method::rsa_idr_none))) {
-        ppw->approx[ppw->index_ap_rsa_idr] = static_cast<int>(rsa_idr_on);
-      }
-      else {
-        ppw->approx[ppw->index_ap_rsa_idr] = static_cast<int>(rsa_idr_off);
-      }
+          (!idm_dr_idr.has_idm_dr() || (idm_dr_idr.idm_dr().nindex_idm_dr() >= 2)) &&
+          (ppr->idr_streaming_approximation != static_cast<int>(rsa_idr_method::rsa_idr_none));
+      ppw->approx[ppw->index_ap_rsa_idr] = static_cast<int>(rsa_idr ? rsa_idr_on : rsa_idr_off);
     }
 
     if (!resolved_.ur.empty()) {
-      if ((tau / tau_k > ppr->ur_fluid_trigger_tau_over_tau_k) &&
-          (ppr->ur_fluid_approximation != static_cast<int>(ufa_method::ufa_none))) {
-        ppw->approx[ppw->index_ap_ufa] = static_cast<int>(ufa_on);
-      }
-      else {
-        ppw->approx[ppw->index_ap_ufa] = static_cast<int>(ufa_off);
-      }
+      const bool ufa = (tau / tau_k > ppr->ur_fluid_trigger_tau_over_tau_k) &&
+                       (ppr->ur_fluid_approximation != static_cast<int>(ufa_method::ufa_none));
+      ppw->approx[ppw->index_ap_ufa] = static_cast<int>(ufa ? ufa_on : ufa_off);
     }
 
     if (all_species_.has_ncdm()) {
-      if ((tau / tau_k > ppr->ncdm_fluid_trigger_tau_over_tau_k) &&
-          (ppr->ncdm_fluid_approximation != static_cast<int>(ncdmfa_method::ncdmfa_none))) {
-        ppw->approx[ppw->index_ap_ncdmfa] = static_cast<int>(ncdmfa_on);
-      }
-      else {
-        ppw->approx[ppw->index_ap_ncdmfa] = static_cast<int>(ncdmfa_off);
-      }
+      const bool ncdmfa                 = (tau / tau_k > ppr->ncdm_fluid_trigger_tau_over_tau_k) &&
+                                          (ppr->ncdm_fluid_approximation !=
+                                           static_cast<int>(ncdmfa_method::ncdmfa_none));
+      ppw->approx[ppw->index_ap_ncdmfa] = static_cast<int>(ncdmfa ? ncdmfa_on : ncdmfa_off);
     }
 
     /* approximations owned by species */
@@ -4135,9 +3849,6 @@ void PerturbationsModule::perturb_einstein(
   /** - for scalar modes: */
 
   if (_scalars_) {
-    double shear_g   = 0.;
-    double shear_idr = 0.;
-
     /** - --> infer metric perturbations from Einstein equations */
 
     /* A species that modifies gravity replaces each of the equations below, in either gauge. */
@@ -4149,7 +3860,7 @@ void PerturbationsModule::perturb_einstein(
 
          ppw->pvecmetric[ppw->index_mt_phi] = -1.5 * (a2/k2/k2/s2/s2) * (k2 * delta_rho + 3.*a_prime_over_a * rho_plus_p_theta);
 
-         with s2_squared = sqrt(1-3K/k2) = ppw->s_l[2]*ppw->s_l[2]
+         with s2_squared = 1-3K/k2 = ppw->s_l[2]*ppw->s_l[2]
 
          This was the case in class v1.3. However the integration is
          more stable is we treat phi as a dynamical variable
@@ -4170,15 +3881,17 @@ void PerturbationsModule::perturb_einstein(
 
       /* eventually, infer radiation streaming approximation for
          gamma and ur (this is exactly the right place to do it
-         because the result depends on h_prime) */
+         because the result depends on phi_prime) */
 
       if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on)) {
-        perturb_rsa_delta_and_theta(k, y, a_prime_over_a, ppw->pvecthermo.data(), ppw);
+        perturb_rsa_delta_and_theta(k, y, a_prime_over_a, ppw);
       }
 
       if (resolved_.idm_dr_idr &&
           (ppw->approx[ppw->index_ap_rsa_idr] == static_cast<int>(rsa_idr_on))) {
-        perturb_rsa_idr_delta_and_theta(k, y, a_prime_over_a, ppw->pvecthermo.data(), ppw);
+        const FreeStreamingResponse idr = free_streaming_response(k, y, a_prime_over_a, ppw);
+        ppw->rsa_delta_idr              = idr.delta;
+        ppw->rsa_theta_idr              = idr.theta;
       }
     }
 
@@ -4195,12 +3908,14 @@ void PerturbationsModule::perturb_einstein(
          because the result depends on h_prime) */
 
       if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on)) {
-        perturb_rsa_delta_and_theta(k, y, a_prime_over_a, ppw->pvecthermo.data(), ppw);
+        perturb_rsa_delta_and_theta(k, y, a_prime_over_a, ppw);
       }
 
       if (resolved_.idm_dr_idr &&
           (ppw->approx[ppw->index_ap_rsa_idr] == static_cast<int>(rsa_idr_on))) {
-        perturb_rsa_idr_delta_and_theta(k, y, a_prime_over_a, ppw->pvecthermo.data(), ppw);
+        const FreeStreamingResponse idr = free_streaming_response(k, y, a_prime_over_a, ppw);
+        ppw->rsa_delta_idr              = idr.delta;
+        ppw->rsa_theta_idr              = idr.theta;
 
         ppw->rho_plus_p_theta += 4. / 3. * resolved_.idm_dr_idr->idr().Rho(ppw->pvecback.data()) *
                                  ppw->rsa_theta_idr;
@@ -4229,8 +3944,9 @@ void PerturbationsModule::perturb_einstein(
       if (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_on)) {
         const auto& g_ein_lay = static_cast<const PhotonsSpecies::PerturbLayout&>(
             *ppw->pv->photon_layout);
-        shear_g = 16. / 45. / ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_] *
-                  (y[g_ein_lay.idx_theta] + k2 * ppw->pvecmetric[ppw->index_mt_alpha]);
+        const double shear_g = 16. / 45. /
+                               ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_] *
+                               (y[g_ein_lay.idx_theta] + k2 * ppw->pvecmetric[ppw->index_mt_alpha]);
 
         ppw->rho_plus_p_shear += 4. / 3. * all_species_.photons().Rho(ppw->pvecback.data()) *
                                  shear_g;
@@ -4240,9 +3956,10 @@ void PerturbationsModule::perturb_einstein(
           (ppw->approx[ppw->index_ap_tca_idm_dr] == static_cast<int>(tca_idm_dr_on))) {
         const auto& idr_th_lay = IDM_DR_IDR_Species::idr_layout(
             *ppw->pv->species_layouts[resolved_.idm_dr_idr_index]);
-        shear_idr = 0.5 * 8. / 15. / ppw->pvecthermo[thermodynamics_module_->index_th_dmu_idm_dr_] /
-                    resolved_.idm_dr_idr->idr().alpha_idm_dr()[0] *
-                    (y[idr_th_lay.idx_theta] + k2 * ppw->pvecmetric[ppw->index_mt_alpha]);
+        const double shear_idr =
+            0.5 * 8. / 15. / ppw->pvecthermo[thermodynamics_module_->index_th_dmu_idm_dr_] /
+            resolved_.idm_dr_idr->idr().alpha_idm_dr()[0] *
+            (y[idr_th_lay.idx_theta] + k2 * ppw->pvecmetric[ppw->index_mt_alpha]);
 
         ppw->rho_plus_p_shear += 4. / 3. * resolved_.idm_dr_idr->idr().Rho(ppw->pvecback.data()) *
                                  shear_idr;
@@ -4298,7 +4015,7 @@ void PerturbationsModule::perturb_total_stress_energy(int index_md,
     ppw->scalar_ctx.k2         = k2;
     ppw->scalar_ctx.a          = a;
     ppw->scalar_ctx.a2         = a2;
-    ppw->scalar_ctx.gauge      = static_cast<int>(ppt->gauge);
+    ppw->scalar_ctx.gauge      = ppt->gauge;
     ppw->scalar_ctx.idr_nature = resolved_.idr_nature;
 
     BaseSpecies::StressEnergyContribution total;
@@ -4477,13 +4194,11 @@ void PerturbationsModule::perturb_matter_sources(double k, perturb_workspace* pp
     ppw->delta_cb       += (3. * aH * ppw->one_plus_w_cb - excess) * ppw->theta_cb / k2;
   }
 
-  if (has_source_theta_m_) {
-    if (ppt->gauge == possible_gauges::synchronous) {
+  if (ppt->gauge == possible_gauges::synchronous) {
+    if (has_source_theta_m_) {
       ppw->theta_m += ppw->pvecmetric[ppw->index_mt_alpha] * k2;
     }
-  }
-  if (has_source_theta_cb_) {
-    if (ppt->gauge == possible_gauges::synchronous) {
+    if (has_source_theta_cb_) {
       ppw->theta_cb += ppw->pvecmetric[ppw->index_mt_alpha] * k2;  //check gauge transformation
     }
   }
@@ -4520,17 +4235,16 @@ void PerturbationsModule::perturb_sources(
 
   perturb_tables_at_tau(tau, ppw);
 
-  double z = 1. / pvecback[background_module_->index_bg_a_] - 1.;
+  const double a  = pvecback[background_module_->index_bg_a_];
+  const double a2 = a * a;
+  const double z  = 1. / a - 1.;
 
-  double a  = ppw->pvecback[background_module_->index_bg_a_];
-  double a2 = a * a;
-
-  double a_prime_over_a = pvecback[background_module_->index_bg_a_] *
-                          pvecback[background_module_->index_bg_H_]; /* (a'/a)=aH */
-  double a_prime_over_a_prime =
-      pvecback[background_module_->index_bg_H_prime_] * pvecback[background_module_->index_bg_a_] +
-      pow(pvecback[background_module_->index_bg_H_] * pvecback[background_module_->index_bg_a_],
-          2); /* (a'/a)' = aH'+(aH)^2 */
+  /* (a'/a)=aH */
+  const double a_prime_over_a = a * pvecback[background_module_->index_bg_H_];
+  /* (a'/a)' = aH'+(aH)^2 */
+  const double a_prime_over_a_prime = pvecback[background_module_->index_bg_H_prime_] * a +
+                                      pow(a_prime_over_a, 2);
+  const bool newtonian              = (ppt->gauge == possible_gauges::newtonian);
 
   double P = 0.;
 
@@ -4551,7 +4265,6 @@ void PerturbationsModule::perturb_sources(
     double delta_g;
     if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on)) {
       delta_g = ppw->rsa_delta_g;
-      P       = 0.;
     }
     else {
       delta_g = y[g_src_lay.idx_delta];
@@ -4568,13 +4281,7 @@ void PerturbationsModule::perturb_sources(
     /* scalar temperature */
     if (has_source_t_) {
       /* check whether integrated Sachs-Wolf term should be included */
-      int switch_isw = 1;
-      if ((ppt->switch_eisw == 0) && (z >= ppt->eisw_lisw_split_z)) {
-        switch_isw = 0;
-      }
-      if ((ppt->switch_lisw == 0) && (z < ppt->eisw_lisw_split_z)) {
-        switch_isw = 0;
-      }
+      const int switch_isw = (z >= ppt->eisw_lisw_split_z) ? ppt->switch_eisw : ppt->switch_lisw;
 
       /* newtonian gauge: simplest form, not efficient numerically */
       /*
@@ -4685,10 +4392,9 @@ void PerturbationsModule::perturb_sources(
       double s2_squared    = 1. - 3. * pba->K / (k * k);
       double ca2           = pvecback[background_module_->index_bg_p_tot_prime_] /
                              (-3. * a_prime_over_a * rho_plus_p_tot);
-      double phi_bardeen   = (ppt->gauge == possible_gauges::newtonian)
-                                 ? y[ppw->pv->index_pt_phi]
-                                 : y[ppw->pv->index_pt_eta] -
-                                       a_prime_over_a * pvecmetric[ppw->index_mt_alpha];
+      double phi_bardeen   = newtonian ? y[ppw->pv->index_pt_phi]
+                                       : y[ppw->pv->index_pt_eta] -
+                                             a_prime_over_a * pvecmetric[ppw->index_mt_alpha];
       double delta_rho_com = -2. / 3. * k * k * s2_squared * phi_bardeen / a2;
       double delta_p_nad   = ppw->delta_p - ca2 * ppw->delta_rho;
       H_T_Nb_prime         = 3. * a_prime_over_a / rho_plus_p_tot *
@@ -4707,52 +4413,33 @@ void PerturbationsModule::perturb_sources(
 
     /* Bardeen potential -PHI_H = phi in Newtonian gauge */
     if (has_source_phi_) {
-      if (ppt->gauge == possible_gauges::newtonian) {
-        _set_source_(index_tp_phi_) = y[ppw->pv->index_pt_phi];
-      }
-
-      if (ppt->gauge == possible_gauges::synchronous) {
-        _set_source_(index_tp_phi_) = y[ppw->pv->index_pt_eta] -
-                                      a_prime_over_a * pvecmetric[ppw->index_mt_alpha];
-      }
+      _set_source_(index_tp_phi_) = newtonian
+                                        ? y[ppw->pv->index_pt_phi]
+                                        : y[ppw->pv->index_pt_eta] -
+                                              a_prime_over_a * pvecmetric[ppw->index_mt_alpha];
     }
 
     /* its derivative phi' */
     if (has_source_phi_prime_) {
-      if (ppt->gauge == possible_gauges::newtonian) {
-        _set_source_(index_tp_phi_prime_) = dy[ppw->pv->index_pt_phi];
-      }
-
-      if (ppt->gauge == possible_gauges::synchronous) {
-        _set_source_(index_tp_phi_prime_) = dy[ppw->pv->index_pt_eta] -
-                                            a_prime_over_a_prime * pvecmetric[ppw->index_mt_alpha] -
-                                            a_prime_over_a * pvecmetric[ppw->index_mt_alpha_prime];
-      }
+      _set_source_(index_tp_phi_prime_) =
+          newtonian
+              ? dy[ppw->pv->index_pt_phi]
+              : dy[ppw->pv->index_pt_eta] - a_prime_over_a_prime * pvecmetric[ppw->index_mt_alpha] -
+                    a_prime_over_a * pvecmetric[ppw->index_mt_alpha_prime];
     }
 
     /* diff of Bardeen potentials PHI_A-PHI_H = psi + phi in newtonian gauge */
     if (has_source_phi_plus_psi_) {
-      if (ppt->gauge == possible_gauges::newtonian) {
-        _set_source_(index_tp_phi_plus_psi_) = y[ppw->pv->index_pt_phi] +
-                                               pvecmetric[ppw->index_mt_psi];
-      }
-
-      if (ppt->gauge == possible_gauges::synchronous) {
-        _set_source_(index_tp_phi_plus_psi_) = y[ppw->pv->index_pt_eta] +
-                                               pvecmetric[ppw->index_mt_alpha_prime];
-      }
+      _set_source_(index_tp_phi_plus_psi_) =
+          newtonian ? y[ppw->pv->index_pt_phi] + pvecmetric[ppw->index_mt_psi]
+                    : y[ppw->pv->index_pt_eta] + pvecmetric[ppw->index_mt_alpha_prime];
     }
 
     /* Bardeen potential PHI_A = psi in newtonian gauge */
     if (has_source_psi_) {
-      if (ppt->gauge == possible_gauges::newtonian) {
-        _set_source_(index_tp_psi_) = pvecmetric[ppw->index_mt_psi];
-      }
-
-      if (ppt->gauge == possible_gauges::synchronous) {
-        _set_source_(index_tp_psi_) = a_prime_over_a * pvecmetric[ppw->index_mt_alpha] +
-                                      pvecmetric[ppw->index_mt_alpha_prime];
-      }
+      _set_source_(index_tp_psi_) = newtonian ? pvecmetric[ppw->index_mt_psi]
+                                              : a_prime_over_a * pvecmetric[ppw->index_mt_alpha] +
+                                                    pvecmetric[ppw->index_mt_alpha_prime];
     }
 
     /* the metric potentials h and eta in synchronous gauge */
@@ -4787,8 +4474,8 @@ void PerturbationsModule::perturb_sources(
     }
 
     /* compute the corrections that have to be applied to each (delta_i, theta_i) in N-body gauge */
-    double theta_over_k2;
-    double theta_shift;
+    double theta_over_k2 = 0.;
+    double theta_shift   = 0.;
     if (ppt->has_Nbody_gauge_transfers) {
       theta_over_k2 = ppw->rho_plus_p_theta /
                       (pvecback[background_module_->index_bg_rho_tot_] +
@@ -4798,10 +4485,6 @@ void PerturbationsModule::perturb_sources(
       if (ppt->gauge == possible_gauges::synchronous) {
         theta_shift += pvecmetric[ppw->index_mt_alpha] * k * k;
       }
-    }
-    else {
-      theta_over_k2 = 0.;
-      theta_shift   = 0.;
     }
 
     PerturbSourceContext src_ctx;
@@ -4924,9 +4607,6 @@ void PerturbationsModule::perturb_sources(
                                   .P2;
       }
     }
-    else {
-      P = 0.;
-    }
 
     /* tensor temperature */
     if (has_source_t_) {
@@ -4985,59 +4665,33 @@ void PerturbationsModule::perturb_print_variables(double tau,
 
   perturb_einstein(index_md, k, tau, y, ppw);
 
-  double a = pvecback[background_module_->index_bg_a_];
-
-  /** - calculate perturbed recombination */
-
-  double delta_temp = 0.;
-  double delta_chi  = 0.;
-  if (_scalars_ && (ppt->has_perturbed_recombination) &&
-      (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_off))) {
-    delta_temp = y[ppw->pv->index_pt_perturbed_recombination_delta_temp];
-    delta_chi  = y[ppw->pv->index_pt_perturbed_recombination_delta_chi];
-  }
-
-  /* Physics variables: used in _tensors_ block (UR multipoles set fresh there);
-   * phi, psi, alpha computed in _scalars_ block for the gauge-potential output columns. */
-  double delta_ur = 0.;
-  double shear_ur = 0.;
-  double phi      = 0.;
-  double psi      = 0.;
-  double alpha    = 0.;
+  const double a = pvecback[background_module_->index_bg_a_];
 
   OutputTable& row = k_output_tables_[index_md][pppaw->index_ic][ppw->index_ikout];
 
   /** - for scalar modes */
   if (_scalars_) {
-    /* gravitational potentials (phi and psi written directly to output columns) */
-    if (ppt->gauge == possible_gauges::synchronous) {
-      alpha = pvecmetric[ppw->index_mt_alpha];
-      psi = pvecback[background_module_->index_bg_H_] * pvecback[background_module_->index_bg_a_] *
-                alpha +
-            pvecmetric[ppw->index_mt_alpha_prime];
-      phi = y[ppw->pv->index_pt_eta] - pvecback[background_module_->index_bg_H_] *
-                                           pvecback[background_module_->index_bg_a_] * alpha;
-    }
-    else if (ppt->gauge == possible_gauges::newtonian) {
-      psi = pvecmetric[ppw->index_mt_psi];
-      phi = y[ppw->pv->index_pt_phi];
-    }
-    else {
-      psi = 0.0;
-      phi = 0.0;
-    }
-
     row.Set("tau [Mpc]", tau);
-    row.Set("a", pvecback[background_module_->index_bg_a_]);
+    row.Set("a", a);
     for (const auto& [species, layout] : std::views::zip(all_species_, ppw->pv->species_layouts)) {
       species->AddPerturbationOutput(row, *layout, tau, y, *this, ppw);
     }
-    row.Set("psi", psi);
-    row.Set("phi", phi);
-    /* perturbed recombination */
+    /* gravitational potentials */
+    if (ppt->gauge == possible_gauges::synchronous) {
+      const double aH    = pvecback[background_module_->index_bg_H_] * a;
+      const double alpha = pvecmetric[ppw->index_mt_alpha];
+      row.Set("psi", aH * alpha + pvecmetric[ppw->index_mt_alpha_prime]);
+      row.Set("phi", y[ppw->pv->index_pt_eta] - aH * alpha);
+    }
+    else {
+      row.Set("psi", pvecmetric[ppw->index_mt_psi]);
+      row.Set("phi", y[ppw->pv->index_pt_phi]);
+    }
+    /* perturbed recombination, evolved once tight coupling is off */
     if (ppt->has_perturbed_recombination) {
-      row.Set("delta_Tb", delta_temp);
-      row.Set("delta_chi", delta_chi);
+      const bool evolved = (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_off));
+      row.Set("delta_Tb", evolved ? y[ppw->pv->index_pt_perturbed_recombination_delta_temp] : 0.);
+      row.Set("delta_chi", evolved ? y[ppw->pv->index_pt_perturbed_recombination_delta_chi] : 0.);
     }
     row.EndRow();
   }
@@ -5050,7 +4704,7 @@ void PerturbationsModule::perturb_print_variables(double tau,
                          (ppw->approx[ppw->index_ap_tca] == static_cast<int>(tca_off));
 
     row.Set("tau [Mpc]", tau);
-    row.Set("a", pvecback[background_module_->index_bg_a_]);
+    row.Set("a", a);
     row.Set("V (vec. mod.)", V);
     row.Set("theta_b", st.theta_b);
     const PhotonsSpecies::VectorState g_state{st.theta_g, st.theta2_g};
@@ -5086,8 +4740,6 @@ void PerturbationsModule::perturb_print_variables(double tau,
   /** - for tensor modes: */
 
   if (_tensors_) {
-    double l4_ur = 0.;
-
     /* The photons' columns come from the tight-coupling state while it stands in for their
        hierarchy. */
     std::optional<PhotonsSpecies::TensorTcaClosure> tca;
@@ -5106,15 +4758,8 @@ void PerturbationsModule::perturb_print_variables(double tau,
                                                                             ->index_th_ddkappa_]));
     }
 
-    if (evolve_tensor_ur_) {
-      const auto& ur_pv_lay = ppw->pv->tensor_ur_layout;
-      delta_ur              = y[ur_pv_lay.idx_delta];
-      shear_ur              = y[ur_pv_lay.idx_shear];
-      l4_ur                 = y[ur_pv_lay.idx_delta + 4];
-    }
-
     row.Set("tau [Mpc]", tau);
-    row.Set("a", pvecback[background_module_->index_bg_a_]);
+    row.Set("a", a);
     resolved_.photons
         ->AddTensorPerturbationOutput(row,
                                       static_cast<const PhotonsSpecies::PerturbLayout&>(
@@ -5125,9 +4770,10 @@ void PerturbationsModule::perturb_print_variables(double tau,
     row.Set("Hdot (gwdot)", y[ppw->pv->index_pt_gwdot]);
 
     if (evolve_tensor_ur_) {
-      row.Set("delta_ur", delta_ur);
-      row.Set("shear_ur", shear_ur);
-      row.Set("l4_ur", l4_ur);
+      const auto& ur_lay = ppw->pv->tensor_ur_layout;
+      row.Set("delta_ur", y[ur_lay.idx_delta]);
+      row.Set("shear_ur", y[ur_lay.idx_shear]);
+      row.Set("l4_ur", y[ur_lay.idx_delta + 4]);
     }
 
     /* Non-cold Dark Matter. Decaying NCDM with tensor modes is rejected in perturb_init
@@ -5226,13 +4872,6 @@ void PerturbationsModule::perturb_derivs(double tau,
   double* pvecmetric        = ppw->pvecmetric.data();
   struct perturb_vector* pv = ppw->pv.get();
 
-  /* multipole index, used throughout */
-  int l;
-
-  /* photon perturbations, used in scalars, vectors and tensors */
-  double delta_g = 0.;
-  double theta_g = 0.;
-
   /** - get background/thermo quantities in this point */
 
   perturb_tables_at_tau(tau, ppw);
@@ -5249,19 +4888,10 @@ void PerturbationsModule::perturb_derivs(double tau,
 
   /** - Compute 'generalised cotK function of argument \f$ \sqrt{|K|}*\tau \f$, for closing hierarchy.
       (see equation 2.34 in arXiv:1305.3261): */
-  double cotKgen;
-  if (pba->sgnK == 0) {
-    cotKgen = 1.0 / (k * tau);
-  }
-  else {
-    double sqrt_absK = sqrt(fabs(pba->K));
-    if (pba->K < 0) {
-      cotKgen = sqrt_absK / k / tanh(sqrt_absK * tau);
-    }
-    else {
-      cotKgen = sqrt_absK / k / tan(sqrt_absK * tau);
-    }
-  }
+  const double sqrt_absK = sqrt(fabs(pba->K));
+  const double cotKgen   = (pba->sgnK == 0)  ? 1.0 / (k * tau)
+                           : (pba->sgnK < 0) ? sqrt_absK / k / tanh(sqrt_absK * tau)
+                                             : sqrt_absK / k / tan(sqrt_absK * tau);
 
   ppw->cotKgen = cotKgen;
 
@@ -5269,21 +4899,15 @@ void PerturbationsModule::perturb_derivs(double tau,
 
   /** - for scalar modes: */
   if (_scalars_) {
-    double metric_continuity = 0.;
-    double metric_euler      = 0.;
-    double metric_shear      = 0.;
-    double metric_ufa_class  = 0.;
-
-    /** - --> (a) define short-cut notations for the scalar perturbations */
+    /** - --> (a) define short-cut notations for the scalar perturbations (the photons' from
+        perturb_einstein under radiation streaming) */
     const auto& g_dr_lay = static_cast<const PhotonsSpecies::PerturbLayout&>(*pv->photon_layout);
-    if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_off)) {
-      delta_g = y[g_dr_lay.idx_delta];
-      theta_g = y[g_dr_lay.idx_theta];
-    }
+    const bool rsa       = (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on));
+    const double delta_g = rsa ? ppw->rsa_delta_g : y[g_dr_lay.idx_delta];
+    const double theta_g = rsa ? ppw->rsa_theta_g : y[g_dr_lay.idx_theta];
 
     const auto& b_dr_lay = static_cast<const BaryonsSpecies::PerturbLayout&>(*pv->baryon_layout);
-    double delta_b       = y[b_dr_lay.idx_delta];
-    double theta_b       = y[b_dr_lay.idx_theta];
+    const double delta_b = y[b_dr_lay.idx_delta];
 
     /** - --> (b) compute metric-related quantities (depending on gauge; additional gauges can be coded below)
 
@@ -5299,50 +4923,38 @@ void PerturbationsModule::perturb_derivs(double tau,
         - In the ufa_class approximation, the leading-order source term is (h_prime/2) in synchronous gauge,
         (-3 (phi_prime+psi_prime)) in newtonian gauge: we approximate the later by (-6 phi_prime) */
 
+    auto& ctx = ppw->scalar_ctx;
+
     if (ppt->gauge == possible_gauges::synchronous) {
-      metric_continuity = pvecmetric[ppw->index_mt_h_prime] / 2.;
-      metric_euler      = 0.;
-      metric_shear      = k2 * pvecmetric[ppw->index_mt_alpha];
-      metric_ufa_class  = pvecmetric[ppw->index_mt_h_prime] / 2.;
+      ctx.metric_continuity = pvecmetric[ppw->index_mt_h_prime] / 2.;
+      ctx.metric_euler      = 0.;
+      ctx.metric_shear      = k2 * pvecmetric[ppw->index_mt_alpha];
+      ctx.metric_ufa_class  = pvecmetric[ppw->index_mt_h_prime] / 2.;
     }
 
     if (ppt->gauge == possible_gauges::newtonian) {
-      metric_continuity = -3. * pvecmetric[ppw->index_mt_phi_prime];
-      metric_euler      = k2 * pvecmetric[ppw->index_mt_psi];
-      metric_shear      = 0.;
-      metric_ufa_class  = -6. * pvecmetric[ppw->index_mt_phi_prime];
+      ctx.metric_continuity = -3. * pvecmetric[ppw->index_mt_phi_prime];
+      ctx.metric_euler      = k2 * pvecmetric[ppw->index_mt_psi];
+      ctx.metric_shear      = 0.;
+      ctx.metric_ufa_class  = -6. * pvecmetric[ppw->index_mt_phi_prime];
     }
 
-    /** - --> (c) if some approximation schemes are turned on, enforce a few y[] values computed in perturb_einstein */
+    /** - --> (c) populate the rest of the scalar context for species PerturbDerivs */
+    ctx.k              = k;
+    ctx.k2             = k2;
+    ctx.a              = a;
+    ctx.a2             = a2;
+    ctx.a_prime_over_a = a_prime_over_a;
+    ctx.cotKgen        = cotKgen;
+    ctx.s2_squared     = s2_squared;
+    ctx.delta_g        = delta_g;
+    ctx.theta_g        = theta_g;
+    ctx.delta_b        = delta_b;
+    ctx.theta_b        = y[b_dr_lay.idx_theta];
+    ctx.b_idx_theta    = b_dr_lay.idx_theta;
+    ctx.R              = R;
 
-    if (ppw->approx[ppw->index_ap_rsa] == static_cast<int>(rsa_on)) {
-      delta_g = ppw->rsa_delta_g;
-      theta_g = ppw->rsa_theta_g;
-    }
-
-    /** - --> (d) populate scalar context for species PerturbDerivs */
-    {
-      auto& ctx             = ppw->scalar_ctx;
-      ctx.k                 = k;
-      ctx.k2                = k2;
-      ctx.a                 = a;
-      ctx.a2                = a2;
-      ctx.a_prime_over_a    = a_prime_over_a;
-      ctx.metric_continuity = metric_continuity;
-      ctx.metric_euler      = metric_euler;
-      ctx.metric_shear      = metric_shear;
-      ctx.metric_ufa_class  = metric_ufa_class;
-      ctx.cotKgen           = cotKgen;
-      ctx.s2_squared        = s2_squared;
-      ctx.delta_g           = delta_g;
-      ctx.theta_g           = theta_g;
-      ctx.delta_b           = delta_b;
-      ctx.theta_b           = theta_b;
-      ctx.b_idx_theta       = b_dr_lay.idx_theta;
-      ctx.R                 = R;
-    }
-
-    /** - --> (e) BEGINNING OF ACTUAL SYSTEM OF EQUATIONS OF EVOLUTION */
+    /** - --> (d) BEGINNING OF ACTUAL SYSTEM OF EQUATIONS OF EVOLUTION */
 
     /** - ---> photon temperature and baryon (species-delegated) */
 
@@ -5504,7 +5116,7 @@ void PerturbationsModule::perturb_derivs(double tau,
 
       dy[idx_shear] = (4. / 15. * y[idx_theta] - 3. / 10. * k * s_l[3] / s_l[2] * y[idx_shear + 1]);
 
-      l          = 3;
+      int l      = 3;
       dy[idx_l3] = k / (2. * l + 1.) *
                    (l * 2. * s_l[l] * s_l[2] * y[idx_shear] -
                     (l + 1.) * s_l[l + 1] * y[idx_l3 + 1]);
@@ -5649,11 +5261,9 @@ void PerturbationsModule::perturb_tca_slip_and_shear(const double* y,
 
   /** - ---> 2nd order as in CRS*/
   if (ppr->tight_coupling_approximation == static_cast<int>(tca_method::second_order_CRS)) {
-    if (ppt->gauge == possible_gauges::newtonian) {
-      class_stop(
-          "the second_order_CRS approach to tight-coupling is coded in synchronous gauge, "
-          "not newtonian: change gauge or try another tight-coupling scheme");
-    }
+    class_test(ppt->gauge == possible_gauges::newtonian,
+               "the second_order_CRS approach to tight-coupling is coded in synchronous gauge, "
+               "not newtonian: change gauge or try another tight-coupling scheme");
 
     if (ppt->gauge == possible_gauges::synchronous) {
       class_test(pba->sgnK != 0,
@@ -5720,11 +5330,9 @@ void PerturbationsModule::perturb_tca_slip_and_shear(const double* y,
 
   /** - ---> 2nd order like in CLASS paper */
   if (ppr->tight_coupling_approximation == static_cast<int>(tca_method::second_order_CLASS)) {
-    if (ppt->gauge == possible_gauges::newtonian) {
-      class_stop(
-          "the second_order_CLASS approach to tight-coupling is coded in synchronous gauge, "
-          "not newtonian: change gauge or try another tight-coupling scheme");
-    }
+    class_test(ppt->gauge == possible_gauges::newtonian,
+               "the second_order_CLASS approach to tight-coupling is coded in synchronous gauge, "
+               "not newtonian: change gauge or try another tight-coupling scheme");
 
     if (ppt->gauge == possible_gauges::synchronous) {
       /* zero order for theta_b'' = theta_g'' */
@@ -5785,6 +5393,22 @@ void PerturbationsModule::perturb_tca_slip_and_shear(const double* y,
 }
 
 /**
+ * Density delta and velocity theta of radiation that streams freely and feels gravity alone, averaged
+ * over its oscillations: the common part of the streaming approximations of photons, ur and idr.
+ */
+
+PerturbationsModule::FreeStreamingResponse PerturbationsModule::free_streaming_response(
+    double k, const double* y, double a_prime_over_a, const perturb_workspace* ppw) const {
+  // formulas below TBC for curvature
+  if (ppt->gauge == possible_gauges::newtonian) {
+    return {-4. * y[ppw->pv->index_pt_phi], 6. * ppw->pvecmetric[ppw->index_mt_phi_prime]};
+  }
+  const double k2      = k * k;
+  const double h_prime = ppw->pvecmetric[ppw->index_mt_h_prime];
+  return {4. / k2 * (a_prime_over_a * h_prime - k2 * y[ppw->pv->index_pt_eta]), -0.5 * h_prime};
+}
+
+/**
  * Compute the density delta and velocity theta of photons and
  * ultra-relativistic neutrinos in the radiation streaming
  * approximation
@@ -5792,152 +5416,64 @@ void PerturbationsModule::perturb_tca_slip_and_shear(const double* y,
  * @param k                        Input: wavenumber
  * @param y                        Input: vector of perturbations
  * @param a_prime_over_a           Input: a'/a
- * @param pvecthermo               Input: vector of thermodynamics quantites
  * @param ppw                      Input/Output: in input, fixed parameters (e.g. indices); in output, delta and theta
  */
 
-void PerturbationsModule::perturb_rsa_delta_and_theta(
-    double k, const double* y, double a_prime_over_a, double* pvecthermo, perturb_workspace* ppw) {
-  double k2 = k * k;
-
+void PerturbationsModule::perturb_rsa_delta_and_theta(double k,
+                                                      const double* y,
+                                                      double a_prime_over_a,
+                                                      perturb_workspace* ppw) {
   class_test(ppw->approx[ppw->index_ap_rsa] == (int) rsa_off,
              "this function should not have been called now, bug was introduced");
 
-  // formulas below TBC for curvaturema
-
-  const auto& b_rsa_lay = static_cast<const BaryonsSpecies::PerturbLayout&>(
-      *ppw->pv->baryon_layout);
-
-  /* newtonian gauge */
-  if (ppt->gauge == possible_gauges::newtonian) {
-    if (ppr->radiation_streaming_approximation == static_cast<int>(rsa_method::rsa_null)) {
-      ppw->rsa_delta_g = 0.;
-      ppw->rsa_theta_g = 0.;
-    }
-    else {
-      ppw->rsa_delta_g = -4. * y[ppw->pv->index_pt_phi];
-      ppw->rsa_theta_g = 6. * ppw->pvecmetric[ppw->index_mt_phi_prime];
-    }
-
-    if (ppr->radiation_streaming_approximation == static_cast<int>(rsa_method::rsa_MD_with_reio)) {
-      ppw->rsa_delta_g += -4. / k2 * ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_] *
-                          y[b_rsa_lay.idx_theta];
-
-      ppw->rsa_theta_g += 3. / k2 *
-                          (ppw->pvecthermo[thermodynamics_module_->index_th_ddkappa_] *
-                               y[b_rsa_lay.idx_theta] +
-                           ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_] *
-                               (-a_prime_over_a * y[b_rsa_lay.idx_theta] +
-                                ppw->pvecthermo[thermodynamics_module_->index_th_cb2_] * k2 *
-                                    y[b_rsa_lay.idx_delta] +
-                                k2 * y[ppw->pv->index_pt_phi]));
-    }
-
-    if (!resolved_.ur.empty()) {
-      if (ppr->radiation_streaming_approximation == static_cast<int>(rsa_method::rsa_null)) {
-        ppw->rsa_delta_ur = 0.;
-        ppw->rsa_theta_ur = 0.;
-      }
-      else {
-        ppw->rsa_delta_ur = -4. * y[ppw->pv->index_pt_phi];
-        ppw->rsa_theta_ur = 6. * ppw->pvecmetric[ppw->index_mt_phi_prime];
-      }
-    }
+  FreeStreamingResponse response; /* zero for rsa_null */
+  if (ppr->radiation_streaming_approximation != static_cast<int>(rsa_method::rsa_null)) {
+    response = free_streaming_response(k, y, a_prime_over_a, ppw);
   }
+  ppw->rsa_delta_g  = response.delta;
+  ppw->rsa_theta_g  = response.theta;
+  ppw->rsa_delta_ur = response.delta;
+  ppw->rsa_theta_ur = response.theta;
 
-  /* synchronous gauge */
-  if (ppt->gauge == possible_gauges::synchronous) {
-    if (ppr->radiation_streaming_approximation == static_cast<int>(rsa_method::rsa_null)) {
-      ppw->rsa_delta_g = 0.;
-      ppw->rsa_theta_g = 0.;
+  /* the photons scatter on the free electrons after reionization */
+  if (ppr->radiation_streaming_approximation == static_cast<int>(rsa_method::rsa_MD_with_reio)) {
+    const double k2       = k * k;
+    const double dkappa   = ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_];
+    const double ddkappa  = ppw->pvecthermo[thermodynamics_module_->index_th_ddkappa_];
+    const double cb2      = ppw->pvecthermo[thermodynamics_module_->index_th_cb2_];
+    const auto& b_rsa_lay = static_cast<const BaryonsSpecies::PerturbLayout&>(
+        *ppw->pv->baryon_layout);
+    const double delta_b = y[b_rsa_lay.idx_delta];
+    const double theta_b = y[b_rsa_lay.idx_theta];
+
+    if (ppt->gauge == possible_gauges::newtonian) {
+      ppw->rsa_delta_g += -4. / k2 * dkappa * theta_b;
+      ppw->rsa_theta_g += 3. / k2 *
+                          (ddkappa * theta_b +
+                           dkappa * (-a_prime_over_a * theta_b + cb2 * k2 * delta_b +
+                                     k2 * y[ppw->pv->index_pt_phi]));
     }
     else {
-      ppw->rsa_delta_g = 4. / k2 *
-                         (a_prime_over_a * ppw->pvecmetric[ppw->index_mt_h_prime] -
-                          k2 * y[ppw->pv->index_pt_eta]);
-      ppw->rsa_theta_g = -0.5 * ppw->pvecmetric[ppw->index_mt_h_prime];
-    }
-
-    if (ppr->radiation_streaming_approximation == static_cast<int>(rsa_method::rsa_MD_with_reio)) {
-      ppw->rsa_delta_g += -4. / k2 * ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_] *
-                          (y[b_rsa_lay.idx_theta] + 0.5 * ppw->pvecmetric[ppw->index_mt_h_prime]);
-
-      ppw->rsa_theta_g +=
-          3. / k2 *
-          (ppw->pvecthermo[thermodynamics_module_->index_th_ddkappa_] *
-               (y[b_rsa_lay.idx_theta] + 0.5 * ppw->pvecmetric[ppw->index_mt_h_prime]) +
-           ppw->pvecthermo[thermodynamics_module_->index_th_dkappa_] *
-               (-a_prime_over_a * y[b_rsa_lay.idx_theta] +
-                ppw->pvecthermo[thermodynamics_module_->index_th_cb2_] * k2 *
-                    y[b_rsa_lay.idx_delta] -
-                a_prime_over_a * ppw->pvecmetric[ppw->index_mt_h_prime] +
-                k2 * y[ppw->pv->index_pt_eta]));
-    }
-
-    if (!resolved_.ur.empty()) {
-      if (ppr->radiation_streaming_approximation == static_cast<int>(rsa_method::rsa_null)) {
-        ppw->rsa_delta_ur = 0.;
-        ppw->rsa_theta_ur = 0.;
-      }
-      else {
-        ppw->rsa_delta_ur = 4. / k2 *
-                            (a_prime_over_a * ppw->pvecmetric[ppw->index_mt_h_prime] -
-                             k2 * y[ppw->pv->index_pt_eta]);
-        ppw->rsa_theta_ur = -0.5 * ppw->pvecmetric[ppw->index_mt_h_prime];
-      }
+      const double h_prime  = ppw->pvecmetric[ppw->index_mt_h_prime];
+      ppw->rsa_delta_g     += -4. / k2 * dkappa * (theta_b + 0.5 * h_prime);
+      ppw->rsa_theta_g     += 3. / k2 *
+                              (ddkappa * (theta_b + 0.5 * h_prime) +
+                               dkappa * (-a_prime_over_a * theta_b + cb2 * k2 * delta_b -
+                                         a_prime_over_a * h_prime + k2 * y[ppw->pv->index_pt_eta]));
     }
   }
 
   /* update total delta and theta given rsa approximation results */
 
-  ppw->delta_rho += all_species_.photons().Rho(ppw->pvecback.data()) * ppw->rsa_delta_g;
-  ppw->delta_p   += 1. / 3. * all_species_.photons().Rho(ppw->pvecback.data()) * ppw->rsa_delta_g;
-  ppw->rho_plus_p_theta += 4. / 3. * all_species_.photons().Rho(ppw->pvecback.data()) *
-                           ppw->rsa_theta_g;
+  const double rho_g     = all_species_.photons().Rho(ppw->pvecback.data());
+  ppw->delta_rho        += rho_g * ppw->rsa_delta_g;
+  ppw->delta_p          += 1. / 3. * rho_g * ppw->rsa_delta_g;
+  ppw->rho_plus_p_theta += 4. / 3. * rho_g * ppw->rsa_theta_g;
 
   for (const BaseSpecies* sp : resolved_.ur) {
     const double rho_ur    = sp->Rho(ppw->pvecback.data());
     ppw->delta_rho        += rho_ur * ppw->rsa_delta_ur;
     ppw->delta_p          += 1. / 3. * rho_ur * ppw->rsa_delta_ur;
     ppw->rho_plus_p_theta += 4. / 3. * rho_ur * ppw->rsa_theta_ur;
-  }
-}
-
-/**
- * Compute the density delta and velocity theta of interacting dark
- * radiation in its streaming approximation
- *
- * @param k                        Input: wavenumber
- * @param y                        Input: vector of perturbations
- * @param a_prime_over_a           Input: a'/a
- * @param pvecthermo               Input: vector of thermodynamics quantites
- * @param ppw                      Input/Output: in input, fixed parameters (e.g. indices); in output, delta and theta
- */
-
-void PerturbationsModule::perturb_rsa_idr_delta_and_theta(
-    double k, const double* y, double a_prime_over_a, double* pvecthermo, perturb_workspace* ppw) {
-  /* - define local variables */
-
-  double k2;
-
-  k2 = k * k;
-
-  // formulas below TBC for curvaturema
-
-  /* newtonian gauge */
-  if (ppt->gauge == possible_gauges::newtonian) {
-    if (ppw->approx[ppw->index_ap_rsa_idr] == static_cast<int>(rsa_idr_on)) {
-      ppw->rsa_delta_idr = -4. * y[ppw->pv->index_pt_phi];
-      ppw->rsa_theta_idr = 6. * ppw->pvecmetric[ppw->index_mt_phi_prime];
-    }
-  }
-
-  if (ppt->gauge == possible_gauges::synchronous) {
-    if (ppw->approx[ppw->index_ap_rsa_idr] == static_cast<int>(rsa_idr_on)) {
-      ppw->rsa_delta_idr = 4. / k2 *
-                           (a_prime_over_a * ppw->pvecmetric[ppw->index_mt_h_prime] -
-                            k2 * y[ppw->pv->index_pt_eta]);
-      ppw->rsa_theta_idr = -0.5 * ppw->pvecmetric[ppw->index_mt_h_prime];
-    }
   }
 }

@@ -76,7 +76,7 @@ void SignSwitchingLambdaSpecies::RegisterPerturbationIndices(BaseSpecies::Pertur
                                                              const precision* /*ppr*/,
                                                              int& index_pt,
                                                              const perturb_workspace* /*ppw*/,
-                                                             int /*gauge*/) {
+                                                             possible_gauges /*gauge*/) {
   auto& layout = static_cast<PerturbLayout&>(base);
   class_define_index(layout.idx_Gamma, true, index_pt, 1);
 }

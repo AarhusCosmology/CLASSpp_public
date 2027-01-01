@@ -69,41 +69,29 @@ void IDRSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
                                              const precision* /*ppr*/,
                                              int& index_pt,
                                              const perturb_workspace* ppw,
-                                             int /*gauge*/) {
+                                             possible_gauges /*gauge*/) {
   auto& layout = static_cast<PerturbLayout&>(base);
 
-  /* Initialize layout slots to sentinel -1 */
-  layout.idx_delta = -1;
-  layout.idx_theta = -1;
-  layout.idx_shear = -1;
-  layout.idx_l3    = -1;
-  layout.l_max     = -1;
+  layout = PerturbLayout{};
 
   /* RSA active: IDR handled analytically, nothing to integrate. */
   if (ppw->approx[ppw->index_ap_rsa_idr] == static_cast<int>(rsa_idr_on)) {
     return;
   }
 
-  layout.idx_delta = index_pt;
-  ++index_pt;
-
-  layout.idx_theta = index_pt;
-  ++index_pt;
+  layout.idx_delta = index_pt++;
+  layout.idx_theta = index_pt++;
 
   /* Full hierarchy: only register shear/l3 if idr_nature == idr_free_streaming
      AND (no IDM_DR OR TCA is off) */
-  if (ppw->scalar_ctx.idr_nature == idr_free_streaming) {
-    if (!has_sibling_idm_dr_ ||
-        ppw->approx[ppw->index_ap_tca_idm_dr] == static_cast<int>(tca_idm_dr_off)) {
-      layout.idx_shear = index_pt;
-      ++index_pt;
-
-      layout.l_max = l_max_idr_;
-
-      if (l_max_idr_ >= 3) {
-        layout.idx_l3  = index_pt;
-        index_pt      += l_max_idr_ - 2;  // l3, l4, ..., l_max
-      }
+  if (ppw->scalar_ctx.idr_nature == idr_free_streaming &&
+      (!has_sibling_idm_dr_ ||
+       ppw->approx[ppw->index_ap_tca_idm_dr] == static_cast<int>(tca_idm_dr_off))) {
+    layout.idx_shear = index_pt++;
+    layout.l_max     = l_max_idr_;
+    if (l_max_idr_ >= 3) {
+      layout.idx_l3  = index_pt;
+      index_pt      += l_max_idr_ - 2;  // l3, l4, ..., l_max
     }
   }
 }
@@ -311,16 +299,8 @@ double IDRSpecies::TcaShearIdr(const PerturbLayout& layout,
   // during the tca_on -> tca_off transition (after the approx flag has flipped
   // but with the old layout still pointing at the old slot set), and we need
   // the last TCA prediction to seed the new shear_idr integration.
-  if (ppw->scalar_ctx.idr_nature != idr_free_streaming) {
-    return 0.;
-  }
-  if (layout.idx_shear >= 0) {
-    return 0.;
-  }
-  if (ppw->approx[ppw->index_ap_rsa_idr] != static_cast<int>(rsa_idr_off)) {
-    return 0.;
-  }
-  if (!has_sibling_idm_dr_) {
+  if (ppw->scalar_ctx.idr_nature != idr_free_streaming || layout.idx_shear >= 0 ||
+      ppw->approx[ppw->index_ap_rsa_idr] != static_cast<int>(rsa_idr_off) || !has_sibling_idm_dr_) {
     return 0.;
   }
   if (ppt_->gauge != possible_gauges::newtonian) {

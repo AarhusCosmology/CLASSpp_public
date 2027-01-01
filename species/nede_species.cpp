@@ -68,7 +68,7 @@ void NEDEFluidSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& b
                                                    const precision* /*ppr*/,
                                                    int& index_pt,
                                                    const perturb_workspace* ppw,
-                                                   int /*gauge*/) {
+                                                   possible_gauges /*gauge*/) {
   auto& layout = static_cast<PerturbLayout&>(base);
   if (ApproximationRegime(ppw) == kAfterTransition) {
     class_define_index(layout.idx_delta, true, index_pt, 1);
@@ -183,11 +183,8 @@ void NEDESpecies::CopyPerturbationsAcrossSwitch(const BaseSpecies::PerturbLayout
      delay, which is the gauge transformation of delta and theta. */
   const auto& new_fluid = static_cast<const NEDEFluidSpecies::PerturbLayout&>(
       *static_cast<const CompositeSpecies::PerturbLayout&>(new_base).child_layouts[kFluid]);
-  double phi;
-  double phi_prime;
-  trigger_->FieldAt(ctx.a, phi, phi_prime);
-  const double delay         = old_y[old_trigger.idx_delta_phi] / phi_prime;
-  const double w             = fluid_->w_NEDE();
+  const double delay = old_y[old_trigger.idx_delta_phi] / trigger_->FieldAt(ctx.a).phi_prime;
+  const double w     = fluid_->w_NEDE();
   new_y[new_fluid.idx_delta] = -3. * (1. + w) * ctx.a * ctx.pvecback[bgm_->index_bg_H_] * delay;
   new_y[new_fluid.idx_theta] = ctx.k * ctx.k * delay;
 }
@@ -212,8 +209,7 @@ std::vector<Named> NEDESpecies::CreateAll(const SpeciesBuildContext& ctx) {
   const double w_NEDE       = ctx.pfc->get_or("w_NEDE", 2. / 3.);
   const double H_over_m     = ctx.pfc->get_or("H_over_m_NEDE", 0.2);
   const double Omega_target = ctx.pfc->get_or("Omega_trigger_NEDE", 0.);
-  class_test_severe(int(m_NEDE.has_value()) + int(z_c.has_value()) + int(log10_z_c.has_value()) !=
-                        1,
+  class_test_severe(n_present(m_NEDE, z_c, log10_z_c) != 1,
                     "NEDE needs exactly one of 'm_NEDE' (the trigger mass in 1/Mpc), 'z_c_NEDE' "
                     "and 'log10_z_c_NEDE' (the transition redshift)");
   class_test(*f_NEDE <= 0. || *f_NEDE >= 1., "f_NEDE = %g must lie in (0, 1)", *f_NEDE);
@@ -268,13 +264,13 @@ std::vector<Named> NEDESpecies::CreateAll(const SpeciesBuildContext& ctx) {
     });
   };
   /* NEDE's own density, for the trigger's H. */
-  problem.extra = [&](double ln_a, double& rho, double& drho) {
-    rho  = f * H_star * H_star;
-    drho = 0.;
-    if (ln_a >= ln_a_star) {
-      rho  *= std::exp(-3. * (1. + w_NEDE) * (ln_a - ln_a_star));
-      drho  = -3. * (1. + w_NEDE) * rho;
+  problem.extra = [&](double ln_a) -> UlaExpansion {
+    const double rho_star = f * H_star * H_star;
+    if (ln_a < ln_a_star) {
+      return {rho_star, 0.};
     }
+    const double rho = rho_star * std::exp(-3. * (1. + w_NEDE) * (ln_a - ln_a_star));
+    return {rho, -3. * (1. + w_NEDE) * rho};
   };
 
   place(nullptr);

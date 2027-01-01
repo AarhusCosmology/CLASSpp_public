@@ -97,7 +97,7 @@ void array_interpolate_spline(const double* x_array,
                               double* result,
                               int result_size); /** from 1 to n_columns */
 
-void array_search_bisect(int n_lines, const double* array, double c, int* last_index);
+int array_search_bisect(int n_lines, const double* array, double c);
 
 void array_interpolate_linear(const double* x_array,
                               int n_lines,
@@ -154,16 +154,8 @@ void array_interpolate_two_arrays_one_column(
     double x,
     double* result);
 
-void array_interpolate_parabola(double x1,
-                                double x2,
-                                double x3,
-                                double x,
-                                double y1,
-                                double y2,
-                                double y3,
-                                double* y,
-                                double* dy,
-                                double* ddy);
+double array_interpolate_parabola(
+    double x1, double x2, double x3, double x, double y1, double y2, double y3);
 
 void array_smooth(double* array,
                   int n_columns,
@@ -173,9 +165,11 @@ void array_smooth(double* array,
 
 void array_trapezoidal_mweights(const double* x, int n, double* w_trapz);
 
-void array_trapezoidal_integral(const double* integrand, int n, const double* w_trapz, double* I);
+double array_trapezoidal_integral(const double* integrand, int n, const double* w_trapz);
 
-void array_weighted_convolution(
-    const double* integrand1, const double* integrand2, int n, const double* weights, double* I);
+double array_weighted_convolution(const double* integrand1,
+                                  const double* integrand2,
+                                  int n,
+                                  const double* weights);
 
 #endif

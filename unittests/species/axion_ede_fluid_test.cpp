@@ -13,20 +13,15 @@
 #include "nonlinear_module.h"
 #include "parser.h"
 #include "species_build_context.h"
+#include "test_util.h"
 
 // Log-spaced trapezoid quadrature of 3(1+w)/a on [a, 1] for the reference integral.
 static double QuadIntegral(const AxionEDEFluid& fld, double a) {
   const int N     = 200000;  // log-spaced, plenty for 1e-14 -> 1
   const double la = std::log(a);
   const double h  = -la / N;
-  auto f          = [&](double lna) {
-    double w;
-    double dw;
-    double integ;
-    fld.ComputeWFld(std::exp(lna), &w, &dw, &integ);
-    return 3. * (1. + w);
-  };
-  double s = 0.5 * (f(la) + f(0.));
+  auto f          = [&](double lna) { return 3. * (1. + fld.ComputeWFld(std::exp(lna)).w); };
+  double s        = 0.5 * (f(la) + f(0.));
   for (int i = 1; i < N; ++i) {
     s += f(la + i * h);
   }
@@ -76,40 +71,26 @@ int main() {
   AxionEDEFluid fld(pba, /*omega0_fld=*/1e-6, a_c, n, nu, w_i, w_f, /*theta_i=*/2.8);
 
   // ── w(a): sigmoid limits and midpoint.
-  double w;
-  double dw;
-  double integ;
-  fld.ComputeWFld(1e-8, &w, &dw, &integ);
-  assert(std::fabs(w - w_i) < 1e-10);
-  fld.ComputeWFld(1.0, &w, &dw, &integ);
-  assert(std::fabs(w - w_f) < 1e-3);  // a >> a_c
-  fld.ComputeWFld(a_c, &w, &dw, &integ);
-  assert(std::fabs(w - 0.5 * (w_i + w_f)) < 1e-12);  // x = 1 at a = a_c
+  assert(std::fabs(fld.ComputeWFld(1e-8).w - w_i) < 1e-10);
+  assert(std::fabs(fld.ComputeWFld(1.0).w - w_f) < 1e-3);                 // a >> a_c
+  assert(std::fabs(fld.ComputeWFld(a_c).w - 0.5 * (w_i + w_f)) < 1e-12);  // x = 1 at a = a_c
 
-  // ── a = 0 exactly must not NaN (BackgroundModule::background_checks calls it).
-  fld.ComputeWFld(0., &w, &dw, &integ);
-  assert(w == w_i);
-  assert(dw == 0.);
-  assert(std::isfinite(integ) || integ == 0.);
+  // ── a = 0 exactly must not NaN (BackgroundModule::background_init calls it).
+  assert(fld.ComputeWFld(0.).w == w_i);
+  assert(fld.ComputeWFld(0.).dw_over_da == 0.);
+  assert(std::isfinite(fld.ComputeWFld(0.).integral));
 
   // ── dw/da vs central finite difference over the transition.
   for (double a : {a_c / 10., a_c / 2., a_c, 2. * a_c, 10. * a_c}) {
-    const double h = a * 1e-6;
-    double wp;
-    double wm;
-    double d_;
-    fld.ComputeWFld(a + h, &wp, &d_, &integ);
-    fld.ComputeWFld(a - h, &wm, &d_, &integ);
-    const double fd = (wp - wm) / (2. * h);
-    fld.ComputeWFld(a, &w, &dw, &integ);
-    assert(std::fabs(dw - fd) < 1e-4 * std::fabs(fd) + 1e-12);
+    const double h  = a * 1e-6;
+    const double fd = (fld.ComputeWFld(a + h).w - fld.ComputeWFld(a - h).w) / (2. * h);
+    assert(std::fabs(fld.ComputeWFld(a).dw_over_da - fd) < 1e-4 * std::fabs(fd) + 1e-12);
   }
 
   // ── Closed-form integral vs quadrature at several epochs.
   for (double a : {1e-10, 1e-5, a_c, 1e-2, 0.5}) {
-    fld.ComputeWFld(a, &w, &dw, &integ);
     const double q = QuadIntegral(fld, a);
-    assert(std::fabs(integ - q) < 1e-4 * std::fabs(q) + 1e-8);
+    assert(std::fabs(fld.ComputeWFld(a).integral - q) < 1e-4 * std::fabs(q) + 1e-8);
   }
 
   // ── Omega0 <-> Omega_ac round trip.
@@ -118,8 +99,7 @@ int main() {
   assert(std::fabs(AxionEDEFluid::OmegaAcFromOmegaZero(om0, a_c, nu, w_i, w_f) - om_ac) <
          1e-12 * om_ac);
   // And it matches direct density evolution: rho(a_c)/rho(1) = exp(integral(a_c)).
-  fld.ComputeWFld(a_c, &w, &dw, &integ);
-  assert(std::fabs(om0 * std::exp(integ) - om_ac) < 1e-10 * om_ac);
+  assert(std::fabs(om0 * std::exp(fld.ComputeWFld(a_c).integral) - om_ac) < 1e-10 * om_ac);
 
   // ── cs2 limits: k -> infinity gives 1; k -> 0 gives w_f = (n-1)/(n+1);
   //    monotonic in k^2. (omega_axion_ must be set: use the test hook.)
@@ -139,14 +119,14 @@ int main() {
   //    before a_c/6000, k >~ 3/Mpc at log10 a_c = -3.55). r = 3(w_f - w_i)/nu = 4.5.
   {
     const double a_early = a_c * 1e-5;
-    fld.ComputeWFld(a_early, &w, &dw, &integ);
-    assert(w == -1.);  // the cancellation the overrides avoid
-    const double one_plus_w = fld.OnePlusW(a_early, w);
+    const auto early     = fld.ComputeWFld(a_early);
+    assert(early.w == -1.);  // the cancellation the overrides avoid
+    const double one_plus_w = fld.OnePlusW(a_early, early.w);
     assert(one_plus_w > 0.);
     assert(std::fabs(one_plus_w / (1.5 * std::pow(a_early / a_c, 4.5)) - 1.) < 1e-12);
-    assert(std::fabs(fld.Ca2(a_early, 1., w, dw) - (w_i - 4.5 / 3.)) < 1e-12);
+    assert(std::fabs(fld.Ca2(a_early, 1., early.w, early.dw_over_da) - (w_i - 4.5 / 3.)) < 1e-12);
     for (double a : {a_c, 10. * a_c, 0.1 * a_c}) {  // where 1 + w is resolved, as the base form
-      fld.ComputeWFld(a, &w, &dw, &integ);
+      const auto [w, dw, integral] = fld.ComputeWFld(a);
       assert(std::fabs(fld.OnePlusW(a, w) / fld.FluidSpecies::OnePlusW(a, w) - 1.) < 1e-12);
       const double aH = 0.37;  // c_a^2 does not depend on it
       assert(std::fabs(fld.Ca2(a, aH, w, dw) - fld.FluidSpecies::Ca2(a, aH, w, dw)) < 1e-10);
@@ -222,27 +202,13 @@ int main() {
 
   // Rejections.
   auto expect_create_throw = [&](FileContent fc) {
-    bool threw = false;
-    try {
-      run_create(fc);
-    }
-    catch (const std::invalid_argument&) {
-      threw = true;
-    }
-    assert(threw);
+    assert(Throws<std::invalid_argument>([&]() { run_create(fc); }));
   };
   // Structural checks abort (invalid_argument); checks on a parsed numeric value's
   // range are computation rejections (runtime_error) so a sampler can reject the
   // point and keep the chain alive.
   auto expect_create_throw_computation = [&](FileContent fc) {
-    bool threw = false;
-    try {
-      run_create(fc);
-    }
-    catch (const std::runtime_error&) {
-      threw = true;
-    }
-    assert(threw);
+    assert(Throws<std::runtime_error>([&]() { run_create(fc); }));
   };
   {  // both n and w_fld_f
     FileContent fc = make_base_fc();
@@ -299,14 +265,7 @@ int main() {
     ctx.pfc                     = &fc;
     ctx.pba                     = &pba;
     ctx.omega0_closure_override = 0.7;
-    bool threw                  = false;
-    try {
-      FluidSpecies::CreateAll(ctx);
-    }
-    catch (const std::invalid_argument&) {
-      threw = true;
-    }
-    assert(threw);
+    assert(Throws<std::invalid_argument>([&]() { FluidSpecies::CreateAll(ctx); }));
   }
   {  // nu_fld must be > 0
     FileContent fc = make_base_fc();

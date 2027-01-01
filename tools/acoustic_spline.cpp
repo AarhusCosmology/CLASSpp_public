@@ -138,22 +138,15 @@ AcousticSpline::AcousticSpline(const double* l, int n, const double* cl, int str
   }
   /* End conditions: g = m + w^2 u collinear over the first and over the last three nodes (exact
      for every function of the space), each eliminated into its neighbouring row. */
-  auto collinear = [&](int i0, int i1, int i2, double& c0, double& c1, double& c2, double& rhs) {
-    c0  = l_[i2] - l_[i1];
-    c1  = -(l_[i2] - l_[i0]);
-    c2  = l_[i1] - l_[i0];
-    rhs = -w2 * (c0 * u_[i0] + c1 * u_[i1] + c2 * u_[i2]);
+  auto collinear = [&](int i0, int i1, int i2) {
+    const double c0  = l_[i2] - l_[i1];
+    const double c1  = -(l_[i2] - l_[i0]);
+    const double c2  = l_[i1] - l_[i0];
+    const double rhs = -w2 * (c0 * u_[i0] + c1 * u_[i1] + c2 * u_[i2]);
+    return std::array{c0, c1, c2, rhs};
   };
-  double c0 = 0.;
-  double c1 = 0.;
-  double c2 = 0.;
-  double r0 = 0.;
-  double d0 = 0.;
-  double d1 = 0.;
-  double d2 = 0.;
-  double rn = 0.;
-  collinear(0, 1, 2, c0, c1, c2, r0);
-  collinear(n - 1, n - 2, n - 3, d0, d1, d2, rn);
+  const auto [c0, c1, c2, r0] = collinear(0, 1, 2);
+  const auto [d0, d1, d2, rn] = collinear(n - 1, n - 2, n - 3);
 
   /* tridiagonal system for m_1 .. m_n-2: sub, diag, super, rhs */
   const int nn = n - 2;

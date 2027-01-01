@@ -7,53 +7,61 @@
 
 namespace {
 
+struct AuxiliaryFunctions {
+  double f;
+  double g;
+};
+
 /** The auxiliary functions of Si and Ci for |x| > 4: Ci = f sin(x) - g cos(x),
  *  Si = pi/2 - f cos(x) - g sin(x). */
-void auxiliary_functions(double x, double* f, double* g) {
+AuxiliaryFunctions auxiliary_functions(double x) {
   const double y = 1. / (x * x);
 
-  *f = (1.e0 +
-        y * (7.44437068161936700618e2 +
-             y * (1.96396372895146869801e5 +
-                  y * (2.37750310125431834034e7 +
-                       y * (1.43073403821274636888e9 +
-                            y * (4.33736238870432522765e10 +
-                                 y * (6.40533830574022022911e11 +
-                                      y * (4.20968180571076940208e12 +
-                                           y * (1.00795182980368574617e13 +
-                                                y * (4.94816688199951963482e12 +
-                                                     y * (-4.94701168645415959931e11))))))))))) /
-       (x * (1. + y * (7.46437068161927678031e2 +
-                       y * (1.97865247031583951450e5 +
-                            y * (2.41535670165126845144e7 +
-                                 y * (1.47478952192985464958e9 +
-                                      y * (4.58595115847765779830e10 +
-                                           y * (7.08501308149515401563e11 +
-                                                y * (5.06084464593475076774e12 +
-                                                     y * (1.43468549171581016479e13 +
-                                                          y * 1.11535493509914254097e13))))))))));
+  const double f =
+      (1.e0 +
+       y * (7.44437068161936700618e2 +
+            y * (1.96396372895146869801e5 +
+                 y * (2.37750310125431834034e7 +
+                      y * (1.43073403821274636888e9 +
+                           y * (4.33736238870432522765e10 +
+                                y * (6.40533830574022022911e11 +
+                                     y * (4.20968180571076940208e12 +
+                                          y * (1.00795182980368574617e13 +
+                                               y * (4.94816688199951963482e12 +
+                                                    y * (-4.94701168645415959931e11))))))))))) /
+      (x * (1. + y * (7.46437068161927678031e2 +
+                      y * (1.97865247031583951450e5 +
+                           y * (2.41535670165126845144e7 +
+                                y * (1.47478952192985464958e9 +
+                                     y * (4.58595115847765779830e10 +
+                                          y * (7.08501308149515401563e11 +
+                                               y * (5.06084464593475076774e12 +
+                                                    y * (1.43468549171581016479e13 +
+                                                         y * 1.11535493509914254097e13))))))))));
 
-  *g = y *
-       (1.e0 +
-        y * (8.1359520115168615e2 +
-             y * (2.35239181626478200e5 +
-                  y * (3.12557570795778731e7 +
-                       y * (2.06297595146763354e9 +
-                            y * (6.83052205423625007e10 +
-                                 y * (1.09049528450362786e12 +
-                                      y * (7.57664583257834349e12 +
-                                           y * (1.81004487464664575e13 +
-                                                y * (6.43291613143049485e12 +
-                                                     y * (-1.36517137670871689e12))))))))))) /
-       (1. + y * (8.19595201151451564e2 +
-                  y * (2.40036752835578777e5 +
-                       y * (3.26026661647090822e7 +
-                            y * (2.23355543278099360e9 +
-                                 y * (7.87465017341829930e10 +
-                                      y * (1.39866710696414565e12 +
-                                           y * (1.17164723371736605e13 +
-                                                y * (4.01839087307656620e13 +
-                                                     y * 3.99653257887490811e13)))))))));
+  const double g =
+      y *
+      (1.e0 + y * (8.1359520115168615e2 +
+                   y * (2.35239181626478200e5 +
+                        y * (3.12557570795778731e7 +
+                             y * (2.06297595146763354e9 +
+                                  y * (6.83052205423625007e10 +
+                                       y * (1.09049528450362786e12 +
+                                            y * (7.57664583257834349e12 +
+                                                 y * (1.81004487464664575e13 +
+                                                      y * (6.43291613143049485e12 +
+                                                           y * (-1.36517137670871689e12))))))))))) /
+      (1. + y * (8.19595201151451564e2 +
+                 y * (2.40036752835578777e5 +
+                      y * (3.26026661647090822e7 +
+                           y * (2.23355543278099360e9 +
+                                y * (7.87465017341829930e10 +
+                                     y * (1.39866710696414565e12 +
+                                          y * (1.17164723371736605e13 +
+                                               y * (4.01839087307656620e13 +
+                                                    y * 3.99653257887490811e13)))))))));
+
+  return {f, g};
 }
 
 /** Ci(x) - ln x - Euler's constant for |x| <= 4, x2 = x^2 */
@@ -96,47 +104,34 @@ constexpr double euler_gamma = 0.577215664901532861e0;
 }  // namespace
 
 /** this is the Cosine Integral function Ci(x) */
-void cosine_integral(double x, double* Ci) {
+double cosine_integral(double x) {
   if (fabs(x) <= 4.) {
-    *Ci = euler_gamma + log(x) + small_cosine_integral(x * x);
+    return euler_gamma + log(x) + small_cosine_integral(x * x);
   }
-  else {
-    double f;
-    double g;
-    auxiliary_functions(x, &f, &g);
-    *Ci = f * sin(x) - g * cos(x);
-  }
+  const auto [f, g] = auxiliary_functions(x);
+  return f * sin(x) - g * cos(x);
 }
 
 /** this is the Sine Integral function Si(x) */
-void sine_integral(double x, double* Si) {
+double sine_integral(double x) {
   if (fabs(x) <= 4.) {
-    *Si = x * small_sine_integral(x * x);
+    return x * small_sine_integral(x * x);
   }
-  else {
-    double f;
-    double g;
-    auxiliary_functions(x, &f, &g);
-    *Si = _PI_ / 2. - f * cos(x) - g * sin(x);
-  }
+  const auto [f, g] = auxiliary_functions(x);
+  return _PI_ / 2. - f * cos(x) - g * sin(x);
 }
 
 double nfw_window_integral(double x, double ln_x, double c, double ln_1_plus_c) {
   const double y     = x * (1. + c);
   const double sin_d = sin(x * c);
   const double cos_d = cos(x * c);
-  double f;
-  double g;
 
   /* with y = x + d, the parts of Ci and Si beyond 4 that oscillate combine:
        cos(x) Ci(y) + sin(x) Si(y) = pi/2 sin(x) + f(y) sin(d) - g(y) cos(d),
      and with d = 0 for the terms at x, where pi/2 sin(x) then cancels */
   if (x > 4.) {
-    double f_x;
-    double g_x;
-    auxiliary_functions(x, &f_x, &g_x);
-    auxiliary_functions(y, &f, &g);
-    return (f - 1. / y) * sin_d - g * cos_d + g_x;
+    const auto [f, g] = auxiliary_functions(y);
+    return (f - 1. / y) * sin_d - g * cos_d + auxiliary_functions(x).g;
   }
 
   const double sin_x = sin(x);
@@ -144,7 +139,7 @@ double nfw_window_integral(double x, double ln_x, double c, double ln_1_plus_c) 
   const double Si_x  = x * small_sine_integral(x * x);
   const double Ci_x  = small_cosine_integral(x * x); /* the constant and ln x are added below */
   if (y > 4.) {
-    auxiliary_functions(y, &f, &g);
+    const auto [f, g] = auxiliary_functions(y);
     return (f - 1. / y) * sin_d - g * cos_d + (_PI_ / 2. - Si_x) * sin_x -
            (euler_gamma + ln_x + Ci_x) * cos_x;
   }

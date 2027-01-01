@@ -89,7 +89,7 @@ class Type3Species : public CompositeSpecies {
                                    const precision* ppr,
                                    int& index_pt,
                                    const perturb_workspace* ppw,
-                                   int gauge) override;
+                                   possible_gauges gauge) override;
 
  protected:
   void AddCouplingDerivs(double tau,

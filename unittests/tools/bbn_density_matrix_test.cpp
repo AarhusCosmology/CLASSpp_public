@@ -25,6 +25,7 @@
 
 #include "bbn_nuclides.h"
 #include "bbn_solver.h"
+#include "test_util.h"
 
 namespace {
 
@@ -250,14 +251,7 @@ void test_neutrino_masses() {
                 ordering == NeutrinoOrdering::normal ? "normal" : "inverted",
                 minimum);
   }
-  bool refused = false;
-  try {
-    NeutrinoMasses(-0.01, 7.5e-5, 2.5e-3);
-  }
-  catch (const std::exception&) {
-    refused = true;
-  }
-  assert(refused);
+  assert(Throws([&]() { NeutrinoMasses(-0.01, 7.5e-5, 2.5e-3); }));
 }
 
 /** The analytic Jacobian against central differences, at states reached in a standard and a

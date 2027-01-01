@@ -28,7 +28,7 @@ void CDMSpecies::AddBackgroundOutput(OutputTable& row, const double* pvecback) c
 /* theta_cdm is a variable in Newtonian gauge, and in synchronous gauge when a composite couples it;
    otherwise it is zero there by the choice of gauge. */
 void CDMSpecies::RegisterTransferSourceIndices(int& index_tp, const SourceRequestContext& ctx) {
-  const bool has_theta = coupled_ || ctx.gauge == static_cast<int>(possible_gauges::newtonian);
+  const bool has_theta = coupled_ || ctx.gauge == possible_gauges::newtonian;
   class_define_index(index_tp_delta_, ctx.wants_density, index_tp, 1);
   class_define_index(index_tp_theta_, ctx.wants_velocity && has_theta, index_tp, 1);
 }
@@ -38,9 +38,9 @@ void CDMSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
                                              const precision* /*ppr*/,
                                              int& index_pt,
                                              const perturb_workspace* /*ppw*/,
-                                             int gauge) {
+                                             possible_gauges gauge) {
   auto& layout         = static_cast<PerturbLayout&>(base);
-  const bool has_theta = coupled_ || gauge == static_cast<int>(possible_gauges::newtonian);
+  const bool has_theta = coupled_ || gauge == possible_gauges::newtonian;
   class_define_index(layout.idx_delta, true, index_pt, 1);
   class_define_index(layout.idx_theta, has_theta, index_pt, 1);
 }
@@ -139,7 +139,7 @@ std::vector<Named> CDMSpecies::CreateAll(const SpeciesBuildContext& ctx) {
   }
   // When the Type-3 (scf_veta) coupling is active, the Type3 composite owns the
   // (coupled) CDM child; the standalone factory must not also build one.
-  if (auto veta = ctx.pfc->get<double>("scf_veta"); veta.has_value() && *veta != 0.) {
+  if (ctx.pfc->get_or("scf_veta", 0.) != 0.) {
     return result;  // the Type3 composite owns the CDM
   }
   result.push_back({"CDM", std::make_unique<CDMSpecies>(*ctx.pba, omega0)});

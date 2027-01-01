@@ -81,67 +81,50 @@ IonisationDerivatives RecfastModel::Derivatives(const RecombinationState& state,
   Rup_He     *= rescale_Rup;
   Rup_trip   *= rescale_Rup;
 
-  int Heflag = 0;
-  if (helium_corrections && (x_He >= 5.e-9)) {
-    Heflag = ppr_->recfast_Heswitch;
-  }
+  const int Heflag = (helium_corrections && (x_He >= 5.e-9)) ? ppr_->recfast_Heswitch : 0;
 
   double CfHe_t = 0.;
+  double K_He   = preco_->CK_He / Hz;
+  if (Heflag != 0) {
+    const double tauHe_s = _A2P_s_ * preco_->CK_He * 3. * n_He * (1. - x_He) / Hz;
+    const double pHe_s   = (1. - exp(-tauHe_s)) / tauHe_s;
+    K_He                 = 1. / (_A2P_s_ * pHe_s * 3. * n_He * (1. - x_He));
 
-  double K_He = 0.;
-  if (Heflag == 0) {
-    K_He = preco_->CK_He / Hz;
-  }
-  else {
-    double tauHe_s = _A2P_s_ * preco_->CK_He * 3. * n_He * (1. - x_He) / Hz;
-    double pHe_s   = (1. - exp(-tauHe_s)) / tauHe_s;
-    K_He           = 1. / (_A2P_s_ * pHe_s * 3. * n_He * (1. - x_He));
-
-    double Doppler = 0.;
-    double pb      = 0.;
-    double qb      = 0.;
-    double AHcon   = 0.;
+    /* gamma of the 2^1P (s) or 2^3P (t) line, from its rate A, cross section sigma and inverse
+       wavelength L: how much its photons are absorbed by neutral hydrogen */
+    auto gamma_2P = [&](double A, double sigma, double L) {
+      const double Doppler = _c_ * L * sqrt(2. * _k_B_ * Tmat / (_m_H_ * _not4_ * _c_ * _c_));
+      return 3. * A * preco_->fHe * (1. - x_He) * _c_ * _c_ /
+             (sqrt(_PI_) * sigma * 8. * _PI_ * Doppler * (1. - x_H)) / pow(_c_ * L, 2);
+    };
 
     /*    if (((Heflag == 2) || (Heflag >= 5)) && (x_H < 0.99999)) { */
     if (((Heflag == 2) || (Heflag >= 5)) &&
         (x_H < 0.9999999)) { /* threshold changed by Antony Lewis in 2008 to get smoother Helium */
 
-      Doppler          = 2. * _k_B_ * Tmat / (_m_H_ * _not4_ * _c_ * _c_);
-      Doppler          = _c_ * _L_He_2p_ * sqrt(Doppler);
-      double gamma_2Ps = 3. * _A2P_s_ * preco_->fHe * (1. - x_He) * _c_ * _c_ /
-                         (sqrt(_PI_) * _sigma_He_2Ps_ * 8. * _PI_ * Doppler * (1. - x_H)) /
-                         pow(_c_ * _L_He_2p_, 2);
-      pb               = 0.36;
-      qb               = ppr_->recfast_fudge_He;
-      AHcon            = _A2P_s_ / (1. + pb * pow(gamma_2Ps, qb));
-      K_He             = 1. / ((_A2P_s_ * pHe_s + AHcon) * 3. * n_He * (1. - x_He));
+      const double gamma_2Ps = gamma_2P(_A2P_s_, _sigma_He_2Ps_, _L_He_2p_);
+      const double AHcon     = _A2P_s_ / (1. + 0.36 * pow(gamma_2Ps, ppr_->recfast_fudge_He));
+      K_He                   = 1. / ((_A2P_s_ * pHe_s + AHcon) * 3. * n_He * (1. - x_He));
     }
 
     if (Heflag >= 3) {
-      double tauHe_t = _A2P_t_ * n_He * (1. - x_He) * 3. / (8. * _PI_ * Hz * pow(_L_He_2Pt_, 3));
-      double pHe_t   = (1. - exp(-tauHe_t)) / tauHe_t;
-      double CL_PSt  = _h_P_ * _c_ * (_L_He_2Pt_ - _L_He_2St_) / _k_B_;
+      const double tauHe_t = _A2P_t_ * n_He * (1. - x_He) * 3. /
+                             (8. * _PI_ * Hz * pow(_L_He_2Pt_, 3));
+      const double pHe_t   = (1. - exp(-tauHe_t)) / tauHe_t;
+      const double CL_PSt  = _h_P_ * _c_ * (_L_He_2Pt_ - _L_He_2St_) / _k_B_;
+      double AHcon         = 0.;
+      if ((Heflag != 3) && (Heflag != 5) && (x_H < 0.99999)) {
+        const double gamma_2Pt = gamma_2P(_A2P_t_, _sigma_He_2Pt_, _L_He_2Pt_);
+        AHcon                  = _A2P_t_ / (1. + 0.66 * pow(gamma_2Pt, 0.9)) / 3.;
+      }
       /* CfHe_t = C / (Rup_trip + C) with C = A exp(-CL_PSt / Tmat), divided by that exponential:
          both underflow below 18 K, where helium still recombines in a thin enough gas (a zone of
          baryon clumping at omega_b < 0.01), and 0 / 0 is a NaN. The exponent is negative,
          since T_up <= Tmat and the ionization energy is the larger one. */
       const double Rup_trip_over_exp = Rup_trip_prefactor * rescale_Rup *
                                        exp(CL_PSt / Tmat - T_ion_trip / T_up);
-      if ((Heflag == 3) || (Heflag == 5) || (x_H >= 0.99999)) {
-        CfHe_t = _A2P_t_ * pHe_t;
-      }
-      else {
-        Doppler          = 2. * _k_B_ * Tmat / (_m_H_ * _not4_ * _c_ * _c_);
-        Doppler          = _c_ * _L_He_2Pt_ * sqrt(Doppler);
-        double gamma_2Pt = 3. * _A2P_t_ * preco_->fHe * (1. - x_He) * _c_ * _c_ /
-                           (sqrt(_PI_) * _sigma_He_2Pt_ * 8. * _PI_ * Doppler * (1. - x_H)) /
-                           pow(_c_ * _L_He_2Pt_, 2);
-        pb               = 0.66;
-        qb               = 0.9;
-        AHcon            = _A2P_t_ / (1. + pb * pow(gamma_2Pt, qb)) / 3.;
-        CfHe_t           = _A2P_t_ * pHe_t + AHcon;
-      }
-      CfHe_t = CfHe_t / (Rup_trip_over_exp + CfHe_t);
+      CfHe_t                         = _A2P_t_ * pHe_t + AHcon;
+      CfHe_t                         = CfHe_t / (Rup_trip_over_exp + CfHe_t);
     }
   }
 
@@ -156,19 +139,13 @@ IonisationDerivatives RecfastModel::Derivatives(const RecombinationState& state,
   /* hydrogen */
   /************/
 
-  if (hydrogen_frozen) {
-    result.dx_H_dz = 0.;
-  }
-  else {
+  if (!hydrogen_frozen) {
     /* Peebles' coefficient (approximated as one when the Hydrogen
        ionization fraction is very close to one) */
-    double C = 0.;
+    double C = 1.;
     if (x_H < ppr_->recfast_x_H0_trigger2) {
       C = (1. + K * Lambda_H * n * (1. - x_H)) /
           (1. / preco_->fu + K * Lambda_H * n * (1. - x_H) / preco_->fu + K * Rup * n * (1. - x_H));
-    }
-    else {
-      C = 1.;
     }
 
     /* For DM annihilation: fractions of the injected energy going into hydrogen
@@ -176,9 +153,6 @@ IonisationDerivatives RecfastModel::Derivatives(const RecombinationState& state,
        the excitation channel the way RECFAST's three-level atom sees it. */
 
     /* evolution of hydrogen ionisation fraction: */
-
-    // JL: test for debugginf reio_inter
-    //fprintf(stdout,"%e  %e  %e  %e\n",z,Tmat,K*_Lambda_*n,K*Rup*n);
 
     result.dx_H_dz = (x * x_H * n * Rdown - Rup * (1. - x_H) * exp(-preco_->CL / Tmat)) * C /
                          (Hz * (1. + z)) /* Peeble's equation with fudged factors */
@@ -192,15 +166,10 @@ IonisationDerivatives RecfastModel::Derivatives(const RecombinationState& state,
   /* helium   */
   /************/
 
-  if (x_He < 1.e-15) {
-    result.dx_He_dz = 0.;
-  }
-  else {
-    double He_Boltz = exp(std::min(680., preco_->Bfact / Tmat));
+  if (x_He >= 1.e-15) {
+    const double He_Boltz = exp(std::min(680., preco_->Bfact / Tmat));
 
     /* equations modified to take into account energy injection from dark matter */
-    //C_He=(1. + K_He*_Lambda_He_*n_He*(1.-x_He)*He_Boltz)/(1. + K_He*(_Lambda_He_+Rup_He)*n_He*(1.-x_He)*He_Boltz);
-
     result.dx_He_dz =
         ((x * x_He * n * Rdown_He - Rup_He * (1. - x_He) * exp(-preco_->CL_He / Tmat)) *
          (1. + K_He * Lambda_He * n_He * (1. - x_He) * He_Boltz)) /
@@ -213,10 +182,10 @@ IonisationDerivatives RecfastModel::Derivatives(const RecombinationState& state,
     /* this correction is not self-consistent when there is energy injection  from dark matter, and leads to nan's  at small redshift (unimportant when reionization takes over before that redshift) */
 
     if (Heflag >= 3) {
-      result.dx_He_dz = result.dx_He_dz + (x * x_He * n * Rdown_trip -
-                                           (1. - x_He) * 3. * Rup_trip *
-                                               exp(-_h_P_ * _c_ * _L_He_2St_ / (_k_B_ * Tmat))) *
-                                              CfHe_t / (Hz * (1. + z));
+      result.dx_He_dz += (x * x_He * n * Rdown_trip -
+                          (1. - x_He) * 3. * Rup_trip *
+                              exp(-_h_P_ * _c_ * _L_He_2St_ / (_k_B_ * Tmat))) *
+                         CfHe_t / (Hz * (1. + z));
     }
 
     /* end of new recfast 1.4 piece */

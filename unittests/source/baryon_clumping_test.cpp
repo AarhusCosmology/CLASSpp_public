@@ -6,6 +6,7 @@
 #include <cmath>
 #include <stdexcept>
 
+#include "test_util.h"
 #include "thermodynamics_module.h"
 
 int main() {
@@ -34,13 +35,6 @@ int main() {
   assert(std::fabs(homogeneous[2].Delta - 1.) < 1e-12);
 
   // A zone 1 denser than the mean cannot carry a variance with zone 2 at the mean.
-  bool refused = false;
-  try {
-    BaryonClumpingZones(0.5, 1. / 3., 1.5, 1.);
-  }
-  catch (const std::runtime_error&) {
-    refused = true;
-  }
-  assert(refused);
+  assert(Throws<std::runtime_error>([&]() { BaryonClumpingZones(0.5, 1. / 3., 1.5, 1.); }));
   return 0;
 }

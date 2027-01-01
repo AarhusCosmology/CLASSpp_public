@@ -18,6 +18,7 @@
 #include "background_module.h"
 #include "cosmology.h"
 #include "errors.h"
+#include "test_util.h"
 #include "thermodynamics_module.h"
 
 namespace {
@@ -43,14 +44,10 @@ FileContent With(const FileContent& base, const std::function<void(FileContent&)
 }
 
 bool Refused(FileContent fc) {
-  try {
+  return Throws([&]() {
     Cosmology cosmology{fc};
     cosmology.GetThermodynamicsModule();
-  }
-  catch (const std::exception&) {
-    return true;
-  }
-  return false;
+  });
 }
 
 /* What a run threw, if anything: its message, and whether it is a computation error (classy's

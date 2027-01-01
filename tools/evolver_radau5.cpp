@@ -347,7 +347,7 @@ void evolver_radau5(EvolverDerivs derivs,
         if (iteration > 1 && estimate > 1.0) {
           /* Converging, but too slowly to make it in the iterations left: retry with the
              step it would converge at. */
-          const double correction = std::max(1.0e-4, std::min(20.0, estimate));
+          const double correction = std::min(20.0, estimate);
           absh_new = absh * 0.8 *
                      std::pow(correction, -1.0 / (4.0 + kNewtonMaxIterations - iteration - 1));
           break;
@@ -413,8 +413,7 @@ void evolver_radau5(EvolverDerivs derivs,
       const double safety = 0.9 * (2.0 * kNewtonMaxIterations + 1.0) /
                             (2.0 * kNewtonMaxIterations + iterations_used);
       absh_new            = safety * absh * std::pow(rtol / std::max(norm_err, 1.0e-300), 0.25);
-      absh_new            = std::min(absh_new, 5.0 * absh);
-      absh_new            = std::max(absh_new, 0.1 * absh);
+      absh_new            = std::clamp(absh_new, 0.1 * absh, 5.0 * absh);
       have_y_new          = true;
     }
 

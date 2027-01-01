@@ -87,7 +87,7 @@ void Type3Species::RegisterPerturbationIndices(BaseSpecies::PerturbLayout& base,
                                                const precision* ppr,
                                                int& index_pt,
                                                const perturb_workspace* ppw,
-                                               int gauge) {
+                                               possible_gauges gauge) {
   CompositeSpecies::RegisterPerturbationIndices(base, pv, ppr, index_pt, ppw, gauge);
   auto& my = static_cast<CompositeSpecies::PerturbLayout&>(base);
   static_cast<ScalarFieldSpecies::PerturbLayout&>(*my.child_layouts[kScf]).idx_theta_coupled =
@@ -98,20 +98,17 @@ std::vector<Named> Type3Species::CreateAll(const SpeciesBuildContext& ctx) {
   std::vector<Named> result;
 
   // Coupling active iff scf_veta is present and nonzero.
-  auto veta_opt = ctx.pfc->get<double>("scf_veta");
-  if (!veta_opt.has_value() || *veta_opt == 0.) {
+  const double beta = ctx.pfc->get_or("scf_veta", 0.);
+  if (beta == 0.) {
     return result;
   }
-  const double beta = *veta_opt;
 
   class_test(beta >= 0.5,
              "scf_veta (beta) must be < 1/2: beta >= 1/2 has a ghost / strong-coupling "
              "pathology.");
 
   // CDM Omega from the resolved coupled-species budget (same source CDMSpecies uses).
-  const double omega0_cdm = (ctx.omega_budget && ctx.omega_budget->cdm.has_value())
-                                ? *ctx.omega_budget->cdm
-                                : 0.;
+  const double omega0_cdm = ctx.omega_budget ? ctx.omega_budget->cdm.value_or(0.) : 0.;
 
   // Build the scalar-field child via the shared scalar-field input path, then
   // hand its single instance to the composite. ScalarFieldSpecies::CreateAllForComposite

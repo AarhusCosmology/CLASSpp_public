@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "all_species.h"
@@ -111,9 +112,9 @@ UlaOtherExpansion::UlaOtherExpansion(const std::function<double(double a)>& H2_o
                              _SPLINE_EST_DERIV_);
 }
 
-void UlaOtherExpansion::At(double ln_a, double& H2, double& dH2_dlna) const {
+UlaExpansion UlaOtherExpansion::At(double ln_a) const {
   const std::size_t n = ln_H2_.size();
-  double t            = (ln_a - ln_a_min_) / step_;
+  const double t      = (ln_a - ln_a_min_) / step_;
   auto i = static_cast<std::size_t>(std::clamp(std::floor(t), 0., static_cast<double>(n - 2)));
   const double B  = t - static_cast<double>(i);
   const double A  = 1. - B;
@@ -123,62 +124,52 @@ void UlaOtherExpansion::At(double ln_a, double& H2, double& dH2_dlna) const {
   const double dy = (ln_H2_[i + 1] - ln_H2_[i]) / step_ +
                     step_ / 6. *
                         (-(3. * A * A - 1.) * dd_ln_H2_[i] + (3. * B * B - 1.) * dd_ln_H2_[i + 1]);
-  H2              = std::exp(y);
-  dH2_dlna        = H2 * dy;
+  const double H2 = std::exp(y);
+  return {H2, H2 * dy};
 }
 
 // ── The private solve ─────────────────────────────────────────────────────────
 
-void UlaSolution::FieldAt(double ln_a, double& phi, double& u) const {
+UlaField UlaSolution::FieldAt(double ln_a) const {
   if (ln_a <= kg_ln_a.front()) {
     /* Frozen, on the radiation-era attractor u = -m^2 phi/(5H), which grows as a^2. */
-    phi = kg_phi.front();
-    u   = kg_u.front() * std::exp(2. * (ln_a - kg_ln_a.front()));
-    return;
+    return {kg_phi.front(), kg_u.front() * std::exp(2. * (ln_a - kg_ln_a.front()))};
   }
   const std::size_t i = Bracket(kg_ln_a, ln_a);
   const double x0     = kg_ln_a[i - 1];
   const double x1     = kg_ln_a[i];
   const double x      = std::min(ln_a, x1);
-  phi                 = Hermite(x0, x1, kg_phi[i - 1], kg_phi[i], kg_dphi[i - 1], kg_dphi[i], x);
-  u                   = Hermite(x0, x1, kg_u[i - 1], kg_u[i], kg_du[i - 1], kg_du[i], x);
+  return {Hermite(x0, x1, kg_phi[i - 1], kg_phi[i], kg_dphi[i - 1], kg_dphi[i], x),
+          Hermite(x0, x1, kg_u[i - 1], kg_u[i], kg_du[i - 1], kg_du[i], x)};
 }
 
-void UlaSolution::FluidAt(double ln_a, double& ln_rho, double& w, double& dw) const {
+UlaFluid UlaSolution::FluidAt(double ln_a) const {
   if (ln_a >= fl_ln_a.back()) {
     /* Past the table: constant w. */
-    w      = fl_w.back();
-    dw     = 0.;
-    ln_rho = fl_ln_rho.back() - 3. * (1. + w) * (ln_a - fl_ln_a.back());
-    return;
+    const double w = fl_w.back();
+    return {fl_ln_rho.back() - 3. * (1. + w) * (ln_a - fl_ln_a.back()), w, 0.};
   }
   const std::size_t i = Bracket(fl_ln_a, ln_a);
   const double x0     = fl_ln_a[i - 1];
   const double x1     = fl_ln_a[i];
-  ln_rho              = Hermite(x0,
+  const double ln_rho = Hermite(x0,
                                 x1,
                                 fl_ln_rho[i - 1],
                                 fl_ln_rho[i],
                                 -3. * (1. + fl_w[i - 1]),
                                 -3. * (1. + fl_w[i]),
                                 ln_a);
-  w                   = Hermite(x0, x1, fl_w[i - 1], fl_w[i], fl_dw[i - 1], fl_dw[i], ln_a);
+  const double w      = Hermite(x0, x1, fl_w[i - 1], fl_w[i], fl_dw[i - 1], fl_dw[i], ln_a);
   const double t      = (ln_a - x0) / (x1 - x0);
-  dw                  = (1. - t) * fl_dw[i - 1] + t * fl_dw[i];
+  return {ln_rho, w, (1. - t) * fl_dw[i - 1] + t * fl_dw[i]};
 }
 
 double UlaSolution::RhoAt(double ln_a) const {
   if (ln_a < ln_a_switch) {
-    double phi;
-    double u;
-    FieldAt(ln_a, phi, u);
+    const auto [phi, u] = FieldAt(ln_a);
     return (u * u + m * m * phi * phi) / 6.;
   }
-  double ln_rho;
-  double w;
-  double dw;
-  FluidAt(ln_a, ln_rho, w, dw);
-  return std::exp(ln_rho);
+  return std::exp(FluidAt(ln_a).ln_rho);
 }
 
 void MatchUlaBackground(
@@ -219,59 +210,45 @@ UlaSolution SolveUla(const UlaProblem& pr) {
 
   /* H^2 [1/Mpc^2] and its ln-a derivative, with the field's density unless it is a tracer.
      rho = (u^2/2 + m^2 phi^2/2)/3 in CLASS units, and d rho/d ln a = -3 (rho + p) = -u^2. */
-  auto expansion = [&](double ln_a, double field_rho, double field_drho, double& H2, double& dH2) {
-    double o;
-    double d_o;
-    pr.others->At(ln_a, o, d_o);
-    H2  = H02 * o;
-    dH2 = H02 * d_o;
+  auto expansion = [&](double ln_a, double field_rho, double field_drho) {
+    UlaExpansion total  = pr.others->At(ln_a);
+    total.H2           *= H02;
+    total.dH2_dlna     *= H02;
     if (pr.extra) {
-      double r;
-      double dr;
-      pr.extra(ln_a, r, dr);
-      H2  += r;
-      dH2 += dr;
+      const auto [rho, drho]  = pr.extra(ln_a);
+      total.H2               += rho;
+      total.dH2_dlna         += drho;
     }
     if (!pr.tracer) {
-      H2  += field_rho;
-      dH2 += field_drho;
+      total.H2       += field_rho;
+      total.dH2_dlna += field_drho;
     }
+    return total;
   };
-  auto field_H = [&](double ln_a, double phi, double u) {
-    double H2;
-    double dH2;
-    expansion(ln_a, (u * u + m2 * phi * phi) / 6., -u * u, H2, dH2);
-    return std::sqrt(H2);
+  auto field_expansion = [&](double ln_a, const UlaField& y) {
+    return expansion(ln_a, (y.u * y.u + m2 * y.phi * y.phi) / 6., -y.u * y.u);
+  };
+  auto field_H = [&](double ln_a, const UlaField& y) {
+    return std::sqrt(field_expansion(ln_a, y).H2);
   };
   /* Klein-Gordon in ln a: dphi/dN = u/H, du/dN = -3u - m^2 phi/H. */
-  auto field_rhs = [&](double ln_a, double phi, double u, double& dphi, double& du) {
-    const double H = field_H(ln_a, phi, u);
-    dphi           = u / H;
-    du             = -3. * u - m2 * phi / H;
+  auto field_rhs = [&](double ln_a, const UlaField& y) {
+    const double H = field_H(ln_a, y);
+    return UlaField{y.u / H, -3. * y.u - m2 * y.phi / H};
   };
-  auto rk4_field = [&](double ln_a, double h, double& phi, double& u) {
-    double k1p = 0.;
-    double k1u = 0.;
-    double k2p = 0.;
-    double k2u = 0.;
-    double k3p = 0.;
-    double k3u = 0.;
-    double k4p = 0.;
-    double k4u = 0.;
-    field_rhs(ln_a, phi, u, k1p, k1u);
-    field_rhs(ln_a + 0.5 * h, phi + 0.5 * h * k1p, u + 0.5 * h * k1u, k2p, k2u);
-    field_rhs(ln_a + 0.5 * h, phi + 0.5 * h * k2p, u + 0.5 * h * k2u, k3p, k3u);
-    field_rhs(ln_a + h, phi + h * k3p, u + h * k3u, k4p, k4u);
-    phi += h / 6. * (k1p + 2. * k2p + 2. * k3p + k4p);
-    u   += h / 6. * (k1u + 2. * k2u + 2. * k3u + k4u);
+  auto rk4_field = [&](double ln_a, double h, const UlaField& y) {
+    const UlaField k1 = field_rhs(ln_a, y);
+    const UlaField k2 = field_rhs(ln_a + 0.5 * h, {y.phi + 0.5 * h * k1.phi, y.u + 0.5 * h * k1.u});
+    const UlaField k3 = field_rhs(ln_a + 0.5 * h, {y.phi + 0.5 * h * k2.phi, y.u + 0.5 * h * k2.u});
+    const UlaField k4 = field_rhs(ln_a + h, {y.phi + h * k3.phi, y.u + h * k3.u});
+    return UlaField{y.phi + h / 6. * (k1.phi + 2. * k2.phi + 2. * k3.phi + k4.phi),
+                    y.u + h / 6. * (k1.u + 2. * k2.u + 2. * k3.u + k4.u)};
   };
-  auto push_field_node = [&](double ln_a, double phi, double u) {
-    double dphi;
-    double du;
-    field_rhs(ln_a, phi, u, dphi, du);
+  auto push_field_node = [&](double ln_a, const UlaField& y) {
+    const auto [dphi, du] = field_rhs(ln_a, y);
     sol.kg_ln_a.push_back(ln_a);
-    sol.kg_phi.push_back(phi);
-    sol.kg_u.push_back(u);
+    sol.kg_phi.push_back(y.phi);
+    sol.kg_u.push_back(y.u);
     sol.kg_dphi.push_back(dphi);
     sol.kg_du.push_back(du);
   };
@@ -281,10 +258,7 @@ UlaSolution SolveUla(const UlaProblem& pr) {
   const double ln_a_lo = pr.others->ln_a_min();
   const double ln_a_hi = pr.ln_a_end;
   auto frozen_m_over_H = [&](double ln_a) {  // without the field's own density
-    double H2;
-    double dH2;
-    expansion(ln_a, 0., 0., H2, dH2);
-    return m / std::sqrt(H2);
+    return m / std::sqrt(expansion(ln_a, 0., 0.).H2);
   };
   double ln_a = ln_a_lo;
   if (frozen_m_over_H(ln_a_lo) < kFrozenMOverH && frozen_m_over_H(ln_a_hi) > kFrozenMOverH) {
@@ -292,37 +266,28 @@ UlaSolution SolveUla(const UlaProblem& pr) {
       return frozen_m_over_H(x) >= kFrozenMOverH;
     });
   }
-  double phi = pr.phi_ini;
-  double u   = -m2 * phi / (5. * field_H(ln_a, phi, 0.));
-  push_field_node(ln_a, phi, u);
+  UlaField field{pr.phi_ini, -m2 * pr.phi_ini / (5. * field_H(ln_a, {pr.phi_ini, 0.}))};
+  push_field_node(ln_a, field);
 
   bool switching = false;
   while (ln_a < ln_a_hi) {
-    const double m_over_H = m / field_H(ln_a, phi, u);
+    const double m_over_H = m / field_H(ln_a, field);
     double h              = std::min(kMaxFieldStep, kPhasePerStep / std::max(m_over_H, 1e-300));
     h                     = std::min(h, ln_a_hi - ln_a);
-    double phi_new        = phi;
-    double u_new          = u;
-    rk4_field(ln_a, h, phi_new, u_new);
-    if (m / field_H(ln_a + h, phi_new, u_new) >= pr.m_over_H_switch) {
+    auto past_switch      = [&](double step) {
+      return m / field_H(ln_a + step, rk4_field(ln_a, step, field)) >= pr.m_over_H_switch;
+    };
+    if (past_switch(h)) {
       /* The step crosses the switch: find the step that lands on it. */
-      const double h_switch =
-          bisect_value(0., h, 1e-14 * std::max(1., std::fabs(ln_a)), [&](double hh) {
-            double p = phi;
-            double v = u;
-            rk4_field(ln_a, hh, p, v);
-            return m / field_H(ln_a + hh, p, v) >= pr.m_over_H_switch;
-          });
-      rk4_field(ln_a, h_switch, phi, u);
-      ln_a += h_switch;
-      push_field_node(ln_a, phi, u);
+      h         = bisect_value(0., h, 1e-14 * std::max(1., std::fabs(ln_a)), past_switch);
       switching = true;
+    }
+    field  = rk4_field(ln_a, h, field);
+    ln_a  += h;
+    push_field_node(ln_a, field);
+    if (switching) {
       break;
     }
-    phi   = phi_new;
-    u     = u_new;
-    ln_a += h;
-    push_field_node(ln_a, phi, u);
   }
 
   if (!switching) {
@@ -333,15 +298,11 @@ UlaSolution SolveUla(const UlaProblem& pr) {
 
   /* Passaglia & Hu's matching. */
   sol.ln_a_switch = ln_a;
-  {
-    /* With the instantaneous H, as TriggerCLASS: their cycle-averaged one (a second match with
-       rho_ef in H) moved no spectrum, at a trigger share where H oscillates by 1e-3. */
-    double H2;
-    double dH2;
-    expansion(ln_a, (u * u + m2 * phi * phi) / 6., -u * u, H2, dH2);
-    const double H = std::sqrt(H2);
-    MatchUlaBackground(m, H, dH2 / (2. * H), phi, u, sol);
-  }
+  /* With the instantaneous H, as TriggerCLASS: their cycle-averaged one (a second match with
+     rho_ef in H) moved no spectrum, at a trigger share where H oscillates by 1e-3. */
+  const UlaExpansion at_switch = field_expansion(ln_a, field);
+  const double H_switch        = std::sqrt(at_switch.H2);
+  MatchUlaBackground(m, H_switch, at_switch.dH2_dlna / (2. * H_switch), field.phi, field.u, sol);
   class_test(!(sol.rho_ef_switch > 0.),
              "the ultra-light axion's effective fluid has rho = %g at its switch",
              sol.rho_ef_switch);
@@ -352,32 +313,22 @@ UlaSolution SolveUla(const UlaProblem& pr) {
      Passaglia & Hu's (3/2)(H/m)^2 (their eq. 2.12, calibrated there); in matter domination it is
      (9/8)(H/m)^2, where theirs left 3.6e-3 in rho today for a switch at m/H = 10 against 5.7e-5
      (ultralight_axion_test.cpp, check 1). The fluid's own -3 (1 + w) rho is in dH^2/d ln a. */
-  auto fluid_w = [&](double x, double ln_rho, double& w, double& H) {
-    const double rho = std::exp(ln_rho);
-    double H2;
-    double dH2;
-    expansion(x, rho, 0., H2, dH2);
+  auto fluid_w = [&](double x, double ln_rho) {
+    const double rho      = std::exp(ln_rho);
+    const auto [H2, dH2]  = expansion(x, rho, 0.);
     const double rho_self = pr.tracer ? 0. : rho;
-    w                     = -0.375 * (dH2 - 3. * rho_self) / (m2 - 1.125 * rho_self);
-    H                     = std::sqrt(H2);
+    return std::pair(-0.375 * (dH2 - 3. * rho_self) / (m2 - 1.125 * rho_self), std::sqrt(H2));
   };
   double ln_rho        = std::log(sol.rho_ef_switch);
   auto push_fluid_node = [&](double x, double lr) {
-    double w;
-    double H;
-    fluid_w(x, lr, w, H);
+    const auto [w, H] = fluid_w(x, lr);
     sol.fl_H.push_back(H);
     sol.fl_ln_a.push_back(x);
     sol.fl_ln_rho.push_back(lr);
     sol.fl_w.push_back(w);
     sol.fl_dw.push_back(0.);  // by differences of the nodes below
   };
-  auto fluid_rhs = [&](double x, double lr) {
-    double w;
-    double H;
-    fluid_w(x, lr, w, H);
-    return -3. * (1. + w);
-  };
+  auto fluid_rhs = [&](double x, double lr) { return -3. * (1. + fluid_w(x, lr).first); };
   push_fluid_node(ln_a, ln_rho);
   while (ln_a < ln_a_hi) {
     const double h   = std::min(kFluidStep, ln_a_hi - ln_a);
@@ -522,9 +473,7 @@ void UltraLightAxionSpecies::ComputeBackground(double a,
   const double ln_a = std::log(a);
   const double m    = solution_.m;
   if (ln_a < solution_.ln_a_switch) {
-    double phi;
-    double u;
-    solution_.FieldAt(ln_a, phi, u);
+    const auto [phi, u]           = solution_.FieldAt(ln_a);
     pvecback[index_bg_phi_]       = phi;
     pvecback[index_bg_phi_prime_] = a * u;
     const double rho              = solution_.tracer ? 0. : (u * u + m * m * phi * phi) / 6.;
@@ -534,10 +483,7 @@ void UltraLightAxionSpecies::ComputeBackground(double a,
     pvecback[index_bg_w_]         = (rho > 0.) ? p / rho : 0.;
     return;
   }
-  double ln_rho;
-  double w;
-  double dw;
-  solution_.FluidAt(ln_a, ln_rho, w, dw);
+  const auto [ln_rho, w, dw]    = solution_.FluidAt(ln_a);
   const double rho              = solution_.tracer ? 0. : std::exp(ln_rho);
   pvecback[index_bg_phi_]       = 0.;
   pvecback[index_bg_phi_prime_] = 0.;
@@ -546,18 +492,15 @@ void UltraLightAxionSpecies::ComputeBackground(double a,
   pvecback[index_bg_w_]         = w;
 }
 
-void UltraLightAxionSpecies::FieldAt(double a, double& phi, double& phi_prime) const {
-  double u;
-  solution_.FieldAt(std::log(a), phi, u);
-  phi_prime = a * u;
+UltraLightAxionSpecies::Field UltraLightAxionSpecies::FieldAt(double a) const {
+  const auto [phi, u] = solution_.FieldAt(std::log(a));
+  return {phi, a * u};
 }
 
-void UltraLightAxionSpecies::FluidAt(double a, double& w, double& ca2) const {
-  double ln_rho;
-  double dw;
-  solution_.FluidAt(std::max(std::log(a), solution_.fl_ln_a.front()), ln_rho, w, dw);
+UltraLightAxionSpecies::Fluid UltraLightAxionSpecies::FluidAt(double a) const {
+  const auto [ln_rho, w, dw] = solution_.FluidAt(std::max(std::log(a), solution_.fl_ln_a.front()));
   /* c_a^2 = p'/rho' = w - w'/(3 (1 + w) aH) */
-  ca2 = w - dw / (3. * (1. + w));
+  return {w, w - dw / (3. * (1. + w))};
 }
 
 double UltraLightAxionSpecies::PPrime(double a,
@@ -571,16 +514,11 @@ double UltraLightAxionSpecies::PPrime(double a,
   const double m    = solution_.m;
   if (ln_a < solution_.ln_a_switch) {
     /* p = (u^2/2 - m^2 phi^2/2)/3 with du/dt = -3Hu - m^2 phi */
-    double phi;
-    double u;
-    solution_.FieldAt(ln_a, phi, u);
+    const auto [phi, u] = solution_.FieldAt(ln_a);
     return a * (-3. * H * u * u - 2. * m * m * phi * u) / 3.;
   }
   /* p = w rho with rho' = -3 aH (1 + w) rho */
-  double ln_rho;
-  double w;
-  double dw;
-  solution_.FluidAt(ln_a, ln_rho, w, dw);
+  const auto [ln_rho, w, dw] = solution_.FluidAt(ln_a);
   return a * H * pvecback[index_bg_rho_] * (dw - 3. * (1. + w) * w);
 }
 
@@ -613,7 +551,7 @@ void UltraLightAxionSpecies::RegisterPerturbationIndices(BaseSpecies::PerturbLay
                                                          const precision* /*ppr*/,
                                                          int& index_pt,
                                                          const perturb_workspace* ppw,
-                                                         int /*gauge*/) {
+                                                         possible_gauges /*gauge*/) {
   auto& layout = static_cast<PerturbLayout&>(base);
   if (ApproximationRegime(ppw) == kField) {
     class_define_index(layout.idx_delta_phi, true, index_pt, 1);
@@ -643,13 +581,11 @@ void UltraLightAxionSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& bas
   const PerturbScalarContext& ctx = ppaw.ppw->scalar_ctx;
 
   if (layout.idx_delta_phi >= 0) {
-    const double a2_m2 = ctx.a2 * solution_.m * solution_.m;
-    double phi;
-    double phi_prime;
-    FieldAt(ctx.a, phi, phi_prime);
+    const double a2_m2             = ctx.a2 * solution_.m * solution_.m;
+    const auto [phi, phi_prime]    = FieldAt(ctx.a);
     dy[layout.idx_delta_phi_prime] = -2. * ctx.a_prime_over_a * y[layout.idx_delta_phi_prime] -
                                      (ctx.k2 + a2_m2) * y[layout.idx_delta_phi];
-    if (ctx.gauge == static_cast<int>(possible_gauges::synchronous)) {
+    if (ctx.gauge == possible_gauges::synchronous) {
       /* delta_phi'' + 2 aH delta_phi' + (k^2 + a^2 m^2) delta_phi = -(h'/2) phi' */
       dy[layout.idx_delta_phi]        = y[layout.idx_delta_phi_prime];
       dy[layout.idx_delta_phi_prime] -= ctx.metric_continuity * phi_prime;
@@ -668,12 +604,10 @@ void UltraLightAxionSpecies::PerturbDerivs(const BaseSpecies::PerturbLayout& bas
   }
   /* A generalised dark-matter fluid (Hu 1998; 2201.10238 eq. 3.9) with the rest-frame sound speed
      c_s^2 and the adiabatic one c_a^2 */
-  double w;
-  double ca2;
-  FluidAt(ctx.a, w, ca2);
-  const double cs2 = FluidCs2(ctx.k, ctx.a, w);
-  const double aH  = ctx.a_prime_over_a;
-  const double th  = y[layout.idx_theta];
+  const auto [w, ca2] = FluidAt(ctx.a);
+  const double cs2    = FluidCs2(ctx.k, ctx.a, w);
+  const double aH     = ctx.a_prime_over_a;
+  const double th     = y[layout.idx_theta];
 
   dy[layout.idx_delta] = -(1. + w) * (th + ctx.metric_continuity) -
                          3. * (cs2 - w) * aH * y[layout.idx_delta] -
@@ -687,7 +621,7 @@ double UltraLightAxionSpecies::DeltaPhiDot(const PerturbLayout& layout,
                                            const double* y,
                                            double phi_prime,
                                            const perturb_workspace* ppw) const {
-  if (ppw->scalar_ctx.gauge == static_cast<int>(possible_gauges::synchronous)) {
+  if (ppw->scalar_ctx.gauge == possible_gauges::synchronous) {
     return y[layout.idx_delta_phi_prime];
   }
   return y[layout.idx_delta_phi_prime] + 3. * phi_prime * y[pv->index_pt_phi];
@@ -706,27 +640,23 @@ BaseSpecies::StressEnergyContribution UltraLightAxionSpecies::StressEnergy(
   }
   if (layout.idx_delta_phi >= 0) {
     /* CLASS's scalar-field convention (rho = (phi'^2/2a^2 + V)/3) */
-    const double m = solution_.m;
-    double phi;
-    double phi_prime;
-    FieldAt(ppw->scalar_ctx.a, phi, phi_prime);
-    const double a2        = ppw->scalar_ctx.a2;
-    const double kinetic   = phi_prime * DeltaPhiDot(layout, pv, y, phi_prime, ppw) / a2;
-    const double potential = m * m * phi * y[layout.idx_delta_phi];
-    se.rho                 = (phi_prime * phi_prime / a2 + m * m * phi * phi) / 6.;
-    se.p                   = (phi_prime * phi_prime / a2 - m * m * phi * phi) / 6.;
-    se.delta_rho           = (kinetic + potential) / 3.;
-    se.delta_p             = (kinetic - potential) / 3.;
-    se.rho_plus_p_theta    = ppw->scalar_ctx.k2 * phi_prime * y[layout.idx_delta_phi] / (3. * a2);
+    const double m              = solution_.m;
+    const auto [phi, phi_prime] = FieldAt(ppw->scalar_ctx.a);
+    const double a2             = ppw->scalar_ctx.a2;
+    const double kinetic        = phi_prime * DeltaPhiDot(layout, pv, y, phi_prime, ppw) / a2;
+    const double potential      = m * m * phi * y[layout.idx_delta_phi];
+    se.rho                      = (phi_prime * phi_prime / a2 + m * m * phi * phi) / 6.;
+    se.p                        = (phi_prime * phi_prime / a2 - m * m * phi * phi) / 6.;
+    se.delta_rho                = (kinetic + potential) / 3.;
+    se.delta_p                  = (kinetic - potential) / 3.;
+    se.rho_plus_p_theta = ppw->scalar_ctx.k2 * phi_prime * y[layout.idx_delta_phi] / (3. * a2);
     return se;
   }
   if (layout.idx_delta >= 0) {
-    double w;
-    double ca2;
-    FluidAt(ppw->scalar_ctx.a, w, ca2);
-    const double k2  = ppw->scalar_ctx.k2;
-    const double cs2 = FluidCs2(ppw->scalar_ctx.k, ppw->scalar_ctx.a, w);
-    const double aH  = ppw->scalar_ctx.a_prime_over_a;
+    const auto [w, ca2] = FluidAt(ppw->scalar_ctx.a);
+    const double k2     = ppw->scalar_ctx.k2;
+    const double cs2    = FluidCs2(ppw->scalar_ctx.k, ppw->scalar_ctx.a, w);
+    const double aH     = ppw->scalar_ctx.a_prime_over_a;
     se.rho = solution_.RhoAt(std::max(std::log(ppw->scalar_ctx.a), solution_.fl_ln_a.front()));
     se.p   = w * se.rho;
     se.delta_rho        = se.rho * y[layout.idx_delta];
@@ -757,9 +687,7 @@ void UltraLightAxionSpecies::ApplyInitialConditions(const BaseSpecies::PerturbLa
        of FluidSpecies with this w and c_s^2, which is CDM's 3/4 delta_g at w = c_s^2 = 0. Written
        on delta_g, as CDM's is, so that it keeps the matter-era correction (1 - om tau/5) of a
        mode that starts late. */
-    double w;
-    double ca2;
-    FluidAt(ctx.a, w, ca2);
+    const double w      = FluidAt(ctx.a).w;
     const double cs2    = FluidCs2(ctx.k, ctx.a, w);
     y[layout.idx_delta] = 0.75 * ctx.delta_g_ic * (1. + w) * (4. - 3. * cs2) /
                           (4. - 6. * w + 3. * cs2);
@@ -775,9 +703,7 @@ void UltraLightAxionSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::Pe
   const double* pvecback = ctx.ppw->pvecback.data();
   if (layout.idx_delta_phi >= 0) {
     /* As ScalarFieldSpecies: alpha' = psi - aH alpha takes psi out of q. */
-    double phi;
-    double phi_prime;
-    FieldAt(ctx.a, phi, phi_prime);
+    const auto [phi, phi_prime]    = FieldAt(ctx.a);
     const double am                = ctx.a * solution_.m;
     y[layout.idx_delta_phi]       += ctx.alpha * phi_prime;
     y[layout.idx_delta_phi_prime] -= (3. * ctx.a_prime_over_a * phi_prime + am * am * phi) *
@@ -787,13 +713,8 @@ void UltraLightAxionSpecies::PerturbSynchronousToNewtonian(const BaseSpecies::Pe
   ApplyFluidLikeNewtonianShift(y, layout.idx_delta, layout.idx_theta, pvecback, ctx);
 }
 
-void UltraLightAxionSpecies::MatchPerturbations(double k,
-                                                double a,
-                                                double delta_phi,
-                                                double delta_phi_prime,
-                                                double h_prime,
-                                                double& delta,
-                                                double& theta) const {
+UltraLightAxionSpecies::DeltaTheta UltraLightAxionSpecies::MatchPerturbations(
+    double k, double a, double delta_phi, double delta_phi_prime, double h_prime) const {
   const UlaSolution& s = solution_;
   const double m       = s.m;
   const double am      = a * m;
@@ -826,8 +747,7 @@ void UltraLightAxionSpecies::MatchPerturbations(double k,
   const double rho_plus_p_theta = k * k * m / (2. * a) *
                                   (dc * (s.phi_s + s.dphi_c) + ds * (-s.phi_c + s.dphi_s)) / 3.;
   const double w                = s.fl_w.front();
-  delta                         = delta_rho / s.rho_ef_switch;
-  theta                         = rho_plus_p_theta / ((1. + w) * s.rho_ef_switch);
+  return {delta_rho / s.rho_ef_switch, rho_plus_p_theta / ((1. + w) * s.rho_ef_switch)};
 }
 
 void UltraLightAxionSpecies::CopyPerturbationsAcrossSwitch(
@@ -857,17 +777,15 @@ void UltraLightAxionSpecies::CopyPerturbationsAcrossSwitch(
        adiabatic mode has delta = O(k^2), as in a synchronous run, and so has the error. On the
        Newtonian slice itself (alpha = 0) delta = O(phi_N), and the error would swamp the
        comoving density. */
-    const double* pvecback = ctx.pvecback;
-    const double a         = std::exp(solution_.ln_a_switch);
-    double phi;
-    double phi_prime;
-    FieldAt(a, phi, phi_prime);
-    double alpha           = 0.;
-    double delta_phi       = old_y[old_l.idx_delta_phi];
-    double delta_phi_prime = DeltaPhiDot(old_l, ctx.ppw->pv.get(), old_y, phi_prime, ctx.ppw);
-    double h_prime         = 2. * ctx.ppw->scalar_ctx.metric_continuity;
-    double aH              = 0.;
-    if (ctx.ppw->scalar_ctx.gauge == static_cast<int>(possible_gauges::newtonian)) {
+    const double* pvecback      = ctx.pvecback;
+    const double a              = std::exp(solution_.ln_a_switch);
+    const auto [phi, phi_prime] = FieldAt(a);
+    double alpha                = 0.;
+    double delta_phi            = old_y[old_l.idx_delta_phi];
+    double delta_phi_prime      = DeltaPhiDot(old_l, ctx.ppw->pv.get(), old_y, phi_prime, ctx.ppw);
+    double h_prime              = 2. * ctx.ppw->scalar_ctx.metric_continuity;
+    double aH                   = 0.;
+    if (ctx.ppw->scalar_ctx.gauge == possible_gauges::newtonian) {
       /* H on the field's side of the step of the density. The table's H is splined across the step
          and already holds an unknown part of it, while phi_step below is the whole. */
       const double rho_field =
@@ -892,55 +810,43 @@ void UltraLightAxionSpecies::CopyPerturbationsAcrossSwitch(
          perturbations of every species hold the shift (d ln rho/d ln a) aH alpha, which steps too. */
       *ctx.phi_step -= a * (H_after - H) * alpha;
     }
-    double& delta = new_y[new_l.idx_delta];
-    double& theta = new_y[new_l.idx_theta];
-    MatchPerturbations(ctx.k, a, delta_phi, delta_phi_prime, h_prime, delta, theta);
-    delta -= 3. * aH * (1. + solution_.fl_w.front()) * alpha;
-    theta += ctx.k * ctx.k * alpha;
+    const auto [delta, theta] = MatchPerturbations(ctx.k, a, delta_phi, delta_phi_prime, h_prime);
+    new_y[new_l.idx_delta]    = delta - 3. * aH * (1. + solution_.fl_w.front()) * alpha;
+    new_y[new_l.idx_theta]    = theta + ctx.k * ctx.k * alpha;
   }
 }
 
-void UltraLightAxionSpecies::DeltaTheta(const PerturbLayout& layout,
-                                        const double* y,
-                                        const perturb_workspace* ppw,
-                                        double k,
-                                        double& delta,
-                                        double& theta) const {
-  delta = 0.;
-  theta = 0.;
+UltraLightAxionSpecies::DeltaTheta UltraLightAxionSpecies::DeltaThetaAt(
+    const PerturbLayout& layout, const double* y, const perturb_workspace* ppw, double k) const {
   if (layout.idx_delta >= 0) {
-    delta = y[layout.idx_delta];
-    theta = y[layout.idx_theta];
-    return;
+    return {y[layout.idx_delta], y[layout.idx_theta]};
   }
+  DeltaTheta result{0., 0.};
   if (layout.idx_delta_phi >= 0) {
-    const double a = ppw->pvecback[bgm_->index_bg_a_];
-    const double m = solution_.m;
-    double phi;
-    double phi_prime;
-    FieldAt(a, phi, phi_prime);
-    const double rho = (phi_prime * phi_prime / (a * a) + m * m * phi * phi) / 6.;
+    const double a              = ppw->pvecback[bgm_->index_bg_a_];
+    const double m              = solution_.m;
+    const auto [phi, phi_prime] = FieldAt(a);
+    const double rho            = (phi_prime * phi_prime / (a * a) + m * m * phi * phi) / 6.;
     if (rho > 0.) {
-      delta = (phi_prime * DeltaPhiDot(layout, ppw->pv.get(), y, phi_prime, ppw) / (a * a) +
-               m * m * phi * y[layout.idx_delta_phi]) /
-              (3. * rho);
+      result.delta = (phi_prime * DeltaPhiDot(layout, ppw->pv.get(), y, phi_prime, ppw) / (a * a) +
+                      m * m * phi * y[layout.idx_delta_phi]) /
+                     (3. * rho);
     }
     if (phi_prime != 0.) {
-      theta = k * k * y[layout.idx_delta_phi] / phi_prime;
+      result.theta = k * k * y[layout.idx_delta_phi] / phi_prime;
     }
   }
+  return result;
 }
 
 void UltraLightAxionSpecies::FillSources(const BaseSpecies::PerturbLayout& base,
                                          const double* y,
                                          const double* /*dy*/,
                                          PerturbSourceContext& ctx) const {
-  const auto& layout     = static_cast<const PerturbLayout&>(base);
-  const double* pvecback = ctx.ppw->pvecback.data();
-  const double w         = pvecback[index_bg_w_];
-  double delta;
-  double theta;
-  DeltaTheta(layout, y, ctx.ppw, ctx.k, delta, theta);
+  const auto& layout        = static_cast<const PerturbLayout&>(base);
+  const double* pvecback    = ctx.ppw->pvecback.data();
+  const double w            = pvecback[index_bg_w_];
+  const auto [delta, theta] = DeltaThetaAt(layout, y, ctx.ppw, ctx.k);
   /* with the shift to the N-body gauge */
   ctx.SetSource(index_tp_delta_, delta + 3. * ctx.a_prime_over_a * (1. + w) * ctx.theta_over_k2);
   ctx.SetSource(index_tp_theta_, theta + ctx.theta_shift);
@@ -963,10 +869,8 @@ void UltraLightAxionSpecies::AddPerturbationOutput(OutputTable& row,
   if (solution_.tracer) {
     return;
   }
-  const auto& layout = static_cast<const PerturbLayout&>(base);
-  double delta;
-  double theta;
-  DeltaTheta(layout, y, ppw, ppw->scalar_ctx.k, delta, theta);
+  const auto& layout  = static_cast<const PerturbLayout&>(base);
+  auto [delta, theta] = DeltaThetaAt(layout, y, ppw, ppw->scalar_ctx.k);
   ToNewtonianGauge(delta, theta, mod, ppw);
   row.Set("delta_" + label_, delta);
   row.Set("theta_" + label_, theta);

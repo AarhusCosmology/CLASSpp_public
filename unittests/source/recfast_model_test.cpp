@@ -8,6 +8,7 @@
 
 #include "parser.h"
 #include "precision.h"
+#include "test_util.h"
 
 namespace {
 
@@ -102,14 +103,7 @@ void test_calibration_sets_the_group() {
   assert(planck.recfast_fudge_H == defaults.recfast_fudge_H);
   assert(planck.recfast_delta_fudge_H == defaults.recfast_delta_fudge_H);
 
-  bool threw = false;
-  try {
-    Parse("CosmoRec2");
-  }
-  catch (const std::exception&) {
-    threw = true;
-  }
-  assert(threw);
+  assert(Throws([&]() { Parse("CosmoRec2"); }));
 }
 
 /* A single constant given alongside the calibration wins over the group. */

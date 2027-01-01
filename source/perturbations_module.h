@@ -275,6 +275,7 @@ class PerturbationsModule : public BaseModule {
   double k_max_ = 0.0;                 /**< maximum value (over all modes) */
 
  private:
+  std::vector<double> perturb_transfers_of_row(int index_tau, int index_md) const;
   std::vector<double> perturb_transfers_at_z(double z, int index_md) const;
   std::vector<double> perturb_transfers_at_index_tau(int index_tau, int index_md) const;
   std::vector<OutputTable> TransferTables(file_format output_format,
@@ -289,23 +290,21 @@ class PerturbationsModule : public BaseModule {
   void perturb_workspace_init(int index_md, perturb_workspace* ppw);
   void perturb_solve(int index_md, int index_ic, int index_k, perturb_workspace* ppw);
   void perturb_prepare_k_output();
-  void perturb_find_approximation_number(int index_md,
-                                         double k,
-                                         perturb_workspace* ppw,
-                                         double tau_ini,
-                                         double tau_end,
-                                         int* interval_number,
-                                         int* interval_number_of);
+  int perturb_find_approximation_number(int index_md,
+                                        double k,
+                                        perturb_workspace* ppw,
+                                        double tau_ini,
+                                        double tau_end,
+                                        std::vector<int>& interval_number_of);
   void perturb_find_approximation_switches(int index_md,
                                            double k,
                                            perturb_workspace* ppw,
                                            double tau_ini,
                                            double tau_end,
                                            double precision,
-                                           int interval_number,
-                                           const int* interval_number_of,
-                                           double* interval_limit,
-                                           int** interval_approx);
+                                           const std::vector<int>& interval_number_of,
+                                           std::vector<double>& interval_limit,
+                                           std::vector<std::vector<int>>& interval_approx);
   /** Moves phi by @p phi_step at an approximation switch, and every species with it: an impulse of
    *  phi' (PerturbSwitchContext::phi_step). */
   void StepNewtonianPhi(double tau, double phi_step, perturb_workspace* ppw);
@@ -364,10 +363,18 @@ class PerturbationsModule : public BaseModule {
                                double* diag,
                                perturb_parameters_and_workspace* pppaw);
   void perturb_tca_slip_and_shear(const double* y, perturb_parameters_and_workspace* pppaw);
-  void perturb_rsa_delta_and_theta(
-      double k, const double* y, double a_prime_over_a, double* pvecthermo, perturb_workspace* ppw);
-  void perturb_rsa_idr_delta_and_theta(
-      double k, const double* y, double a_prime_over_a, double* pvecthermo, perturb_workspace* ppw);
+  void perturb_rsa_delta_and_theta(double k,
+                                   const double* y,
+                                   double a_prime_over_a,
+                                   perturb_workspace* ppw);
+  struct FreeStreamingResponse {
+    double delta = 0.;
+    double theta = 0.;
+  };
+  FreeStreamingResponse free_streaming_response(double k,
+                                                const double* y,
+                                                double a_prime_over_a,
+                                                const perturb_workspace* ppw) const;
 
   BackgroundModulePtr background_module_;
   ThermodynamicsModulePtr thermodynamics_module_;
