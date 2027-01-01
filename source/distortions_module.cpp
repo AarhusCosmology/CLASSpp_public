@@ -538,6 +538,20 @@ DistortionHierarchy::Average DistortionsModule::AverageForAnisotropies(
     average.heat_dark.push_back(heating.exotic *
                                 (share_of_decay + (1. - share_of_decay) * annihilation_power));
   }
+  if (psd->f_NL != 0.) {
+    /* Where a long mode has the curvature zeta, the small waves have 1 + 12/5 f_NL zeta times their
+       power. The curvature R of the perturbations module is -zeta: positive in voids. */
+    std::vector<Heating> modulated = history;
+    for (Heating& heating : modulated) {
+      heating.acoustic *= -12. / 5. * psd->f_NL * ppr->curvature_ini;
+      heating.cooling   = 0.;
+      heating.exotic    = 0.;
+      average.heat_curvature.push_back(heating.acoustic);
+      average.sound_horizon.push_back(
+          background_module_->GetBackgroundAtZ(heating.z)[background_module_->index_bg_rs_]);
+    }
+    average.amplitudes_curvature = Amplitudes(hierarchy, modulated);
+  }
   return average;
 }
 

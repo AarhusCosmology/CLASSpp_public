@@ -426,6 +426,10 @@ class TestReviewRegressions(TestClass):
         self.assertTrue((cl['mumu'][2:] > 0).all() and (cl['yy'][2:] > 0).all())
         self.assertTrue((cl['tmu'][2:]**2 <= cl['tt'][2:] * cl['mumu'][2:]).all())
         self.assertEqual(len(self.cosmo.lensed_cl(600)['tt']), 601)
+        self.cosmo.set({'sd_f_NL': 1000})
+        more = self.cosmo.raw_cl(600)
+        self.assertTrue(more['tmu'][10] < 0 < more['tmu'][220])
+        self.assertTrue(abs(more['tmu'][10]) > 100 * abs(cl['tmu'][10]))
 
     def _assert_compute_succeeds(self, scenario):
         self.cosmo.set(dict(self.verbose, **scenario))

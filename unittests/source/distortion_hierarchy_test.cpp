@@ -99,15 +99,26 @@ std::vector<DistortionHierarchy::Driver> OutsideHorizon(double k,
   return drivers;
 }
 
-/* y_0 = Theta_0 (e_G + M_B y0 + d y0/dln T), through a burst of heat. */
-void CheckLocalPatch(double z_heat, double z_end, double tolerance) {
+/* y_0 = Theta_0 (e_G + M_B y0 + d y0/dln T), through a burst of heat. With non-Gaussianity the patch
+   has more heat as well: also before the start, which may be in the middle of the burst. */
+void CheckLocalPatch(double z_heat, double z_end, double tolerance, double more_heat = 0.) {
   const Burst burst{.lnz = std::log(z_heat)};
   const double lnz_start = burst.lnz + 0.7;
   const double lnz_end   = std::log(z_end);
   const double k         = 1e-3 * kExpansion * z_end; /* k tau = 1e-3 at the end */
 
-  const auto average = MakeAverage(burst, lnz_start, lnz_end, 0.001);
-  const auto drivers = OutsideHorizon(k, lnz_start, lnz_end, 0.02);
+  auto average = MakeAverage(burst, lnz_start, lnz_end, 0.001);
+  if (more_heat != 0.) {
+    average.sound_horizon.assign(average.heat.size(), 0.);
+    for (size_t row = 0; row < average.heat.size(); row++) {
+      average.heat_curvature.push_back(more_heat * average.heat[row]);
+      average.amplitudes_curvature.push_back(average.amplitudes[row]);
+      for (double& amplitude : average.amplitudes_curvature.back()) {
+        amplitude *= more_heat;
+      }
+    }
+  }
+  const auto drivers = OutsideHorizon(k, more_heat != 0. ? burst.lnz : lnz_start, lnz_end, 0.02);
   const DistortionHierarchy hierarchy(Basis(), average, 8);
   const double theta_1 = drivers.front().theta_b / (3. * k);
   const auto history   = hierarchy.Evolve(k, theta_1, drivers);
@@ -126,6 +137,7 @@ void CheckLocalPatch(double z_heat, double z_end, double tolerance) {
     for (int j = 0; j < n; j++) {
       expected += B[i * n + j] * y0[j];
     }
+    expected           += more_heat * y0[i] / theta_0;
     const double found  = history.back().monopole[i] / theta_0;
     error              += std::pow(found - expected, 2);
     size               += expected * expected;
@@ -369,7 +381,9 @@ void CheckSpectra(const Scenario& scenario) {
     fc.set("gauge", run == 1 ? "newtonian" : "synchronous");
     fc.set("sd_anisotropies", run == 2 ? "no" : "yes");
     for (const auto& [key, value] : scenario.input) {
-      fc.set(key, value);
+      if (run != 2 || key != "sd_f_NL") { /* an error without the anisotropies */
+        fc.set(key, value);
+      }
     }
     cl[run] = Cosmology(fc).GetSpectraModule()->cl_output(l_max);
   }
@@ -403,8 +417,86 @@ void CheckSpectra(const Scenario& scenario) {
   }
 }
 
+/* Primordial non-Gaussianity: a long mode of the curvature zeta gives 12/5 f_NL zeta more heat from
+   the acoustic waves, and no other heat. */
+void CheckNonGaussianity() {
+  struct Run { /* a Cosmology refers to its input */
+    FileContent fc = Quiet();
+    std::unique_ptr<Cosmology> cosmo;
+    Run(double f_NL, const std::vector<std::pair<std::string, std::string>>& input = {}) {
+      fc.set("output", "tCl, pCl, Sd");
+      fc.set("l_max_scalars", "100");
+      fc.set("sd_anisotropies", "yes");
+      fc.set("sd_f_NL", std::to_string(f_NL));
+      for (const auto& [key, value] : input) {
+        fc.set(key, value);
+      }
+      cosmo = std::make_unique<Cosmology>(fc);
+    }
+    std::map<std::string, std::vector<double>> Spectra() const {
+      return cosmo->GetSpectraModule()->cl_output(100);
+    }
+  };
+
+  /* linear in f_NL for the cross spectra, and zeta has the amplitude of the initial curvature */
+  const auto none    = Run(0.).Spectra();
+  const auto once    = Run(1000.).Spectra();
+  const auto minus   = Run(-1000.).Spectra();
+  const auto doubled = Run(1000., {{"curvature_ini", "2"}}).Spectra();
+  for (const int l : {10, 50, 100}) {
+    const double change = once.at("tmu")[l] - none.at("tmu")[l];
+    assert(std::fabs(none.at("tmu")[l] - minus.at("tmu")[l] - change) < 1e-5 * std::fabs(change));
+    assert(std::fabs(doubled.at("tmu")[l] / once.at("tmu")[l] - 4.) < 1e-3);
+  }
+  assert(once.at("tmu")[10] < 0.); /* dense regions are cold on large scales, and have more mu */
+
+  /* On large scales mu is 12/5 f_NL zeta mu_acoustic, at the last scattering. With n_s = 1 its
+     l(l+1)C_l/(2 pi) is the square of that, for the variance A_s of zeta. Reionization
+     would smooth it. */
+  constexpr double kA_s = 2e-9;
+  const Run flat(1000., {{"n_s", "1"}, {"A_s", "2e-9"}, {"reio_parametrization", "reio_none"}});
+  const auto distortions = flat.cosmo->GetDistortionsModule();
+  const auto average     = distortions->AverageForAnisotropies(Basis());
+  const auto fit         = distortions->ProjectOnChannels(Basis());
+  double mu              = 0.;
+  for (int i = 0; i < Basis().size(); i++) {
+    mu += fit.mu[i] * average.amplitudes_curvature.back()[i]; /* 12/5 f_NL mu_acoustic */
+  }
+  const double D_2 = 2. * 3. / (2. * _PI_) * flat.Spectra().at("mumu")[2];
+  std::printf("f_NL: mu of l = 2 is %.4e, and of a large patch %.4e\n",
+              std::sqrt(D_2 / kA_s),
+              std::fabs(mu));
+  assert(std::fabs(std::sqrt(D_2 / kA_s) / std::fabs(mu) - 1.) < 5e-3);
+
+  /* the heat from dark matter does not take part */
+  const Run annihilating(1000., {{"n_s", "1"}, {"A_s", "2e-9"}, {"annihilation", "1e-6"}});
+  const auto with = annihilating.cosmo->GetDistortionsModule()->AverageForAnisotropies(Basis());
+  for (size_t row = 0; row < with.heat.size() && with.lnz_start - row * with.dlnz > 8.; row++) {
+    assert(with.heat[row] > average.heat[row]);
+    assert(std::fabs(with.heat_curvature[row] / average.heat_curvature[row] - 1.) < 1e-3);
+    const int M = Basis().index_M();
+    assert(std::fabs(with.amplitudes_curvature[row][M] - average.amplitudes_curvature[row][M]) <
+           1e-3 * std::fabs(average.amplitudes_curvature.back()[M]));
+  }
+}
+
 /* What the initial conditions, the order of the modules and the dark matter do not allow. */
 void CheckRefused() {
+  for (const bool anisotropies : {false, true}) { /* f_NL needs them, and the acoustic waves */
+    FileContent fc = Quiet();
+    fc.set("output", "tCl, Sd");
+    fc.set("sd_f_NL", "1");
+    fc.set("annihilation", "1e-6");
+    fc.set("sd_anisotropies", anisotropies ? "yes" : "no");
+    fc.set("sd_only_exotic", anisotropies ? "yes" : "no");
+    std::string message = MessageOf<std::exception>([&] { Cosmology(fc).GetInputModule(); });
+    assert(Contains(message, "sd_f_NL"));
+    fc.set("sd_anisotropies", "yes");
+    fc.set("sd_only_exotic", "no");
+    fc.set("sd_f_NL", "nan");
+    message = MessageOf<std::exception>([&] { Cosmology(fc).GetInputModule(); });
+    assert(Contains(message, "finite"));
+  }
   for (const auto& [key, value, reason] : {std::tuple{"ic", "ad,cdi", "adiabatic"},
                                            std::tuple{"sigma8", "0.8", "before the perturbations"},
                                            std::tuple{"modes", "t", "scalar"},
@@ -457,6 +549,9 @@ int main() {
   CheckInCosmology("decay with a lifetime", "decay", "1e-22", "1e11");
   CheckInCosmology("annihilation", "annihilation", "1e-6");
   CheckMixedHeat();
+  CheckNonGaussianity();
+  CheckLocalPatch(3e4, 5e3, 5e-5, 0.7);
+  CheckLocalPatch(3e5, 2e4, 5e-5, 0.7);
   CheckSpectra({"LambdaCDM",
                 {},
                 5e-4,
@@ -479,6 +574,11 @@ int main() {
                 1e-2,
                 2e-2,
                 {{"tmu", -1.319e-20}, {"ty", 1.585e-20}, {"ey", 3.284e-23}, {"muy", -1.819e-29}}});
+  CheckSpectra({"non-Gaussian",
+                {{"sd_f_NL", "1000"}},
+                5e-4,
+                1e-3,
+                {{"tmu", 4.716e-14}, {"ty", 7.254e-15}, {"emu", 3.112e-16}, {"ey", 4.106e-17}}});
   CheckSpectra({"curved", {{"Omega_k", "0.05"}}, 5e-4, 1., {}});
   CheckLocalPatch(3e4, 5e3, 5e-5);
   CheckLocalPatch(1.5e5, 1e4, 5e-5);

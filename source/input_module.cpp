@@ -1417,6 +1417,7 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   if (distortions_.has_distortions) {
     distortions_.only_exotic  = pfc->get_yes_no("sd_only_exotic").value_or(false);
     distortions_.anisotropies = pfc->get_yes_no("sd_anisotropies").value_or(false);
+    distortions_.f_NL         = pfc->get_or("sd_f_NL", distortions_.f_NL);
     /* The acoustic waves need the primordial spectrum, and that module takes its modes and initial
        conditions from the perturbations. With no other output there are no sources, and the
        perturbations module stops before it evolves anything. */
@@ -2512,6 +2513,11 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                     "adiabatic initial conditions only. Set 'sd_only_exotic = yes' to leave it "
                     "out.");
 
+  class_test_severe(IsNonFinite(distortions_.f_NL), "sd_f_NL should be a finite number");
+  class_test_severe(
+      (distortions_.f_NL != 0.) && (!distortions_.anisotropies || distortions_.only_exotic),
+      "sd_f_NL changes the anisotropies of the distortions by the heat of the acoustic "
+      "waves: it needs sd_anisotropies = yes and sd_only_exotic = no.");
   class_test_severe(distortions_.anisotropies &&
                         (!ppt->has_scalars || !ppt->has_ad || ppt->has_bi || ppt->has_cdi ||
                          ppt->has_nid || ppt->has_niv),

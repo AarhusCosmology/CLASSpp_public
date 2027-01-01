@@ -221,6 +221,11 @@ DistortionHierarchy::DistortionHierarchy(FrequencyHierarchy basis,
                         average_.heat_dark.size() != average_.amplitudes.size() ||
                         average_.heat_time.size() != average_.amplitudes.size(),
                     "the average distortion needs amplitudes and heat at two or more times");
+  class_test_severe(!average_.heat_curvature.empty() &&
+                        (average_.heat_curvature.size() != average_.amplitudes.size() ||
+                         average_.sound_horizon.size() != average_.amplitudes.size() ||
+                         average_.amplitudes_curvature.size() != average_.amplitudes.size()),
+                    "the heat from non-Gaussianity needs as many times as the average");
   const int n                    = size_;
   const std::vector<double>& M_B = basis_.Boost();
   const int Y                    = FrequencyHierarchy::index_Y;
@@ -296,10 +301,15 @@ DistortionHierarchy::Heat DistortionHierarchy::Interpolate(double lnz,
                              return (average_.heat[above] - average_.heat[below]) /
                                     ((below - above) * average_.dlnz);
   };
-  return {.average = a * average_.heat[from] + b * average_.heat[from + 1],
-          .slope   = a * slope(from) + b * slope(from + 1),
-          .dark    = a * average_.heat_dark[from] + b * average_.heat_dark[from + 1],
-          .time    = a * average_.heat_time[from] + b * average_.heat_time[from + 1]};
+  Heat heat{.average = a * average_.heat[from] + b * average_.heat[from + 1],
+            .slope   = a * slope(from) + b * slope(from + 1),
+            .dark    = a * average_.heat_dark[from] + b * average_.heat_dark[from + 1],
+            .time    = a * average_.heat_time[from] + b * average_.heat_time[from + 1]};
+  if (!average_.heat_curvature.empty()) {
+    heat.curvature     = a * average_.heat_curvature[from] + b * average_.heat_curvature[from + 1];
+    heat.sound_horizon = a * average_.sound_horizon[from] + b * average_.sound_horizon[from + 1];
+  }
+  return heat;
 }
 
 std::vector<double> DistortionHierarchy::FinalResponse() const {
@@ -316,13 +326,18 @@ std::array<std::vector<double>, 3> DistortionHierarchy::Gains(double k,
                                                               const std::vector<Response>& response,
                                                               const Heat& average_heat) const {
   const double heat = average_heat.average * at.aH;
+  /* Small sound waves carry their energy along at the speed of sound, in all directions. This is the
+     limit of arXiv:2608.09457, eq. (4.2), for a long mode far above the damping scale. */
+  const double phase = k * average_heat.sound_horizon;
+  const double stays = (phase < 1e-4) ? 1. : sin(phase) / phase;
   /* Per proper time and volume the heat goes as rho_g H times `average`. The dark matter changes it
      by its density and by its clock, and the temperature by Theta_0 times what is left of its
      derivative: an adiabatic shift in time changes ln rho_dark by three times as much as ln T. */
   const double heat_1 =
       at.aH * (at.delta_dark * average_heat.dark - at.aH * at.time_dark * average_heat.time +
                at.theta_0 * ((4. + at.expansion) * average_heat.average + average_heat.slope -
-                             3. * average_heat.dark - average_heat.time));
+                             3. * average_heat.dark - average_heat.time) +
+               average_heat.curvature * stays);
   const double scattering = at.dkappa * average_.theta_0 * exp(at.lnz);
   const double psi        = at.metric_euler / (k * k);
   const double beta       = at.theta_b / k;
@@ -370,6 +385,18 @@ std::vector<DistortionHierarchy::Multipoles> DistortionHierarchy::Evolve(
       const double change = scattering * response[i].thermal + ((i == Y) ? heat * per_heat_ : 0.);
       now[i]              = first.theta_0 * (response[i].boosted - change);
       now[n + i]          = theta_1 * response[i].boosted;
+    }
+    /* and with non-Gaussianity it had its own heat before */
+    const auto& patch = average_.amplitudes_curvature;
+    if (!patch.empty()) {
+      const double row  = std::clamp((average_.lnz_start - first.lnz) / average_.dlnz,
+                                     0.,
+                                     static_cast<double>(patch.size() - 1));
+      const size_t from = std::min(static_cast<size_t>(row), patch.size() - 2);
+      const double b    = row - static_cast<double>(from);
+      for (int i = 0; i < n; i++) {
+        now[i] += (1. - b) * patch[from][i] + b * patch[from + 1][i];
+      }
     }
   }
 

@@ -1,7 +1,7 @@
 # Anisotropies of the spectral distortions: the frequency hierarchy (2027-01-01)
 
-**Status 2027-01-01:** steps A to D are built (A and B in #613, C in #614). The average distortion they start from is #612.
-Step E is designed here and not built. This is stage 4 of `2027-01-01-spectral-distortions-design.md`, done before
+**Status 2027-01-01:** steps A to E are built (A and B in #613, C in #614, D in #615). The average distortion they start from is #612.
+This is stage 4 of `2027-01-01-spectral-distortions-design.md`, done before
 stage 3: the better acoustic heat mostly changes y [?], and nothing here waits for it. Evidence tags: [M] measured here,
 [C] the code says so, [P] the literature says so, [?] not checked.
 
@@ -166,8 +166,8 @@ delta_X = delta_cdm - a Gamma theta_cdm/k^2.
 At t = lifetime the term is -0.60 outside the horizon, where delta_cdm + Psi, which they keep, is -0.31 [M: integrated from their
 equation; it equals ours to 1e-3]. Figure "CMB power spectra for a decaying particle scenario" of paper IV (Gamma = 1e-10/s), read from the
 figure, over our spectra without the term: within 7% for l = 50 to 1740, and 11 to 16% off in mu x T at l = 2 to 10 [M]. This checks the line of sight and the projection. With
-the term, mu x T is 4 times larger at l = 5 to 10 and 20% smaller at the first peak. We scaled our spectra to a heat of 1e-5, a factor 11.3, since their
-f_dm = 1e-5 gives 8.8e-7 and does not fit the curves [?]. Their curves have no reionization.
+the term, mu x T is 4 times larger at l = 5 to 10 and 20% smaller at the first peak. We scaled our spectra to a heat of 1e-5, a factor 11.2, since their
+f_dm = 1e-5 gives 8.9e-7 and does not fit the curves [?]. Their curves have no reionization.
 
 The clearest argument is a conservation law: outside the horizon a patch ends with the same heat per photon as the average, so the mean
 of delta_X + Psi - 4 Theta_0, weighted with the heat, must vanish. It is below 1e-3 with the term, and 0.9 without it, for Psi = 0.60 [M, in review]. And
@@ -190,6 +190,41 @@ then into an ionised gas: y from that time is left out, as that of reionization.
 
 **Cost.** LambdaCDM to l = 2500 takes 1.0 s with 6 threads (M3 Pro), against 0.06 s without the anisotropies [M].
 
+## Step E: mu x T from primordial non-Gaussianity
+
+With non-Gaussianity of the local type, zeta = zeta_G + 3/5 f_NL zeta_G^2, small waves have 1 + 12/5 f_NL zeta times their power where a long
+mode has the curvature zeta. Their heat follows. The idea is that of Pajer & Zaldarriaga (arXiv:1201.5375). Jens Chluba, Atsuhisa Ota and Nicola Bartolo
+(arXiv:2608.09457, August 2026) solved it with the frequency hierarchy: the heat of a long mode k is an integral over pairs of small waves k_1 and k_2.
+
+**What we use.** In tight coupling, and for k far below the damping scale, the integral is
+
+    heat_1(k, z) = 12/5 f_NL zeta x (average heat of the acoustic waves) x sin(k r_s)/(k r_s):
+
+small waves carry their energy at the speed of sound, in all directions. Against the full integral over k_1 and k_2 this is good to 0.5% for
+k <= 0.1/Mpc at z > 2e4 (mu), to 2% at z = 1e4, and it fails for k above about 0.1 k_D, which is z < 5000 for k = 0.1/Mpc [M]. Heat in the dipole and the
+quadrupole is left out: a few per cent of y, nothing for mu [P, 2608.09457].
+
+**The start.** Long modes start in the code after the mu era. The distortion of their own heat until then is added to the initial condition; without it mu x T
+vanishes at l < 50 [M].
+
+**Sign.** zeta > 0 is a dense region, and the R of CLASS is -zeta. So mu x T is negative on large scales for f_NL > 0, C_l = -12 f_NL mu C_l^TT in
+the Sachs-Wolfe limit, where mu is that of the acoustic waves alone, without the cooling by the baryons. The check without the ISW effect is mumu: for n_s = 1,
+its l(l+1)C_l/(2 pi) at l = 2 is A_s (12/5 f_NL mu)^2 [M]. This is the sign of WMAP and Planck. Chluba et al. use the opposite one,
+f_NL = -f_NL(WMAP) (arXiv:1610.08711, before eq. 20), and so does the figure of 2608.09457.
+Single-field inflation gives no observable mu x T of this kind (Cabass, Pajer & van der Woude, arXiv:1805.08775): `sd_f_NL` is the observable
+one, without the -5/12 (n_s - 1) of the consistency relation.
+
+**Against 2608.09457** (f_NL = 1000, figures digitised [M]): mu x T has the same zeros (l = 53, 385, ...) and 0.77 to 0.84 of the size. Most of it is the heat: theirs is
+1.19 times ours at z > 1e5, close to 6/5. They leave the polarisation out of the source, 9/2 Theta_2^2, but keep it in the
+transfer functions. With -1/2 Theta_2 (Theta_0^P + Theta_2^P) and tight coupling the source is 15/4 Theta_2^2, as in eq. 2 of arXiv:1610.08711. One standing wave
+loses 1.00 times the heat of the latter, and the former gives 1.20 times that [M, and in an independent review]. Near recombination the excess is less, 5% at z = 1100 [M, in review]. The rest, 5 to 8% at all l, is not explained [?]: not by
+the channels, the basis or the numerics [M, in review]. y x T: 0.79 to 0.89 at l >= 100, which depends on the smallest wavenumber that dissipates
+(`k_min_acc_diss` = 0.12/Mpc: 0.05 gives 14% more at l = 100, and no change of mu x T) [M, in review]; on large scales ours is smaller, by a factor of 2 to 5 at l = 2, as their own two figures
+differ (0.07 and 0.17 muK^2). That part is heat from around recombination, for which our average heat assumes tight coupling too. It waits for stage 3.
+
+**Left out:** the part of mumu, muy and yy from the random number of small waves in a region, and the average heat that goes as f_NL^2 (about 4e-8 f_NL^2 of the other: 4% for f_NL = 1000, and
+as much as the other for 5000).
+
 ## Steps
 
 | Step | What | Check |
@@ -198,6 +233,6 @@ then into an ionised gas: y from that time is left out, as that of reionization.
 | B (built) | the module order above | every existing output unchanged: byte-identical in nine runs (lensing and halofit, tensors, vectors, isocurvature, curvature, number counts, idm-idr, inflation, sigma8) [M] |
 | C (built) | the hierarchies for the distortion amplitudes, at the `k_output_values` (`sd_anisotropies = yes`) | the solution outside the horizon through bursts of heat at z = 3e4 to 2e6: 3e-5, and 3e-7 with finer steps and the exact derivative of the heat; the temperature amplitude against the photons; the two gauges [M]. Not yet: paper III's transfer functions |
 | D (built) | sources for all k, transfer types, C_l, decays with a lifetime | the two gauges: 1e-4 for LambdaCDM, annihilation and decays with a lifetime of 1e10 s, up to 2% for decays that go on; paper IV's spectra, see above [M] |
-| E | mu x T from primordial non-Gaussianity | the Sachs-Wolfe limit in the literature |
+| E (built) | mu x T from primordial non-Gaussianity (`sd_f_NL`) | a patch outside the horizon to 3e-5; the Sachs-Wolfe limit; the two gauges to 3e-5; 2608.09457, see above [M] |
 
 Left out, as in the papers: polarised thermalisation [P], and the distortions' effect on the baryons and the metric [P].

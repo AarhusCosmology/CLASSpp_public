@@ -22,6 +22,9 @@ struct distortions {
 
   /** Also compute the anisotropies of the distortion, in the perturbations module. */
   bool anisotropies = false;
+  /** Primordial non-Gaussianity of the local type between the scales of the CMB and those of the
+   *  waves that dissipate: zeta = zeta_G + 3/5 f_NL zeta_G^2, where zeta > 0 in dense patches. */
+  double f_NL = 0.;
 
   short distortions_verbose = 0;
 };

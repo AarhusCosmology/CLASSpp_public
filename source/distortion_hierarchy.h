@@ -36,6 +36,14 @@ class DistortionHierarchy {
     std::vector<double> heat;
     std::vector<double> heat_dark; /**< d(heat)/d(ln rho_dark) at fixed temperature and time */
     std::vector<double> heat_time; /**< -1/H d(heat)/dt at fixed temperature and density */
+    /** @name - primordial non-Gaussianity, where small waves are stronger in some places; or empty */
+    //@{
+    /** d(heat) outside the sound horizon, for the initial curvature of the perturbations */
+    std::vector<double> heat_curvature;
+    std::vector<double> sound_horizon; /**< comoving, in Mpc */
+    /** the distortion that heat_curvature makes by itself: that of a patch outside the horizon */
+    std::vector<std::vector<double>> amplitudes_curvature;
+    //@}
   };
 
   /** All that the distortions respond to, at one time and for one wavenumber. */
@@ -96,10 +104,12 @@ class DistortionHierarchy {
   };
   /** Heat over rho_g per ln(1+z). */
   struct Heat {
-    double average = 0.;
-    double slope   = 0.; /**< d(average)/dln(1+z) */
-    double dark    = 0.; /**< Average::heat_dark */
-    double time    = 0.; /**< Average::heat_time */
+    double average       = 0.;
+    double slope         = 0.; /**< d(average)/dln(1+z) */
+    double dark          = 0.; /**< Average::heat_dark */
+    double time          = 0.; /**< Average::heat_time */
+    double curvature     = 0.; /**< Average::heat_curvature */
+    double sound_horizon = 0.; /**< Average::sound_horizon */
   };
   /** What the average, the metric, the heat and the velocity of the baryons add to l = 0, 1 and 2 of
    *  each amplitude per conformal time, apart from Thomson scattering. */
