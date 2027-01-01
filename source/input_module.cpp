@@ -2765,6 +2765,7 @@ void precision::ResolveDataPaths() {
   bbn_rates_file                 = class_dir + bbn_rates_file;
   neutrino_decoupling_rates_file = class_dir + neutrino_decoupling_rates_file;
   sd_greens_file                 = class_dir + sd_greens_file;
+  sd_hierarchy_file              = class_dir + sd_hierarchy_file;
   hyrec_path                     = class_dir + hyrec_path;
 }
 
@@ -2795,6 +2796,7 @@ void precision::parse(const FileContent& fc) {
 
   /* Spectral distortions */
   read(fc, "sd_greens_file", sd_greens_file);
+  read(fc, "sd_hierarchy_file", sd_hierarchy_file);
   read(fc, "sd_z_min", sd_z_min);
   read(fc, "sd_z_max", sd_z_max);
   read(fc, "sd_z_size", sd_z_size);

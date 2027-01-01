@@ -24,6 +24,7 @@ class Cosmology {
   InputModulePtr& GetInputModule();
   BackgroundModulePtr& GetBackgroundModule();
   ThermodynamicsModulePtr& GetThermodynamicsModule();
+  ModesModulePtr& GetModesModule();
   PerturbationsModulePtr& GetPerturbationsModule();
   PrimordialModulePtr& GetPrimordialModule();
   NonlinearModulePtr& GetNonlinearModule();
@@ -43,6 +44,7 @@ class Cosmology {
   InputModulePtr input_module_ptr_;
   BackgroundModulePtr background_module_ptr_;
   ThermodynamicsModulePtr thermodynamics_module_ptr_;
+  ModesModulePtr modes_module_ptr_;
   PerturbationsModulePtr perturbations_module_ptr_;
   PrimordialModulePtr primordial_module_ptr_;
   NonlinearModulePtr nonlinear_module_ptr_;

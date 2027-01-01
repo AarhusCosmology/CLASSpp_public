@@ -16,7 +16,8 @@
 #include "arrays.h"
 #include "background_module.h"
 #include "energy_deposition.h"
-#include "perturbations_module.h"
+#include "frequency_hierarchy.h"
+#include "modes_module.h"
 #include "primordial_module.h"
 #include "thermodynamics_module.h"
 
@@ -125,12 +126,11 @@ class SplinedTable {
 DistortionsModule::DistortionsModule(InputModulePtr input_module,
                                      BackgroundModulePtr background_module,
                                      ThermodynamicsModulePtr thermodynamics_module,
-                                     PerturbationsModulePtr perturbations_module,
+                                     ModesModulePtr modes_module,
                                      PrimordialModulePtr primordial_module)
     : BaseModule(std::move(input_module)), background_module_(std::move(background_module)),
       thermodynamics_module_(std::move(thermodynamics_module)),
-      perturbations_module_(std::move(perturbations_module)),
-      primordial_module_(std::move(primordial_module)) {
+      modes_module_(std::move(modes_module)), primordial_module_(std::move(primordial_module)) {
   if (!psd->has_distortions) {
     if (psd->distortions_verbose > 0) {
       printf("No distortions requested. Distortions module skipped.\n");
@@ -177,7 +177,7 @@ void DistortionsModule::ComputeHeating() {
   for (int index_z = 0; index_z < z_size; index_z++) {
     Heating& heating = heating_[index_z];
     const double z   = expm1(lnz_max - index_z * dlnz_);
-    heating          = {.z = z, .acoustic = 0., .cooling = 0., .exotic = 0.};
+    heating          = {.z = z, .acoustic = 0., .cooling = 0., .exotic = 0., .scattering = 0.};
 
     const std::vector<double> pvecback = background_module_->GetBackgroundAtZ(z);
     int last_index;
@@ -191,6 +191,9 @@ void DistortionsModule::ComputeHeating() {
     const double rho_g  = all_species_.photons().Rho(pvecback.data());
     const double H_SI   = H * _c_ / _Mpc_over_m_;      /* 1/s */
     const double rho_SI = rho_g * energy_density_unit; /* J/m^3 */
+
+    const double dkappa = pvecthermo[thermodynamics_module_->index_th_dkappa_];
+    heating.scattering  = (1. + z) * dkappa / H * ThetaZ(z);
 
     /* Exotic heat. On the spot: before recombination the photons of a cascade are absorbed in much
        less than a Hubble time, and the integral over earlier injections that thermodynamics
@@ -212,7 +215,6 @@ void DistortionsModule::ComputeHeating() {
     /* k_D of the tight-coupling expansion, with shear viscosity, polarisation and heat
        conduction. At z > sd_z_max all is radiation, and 1/k_D^2 goes as (1+z)^-3. */
     const double R       = 0.75 * all_species_.baryons().Rho(pvecback.data()) / rho_g;
-    const double dkappa  = pvecthermo[thermodynamics_module_->index_th_dkappa_];
     dissipation[index_z] = (1. + z) / (H * dkappa) * (16. / 15. + R * R / (1. + R)) /
                            (6. * (1. + R));
     inverse_kD2[index_z] = (index_z == 0)
@@ -264,10 +266,7 @@ std::vector<double> DistortionsModule::AcousticPower(const std::vector<double>& 
     /* the last point is k_max_acc_diss itself: a table of P(k) ends there */
     const double k = std::min(exp(lnk_min + index_k * dlnk), ppr->k_max_acc_diss);
     double pk;
-    primordial_module_->primordial_spectrum_at_k(perturbations_module_->index_md_scalars_,
-                                                 linear,
-                                                 k,
-                                                 &pk);
+    primordial_module_->primordial_spectrum_at_k(modes_module_->index_md_scalars_, linear, k, &pk);
     const bool at_end   = (index_k == 0) || (index_k == k_size - 1);
     const double weight = (at_end ? 0.5 : 1.) * dlnk * k * k * pk;
     for (size_t index_z = 0; index_z < power.size(); index_z++) {
@@ -395,6 +394,30 @@ void DistortionsModule::ComputeSpectrum() {
                             .residual = Jy_per_sr * (spectrum[index_nu] - mu_part - y_part -
                                                      g_fit * g_shape[index_nu])};
   }
+}
+
+std::vector<std::vector<double>> DistortionsModule::AverageAmplitudes(
+    const FrequencyHierarchy& hierarchy) const {
+  CheckComputed();
+  const double lnz_max = log1p(heating_.front().z);
+  const int steps      = static_cast<int>(heating_.size()) - 1;
+  /* time runs as -ln(1+z); in between two rows both rates are close to power laws of 1+z, but the
+     heat may have any sign */
+  auto rates = [&](double t) -> FrequencyHierarchy::Rates {
+    const double row    = std::clamp((t + lnz_max) / dlnz_, 0., static_cast<double>(steps));
+    const int index     = std::min(static_cast<int>(row), steps - 1);
+    const double f      = row - index;
+    const Heating& from = heating_[index];
+    const Heating& to   = heating_[index + 1];
+    return {.scattering = pow(from.scattering, 1. - f) * pow(to.scattering, f),
+            .heat       = (1. - f) * from.Total() + f * to.Total(),
+            .theta_z    = ThetaZ(expm1(-t))};
+  };
+  return hierarchy.Evolve(-lnz_max, dlnz_, steps, rates);
+}
+
+double DistortionsModule::ThetaZ(double z) const {
+  return _k_B_ * pba->T_cmb * (1. + z) / (_m_e_ * _c_ * _c_);
 }
 
 void DistortionsModule::CheckComputed() const {

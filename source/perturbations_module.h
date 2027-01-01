@@ -7,6 +7,7 @@
 #include "base_module.h"
 #include "evolver_options.h"
 #include "input_module.h"
+#include "modes_module.h"
 
 class PpfComponent;
 class ModifiedGravity;
@@ -39,7 +40,7 @@ struct ResolvedSpecies {
   std::vector<const BaseSpecies*> ur;  // UR and its subclasses: UFA, RSA-ur, tensor rho
 };
 
-class PerturbationsModule : public BaseModule {
+class PerturbationsModule : public BaseModule, public ModeGrid {
  public:
   // The single PPF component (the fluid with use_ppf = yes, or the sign-switching
   // Lambda), or nullptr. PPF is a closure defined relative to the whole universe,
@@ -55,7 +56,8 @@ class PerturbationsModule : public BaseModule {
 
   PerturbationsModule(InputModulePtr input_module,
                       BackgroundModulePtr background_module,
-                      ThermodynamicsModulePtr thermodynamics_module);
+                      ThermodynamicsModulePtr thermodynamics_module,
+                      const ModeGrid& modes);
   ~PerturbationsModule();
   /** The name of a scalar initial condition, or with index_md = index_md_vectors_ of a vector
       one, for file names and headers. */
@@ -118,26 +120,6 @@ class PerturbationsModule : public BaseModule {
             [index_tau * k_size_[index_md] + index_k] = value;
   }
 
-  /** @name - indices running on modes (scalar, vector, tensor) */
-  //@{
-  int index_md_scalars_ = -1; /**< index value for scalars */
-  int index_md_tensors_ = -1; /**< index value for tensors */
-  int index_md_vectors_ = -1; /**< index value for vectors */
-  int md_size_          = 0;  /**< number of modes included in computation */
-  //@}
-  /** @name - indices running on initial conditions (for scalars: ad, cdi, nid, niv; for tensors: only one) */
-  //@{
-  int index_ic_ad_    = -1; /**< index value for adiabatic */
-  int index_ic_cdi_   = -1; /**< index value for CDM isocurvature */
-  int index_ic_bi_    = -1; /**< index value for baryon isocurvature */
-  int index_ic_nid_   = -1; /**< index value for neutrino density isocurvature */
-  int index_ic_niv_   = -1; /**< index value for neutrino velocity isocurvature */
-  int index_ic_ten_   = -1; /**< index value for unique possibility for tensors */
-  int index_ic_iso_v_ = -1; /**< vectors: neutrino-photon velocity isocurvature (2410.03612 3.1) */
-  int index_ic_oct_v_ = -1; /**< vectors: neutrino octupole (2410.03612 3.2) */
-  std::vector<int>
-      ic_size_; /**< for a given mode, ic_size[index_md] = number of initial conditions included in computation */
-  //@}
   /** @name - flags and indices running on types (temperature, polarization, lensing, ...) */
 
   //@{
@@ -218,9 +200,6 @@ class PerturbationsModule : public BaseModule {
 
   /** @name - arrays storing the evolution of all sources for given k values, passed as k_output_values */
   //@{
-  std::vector<int>
-      index_k_output_values_; /**< List of indices corresponding to k-values close to k_output_values for each mode.
-                                     index_k_output_values[index_md*k_output_values_num+ik]*/
 
   std::vector<std::vector<std::vector<OutputTable>>>
       k_output_tables_; /**< The perturbations at k_output_values, k_output_tables_[index_md][index_ic][index_ikout],
@@ -264,16 +243,6 @@ class PerturbationsModule : public BaseModule {
   std::mutex evolver_stats_mutex_; /**< guards the two above; taken once per task */
   int tau_size_ = 0;               /**< number of values in this array */
 
-  std::vector<int> k_size_cl_;         /**< k_size_cl[index_md] number of k values used
-                       for non-CMB \f$ C_l \f$ calculations, requiring a coarse
-                       sampling in k-space. */
-  std::vector<int> k_size_;            /**< k_size[index_md] = total number of k
-                       values, including those needed for P(k) but not
-                       for \f$ C_l \f$'s */
-  std::vector<std::vector<double>> k_; /**< k[index_md][index_k] = list of values */
-  double k_min_ = 0.0;                 /**< minimum value (over all modes) */
-  double k_max_ = 0.0;                 /**< maximum value (over all modes) */
-
  private:
   std::vector<double> perturb_transfers_of_row(int index_tau, int index_md) const;
   std::vector<double> perturb_transfers_at_z(double z, int index_md) const;
@@ -286,7 +255,6 @@ class PerturbationsModule : public BaseModule {
   void perturb_init();
   void perturb_indices_of_perturbs();
   void perturb_timesampling_for_sources();
-  void perturb_get_k_list();
   void perturb_workspace_init(int index_md, perturb_workspace* ppw);
   void perturb_solve(int index_md, int index_ic, int index_k, perturb_workspace* ppw);
   void perturb_prepare_k_output();
@@ -408,16 +376,6 @@ class PerturbationsModule : public BaseModule {
                               ddlate_sources[index_md]
                                             [index_ic * perturbations_module_->tp_size_[index_md] + index_tp]
                                             [index_tau * perturbations_module_->k_size_ + index_k] */
-
-  //@}
-
-  /** @name - list of k values for each mode */
-
-  //@{
-
-  std::vector<int> k_size_cmb_; /**< k_size_cmb[index_md] number of k values used
-                        for CMB calculations, requiring a fine
-                        sampling in k-space */
 
   //@}
 };

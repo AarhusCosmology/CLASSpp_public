@@ -38,9 +38,8 @@ bool read_line(FILE* file, std::string& line) {
 }
 }  // namespace
 
-PrimordialModule::PrimordialModule(InputModulePtr input_module,
-                                   PerturbationsModulePtr perturbation_module)
-    : BaseModule(std::move(input_module)), perturbations_module_(std::move(perturbation_module)) {
+PrimordialModule::PrimordialModule(InputModulePtr input_module, ModesModulePtr modes_module)
+    : BaseModule(std::move(input_module)), modes_module_(std::move(modes_module)) {
   primordial_init();
 }
 
@@ -195,9 +194,9 @@ void PrimordialModule::primordial_init() {
 
   /** - get kmin and kmax from perturbation structure. Test that they make sense. */
 
-  const double k_min = perturbations_module_->k_min_;
+  const double k_min = modes_module_->k_min_;
   /* the CMB lensing source is continued past the last mode, and the spectra integrate it there */
-  double k_max = std::max(perturbations_module_->k_max_, ppt->k_max_lensing_extrapolated);
+  double k_max = std::max(modes_module_->k_max_, ppt->k_max_lensing_extrapolated);
   /* and the spectral distortions need far smaller scales than any transfer function */
   if (psd->has_distortions && !psd->only_exotic) {
     k_max = std::max(k_max, ppr->k_max_acc_diss);
@@ -324,7 +323,7 @@ void PrimordialModule::primordial_init() {
     };
 
     if (ppt->has_scalars) {
-      const int index_md           = perturbations_module_->index_md_scalars_;
+      const int index_md           = modes_module_->index_md_scalars_;
       const double lnpk_pivot      = lnpk_at_step(index_md, 0.);
       const double lnpk_plus       = lnpk_at_step(index_md, 1.);
       const double lnpk_minus      = lnpk_at_step(index_md, -1.);
@@ -361,7 +360,7 @@ void PrimordialModule::primordial_init() {
     }
 
     if (ppt->has_tensors) {
-      const int index_md      = perturbations_module_->index_md_tensors_;
+      const int index_md      = modes_module_->index_md_tensors_;
       const double lnpk_pivot = lnpk_at_step(index_md, 0.);
       const double lnpk_plus  = lnpk_at_step(index_md, 1.);
       const double lnpk_minus = lnpk_at_step(index_md, -1.);
@@ -382,20 +381,20 @@ void PrimordialModule::primordial_init() {
  */
 
 void PrimordialModule::primordial_indices() {
-  md_size_ = perturbations_module_->md_size_;
+  md_size_ = modes_module_->md_size_;
 
-  lnpk_.resize(perturbations_module_->md_size_);
+  lnpk_.resize(modes_module_->md_size_);
 
-  ddlnpk_.resize(perturbations_module_->md_size_);
+  ddlnpk_.resize(modes_module_->md_size_);
 
-  ic_size_.resize(perturbations_module_->md_size_);
+  ic_size_.resize(modes_module_->md_size_);
 
-  ic_ic_size_.resize(perturbations_module_->md_size_);
+  ic_ic_size_.resize(modes_module_->md_size_);
 
   is_non_zero_.resize(md_size_);
 
-  for (int index_md = 0; index_md < perturbations_module_->md_size_; index_md++) {
-    ic_size_[index_md] = perturbations_module_->ic_size_[index_md];
+  for (int index_md = 0; index_md < modes_module_->md_size_; index_md++) {
+    ic_size_[index_md] = modes_module_->ic_size_[index_md];
 
     ic_ic_size_[index_md] = (ic_size_[index_md] * (ic_size_[index_md] + 1)) / 2;
 
@@ -452,32 +451,32 @@ void PrimordialModule::primordial_analytic_spectrum_init() {
     double tilt;
     double running;
   };
-  const PerturbationsModule& ppert = *perturbations_module_;
-  const Ic ics[] = {{ppert.index_ic_ad_, 1., n_s_, alpha_s_},
-                    {ppert.index_ic_bi_, ppm->f_bi, ppm->n_bi, ppm->alpha_bi},
-                    {ppert.index_ic_cdi_, ppm->f_cdi, ppm->n_cdi, ppm->alpha_cdi},
-                    {ppert.index_ic_nid_, ppm->f_nid, ppm->n_nid, ppm->alpha_nid},
-                    {ppert.index_ic_niv_, ppm->f_niv, ppm->n_niv, ppm->alpha_niv}};
+  const ModeGrid& modes = *modes_module_;
+  const Ic ics[]        = {{modes.index_ic_ad_, 1., n_s_, alpha_s_},
+                           {modes.index_ic_bi_, ppm->f_bi, ppm->n_bi, ppm->alpha_bi},
+                           {modes.index_ic_cdi_, ppm->f_cdi, ppm->n_cdi, ppm->alpha_cdi},
+                           {modes.index_ic_nid_, ppm->f_nid, ppm->n_nid, ppm->alpha_nid},
+                           {modes.index_ic_niv_, ppm->f_niv, ppm->n_niv, ppm->alpha_niv}};
   const IcPair ic_pairs[] =
-      {{ppert.index_ic_ad_, ppert.index_ic_bi_, ppm->c_ad_bi, ppm->n_ad_bi, ppm->alpha_ad_bi},
-       {ppert.index_ic_ad_, ppert.index_ic_cdi_, ppm->c_ad_cdi, ppm->n_ad_cdi, ppm->alpha_ad_cdi},
-       {ppert.index_ic_ad_, ppert.index_ic_nid_, ppm->c_ad_nid, ppm->n_ad_nid, ppm->alpha_ad_nid},
-       {ppert.index_ic_ad_, ppert.index_ic_niv_, ppm->c_ad_niv, ppm->n_ad_niv, ppm->alpha_ad_niv},
-       {ppert.index_ic_bi_, ppert.index_ic_cdi_, ppm->c_bi_cdi, ppm->n_bi_cdi, ppm->alpha_bi_cdi},
-       {ppert.index_ic_bi_, ppert.index_ic_nid_, ppm->c_bi_nid, ppm->n_bi_nid, ppm->alpha_bi_nid},
-       {ppert.index_ic_bi_, ppert.index_ic_niv_, ppm->c_bi_niv, ppm->n_bi_niv, ppm->alpha_bi_niv},
-       {ppert.index_ic_cdi_,
-        ppert.index_ic_nid_,
+      {{modes.index_ic_ad_, modes.index_ic_bi_, ppm->c_ad_bi, ppm->n_ad_bi, ppm->alpha_ad_bi},
+       {modes.index_ic_ad_, modes.index_ic_cdi_, ppm->c_ad_cdi, ppm->n_ad_cdi, ppm->alpha_ad_cdi},
+       {modes.index_ic_ad_, modes.index_ic_nid_, ppm->c_ad_nid, ppm->n_ad_nid, ppm->alpha_ad_nid},
+       {modes.index_ic_ad_, modes.index_ic_niv_, ppm->c_ad_niv, ppm->n_ad_niv, ppm->alpha_ad_niv},
+       {modes.index_ic_bi_, modes.index_ic_cdi_, ppm->c_bi_cdi, ppm->n_bi_cdi, ppm->alpha_bi_cdi},
+       {modes.index_ic_bi_, modes.index_ic_nid_, ppm->c_bi_nid, ppm->n_bi_nid, ppm->alpha_bi_nid},
+       {modes.index_ic_bi_, modes.index_ic_niv_, ppm->c_bi_niv, ppm->n_bi_niv, ppm->alpha_bi_niv},
+       {modes.index_ic_cdi_,
+        modes.index_ic_nid_,
         ppm->c_cdi_nid,
         ppm->n_cdi_nid,
         ppm->alpha_cdi_nid},
-       {ppert.index_ic_cdi_,
-        ppert.index_ic_niv_,
+       {modes.index_ic_cdi_,
+        modes.index_ic_niv_,
         ppm->c_cdi_niv,
         ppm->n_cdi_niv,
         ppm->alpha_cdi_niv},
-       {ppert.index_ic_nid_,
-        ppert.index_ic_niv_,
+       {modes.index_ic_nid_,
+        modes.index_ic_niv_,
         ppm->c_nid_niv,
         ppm->n_nid_niv,
         ppm->alpha_nid_niv}};
@@ -501,7 +500,7 @@ void PrimordialModule::primordial_analytic_spectrum_init() {
     for (int index_ic1 = 0; index_ic1 < ic_size_[index_md]; index_ic1++) {
       const int index_ic1_ic1 = index_symmetric_matrix(index_ic1, index_ic1, ic_size_[index_md]);
 
-      if (_scalarsEXT_) {
+      if (index_md == modes.index_md_scalars_) {
         for (const Ic& ic : ics) {
           if (index_ic1 == ic.index_ic) {
             amplitude[index_ic1_ic1] = A_s_ * ic.f * ic.f;
@@ -511,14 +510,14 @@ void PrimordialModule::primordial_analytic_spectrum_init() {
         }
       }
 
-      if (_vectorsEXT_) {
+      if (index_md == modes.index_md_vectors_) {
         /* the same spectrum for both vector initial conditions, 2410.03612 eq. 3.12 */
         amplitude[index_ic1_ic1] = A_s_ * ppm->r_v;
         tilt[index_ic1_ic1] = ppm->n_v + 1.; /* +1 to match usual definition of n_v (as for n_t) */
         running[index_ic1_ic1] = ppm->alpha_v;
       }
 
-      if (_tensorsEXT_) {
+      if (index_md == modes.index_md_tensors_) {
         amplitude[index_ic1_ic1] = A_s_ * r_;
         tilt[index_ic1_ic1] = n_t_ +
                               1.; /* +1 to match usual definition of n_t (equivalent to n_s - 1) */
@@ -537,7 +536,7 @@ void PrimordialModule::primordial_analytic_spectrum_init() {
     /* non-diagonal coefficients: uncorrelated, unless a pair below says otherwise. (The vector iso
        and oct modes always are.) */
 
-    if (_scalarsEXT_) {
+    if (index_md == modes.index_md_scalars_) {
       for (const IcPair& pair : ic_pairs) {
         if ((pair.index_ic1 < 0) || (pair.index_ic2 < 0)) {
           continue;
@@ -939,14 +938,12 @@ void PrimordialModule::primordial_inflation_analytic_spectra(InflatonState state
                              pow(v.dV, 2);
 
     /** - store the obtained result for curvature and tensor perturbations */
-    lnpk_[perturbations_module_->index_md_scalars_][index_k] = log(curvature);
-    lnpk_[perturbations_module_->index_md_tensors_][index_k] = log(tensors);
+    lnpk_[modes_module_->index_md_scalars_][index_k] = log(curvature);
+    lnpk_[modes_module_->index_md_tensors_][index_k] = log(tensors);
   }
 
-  is_non_zero_[perturbations_module_->index_md_scalars_][perturbations_module_->index_ic_ad_] =
-      true;
-  is_non_zero_[perturbations_module_->index_md_tensors_][perturbations_module_->index_ic_ten_] =
-      true;
+  is_non_zero_[modes_module_->index_md_scalars_][modes_module_->index_ic_ad_]  = true;
+  is_non_zero_[modes_module_->index_md_tensors_][modes_module_->index_ic_ten_] = true;
 }
 
 /**
@@ -964,18 +961,16 @@ void PrimordialModule::primordial_inflation_spectra(const InflatonState& ini) {
   for (int index_k = 0; index_k < lnk_size_; index_k++) {
     future_output.push_back(task_system.AsyncTask([this, &ini, index_k]() {
       const InflationSpectra spectra = primordial_inflation_one_k(exp(lnk_[index_k]), ini);
-      lnpk_[perturbations_module_->index_md_scalars_][index_k] = log(spectra.curvature);
-      lnpk_[perturbations_module_->index_md_tensors_][index_k] = log(spectra.tensors);
+      lnpk_[modes_module_->index_md_scalars_][index_k] = log(spectra.curvature);
+      lnpk_[modes_module_->index_md_tensors_][index_k] = log(spectra.tensors);
     }));
   }
   for (std::future<void>& future : future_output) {
     future.get();
   }
 
-  is_non_zero_[perturbations_module_->index_md_scalars_][perturbations_module_->index_ic_ad_] =
-      true;
-  is_non_zero_[perturbations_module_->index_md_tensors_][perturbations_module_->index_ic_ten_] =
-      true;
+  is_non_zero_[modes_module_->index_md_scalars_][modes_module_->index_ic_ad_]  = true;
+  is_non_zero_[modes_module_->index_md_tensors_][modes_module_->index_ic_ten_] = true;
 }
 
 /**
@@ -1585,16 +1580,16 @@ void PrimordialModule::primordial_external_spectrum_init() {
              "needed.",
              n_data);
   /* Test limits of the k's */
-  class_test(k[1] > perturbations_module_->k_min_,
+  class_test(k[1] > modes_module_->k_min_,
              "Your table for the primordial spectrum does not have "
              "at least 2 points before the minimum value of k: %e . "
              "The splines interpolation would not be safe.",
-             perturbations_module_->k_min_);
-  class_test(k[n_data - 2] < perturbations_module_->k_max_,
+             modes_module_->k_min_);
+  class_test(k[n_data - 2] < modes_module_->k_max_,
              "Your table for the primordial spectrum does not have "
              "at least 2 points after the maximum value of k: %e . "
              "The splines interpolation would not be safe.",
-             perturbations_module_->k_max_);
+             modes_module_->k_max_);
   /* no extrapolation here: mu measures the primordial spectrum at these scales */
   class_test(psd->has_distortions && !psd->only_exotic && (k[n_data - 1] < ppr->k_max_acc_diss),
              "Your table for the primordial spectrum ends at k = %e, and the spectral distortions "
@@ -1632,18 +1627,16 @@ void PrimordialModule::primordial_external_spectrum_init() {
     std::ranges::transform(values, ln_values.begin(), [](double value) { return log(value); });
   };
   store(k, lnk_);
-  store(pks, lnpk_[perturbations_module_->index_md_scalars_]);
-  ddlnpk_[perturbations_module_->index_md_scalars_].resize(lnk_size_);
+  store(pks, lnpk_[modes_module_->index_md_scalars_]);
+  ddlnpk_[modes_module_->index_md_scalars_].resize(lnk_size_);
   if (ppt->has_tensors) {
-    store(pkt, lnpk_[perturbations_module_->index_md_tensors_]);
-    ddlnpk_[perturbations_module_->index_md_tensors_].resize(lnk_size_);
+    store(pkt, lnpk_[modes_module_->index_md_tensors_]);
+    ddlnpk_[modes_module_->index_md_tensors_].resize(lnk_size_);
   }
   /** - Tell CLASS that there are scalar (and tensor) modes */
-  is_non_zero_[perturbations_module_->index_md_scalars_][perturbations_module_->index_ic_ad_] =
-      true;
+  is_non_zero_[modes_module_->index_md_scalars_][modes_module_->index_ic_ad_] = true;
   if (ppt->has_tensors) {
-    is_non_zero_[perturbations_module_->index_md_tensors_][perturbations_module_->index_ic_ten_] =
-        true;
+    is_non_zero_[modes_module_->index_md_tensors_][modes_module_->index_ic_ten_] = true;
   }
 }
 
@@ -1653,10 +1646,10 @@ OutputTable PrimordialModule::GetOutputTable() const {
   for (int index_k = 0; index_k < lnk_size_; index_k++) {
     table.Set("k [1/Mpc]", exp(lnk_[index_k]));
     if (ppt->has_scalars) {
-      table.Set("P_scalar(k)", exp(lnpk_[perturbations_module_->index_md_scalars_][index_k]));
+      table.Set("P_scalar(k)", exp(lnpk_[modes_module_->index_md_scalars_][index_k]));
     }
     if (ppt->has_tensors) {
-      table.Set("P_tensor(k)", exp(lnpk_[perturbations_module_->index_md_tensors_][index_k]));
+      table.Set("P_tensor(k)", exp(lnpk_[modes_module_->index_md_tensors_][index_k]));
     }
     table.EndRow();
   }

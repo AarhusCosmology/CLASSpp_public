@@ -20,6 +20,7 @@
 class InputModule;
 class BackgroundModule;
 class ThermodynamicsModule;
+class ModesModule;
 class PerturbationsModule;
 class PrimordialModule;
 class NonlinearModule;
@@ -32,6 +33,7 @@ class FileContent;
 using InputModulePtr          = std::shared_ptr<const InputModule>;
 using BackgroundModulePtr     = std::shared_ptr<const BackgroundModule>;
 using ThermodynamicsModulePtr = std::shared_ptr<const ThermodynamicsModule>;
+using ModesModulePtr          = std::shared_ptr<const ModesModule>;
 using PerturbationsModulePtr  = std::shared_ptr<const PerturbationsModule>;
 using PrimordialModulePtr     = std::shared_ptr<const PrimordialModule>;
 using NonlinearModulePtr      = std::shared_ptr<const NonlinearModule>;

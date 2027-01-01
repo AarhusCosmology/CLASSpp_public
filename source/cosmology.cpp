@@ -8,6 +8,7 @@
 #include "background_module.h"
 #include "distortions_module.h"
 #include "lensing_module.h"
+#include "modes_module.h"
 #include "nonlinear_module.h"
 #include "output_module.h"
 #include "perturbations_module.h"
@@ -53,12 +54,23 @@ ThermodynamicsModulePtr& Cosmology::GetThermodynamicsModule() {
   return thermodynamics_module_ptr_;
 }
 
+ModesModulePtr& Cosmology::GetModesModule() {
+  GetInputModule();  // may adopt a converged shooting build, filling the pointers below
+  if (!modes_module_ptr_) {
+    modes_module_ptr_ = std::make_shared<ModesModule>(GetInputModule(),
+                                                      GetBackgroundModule(),
+                                                      GetThermodynamicsModule());
+  }
+  return modes_module_ptr_;
+}
+
 PerturbationsModulePtr& Cosmology::GetPerturbationsModule() {
   GetInputModule();  // may adopt a converged shooting build, filling the pointers below
   if (!perturbations_module_ptr_) {
     perturbations_module_ptr_ = std::make_shared<PerturbationsModule>(GetInputModule(),
                                                                       GetBackgroundModule(),
-                                                                      GetThermodynamicsModule());
+                                                                      GetThermodynamicsModule(),
+                                                                      *GetModesModule());
   }
   return perturbations_module_ptr_;
 }
@@ -69,7 +81,7 @@ PrimordialModulePtr& Cosmology::GetPrimordialModule() {
     /** If sigma8 was input, compute local pm and nl module here, compute sigma8, update As and continue*/
     if (GetInputModule()->primordial_.sigma8 > 0) {
       const PrimordialModulePtr pm = std::make_shared<PrimordialModule>(GetInputModule(),
-                                                                        GetPerturbationsModule());
+                                                                        GetModesModule());
       const NonlinearModule nl(GetInputModule(),
                                GetBackgroundModule(),
                                GetPerturbationsModule(),
@@ -80,8 +92,7 @@ PrimordialModulePtr& Cosmology::GetPrimordialModule() {
       const_cast<primordial*>(&GetInputModule()->primordial_)->A_s *=
           pow(GetInputModule()->primordial_.sigma8 / sigma8, 2);
     }
-    primordial_module_ptr_ = std::make_shared<PrimordialModule>(GetInputModule(),
-                                                                GetPerturbationsModule());
+    primordial_module_ptr_ = std::make_shared<PrimordialModule>(GetInputModule(), GetModesModule());
   }
   return primordial_module_ptr_;
 }
@@ -136,7 +147,7 @@ DistortionsModulePtr& Cosmology::GetDistortionsModule() {
     distortions_module_ptr_ = std::make_shared<DistortionsModule>(GetInputModule(),
                                                                   GetBackgroundModule(),
                                                                   GetThermodynamicsModule(),
-                                                                  GetPerturbationsModule(),
+                                                                  GetModesModule(),
                                                                   GetPrimordialModule());
   }
   return distortions_module_ptr_;

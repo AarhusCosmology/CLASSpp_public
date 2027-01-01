@@ -6,6 +6,8 @@
 #include "base_module.h"
 #include "input_module.h"
 
+class FrequencyHierarchy;
+
 /** The sky-averaged spectral distortion of the CMB: how much heat the photons got at each redshift,
  *  and what is left of it in their spectrum today.
  *
@@ -23,7 +25,7 @@ class DistortionsModule : public BaseModule {
   DistortionsModule(InputModulePtr input_module,
                     BackgroundModulePtr background_module,
                     ThermodynamicsModulePtr thermodynamics_module,
-                    PerturbationsModulePtr perturbations_module,
+                    ModesModulePtr modes_module,
                     PrimordialModulePtr primordial_module);
 
   /** The spectrum (sd.dat): one row per channel, intensities in Jy/sr. */
@@ -32,6 +34,11 @@ class DistortionsModule : public BaseModule {
   OutputTable GetHeatingOutputTable() const;
   /** The named derived parameters this module answers (see DerivedParameterTable). */
   static const DerivedParameterTable<DistortionsModule>& DerivedParameters();
+
+  /** The average distortion as it evolves, in the basis of the frequency hierarchy: one row of
+   *  amplitudes per row of the heating history. An independent calculation of the same
+   *  spectrum, and the source of its anisotropies. */
+  std::vector<std::vector<double>> AverageAmplitudes(const FrequencyHierarchy& hierarchy) const;
 
   double mu_ = 0.; /**< chemical potential */
   double y_  = 0.; /**< Compton y, from before z = sd_z_min only: no reionization, no clusters */
@@ -44,6 +51,8 @@ class DistortionsModule : public BaseModule {
     double acoustic; /**< dissipation of the acoustic waves */
     double cooling;  /**< adiabatic cooling of the baryons (negative) */
     double exotic;   /**< decaying or annihilating dark matter */
+    /** the scattering y per ln(1+z), kappa' theta_z/(a H): how fast photons change frequency */
+    double scattering;
     double Total() const {
       return acoustic + cooling + exotic;
     }
@@ -63,6 +72,8 @@ class DistortionsModule : public BaseModule {
   };
 
   void CheckComputed() const;
+  /** k T/(m_e c^2) of the photons */
+  double ThetaZ(double z) const;
   void ComputeHeating();
   /** The integral of k P_R(k) exp(-2 k^2/k_D^2) over k. */
   std::vector<double> AcousticPower(const std::vector<double>& inverse_kD2) const;
@@ -70,7 +81,7 @@ class DistortionsModule : public BaseModule {
 
   BackgroundModulePtr background_module_;
   ThermodynamicsModulePtr thermodynamics_module_;
-  PerturbationsModulePtr perturbations_module_;
+  ModesModulePtr modes_module_;
   PrimordialModulePtr primordial_module_;
 
   std::vector<Heating> heating_; /**< uniform in ln(1+z), from sd_z_max down to sd_z_min */

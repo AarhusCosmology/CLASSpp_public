@@ -6,11 +6,11 @@
 
 #include "base_module.h"
 #include "input_module.h"
-#include "perturbations_module.h"
+#include "modes_module.h"
 
 class PrimordialModule : public BaseModule {
  public:
-  PrimordialModule(InputModulePtr input_module, PerturbationsModulePtr perturbation_module);
+  PrimordialModule(InputModulePtr input_module, ModesModulePtr modes_module);
   ~PrimordialModule();
 
   void primordial_spectrum_at_k(int index_md,
@@ -124,7 +124,7 @@ class PrimordialModule : public BaseModule {
   double primordial_inflation_find_phi_pivot() const;
   void primordial_external_spectrum_init();
 
-  PerturbationsModulePtr perturbations_module_;
+  ModesModulePtr modes_module_;
 
   /** @name - pre-computed table of primordial spectra, and related quantities */
 

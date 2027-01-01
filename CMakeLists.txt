@@ -72,6 +72,7 @@ set(CLASS_SOURCE_FILES
   source/lensing_module.cpp
   source/nonlinear_module.cpp
   source/output_module.cpp
+  source/modes_module.cpp
   source/perturbations_module.cpp
   source/hyrec_model.cpp
   source/recfast_model.cpp
@@ -157,6 +158,7 @@ set(CLASS_TOOLS_FILES
   tools/evolver_radau5.cpp
   tools/numerical_jacobian.cpp
   tools/evolver_options.cpp
+  tools/frequency_hierarchy.cpp
   tools/fzero_brent.cpp
   tools/nonfinite.cpp
   tools/hyperspherical.cpp
