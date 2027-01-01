@@ -187,7 +187,6 @@ void ThermodynamicsModule::thermodynamics_at_z(
       const auto& idm_dr  = idm_dr_idr_->idm_dr();
       const auto& idr     = idm_dr_idr_->idr();
       const double nindex = idm_dr.nindex_idm_dr();
-      const double T_idr  = idr.T_idr();
       /* calculate dmu_idm_dr and its derivatives */
       pvecthermo[index_th_dmu_idm_dr_]   = idm_dr.a_idm_dr() * pow((1. + z) / 1.e7, nindex) *
                                            idm_dr.GetOmega0() * pow(pba->h, 2);
@@ -209,11 +208,11 @@ void ThermodynamicsModule::thermodynamics_at_z(
       /* extrapolate idm_dr visibility function */
       pvecthermo[index_th_g_idm_dr_] = last_row[index_th_g_idm_dr_];
 
-      /* calculate interacting dark matter sound speed */
-      pvecthermo[index_th_cidm_dr2_] = 4 * _k_B_ * T_idr * (1. + z) / _eV_ / 3. / idm_dr.m_idm();
-
-      /* calculate interacting dark matter temperature (equal to idr temperature at this redhsift) */
-      pvecthermo[index_th_Tidm_dr_] = T_idr * (1. + z);
+      /* temperature of interacting dark matter and its squared sound speed: both go like 1+z as long
+         as the dark matter is coupled */
+      for (const int index_th : {index_th_cidm_dr2_, index_th_Tidm_dr_}) {
+        pvecthermo[index_th] = last_row[index_th] * (1. + z) / (1. + z_last);
+      }
     }
   }
 
@@ -711,26 +710,20 @@ void ThermodynamicsModule::thermodynamics_init() {
     const auto& idm_dr       = idm_dr_idr_->idm_dr();
     const double Omega0_idr  = idm_dr_idr_->idr().GetOmega0();
     const double T_idr_param = idm_dr_idr_->idr().T_idr();
-    double Gamma_heat_idm_dr = 0.;
-    double aH                = 0.;
-    double T_idr             = 0.;
-    double z                 = 0.;
-    double dTdz_idm_dr;
-    double T_idm_dr;
+    /* twice the rate at which the radiation drags the dark matter, (4/3) (rho_idr/rho_idm) dmu_idm_dr:
+       detailed balance for a heavy particle, as for the Compton heating of baryons */
+    const double Gamma_factor = 8. / 3. * Omega0_idr * pow(pba->h, 2) * idm_dr.a_idm_dr();
 
-    /* set the redshift, the temperature of idr, the heating rate Gamma and the expansion rate aH */
-    auto move_to = [&](double z_new) {
-      z                 = z_new;
-      T_idr             = T_idr_param * (1. + z);
-      Gamma_heat_idm_dr = 2. * Omega0_idr * pow(pba->h, 2) * idm_dr.a_idm_dr() *
-                          pow((1. + z), (idm_dr.nindex_idm_dr() + 1.)) /
-                          pow(1.e7, idm_dr.nindex_idm_dr());
+    /* the heating rate Gamma of idm_dr over the expansion rate aH */
+    auto Gamma_over_aH = [&](double z) {
       background_module_->background_at_tau(background_module_->background_tau_of_z(z),
                                             pba->short_info,
                                             pba->inter_normal,
                                             &last_index_back,
                                             pvecback.data());
-      aH = pvecback[background_module_->index_bg_a_] * pvecback[background_module_->index_bg_H_];
+      return Gamma_factor * (1. + z) * pow((1. + z) / 1.e7, idm_dr.nindex_idm_dr()) /
+             (pvecback[background_module_->index_bg_a_] *
+              pvecback[background_module_->index_bg_H_]);
     };
 
     /** - --> second derivative with respect to tau of dmu_idm_dr (in view of spline interpolation) */
@@ -751,86 +744,56 @@ void ThermodynamicsModule::thermodynamics_init() {
                                            index_th_dddmu_idm_dr_,
                                            index_th_ddmu_idm_dr_);
 
-    /** - --> now compute idm_dr temperature and sound speed in various regimes */
+    /** - --> now compute idm_dr temperature and sound speed.
+
+        The temperature obeys dT/dln(1+z) = 2 T - g (T_idr - T) with g = Gamma/aH and T_idr ~ 1+z.
+        Both u = T/T_idr and d = 1-u then relax at the rate 1+g per e-fold towards the values they
+        have for a constant g, g/(1+g) and 1/(1+g) (for u, eq. (A62) in ETHOS I). Each step solves
+        this exactly for the mean rate and a target that moves linearly, which holds for any g: for
+        g >> 1 T is T_idr, and for g << 1 it scales like a^-2. Both are integrated because 1-u has
+        no digits left when g >> 1, where the sound speed needs g d = 1.
+
+        The integration starts where the background does, far above the table: if the dark matter
+        decouples near or above the first redshift of the table, its temperature there depends on
+        the time before, when it was coupled more strongly. The values for a constant g with which it
+        starts are forgotten within a few e-folds. */
+
+    constexpr double max_step = 0.02; /* in ln(1+z): T is then accurate to 2e-4 */
+
+    double z = std::max(z_table_[tt_size_ - 1], 0.99 * background_module_->GetZMax());
+    double g = Gamma_over_aH(z);
+    double u = g / (1. + g);
+    double d = 1. / (1. + g);
 
     auto store = [&](int index_tau) {
-      double* row             = &thermodynamics_table_[index_tau * th_size_];
-      row[index_th_Tidm_dr_]  = T_idm_dr;
-      row[index_th_cidm_dr2_] = _k_B_ * T_idm_dr / _eV_ / idm_dr.m_idm() *
-                                (1. + dTdz_idm_dr / 3. / T_idm_dr);
+      const double T_idr     = T_idr_param * (1. + z);
+      double* row            = &thermodynamics_table_[index_tau * th_size_];
+      row[index_th_Tidm_dr_] = T_idr * u;
+      /* c^2 = k_B/m (T + 1/3 dT/dln(1+z)) */
+      row[index_th_cidm_dr2_] = _k_B_ / _eV_ / idm_dr.m_idm() * T_idr * (u + (2. * u - g * d) / 3.);
     };
 
-    /* (A) - initial value of T_idm_dr at the maximum z (minimum tau) */
+    for (int index_tau = tt_size_ - 1; index_tau >= 0; index_tau--) {
+      const double z_start = z;
+      const double z_end   = z_table_[index_tau];
+      const double width   = log((1. + z_start) / (1. + z_end));
+      const int N_steps    = static_cast<int>(ceil(width / max_step));
 
-    move_to(z_table_[tt_size_ - 1]);
+      for (int n = 1; n <= N_steps; n++) {
+        /* the last step ends on the table, without rounding error */
+        z = (n < N_steps) ? (1. + z_start) * exp(-n * width / N_steps) - 1. : z_end;
 
-    /* (A1) --> if Gamma is not much smaller than H, set T_idm_dr to T_idm_dr = T_idr = xi*T_gamma (tight coupling solution) */
-    if (Gamma_heat_idm_dr > 1.e-3 * aH) {
-      T_idm_dr    = T_idr;
-      dTdz_idm_dr = T_idr_param;
-    }
+        const double g_before = g;
+        g                     = Gamma_over_aH(z);
+        const double exponent = (1. + 0.5 * (g_before + g)) * width / N_steps;
+        const double decay    = exp(-exponent);
+        const double lag      = -expm1(-exponent) / exponent;
 
-    /* (A2) --> otherwise, if Gamma << H, set initial T_idm_dr to the
-       approximate analytic solution (Gamma/aH)/(1+(Gamma/aH)*T_idr)
-       (eq. (A62) in ETHOS I ) */
-    else {
-      T_idm_dr    = Gamma_heat_idm_dr / aH / (1. + Gamma_heat_idm_dr / aH) * T_idr;
-      dTdz_idm_dr = 2. * T_idm_dr - Gamma_heat_idm_dr / pvecback[background_module_->index_bg_H_] *
-                                        (T_idr - T_idm_dr);
-    }
-
-    store(tt_size_ - 1);
-
-    /* T_adia and z_adia will be used later. They are defined as "the
-       last T_idm_dr(z) at which the temperature was evaluated
-       explicitely, rather than scaled like a^{-2} (decoupled DM
-       regime)". Here we just initialize them. They will be updated
-       each time that we recompte T_idm_dr explicitely. */
-    double T_adia = T_idm_dr;
-    double z_adia = z;
-
-    /* (B) - iterate over growing tau / decreasing z to find other
-       values. At each new z we need to compute the following
-       quantities: T_idr, T_idm_dr, Gamma_heat_idm_dr, a, H, dT_idm_dr,/dz,
-       c_s_idm_dr^2. They all needed to be known from step to step, even
-       if the final goal is only to store T_idm_dr, c_s_idm^2 */
-    for (int index_tau = tt_size_ - 2; index_tau >= 0; index_tau--) {
-      /* (B1) --> tight-coupling solution: Gamma >> H implies T_idm_dr=T_idr=xi*T_gamma */
-      if (Gamma_heat_idm_dr > 1.e3 * aH) {
-        move_to(z_table_[index_tau]);
-        T_idm_dr    = T_idr;
-        dTdz_idm_dr = T_idr_param;
-      }
-
-      /* (B2) --> intermediate solution: integrate differential equation equation dT_idm_dr/dz = 2 a T_DM - Gamma/H (T_idr - T_idm_dr)
-         with the forward Euler method, in as many steps as it takes to stay well within its
-         convergence radius H/Gamma */
-      else if (Gamma_heat_idm_dr > 1.e-3 * aH) {
-        const double dz   = z_table_[index_tau + 1] - z_table_[index_tau];
-        const int N_steps = static_cast<int>(dz / (pvecback[background_module_->index_bg_H_] /
-                                                   Gamma_heat_idm_dr / 10.)) +
-                            1;
-        const double dz_sub_step = dz / N_steps;
-
-        for (int n = 1; n <= N_steps; n++) {
-          T_idm_dr -= dTdz_idm_dr * dz_sub_step;
-          /* the last step ends on the table, without rounding error */
-          move_to((n < N_steps) ? z - dz_sub_step : z_table_[index_tau]);
-          dTdz_idm_dr = 2. * pvecback[background_module_->index_bg_a_] * T_idm_dr -
-                        Gamma_heat_idm_dr / (pvecback[background_module_->index_bg_H_]) *
-                            (T_idr - T_idm_dr);
-        }
-
-        /* update T_adia, z_adia */
-        T_adia = T_idm_dr;
-        z_adia = z;
-      }
-
-      /* (B3) --> decoupled solution: T_idm_dr scales like a^-2 */
-      else {
-        move_to(z_table_[index_tau]);
-        T_idm_dr    = T_adia * pow((1. + z) / (1. + z_adia), 2);
-        dTdz_idm_dr = 2. / (1 + z) * T_idm_dr;
+        auto relax = [&](double value, double target_before, double target) {
+          return target + (value - target_before) * decay - (target - target_before) * lag;
+        };
+        u = relax(u, g_before / (1. + g_before), g / (1. + g));
+        d = relax(d, 1. / (1. + g_before), 1. / (1. + g));
       }
 
       store(index_tau);

@@ -182,8 +182,8 @@ for (const auto& [child, layout] : std::views::zip(children_, my.child_layouts))
 }
 ```
 
-* A question about a whole range is an algorithm, with a projection instead of a lambda where
-  that is enough: `std::ranges::any_of(children_, &BaseSpecies::HasWarmMatter)`.
+* A question about a whole range is an algorithm, with a member function as the predicate instead of
+  a lambda where that is enough: `std::ranges::any_of(children_, &BaseSpecies::HasWarmMatter)`.
 * Algorithms are taken from `std::ranges`: `std::ranges::fill(v, 0.)` for a whole container, and
   `std::ranges::fill_n(p, n, 0.)` or `copy_n` for a raw pointer or a part of an array. The count of
   `copy_n` must not be negative: unlike a loop, it then crashes with libc++.

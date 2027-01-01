@@ -32,6 +32,10 @@ class BackgroundModule : public BaseModule {
   std::vector<double> GetBackgroundAtZ(double z) const;
   /** The redshift at conformal time tau. */
   double GetZOfTau(double tau) const;
+  /** The redshift at which the background tables start. */
+  double GetZMax() const {
+    return z_table_.front();
+  }
   /** Angular diameter distance of an object at z2 as seen by an observer at z1,
    *  sin_K((chi2 - chi1) sqrt|K|)/sqrt|K|/(1 + z2). Zero if z1 >= z2. */
   double GetAngularDistanceFromTo(double z1, double z2) const;
