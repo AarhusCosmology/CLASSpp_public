@@ -63,3 +63,6 @@ k_max_tau0_above_l_max_vectors = 0
 # On 2026-12-23 the late CMB polarisation sources began to be neglected above l = 1200 instead of
 # 400 (see precision_pre_2026_12_23.pre).
 transfer_neglect_late_source = 400
+# On 2026-12-30 the streaming approximation of the interacting dark radiation was switched on (see
+# precision_pre_2026_12_30.pre).
+idr_streaming_approximation = 0

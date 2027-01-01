@@ -85,6 +85,18 @@ class IDM_DR_IDR_Species : public CompositeSpecies {
     return false;
   }
 
+  /** Without idm_dr nothing scatters (AddCouplingDerivs leaves out the self-interaction as well),
+   *  and the equations are those of ur. Beside idm_dr the drag can be stiff: rkdp45 took 27 s where
+   *  ndf15 takes 1 s (nindex_idm_dr = 0, 2026-12-30).
+   *  See BaseSpecies::SupportsExplicitPerturbationEvolver(). */
+  bool SupportsExplicitPerturbationEvolver() const override {
+    return !has_idm_dr_;
+  }
+  /** The same holds beside a species that prefers etd (self-interacting neutrinos). */
+  bool SupportsExponentialPerturbationEvolver() const override {
+    return !has_idm_dr_;
+  }
+
   void AddBackgroundOutput(OutputTable& row, const double* pvecback) const override;
 
   // ── Perturbations ──────────────────────────────────────────────────────────

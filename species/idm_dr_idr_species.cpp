@@ -181,8 +181,13 @@ void IDM_DR_IDR_Species::AddCouplingDerivs(double /*tau*/,
   const double theta_idr = (idr_lay.idx_theta >= 0) ? y[idr_lay.idx_theta] : 0.;
 
   if (ppw->approx[ppw->index_ap_tca_idm_dr] == static_cast<int>(tca_idm_dr_off)) {
-    const double dmu_idr = idr().b_idr() / idm_dr().a_idm_dr() * idr().GetOmega0() /
-                           idm_dr().GetOmega0() * dmu_idm_dr;
+    /* The self-interaction only damps the multipoles l >= 2. Far above the expansion rate they are
+       zero whatever the rate is, and a larger one only makes the equations stiffer: capped, as for
+       self-interacting neutrinos. What the cap leaves of the shear damps the waves by about
+       (k/aH)^2 / 1e9. */
+    const double dmu_idr = std::min(idr().b_idr() / idm_dr().a_idm_dr() * idr().GetOmega0() /
+                                        idm_dr().GetOmega0() * dmu_idm_dr,
+                                    1e9 * ctx.a_prime_over_a);
 
     // IDM_DR velocity coupling
     dy[idm_dr_lay.idx_theta] -= Sinv * dmu_idm_dr * (theta_idm_dr - theta_idr) -

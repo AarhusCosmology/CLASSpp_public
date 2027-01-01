@@ -20,7 +20,7 @@ exactly that. S ≈ 2 × the induced parameter bias in σ, so S = 0.5 is roughly
 
 | file | S | speed vs defaults | use it for |
 |---|---|---|---|
-| *(compiled defaults)* | 0.387 ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ ¹⁰ | 1.00× | everything |
+| *(compiled defaults)* | 0.387 ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ ¹⁰ ¹¹ | 1.00× | everything |
 | `precision_precise.pre` | 0.009 | ~60× slower | reference-grade, for convergence tests |
 | `precision_pre_2026_08_21.pre` | 1.725 | 2.2× slower | reproducing results from before 2026-08-21 |
 | `precision_pre_2026_10_09.pre` | 0.387 | 2% faster on one thread | reproducing results from 2026-08-21 to 2026-10-09 |
@@ -30,6 +30,7 @@ exactly that. S ≈ 2 × the induced parameter bias in σ, so S = 0.5 is roughly
 | `precision_pre_2026_11_16.pre` | 0.387 ³ | 2% slower on one thread | reproducing results from 2026-11-05 to 2026-11-16 |
 | `precision_pre_2026_11_27.pre` | 0.387 ³ | as fast; with tensors 17% faster | reproducing results from 2026-11-16 to 2026-11-27 |
 | `precision_pre_2026_12_23.pre` | 0.387 ³ | as fast | reproducing results from 2026-11-27 to 2026-12-23 |
+| `precision_pre_2026_12_30.pre` | 0.387 ³ | as fast; with dark radiation (`idr`) 5 to 7 times slower | reproducing results from 2026-12-23 to 2026-12-30 |
 | `act_dr6.pre` | — ¹ | 1.8× slower ² | ACT DR6 and SPT-3G D1: temperature, polarisation and lensing |
 
 ¹ Not scored on `plik_lite`. Its own metric is the distance to a converged reference
@@ -132,6 +133,12 @@ at ℓ = 2500–3000 and is 6e-5 off now, and BB 7e-3 and is 9e-4. At ℓ = 3500
 TT was 2e-2 off and is 4e-5. The bias on Planck + ACT + SPT + DESI does not change (0.177σ). No
 preset restores the old quadrature. See
 `docs/superpowers/specs/2026-12-26-fast-lensing-quadrature-design.md`.
+
+¹¹ On 2026-12-30 `idr_streaming_approximation` was switched on. It concerns only runs with
+interacting dark radiation (`N_idr`, `xi_idr`): P(k) moves by up to 3e-4 for ΔN_eff = 3 and by 2e-5
+for 0.34, TT and EE by at most 2e-5. `precise` keeps it off. The same day grey-body and
+thermal-axion ncdm, and dark radiation without `idm_dr`, went from ndf15 to rkdp45. See
+`docs/superpowers/specs/2026-12-30-dark-radiation-and-ncdm-evolver-defaults-design.md`.
 
 ## Two things these files do not cover
 

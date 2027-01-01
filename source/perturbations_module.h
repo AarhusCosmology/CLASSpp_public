@@ -367,6 +367,10 @@ class PerturbationsModule : public BaseModule {
                                    const double* y,
                                    double a_prime_over_a,
                                    perturb_workspace* ppw);
+  void perturb_rsa_idr_delta_and_theta(double k,
+                                       const double* y,
+                                       double a_prime_over_a,
+                                       perturb_workspace* ppw) const;
   struct FreeStreamingResponse {
     double delta = 0.;
     double theta = 0.;

@@ -18,6 +18,8 @@
 #include <cassert>
 #include <cstdio>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "cosmology.h"
 #include "input_module.h"
@@ -131,6 +133,40 @@ void test_automatic_selection() {
     fc.set("cs2_fld", "0.01");
     fc.set("use_ppf", ppf);
     assert(selected(std::move(fc)) == evolver_type::rkdp45);
+  }
+
+  /* Collisionless ncdm with another distribution, and dark radiation that nothing scatters, obey
+     the equations of massive and massless neutrinos (since 2026-12-30). */
+  const std::vector<std::vector<std::pair<const char*, const char*>>> free_streaming =
+      {{{"gb.type", "ncdm_greybody"},
+        {"gb.parameterization", "direct"},
+        {"gb.alpha", "2.5"},
+        {"gb.q0", "1.3"},
+        {"gb.x", "0.8"},
+        {"gb.m", "0.1"}},
+       {{"ax.type", "ncdm_axion"}, {"ax.m", "0.5"}, {"ax.gstar_dec", "30"}},
+       {{"N_idr", "0.3"}},
+       {{"N_idr", "0.3"}, {"idr_nature", "fluid"}}};
+  for (const auto& species : free_streaming) {
+    FileContent fc = auto_select_input();
+    fc.set("omega_cdm", "0.1201075");
+    fc.set("N_ur", "2.0308");
+    for (const auto& [name, value] : species) {
+      fc.set(name, value);
+    }
+    assert(selected(std::move(fc)) == evolver_type::rkdp45);
+  }
+
+  /* Dark radiation that scatters off dark matter can be stiff. */
+  {
+    FileContent fc = auto_select_input();
+    fc.set("omega_cdm", "0.06");
+    fc.set("omega_idm_dr", "0.06");
+    fc.set("N_ur", "3.044");
+    fc.set("N_idr", "0.3");
+    fc.set("a_idm_dr", "1e4");
+    fc.set("nindex_idm_dr", "0");
+    assert(selected(std::move(fc)) == evolver_type::ndf15);
   }
 
   /* Self-interacting neutrinos: the collision term is a pure diagonal

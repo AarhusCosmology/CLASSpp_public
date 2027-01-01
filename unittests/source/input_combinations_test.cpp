@@ -114,6 +114,85 @@ void CheckDarkRadiationStreaming() {
   }
 }
 
+/* In the streaming approximation the radiation still belongs to the total density and pressure:
+   they drive H_T_Nb' (N-body gauge), where it counts far inside the horizon as well. */
+void CheckDarkRadiationInTotals() {
+  std::vector<std::vector<double>> h_t;
+  std::vector<double> k;
+  for (const char* approximation : {"0", "1"}) {
+    FileContent fc = With({{"output", "dTk"},
+                           {"P_k_max_1/Mpc", "0.3"},
+                           {"extra metric transfer functions", "yes"},
+                           {"N_ur", "0"},
+                           {"N_idr", "3.044"},
+                           {"tol_perturb_integration", "1e-6"},
+                           {"idr_streaming_approximation", approximation}});
+    Cosmology cosmology{fc};
+    const auto& pert   = cosmology.GetPerturbationsModule();
+    const int md       = pert->index_md_scalars_;
+    const int k_size   = pert->k_size_[md];
+    const auto& source = pert->sources_[md][pert->index_tp_H_T_Nb_prime_];
+    k                  = std::vector<double>(pert->k_[md].begin(), pert->k_[md].begin() + k_size);
+    h_t.emplace_back(source.end() - k_size, source.end());  // today
+  }
+  double product = 0.;
+  double square  = 0.;
+  for (size_t i = 0; i < k.size(); ++i) {
+    if (k[i] > 0.015) {
+      product += h_t[0][i] * h_t[1][i];
+      square  += h_t[0][i] * h_t[0][i];
+    }
+  }
+  std::printf("H_T_Nb' with the streaming approximation, relative to without: %.3f\n",
+              product / square);
+  assert(std::fabs(product / square - 1.) < 0.05);  // 0.6 without its density and pressure
+}
+
+/* The approximation waits until the radiation has stopped scattering off itself, too. With a
+   self-interaction that lasts until today it must never start. */
+void CheckDarkRadiationSelfInteraction() {
+  for (const char* b_idr : {"0", "1e17"}) {
+    std::vector<std::vector<double>> tt;
+    for (const char* approximation : {"0", "1"}) {
+      FileContent fc = With({{"output", "tCl"},
+                             {"N_idr", "0.3"},
+                             {"omega_idm_dr", "0.02"},
+                             {"a_idm_dr", "1"},
+                             {"nindex_idm_dr", "2"},
+                             {"b_idr", b_idr},
+                             {"idr_streaming_approximation", approximation}});
+      Cosmology cosmology{fc};
+      tt.push_back(cosmology.GetSpectraModule()->cl_output(kLmax).at("tt"));
+    }
+    const double d = MaxDeviation(tt[0], tt[1], kLmax);
+    std::printf("b_idr = %s, TT with and without the streaming approximation: %.1e\n", b_idr, d);
+    assert((d == 0.) == (std::string(b_idr) != "0"));
+    assert(d < 1e-3);
+  }
+}
+
+/* Radiation that scatters off itself at any rate far above the expansion is a perfect fluid. The rate
+   is capped: uncapped, ndf15 could not take a first step for the larger one. */
+void CheckStrongDarkRadiationSelfInteraction() {
+  std::vector<std::vector<double>> tt;
+  for (const char* b_idr : {"0", "1e20", "1e25"}) {
+    const bool fluid = std::string(b_idr) == "0";
+    FileContent fc   = With({{"output", "tCl"},
+                             {"N_idr", "0.3"},
+                             {"omega_idm_dr", "0.02"},
+                             {"a_idm_dr", "1"},
+                             {"nindex_idm_dr", "2"},
+                             {"b_idr", b_idr},
+                             {"tol_perturb_integration", "1e-5"},
+                             {"idr_nature", fluid ? "fluid" : "free_streaming"}});
+    Cosmology cosmology{fc};
+    tt.push_back(cosmology.GetSpectraModule()->cl_output(kLmax).at("tt"));
+  }
+  const double d = std::max(MaxDeviation(tt[1], tt[0], kLmax), MaxDeviation(tt[2], tt[0], kLmax));
+  std::printf("b_idr = 1e20 and 1e25 against a fluid, TT: %.1e\n", d);
+  assert(d < 2e-4);
+}
+
 /* A dark-radiation fluid has no multipoles above l = 1, so l_max_idr = 1 is allowed and only
    changes the rounding. The list of its coupling coefficients is then empty. */
 void CheckDarkRadiationFluidLmax() {
@@ -307,6 +386,9 @@ int main() {
   CheckLensingMargin();
   CheckDarkRadiationGauge();
   CheckDarkRadiationStreaming();
+  CheckDarkRadiationInTotals();
+  CheckDarkRadiationSelfInteraction();
+  CheckStrongDarkRadiationSelfInteraction();
   CheckDarkRadiationFluidLmax();
   CheckHalfTanhFromTau();
   CheckInflationStoppedByHand();

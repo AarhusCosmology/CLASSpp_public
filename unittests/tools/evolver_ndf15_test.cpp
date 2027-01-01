@@ -11,6 +11,7 @@
 
 #include <cassert>
 #include <cmath>
+#include <cstdio>
 #include <new>
 #include <stdexcept>
 #include <system_error>
@@ -115,9 +116,31 @@ void test_blow_up_still_stops() {
   assert(Throws<std::runtime_error>([&]() { Integrate(derivs, 0., 2., 1., &stats); }));
 }
 
+/* y relaxes to cos(x) at a high rate, from a start that is off by the tolerance. The first step is
+   about 1/rate and has to grow by many orders of magnitude, also from below 1e-15: steps there
+   were held at their size for ever, and a run with strongly self-interacting dark radiation hung
+   (2026-12-30). */
+void test_growth_of_a_tiny_first_step() {
+  for (const double rate : {1e10, 1e14, 3e15}) {
+    int calls         = 0;
+    const auto derivs = [&](double x, double* y, double* dy) {
+      class_test(++calls > 10000, "the step does not grow for the rate %g", rate);
+      dy[0] = -rate * (y[0] - std::cos(x));
+    };
+    EvolverStats stats;
+    const double y = Integrate(derivs, 0., 1., 1. + 1e-7, &stats);
+    std::printf("relaxation at the rate %g: %d steps, error %.1e\n",
+                rate,
+                static_cast<int>(stats.steps_accepted),
+                y - std::cos(1.));
+    assert(std::fabs(y - std::cos(1.)) < 1e-6);
+  }
+}
+
 }  // namespace
 
 int main() {
+  test_growth_of_a_tiny_first_step();
   test_zero_crossing_below_the_resolution_of_x();
   test_blow_up_still_stops();
   test_residual_zero_at_the_seed();

@@ -14,8 +14,12 @@
 #
 # Pass this file to reproduce a result computed in that period, or to bisect.
 #
+# For the next period use precision_pre_2026_12_30.pre.
 # For earlier periods use precision_pre_2026_11_27.pre, precision_pre_2026_11_16.pre,
 # precision_pre_2026_11_05.pre, precision_pre_2026_10_27.pre, precision_pre_2026_10_21.pre,
 # precision_pre_2026_10_09.pre or precision_pre_2026_08_21.pre. See
 # docs/superpowers/specs/2026-12-23-transfer-bessel-projection-design.md.
 transfer_neglect_late_source = 400
+# On 2026-12-30 the streaming approximation of the interacting dark radiation was switched on (see
+# precision_pre_2026_12_30.pre).
+idr_streaming_approximation = 0

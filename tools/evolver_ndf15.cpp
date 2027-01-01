@@ -293,23 +293,12 @@ void evolver_ndf15(EvolverDerivs derivs,
   };
 
   /* Doing main loop: */
-  bool done    = false;
-  bool at_hmin = false;
-  double tnew  = 0.;
+  bool done   = false;
+  double tnew = 0.;
   while (!done) {
     hmin = std::numeric_limits<double>::epsilon();
     absh = std::min(hmax, std::max(hmin, absh));
-    if (fabs(absh - hmin) < 100 * eps) {
-      /* If the stepsize has not changed */
-      if (at_hmin) {
-        absh = abshlast; /*required by stepsize recovery */
-      }
-      at_hmin = true;
-    }
-    else {
-      at_hmin = false;
-    }
-    h = tdir * absh;
+    h    = tdir * absh;
     /* NO-PROGRESS GUARD. If h has shrunk below the floating-point resolution of t then
        t + h == t exactly and the integration cannot advance, however many steps it
        takes. This is NOT caught by the "Step size too small" test further down: that

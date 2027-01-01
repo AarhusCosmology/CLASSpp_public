@@ -640,8 +640,14 @@ struct precision {
    */
   double radiation_streaming_trigger_tau_c_over_tau = 5.0;
 
-  int idr_streaming_approximation = static_cast<int>(
-      rsa_idr_method::rsa_idr_none); /**< method for dark radiation free-streaming approximation */
+  /**
+   * method for dark radiation free-streaming approximation. On since 2026-12-30: it makes the
+   * perturbations of runs with idr about 6 times faster. P(k) moves by 2e-5 for Delta N_eff = 0.34
+   * and by up to 3e-4 for 3. Not used for a fluid, for nindex_idm_dr < 2, and while the radiation
+   * scatters. See
+   * docs/superpowers/specs/2026-12-30-dark-radiation-and-ncdm-evolver-defaults-design.md.
+   */
+  int idr_streaming_approximation = static_cast<int>(rsa_idr_method::rsa_idr_MD);
   double idr_streaming_trigger_tau_over_tau_k =
       50.0; /**< when to switch on dark radiation (idr) free-streaming approximation, first condition */
   double idr_streaming_trigger_tau_c_over_tau =

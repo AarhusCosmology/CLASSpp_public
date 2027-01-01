@@ -1,0 +1,21 @@
+# CLASS++ precision: the defaults as they were from 2026-12-23 to 2026-12-30.
+#
+# On 2026-12-30 the streaming approximation of the interacting dark radiation (N_idr, xi_idr) was
+# switched on, like that of the photons and massless neutrinos: once the radiation has stopped
+# scattering, and k tau > 50, its hierarchy is replaced by an analytic density and velocity. The
+# perturbations of a run with dark radiation are about ten times faster with rkdp45, and six with
+# ndf15. Against runs without it, at a tight tolerance, P(k) moves by 2e-5 for N_idr = 0.34 and by
+# up to 3e-4 for 3, TT and EE by at most 2e-5. It is not used for a fluid (idr_nature = fluid) or
+# for nindex_idm_dr < 2.
+#
+# The same day grey-body and thermal-axion ncdm, and dark radiation without idm_dr, began to use
+# the evolver rkdp45 instead of ndf15. This file does not restore that: set
+# evolver_perturbations = 1.
+# Nor does it restore an error in P(k), of 3e-5 for massive neutrinos of 0.06 eV and 3e-3 for 5 eV,
+# that the explicit evolvers made where the neutrinos become a fluid.
+#
+# Pass this file to reproduce a result computed in that period, or to bisect.
+#
+# For earlier periods use precision_pre_2026_12_23.pre and the files named there. See
+# docs/superpowers/specs/2026-12-30-dark-radiation-and-ncdm-evolver-defaults-design.md.
+idr_streaming_approximation = 0

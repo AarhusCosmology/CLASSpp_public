@@ -935,9 +935,13 @@ void ThermodynamicsModule::thermodynamics_init() {
     index_tau               = from_today ? 0 : index_tau - 1;
     tau_idr_free_streaming_ = background_module_->background_tau_of_z(z_table_[index_tau]);
 
+    /* the radiation streams freely once it scatters neither off the idm_dr nor off itself */
+    auto idr_rate = [&](int i) {
+      const double* row = &thermodynamics_table_[i * th_size_];
+      return std::max(row[index_th_dmu_idm_dr_], row[index_th_dmu_idr_]);
+    };
     while (has_idm_dr &&
-           (1. / thermodynamics_table_[index_tau * th_size_ + index_th_dmu_idm_dr_] /
-                tau_idr_free_streaming_ <
+           (1. / idr_rate(index_tau) / tau_idr_free_streaming_ <
             ppr->idr_streaming_trigger_tau_c_over_tau) &&
            (from_today ? (index_tau < tt_size_ - 1) : (index_tau > 0))) {
       index_tau               += from_today ? 1 : -1;

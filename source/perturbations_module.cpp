@@ -3889,9 +3889,7 @@ void PerturbationsModule::perturb_einstein(
 
       if (resolved_.idm_dr_idr &&
           (ppw->approx[ppw->index_ap_rsa_idr] == static_cast<int>(rsa_idr_on))) {
-        const FreeStreamingResponse idr = free_streaming_response(k, y, a_prime_over_a, ppw);
-        ppw->rsa_delta_idr              = idr.delta;
-        ppw->rsa_theta_idr              = idr.theta;
+        perturb_rsa_idr_delta_and_theta(k, y, a_prime_over_a, ppw);
       }
     }
 
@@ -3913,12 +3911,7 @@ void PerturbationsModule::perturb_einstein(
 
       if (resolved_.idm_dr_idr &&
           (ppw->approx[ppw->index_ap_rsa_idr] == static_cast<int>(rsa_idr_on))) {
-        const FreeStreamingResponse idr = free_streaming_response(k, y, a_prime_over_a, ppw);
-        ppw->rsa_delta_idr              = idr.delta;
-        ppw->rsa_theta_idr              = idr.theta;
-
-        ppw->rho_plus_p_theta += 4. / 3. * resolved_.idm_dr_idr->idr().Rho(ppw->pvecback.data()) *
-                                 ppw->rsa_theta_idr;
+        perturb_rsa_idr_delta_and_theta(k, y, a_prime_over_a, ppw);
       }
 
       /* second equation involving total velocity */
@@ -5406,6 +5399,26 @@ PerturbationsModule::FreeStreamingResponse PerturbationsModule::free_streaming_r
   const double k2      = k * k;
   const double h_prime = ppw->pvecmetric[ppw->index_mt_h_prime];
   return {4. / k2 * (a_prime_over_a * h_prime - k2 * y[ppw->pv->index_pt_eta]), -0.5 * h_prime};
+}
+
+/**
+ * Compute the density and velocity of the interacting dark radiation in its streaming
+ * approximation, and add them to the totals, as perturb_rsa_delta_and_theta() does for photons
+ * and ur. The totals drive H_T_Nb', where radiation counts also far inside the horizon.
+ */
+
+void PerturbationsModule::perturb_rsa_idr_delta_and_theta(double k,
+                                                          const double* y,
+                                                          double a_prime_over_a,
+                                                          perturb_workspace* ppw) const {
+  const FreeStreamingResponse idr = free_streaming_response(k, y, a_prime_over_a, ppw);
+  ppw->rsa_delta_idr              = idr.delta;
+  ppw->rsa_theta_idr              = idr.theta;
+
+  const double rho_idr   = resolved_.idm_dr_idr->idr().Rho(ppw->pvecback.data());
+  ppw->delta_rho        += rho_idr * idr.delta;
+  ppw->delta_p          += 1. / 3. * rho_idr * idr.delta;
+  ppw->rho_plus_p_theta += 4. / 3. * rho_idr * idr.theta;
 }
 
 /**
