@@ -21,6 +21,8 @@
 //    the time derivative of the forces, as for baryons and photons (class_public v3.4.3). With the
 //    forces themselves in its place, a term of the wrong dimension, theta_idm_dr was off by 2.7e-4
 //    of its amplitude instead of 1.2e-5 (delta_idm_dr today 8.6e-7 instead of 1e-8).
+// 3. The shear of the radiation in tight coupling is gauge invariant. In synchronous gauge the output
+//    had 0 for it, and the exact equations started from 0 when the approximation ended.
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -30,6 +32,7 @@
 #include <vector>
 
 #include "cosmology.h"
+#include "nonfinite.h"
 #include "output_table.h"
 #include "parser.h"
 #include "perturbations_module.h"
@@ -139,10 +142,56 @@ void CheckEthosTightCoupling() {
   assert(d / max < 5e-5);  // 1.2e-5 measured; 2.7e-4 with the forces in place of their derivative
 }
 
+/* 3. */
+OutputTable EthosGauge(const char* gauge) {
+  FileContent fc = Base();
+  fc.set("f_idm_dr", "0.3");
+  fc.set("xi_idr", "0.5");
+  fc.set("a_idm_dr", "1e8");
+  fc.set("nindex_idm_dr", "4");
+  fc.set("output", "mPk");
+  fc.set("P_k_max_1/Mpc", "0.01");
+  fc.set("k_output_values", "3");
+  fc.set("tol_perturb_integration", "1e-7");
+  fc.set("gauge", gauge);
+  Cosmology cosmo(fc);
+  const auto& pt = cosmo.GetPerturbationsModule();
+  return pt->GetPerturbationTables(pt->index_md_scalars_).at(0);
+}
+
+void CheckShearAfterTightCoupling() {
+  const OutputTable synchronous = EthosGauge("synchronous");
+  const OutputTable newtonian   = EthosGauge("newtonian");
+  /* point by point, through the end of the tight coupling at a = 1.04e-6 */
+  const OutputColumn a  = newtonian.column("a");
+  const OutputColumn aS = synchronous.column("a");
+  const OutputColumn x  = newtonian.column("shear_idr");
+  const OutputColumn xS = synchronous.column("shear_idr");
+  double d              = 0.;
+  for (size_t r = 0, j = 1; r < a.size() && a[r] < 1.1e-6; ++r) {
+    if (a[r] < 5e-7) {
+      continue;
+    }
+    while (j + 1 < aS.size() && aS[j] < a[r]) {
+      ++j;
+    }
+    const double f     = std::log(a[r] / aS[j - 1]) / std::log(aS[j] / aS[j - 1]);
+    const double error = std::fabs((xS[j - 1] + f * (xS[j] - xS[j - 1])) / x[r] - 1.);
+    assert(!IsNonFinite(error));
+    d = std::max(d, error);
+  }
+  std::printf(
+      "ETHOS n = 4, k = 3/Mpc: shear_idr through the end of tight coupling in the two gauges, "
+      "%.1e\n",
+      d);
+  assert(d < 1e-2);
+}
+
 }  // namespace
 
 int main() {
   CheckNadmWithoutRadiation();
   CheckEthosTightCoupling();
+  CheckShearAfterTightCoupling();
   return 0;
 }

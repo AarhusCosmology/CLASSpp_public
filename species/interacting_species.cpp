@@ -185,11 +185,16 @@ BaseSpecies::StressEnergyContribution IDRSpecies::StressEnergy(
   }
 
   if (ppw->scalar_ctx.idr_nature == idr_free_streaming) {
-    /* Use layout slot if shear is registered; fall back to TCA formula otherwise
-       (matches RhoPlusPShear logic exactly). */
-    const double shear_idr = (layout.idx_shear >= 0) ? y[layout.idx_shear]
-                                                     : TcaShearIdr(layout, y, ppw);
-    sec.rho_plus_p_shear   = 4. / 3. * rho * shear_idr;
+    /* Use layout slot if shear is registered; fall back to TCA formula otherwise. In synchronous
+       gauge that one needs the metric, and perturb_einstein adds it. */
+    double shear_idr = 0.;
+    if (layout.idx_shear >= 0) {
+      shear_idr = y[layout.idx_shear];
+    }
+    else if (ppt_->gauge == possible_gauges::newtonian) {
+      shear_idr = TcaShearIdr(layout, y, ppw);
+    }
+    sec.rho_plus_p_shear = 4. / 3. * rho * shear_idr;
   }
   /* else: fluid idr — rho_plus_p_shear stays 0. */
 
@@ -303,12 +308,12 @@ double IDRSpecies::TcaShearIdr(const PerturbLayout& layout,
       ppw->approx[ppw->index_ap_rsa_idr] != static_cast<int>(rsa_idr_off) || !has_sibling_idm_dr_) {
     return 0.;
   }
-  if (ppt_->gauge != possible_gauges::newtonian) {
-    return 0.;  // synchronous gauge derives shear in perturb_einstein
-  }
+  const double metric_shear = (ppt_->gauge == possible_gauges::synchronous)
+                                  ? ppw->scalar_ctx.k2 * ppw->pvecmetric[ppw->index_mt_alpha]
+                                  : 0.;
 
-  return 0.5 * (8. / 15. / ppw->pvecthermo[thm_->index_th_dmu_idm_dr_] / alpha_idm_dr_[0] *
-                y[layout.idx_theta]);
+  return 0.5 * 8. / 15. / ppw->pvecthermo[thm_->index_th_dmu_idm_dr_] / alpha_idm_dr_[0] *
+         (y[layout.idx_theta] + metric_shear);
 }
 
 // ── IDM_DRMD ───────────────────────────────────────────────────────────────

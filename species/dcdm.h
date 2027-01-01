@@ -1,5 +1,6 @@
 #pragma once
 #include <memory>
+#include <string>
 
 #include "background.h"
 #include "delta_theta_species.h"
@@ -12,10 +13,12 @@ class BackgroundModule;
  */
 class DCDMSpecies : public DeltaThetaSpecies {
  public:
+  /** The label names the output columns: delta_dcdm, d_dcdm and so on with the default one. */
   DCDMSpecies(const background& pba,
               double omega0_dcdmdr,
               double Gamma_dcdm,
-              double Omega_ini_dcdm);
+              double Omega_ini_dcdm,
+              std::string label = "dcdm");
 
   /** The budget of DCDM and its daughter radiation; DCDM's own density today is known only
    *  once the background is integrated. */

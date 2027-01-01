@@ -141,7 +141,8 @@ class IDRSpecies : public BaseSpecies {
   /**
    * IDR shear under TCA with IDM_DR. Returns the TCA shear prediction if all
    * TCA guards are satisfied; otherwise returns 0. For where shear_idr is not in the
-   * y-vector: StressEnergy, AddPerturbationOutput, and perturb_vector_init, which seeds it.
+   * y-vector: StressEnergy or, in synchronous gauge, perturb_einstein once alpha is known;
+   * AddPerturbationOutput; and perturb_vector_init, which seeds it.
    *
    * `layout` must be the IDR child's PerturbLayout (nested inside the
    * IDM_DR_IDR composite layout). We read layout.idx_shear / layout.idx_theta

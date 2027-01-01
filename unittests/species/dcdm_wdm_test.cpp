@@ -15,6 +15,7 @@
 #include "cosmology.h"
 #include "ncdm_test_util.h"
 #include "parser.h"
+#include "perturbations_module.h"
 #include "species/dcdm_wdm_species.h"
 #include "species/wdm_decay_product.h"
 #include "test_util.h"
@@ -483,6 +484,40 @@ int main() {
     fc.set("evolver_background", "1");
     Cosmology cosmo(fc);
     assert(cosmo.GetBackgroundModule()->age_ > 0.);
+  }
+
+  // Two instances in one run: the columns of each parent carry the name of its instance, in every table,
+  // as in the background. They were both called dcdm, and the tables refused the second.
+  {
+    FileContent fc = Quiet();
+    fc.set("omega_cdm", "0.06");
+    for (const std::string name : {"w1", "w2"}) {
+      fc.set(name + ".type", "dcdm_wdm");
+      fc.set(name + ".Omega_ini", "0.06");
+      fc.set(name + ".vkick", "0.01");
+      fc.set(name + ".Gamma", (name == "w1") ? "20" : "50");
+      fc.set(name + ".momenta_bins", "8");
+    }
+    fc.set("gauge", "newtonian");
+    fc.set("output", "dTk,vTk");
+    fc.set("P_k_max_1/Mpc", "0.02");
+    fc.set("k_output_values", "0.01");
+    Cosmology cosmo(fc);
+    const auto& pt             = cosmo.GetPerturbationsModule();
+    const int md               = pt->index_md_scalars_;
+    const OutputTable history  = pt->GetPerturbationTables(md).at(0);
+    const OutputTable transfer = pt->GetTransferTables(file_format::class_format, 0.).at(0);
+    for (const char* column : {"delta_dcdm_", "theta_dcdm_"}) {
+      assert(history.column(std::string(column) + "w1").size() > 0);
+      assert(history.column(std::string(column) + "w2").size() > 0);
+    }
+    assert(transfer.column("t_dcdm_w1").size() > 0 && transfer.column("t_dcdm_w2").size() > 0);
+    // Each column has its own parent: in Newtonian gauge the density contrast contains -alpha a Gamma,
+    // alpha > 0, which is largest on large scales. (In synchronous gauge it does not depend on Gamma.)
+    const double d1 = transfer.column("d_dcdm_w1")[0];
+    const double d2 = transfer.column("d_dcdm_w2")[0];
+    std::printf("two parents: d_dcdm_w1 = %.4e, d_dcdm_w2 = %.4e\n", d1, d2);
+    assert(d2 < d1);
   }
 
   std::printf("dcdm_wdm daughter test passed\n");

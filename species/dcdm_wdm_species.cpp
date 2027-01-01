@@ -19,10 +19,14 @@ DCDM_WDM_Species::DCDM_WDM_Species(std::unique_ptr<WdmDecayProductSpecies> wdm_a
                                    double Omega_ini_dcdm)
     : CompositeSpecies(wdm_arg->name(), BaseSpecies::EnergyType::Other), pba_(pba) {
   bgm_ = bgm;
-  auto dcdm =
-      std::make_unique<DCDMSpecies>(*pba, omega0_combined, wdm_arg->Gamma(), Omega_ini_dcdm);
-  dcdm_ = dcdm.get();
-  wdm_  = wdm_arg.get();
+  // Columns named after the instance, as there can be several.
+  auto dcdm = std::make_unique<DCDMSpecies>(*pba,
+                                            omega0_combined,
+                                            wdm_arg->Gamma(),
+                                            Omega_ini_dcdm,
+                                            "dcdm_" + wdm_arg->name());
+  dcdm_     = dcdm.get();
+  wdm_      = wdm_arg.get();
   // Child order matters: DCDM first so its rho is in pvecback before the
   // daughter's injection columns are written (ComputeBackground below).
   children_.push_back(std::move(dcdm));

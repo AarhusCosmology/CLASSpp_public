@@ -13,6 +13,7 @@
 #include "constants.h"
 #include "cosmology.h"
 #include "lensing_module.h"
+#include "nonfinite.h"
 #include "perturbations_module.h"
 #include "primordial_module.h"
 #include "spectra_module.h"
@@ -381,6 +382,96 @@ void CheckGaugeOfTheOutput() {
 
 }  // namespace
 
+/* H_T_Nb' and gamma are gauge invariant. Both gauges took the comoving density from phi alone. The
+   integrated phi of Newtonian gauge meets the Poisson equation only as well as the streaming
+   approximations do, and the phi of synchronous gauge lacks the radiation that streams freely. Well
+   inside the horizon these errors, times c_a^2, are not small against the signal, which is the
+   pressure of the radiation: 15 times the signal today in Newtonian gauge, and 4% at z = 100 in
+   synchronous gauge. */
+void CheckNbodyMetricGauge() {
+  std::vector<std::vector<OutputTable>> tables;
+  for (const char* gauge : {"synchronous", "newtonian"}) {
+    FileContent fc = With({{"output", "dTk"},
+                           {"P_k_max_1/Mpc", "1"},
+                           {"extra metric transfer functions", "yes"},
+                           {"Nbody gauge transfer functions", "yes"},
+                           {"z_max_pk", "100"},
+                           {"gauge", gauge}});
+    Cosmology cosmology{fc};
+    const auto& pert = cosmology.GetPerturbationsModule();
+    tables.push_back({pert->GetTransferTables(file_format::class_format, 0.).at(0),
+                      pert->GetTransferTables(file_format::class_format, 100.).at(0)});
+  }
+  struct Band {
+    int table;
+    double k_min;
+    double k_max;
+    double tolerance;
+  };
+  /* 2 to 10 times what was measured */
+  for (const Band& band : {Band{0, 0., 0.01, 0.03},
+                           Band{0, 0.01, 0.1, 2e-3},
+                           Band{0, 0.1, 2., 2e-3},
+                           Band{1, 0., 0.01, 1e-3},
+                           Band{1, 0.3, 2., 5e-3}}) {
+    const OutputTable& s = tables[0][band.table];
+    const OutputTable& n = tables[1][band.table];
+    const OutputColumn k = s.column("k (h/Mpc)");
+    for (const char* name : {"H_T_Nb_prime", "k2gamma_Nb"}) {
+      const OutputColumn xs = s.column(name);
+      const OutputColumn xn = n.column(name);
+      double error          = 0.;
+      double square         = 0.;
+      for (size_t i = 0; i < k.size(); ++i) {
+        if (k[i] >= band.k_min && k[i] < band.k_max) {
+          error  += std::pow(xn[i] - xs[i], 2);
+          square += std::pow(xs[i], 2);
+        }
+      }
+      const double d = std::sqrt(error / square);
+      std::printf("%s in the two gauges, z = %d, k = %g to %g h/Mpc: %.1e\n",
+                  name,
+                  100 * band.table,
+                  band.k_min,
+                  band.k_max,
+                  d);
+      assert(d < band.tolerance);
+    }
+  }
+}
+
+/* hyper_phi_min_abs = 0 neglects no part of the Bessel functions. Today itself is a time of the
+   sources, and the radial functions of polarisation and tensors divide by sin(chi) = 0 there: every
+   multipole was NaN in a curved universe. */
+void CheckNoBesselCut() {
+  for (const char* Omega_k : {"-0.01", "0", "0.01"}) {
+    for (const char* modes : {"s", "t"}) {
+      std::vector<std::map<std::string, std::vector<double>>> cl;
+      for (const char* phi_min : {"1e-8", "0"}) {
+        FileContent fc = With({{"output", "tCl,pCl"},
+                               {"modes", modes},
+                               {(modes[0] == 's') ? "l_max_scalars" : "l_max_tensors", "100"},
+                               {"Omega_k", Omega_k},
+                               {"hyper_phi_min_abs", phi_min}});
+        Cosmology cosmology{fc};
+        cl.push_back(cosmology.GetSpectraModule()->cl_output(100));
+      }
+      for (const char* spectrum : {"tt", "ee"}) {
+        const double d = MaxDeviation(cl[0].at(spectrum), cl[1].at(spectrum), 100);
+        std::printf("Omega_k = %s, modes = %s: %s without a cut of the Bessel functions, %.1e\n",
+                    Omega_k,
+                    modes,
+                    spectrum,
+                    d);
+        for (int l = 2; l <= 100; ++l) {  // MaxDeviation skips NaN
+          assert(!IsNonFinite(cl[0].at(spectrum)[l]) && !IsNonFinite(cl[1].at(spectrum)[l]));
+        }
+        assert(d < 1e-4);
+      }
+    }
+  }
+}
+
 int main() {
   CheckFeedbackInLensing();
   CheckLensingMargin();
@@ -396,6 +487,8 @@ int main() {
   CheckClosedModes();
   CheckVectorsBesideTensors();
   CheckGaugeOfTheOutput();
+  CheckNbodyMetricGauge();
+  CheckNoBesselCut();
   std::printf("input_combinations_test passed\n");
   return 0;
 }

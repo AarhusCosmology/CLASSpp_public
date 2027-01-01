@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <functional>
+#include <limits>
 #include <ranges>
 
 #include "background_module.h"
@@ -1553,8 +1554,12 @@ void TransferModule::transfer_compute_for_each_q(
 
         /* choose the method for each (initial condition, type) using this sampling, and find
            which Bessel functions are needed, and at how many times */
+        /* above 0 in any case: at today itself, which can be a sampled time, some radial functions
+           have 1/sin(chi) = 1/0 */
         const double tau0_minus_tau_min_bessel =
-            use_full_limber ? 0. : transfer_bessel_cut(ptw, index_q, index_l, k);
+            use_full_limber ? 0.
+                            : std::max(transfer_bessel_cut(ptw, index_q, index_l, k),
+                                       std::numeric_limits<double>::min());
         while (index_tau_max_bessel >= 0 &&
                tau0_minus_tau[index_tau_max_bessel] < tau0_minus_tau_min_bessel) {
           index_tau_max_bessel--;

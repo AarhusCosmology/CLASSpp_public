@@ -3949,13 +3949,9 @@ void PerturbationsModule::perturb_einstein(
           (ppw->approx[ppw->index_ap_tca_idm_dr] == static_cast<int>(tca_idm_dr_on))) {
         const auto& idr_th_lay = IDM_DR_IDR_Species::idr_layout(
             *ppw->pv->species_layouts[resolved_.idm_dr_idr_index]);
-        const double shear_idr =
-            0.5 * 8. / 15. / ppw->pvecthermo[thermodynamics_module_->index_th_dmu_idm_dr_] /
-            resolved_.idm_dr_idr->idr().alpha_idm_dr()[0] *
-            (y[idr_th_lay.idx_theta] + k2 * ppw->pvecmetric[ppw->index_mt_alpha]);
-
-        ppw->rho_plus_p_shear += 4. / 3. * resolved_.idm_dr_idr->idr().Rho(ppw->pvecback.data()) *
-                                 shear_idr;
+        const IDRSpecies& idr  = resolved_.idm_dr_idr->idr();
+        ppw->rho_plus_p_shear += 4. / 3. * idr.Rho(ppw->pvecback.data()) *
+                                 idr.TcaShearIdr(idr_th_lay, y, ppw);
       }
 
       /* fourth equation involving total shear */
@@ -4363,35 +4359,17 @@ void PerturbationsModule::perturb_sources(
     if (has_source_H_T_Nb_prime_) {
       double rho_plus_p_tot = (pvecback[background_module_->index_bg_rho_tot_] +
                                pvecback[background_module_->index_bg_p_tot_]);
-      /* Well-conditioned form of H_T_Nb' = 3 zeta'. The naive momentum-constraint
-         combination (-delta_p + p' theta/k^2 + shear) suffers a catastrophic
-         cancellation deep in the super-horizon regime in Newtonian gauge: -delta_p
-         and p' theta/k^2 are each O(1) and cancel to O(1e-4), so the finite
-         integrator precision of the two terms surfaces as ~5% noise in H_T_Nb'
-         (and hence in gamma). Rewrite it exactly (general, no super-horizon
-         assumption) with the adiabatic sound speed c_a^2 = p'/rho' as
-             H_T_Nb' = 3H/(rho+p) [ -delta_p_nad - c_a^2 delta_rho_com + shear ],
-         where delta_p_nad = delta_p - c_a^2 delta_rho is the non-adiabatic pressure
-         and delta_rho_com is the comoving density perturbation. delta_rho_com is
-         taken from the Poisson equation (see perturb_einstein) as
-         -(2/3) k^2 phi / a^2 instead of the algebraically equal
-         delta_rho + 3H(rho+p) theta/k^2: both are the same quantity, but the phi
-         form is manifestly O(k^2) and free of the cancellation, so it stays smooth
-         on all scales. In synchronous gauge the terms do not cancel and this
-         reproduces the previous result. The Poisson constraint carries the
-         curvature factor s2_squared = 1 - 3K/k^2 (see perturb_einstein), so
-         delta_rho_com = -(2/3)(k^2 s2_squared) phi / a^2; for flat models
-         s2_squared = 1. */
-      double s2_squared    = 1. - 3. * pba->K / (k * k);
-      double ca2           = pvecback[background_module_->index_bg_p_tot_prime_] /
-                             (-3. * a_prime_over_a * rho_plus_p_tot);
-      double phi_bardeen   = newtonian ? y[ppw->pv->index_pt_phi]
-                                       : y[ppw->pv->index_pt_eta] -
-                                             a_prime_over_a * pvecmetric[ppw->index_mt_alpha];
-      double delta_rho_com = -2. / 3. * k * k * s2_squared * phi_bardeen / a2;
-      double delta_p_nad   = ppw->delta_p - ca2 * ppw->delta_rho;
-      H_T_Nb_prime         = 3. * a_prime_over_a / rho_plus_p_tot *
-                             (-delta_p_nad - ca2 * delta_rho_com + ppw->rho_plus_p_shear);
+      /* H_T_Nb' = 3 zeta' = 3aH/(rho+p) [ -delta_p + p' theta/k^2 + shear ]: the pressure perturbation
+         in the comoving gauge, and the shear. In Newtonian gauge the first two terms cancel to
+         O(k^2/(aH)^2) on super-horizon scales, which costs digits there: in LambdaCDM H_T_Nb' is
+         still good to 3e-4 and gamma to 1% at the default tolerances. Forms with phi in place of
+         theta (the Poisson equation) avoid that, but fail inside the horizon, where the error of
+         phi is many times the pressure of the radiation. */
+      const double theta_over_k2_tot = ppw->rho_plus_p_theta / rho_plus_p_tot / (k * k);
+      H_T_Nb_prime = 3. * a_prime_over_a / rho_plus_p_tot *
+                     (-ppw->delta_p +
+                      pvecback[background_module_->index_bg_p_tot_prime_] * theta_over_k2_tot +
+                      ppw->rho_plus_p_shear);
       _set_source_(index_tp_H_T_Nb_prime_) = H_T_Nb_prime;
       /** gamma in Nbody gauge, see Eq. A.2 in 1811.00904. This stores only the
           partial value; the remaining -H_T_Nb'' term (conformal-time derivative

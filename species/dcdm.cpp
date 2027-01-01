@@ -1,5 +1,7 @@
 #include "dcdm.h"
 
+#include <utility>
+
 #include "background.h"
 #include "background_module.h"
 #include "perturbations.h"
@@ -8,8 +10,9 @@
 DCDMSpecies::DCDMSpecies(const background& pba,
                          double omega0_dcdmdr,
                          double Gamma_dcdm,
-                         double Omega_ini_dcdm)
-    : DeltaThetaSpecies("DCDM", EnergyType::Matter, "dcdm"), pba_(pba),
+                         double Omega_ini_dcdm,
+                         std::string label)
+    : DeltaThetaSpecies("DCDM", EnergyType::Matter, std::move(label)), pba_(pba),
       Omega0_dcdmdr_(omega0_dcdmdr), Gamma_dcdm_(Gamma_dcdm), Omega_ini_dcdm_(Omega_ini_dcdm) {}
 
 void DCDMSpecies::RegisterBackgroundIndices(int& index_bg) {
