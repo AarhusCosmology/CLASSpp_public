@@ -39,7 +39,8 @@ void WriteBbn(FileContent& fc) {
                              cosmology.GetPrimordialModule(),
                              cosmology.GetNonlinearModule(),
                              cosmology.GetSpectraModule(),
-                             cosmology.GetLensingModule());
+                             cosmology.GetLensingModule(),
+                             cosmology.GetDistortionsModule());
 }
 
 }  // namespace

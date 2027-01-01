@@ -15,7 +15,8 @@ class OutputModule : public BaseModule {
                PrimordialModulePtr primordial_module,
                NonlinearModulePtr nonlinear_module,
                SpectraModulePtr spectra_module,
-               LensingModulePtr lensing_module);
+               LensingModulePtr lensing_module,
+               DistortionsModulePtr distortions_module);
 
  private:
   /** A pair of initial conditions in the output files: "ad" or "ad_cdi" in the file name,
@@ -40,6 +41,8 @@ class OutputModule : public BaseModule {
   void output_bbn_neutrinos();
   void output_perturbations();
   void output_primordial();
+  /** The spectral distortion and the heating history behind it: sd.dat, sd_heating.dat. */
+  void output_distortions();
   /** A table as the .dat files have it: '#', the numbered column titles, then one line per
    *  row. */
   static void output_print_table(FILE* out, const OutputTable& table);
@@ -62,6 +65,7 @@ class OutputModule : public BaseModule {
   NonlinearModulePtr nonlinear_module_;
   SpectraModulePtr spectra_module_;
   LensingModulePtr lensing_module_;
+  DistortionsModulePtr distortions_module_;
 };
 
 #endif  //OUTPUT_MODULE_H

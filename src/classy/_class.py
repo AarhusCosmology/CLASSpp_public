@@ -196,6 +196,12 @@ class Class(PyCosmology):
         """sigma8 of all matter."""
         return self._derived_parameter('sigma8')
 
+    def spectral_distortion(self):
+        """The frequencies (GHz) and the spectral distortion there (Jy/sr), as in class_public;
+        get_distortions() has its parts. Needs 'Sd' in 'output'."""
+        table = self.get_distortions()
+        return table['nu [GHz]'], table['DI_tot [Jy/sr]']
+
     def sigma8_cb(self):
         """sigma8 of cdm and baryons."""
         return self._derived_parameter('sigma8_cb')

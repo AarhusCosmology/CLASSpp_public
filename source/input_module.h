@@ -12,6 +12,7 @@
 #include "../species/species_collection.h"
 #include "background.h"
 #include "common.h"
+#include "distortions.h"
 #include "lensing.h"
 #include "nonlinear.h"
 #include "output.h"
@@ -59,6 +60,7 @@ class InputModule {
   spectra spectra_;
   nonlinear nonlinear_;
   lensing lensing_;
+  distortions distortions_;
   output output_;
   /** All cosmological species, constructed at end of InputModule ctor. */
   SpeciesCollection all_species_;
@@ -122,6 +124,7 @@ class InputModule {
    *  the window is refused: m_e would not be constant through it. */
   double ElectronMassDuringBbn() const;
   void ReadDerived();                // phase iii: everything else + species-dependent reads
+  void ReadSpectrometer();           // part of phase iii: the channels of the distortions
   void SelectPerturbationEvolver();  // phase iv: opt into the explicit evolver
   void WriteParameterFiles();        // read/unread parameter dump (runs after ReadDerived)
   void input_read_precisions();

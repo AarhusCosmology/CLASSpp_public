@@ -1,0 +1,456 @@
+/** @file distortions_module.cpp
+ * The sky-averaged spectral distortion of the CMB: the heating history, and the spectrum it
+ * leaves today.
+ */
+
+#include "distortions_module.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <fstream>
+#include <limits>
+#include <numeric>
+#include <sstream>
+
+#include "arrays.h"
+#include "background_module.h"
+#include "energy_deposition.h"
+#include "perturbations_module.h"
+#include "primordial_module.h"
+#include "thermodynamics_module.h"
+
+namespace {
+
+/** The three shapes, in units of 2 (k T)^3/(h c)^2, at x = h nu/(k T). */
+struct Shapes {
+  double y;  /**< Compton y distortion */
+  double mu; /**< chemical potential, without a change in the number of photons */
+  double g;  /**< temperature shift */
+};
+
+Shapes ShapesAt(double x) {
+  const double g = pow(x, 4) * exp(-x) / pow(-expm1(-x), 2);
+  return {g * (x / tanh(x / 2.) - 4.), g * (1. / 2.19229 - 1. / x), g};
+}
+
+double Dot(const std::vector<double>& a, const std::vector<double>& b) {
+  return std::inner_product(a.begin(), a.end(), b.begin(), 0.);
+}
+
+/** The Green's function of the thermalisation (distortions/greens_function.dat). */
+struct GreensFunction {
+  std::vector<double> lnz; /**< ln(1+z) of the tabulated injections */
+  std::vector<double>
+      energy; /**< energy in the distortion, of an injection of 1, before the visibility */
+  std::vector<double> lnx;
+  std::vector<double> table; /**< table[index_x * z_size + index_z] */
+
+  explicit GreensFunction(const std::string& name) {
+    std::ifstream file(name);
+    class_test_severe(!file.good(), "could not open the Green's function '%s'", name.c_str());
+
+    std::string line;
+    while (std::getline(file, line) && line.starts_with('#')) {
+    }
+    size_t z_size = 0;
+    size_t x_size = 0;
+    std::istringstream(line) >> z_size >> x_size;
+    class_test_severe((z_size < 3) || (x_size < 3),
+                      "'%s' does not start with its numbers of redshifts and frequencies",
+                      name.c_str());
+
+    lnz.resize(z_size);
+    energy.resize(z_size);
+    lnx.resize(x_size);
+    table.resize(x_size * z_size);
+    for (double& value : lnz) {
+      file >> value;
+      value = log1p(value);
+    }
+    for (double& value : energy) {
+      file >> value;
+    }
+    for (size_t index_x = 0; index_x < x_size; index_x++) {
+      file >> lnx[index_x];
+      lnx[index_x] = log(lnx[index_x]);
+      for (size_t index_z = 0; index_z < z_size; index_z++) {
+        file >> table[index_x * z_size + index_z];
+      }
+    }
+    class_test_severe(file.fail(), "'%s' ends before its last frequency", name.c_str());
+  }
+};
+
+/** A table of several columns, splined over its lines. */
+class SplinedTable {
+ public:
+  SplinedTable(const std::vector<double>& x, const std::vector<double>& y)
+      : x_(x), y_(y), ddy_(y.size()), columns_(y.size() / x.size()), result_(columns_) {
+    array_spline_table_lines(x_.data(),
+                             static_cast<int>(x_.size()),
+                             y_.data(),
+                             static_cast<int>(columns_),
+                             ddy_.data(),
+                             _SPLINE_EST_DERIV_);
+  }
+
+  /** All columns at x, valid until the next call. */
+  const std::vector<double>& At(double x) {
+    /* the ends of the table, where the logarithms of the same number may differ by a rounding */
+    x = std::clamp(x, x_.front(), x_.back());
+    array_interpolate_spline(x_.data(),
+                             static_cast<int>(x_.size()),
+                             y_.data(),
+                             ddy_.data(),
+                             static_cast<int>(columns_),
+                             x,
+                             &last_index_,
+                             result_.data(),
+                             static_cast<int>(columns_));
+    return result_;
+  }
+
+ private:
+  const std::vector<double>& x_;
+  const std::vector<double>& y_;
+  std::vector<double> ddy_;
+  size_t columns_;
+  std::vector<double> result_;
+  int last_index_ = 0;
+};
+
+}  // namespace
+
+DistortionsModule::DistortionsModule(InputModulePtr input_module,
+                                     BackgroundModulePtr background_module,
+                                     ThermodynamicsModulePtr thermodynamics_module,
+                                     PerturbationsModulePtr perturbations_module,
+                                     PrimordialModulePtr primordial_module)
+    : BaseModule(std::move(input_module)), background_module_(std::move(background_module)),
+      thermodynamics_module_(std::move(thermodynamics_module)),
+      perturbations_module_(std::move(perturbations_module)),
+      primordial_module_(std::move(primordial_module)) {
+  if (!psd->has_distortions) {
+    if (psd->distortions_verbose > 0) {
+      printf("No distortions requested. Distortions module skipped.\n");
+    }
+    return;
+  }
+  if (psd->distortions_verbose > 0) {
+    printf("Computing spectral distortions\n");
+  }
+
+  ComputeHeating();
+  ComputeSpectrum();
+
+  if (psd->distortions_verbose > 0) {
+    printf(" -> mu = %.4e, y = %.4e (before recombination)\n", mu_, y_);
+  }
+}
+
+/**
+ * The heat given to the photons at each redshift.
+ */
+void DistortionsModule::ComputeHeating() {
+  class_test((ppr->sd_z_min <= 0.) || (ppr->sd_z_max <= ppr->sd_z_min),
+             "the heat is integrated from sd_z_max = %g down to sd_z_min = %g",
+             ppr->sd_z_max,
+             ppr->sd_z_min);
+  class_test((ppr->sd_z_size < 100) || (ppr->sd_z_size > 1000000),
+             "sd_z_size = %d: the heating history needs between 100 and 1e6 redshifts",
+             ppr->sd_z_size);
+
+  const int z_size     = ppr->sd_z_size;
+  const double lnz_max = log1p(ppr->sd_z_max);
+  dlnz_                = (lnz_max - log1p(ppr->sd_z_min)) / (z_size - 1);
+
+  heating_.resize(z_size);
+  std::vector<double> dissipation(z_size); /* d(1/k_D^2)/dln(1+z), without its sign */
+  std::vector<double> inverse_kD2(z_size);
+
+  /* in J/m^3, from CLASS's 8 pi G/3 rho in 1/Mpc^2 */
+  const double energy_density_unit = 3. * pow(_c_, 4) / (8. * _PI_ * _G_) / pow(_Mpc_over_m_, 2);
+  const double fHe = thermodynamics_module_->YHe_ / (_not4_ * (1. - thermodynamics_module_->YHe_));
+  std::vector<double> pvecthermo(thermodynamics_module_->th_size_);
+
+  for (int index_z = 0; index_z < z_size; index_z++) {
+    Heating& heating = heating_[index_z];
+    const double z   = expm1(lnz_max - index_z * dlnz_);
+    heating          = {.z = z, .acoustic = 0., .cooling = 0., .exotic = 0.};
+
+    const std::vector<double> pvecback = background_module_->GetBackgroundAtZ(z);
+    int last_index;
+    thermodynamics_module_->thermodynamics_at_z(z,
+                                                thermodynamics_module_->inter_normal_,
+                                                &last_index,
+                                                pvecback.data(),
+                                                pvecthermo.data());
+    const double H      = pvecback[background_module_->index_bg_H_];
+    const double x_e    = pvecthermo[thermodynamics_module_->index_th_xe_];
+    const double rho_g  = all_species_.photons().Rho(pvecback.data());
+    const double H_SI   = H * _c_ / _Mpc_over_m_;      /* 1/s */
+    const double rho_SI = rho_g * energy_density_unit; /* J/m^3 */
+
+    /* Exotic heat. On the spot: before recombination the photons of a cascade are absorbed in much
+       less than a Hubble time, and the integral over earlier injections that thermodynamics
+       offers steps by 1 in z, too much here. */
+    const double deposited = thermodynamics_module_->thermodynamics_onthespot_energy_injection(z);
+    if (deposited > 0.) {
+      heating.exotic = deposited * energy_deposition_fractions(pth->chi_type, x_e).heat /
+                       (H_SI * rho_SI);
+    }
+
+    if (psd->only_exotic) {
+      continue;
+    }
+
+    /* The baryons cool as (1+z)^2 by themselves, and the photons keep them at 1+z. */
+    const double n_H = thermodynamics_module_->n_e_ * pow(1. + z, 3);
+    heating.cooling  = -1.5 * _k_B_ * n_H * (1. + fHe + x_e) * pba->T_cmb * (1. + z) / rho_SI;
+
+    /* k_D of the tight-coupling expansion, with shear viscosity, polarisation and heat
+       conduction. At z > sd_z_max all is radiation, and 1/k_D^2 goes as (1+z)^-3. */
+    const double R       = 0.75 * all_species_.baryons().Rho(pvecback.data()) / rho_g;
+    const double dkappa  = pvecthermo[thermodynamics_module_->index_th_dkappa_];
+    dissipation[index_z] = (1. + z) / (H * dkappa) * (16. / 15. + R * R / (1. + R)) /
+                           (6. * (1. + R));
+    inverse_kD2[index_z] = (index_z == 0)
+                               ? dissipation[0] / 3.
+                               : inverse_kD2[index_z - 1] +
+                                     0.5 * dlnz_ *
+                                         (dissipation[index_z - 1] + dissipation[index_z]);
+  }
+
+  if (psd->only_exotic) {
+    return;
+  }
+
+  /* A mode that enters the horizon in radiation domination oscillates with the amplitude
+     A = 1/(1 + 4/15 f_nu) of the curvature perturbation, where f_nu is the share of the
+     free-streaming radiation then (Chluba, Khatri & Sunyaev, arXiv:1202.0057). */
+  const std::vector<double> early = background_module_->GetBackgroundAtZ(ppr->sd_z_max);
+  double rho_nu                   = 0.;
+  for (const auto& sp : all_species_) {
+    rho_nu += sp->FreestreamingRho(early.data());
+  }
+  const double f_nu      = rho_nu / (early[background_module_->index_bg_Omega_r_] *
+                                     early[background_module_->index_bg_rho_crit_]);
+  const double amplitude = 1. / (1. + 4. / 15. * f_nu);
+
+  const std::vector<double> power = AcousticPower(inverse_kD2);
+  for (int index_z = 0; index_z < z_size; index_z++) {
+    heating_[index_z].acoustic = 4. * amplitude * amplitude * dissipation[index_z] * power[index_z];
+  }
+}
+
+std::vector<double> DistortionsModule::AcousticPower(const std::vector<double>& inverse_kD2) const {
+  class_test((ppr->k_min_acc_diss <= 0.) || (ppr->k_max_acc_diss <= ppr->k_min_acc_diss),
+             "the acoustic waves that dissipate go from k_min_acc_diss = %g to k_max_acc_diss = %g",
+             ppr->k_min_acc_diss,
+             ppr->k_max_acc_diss);
+  class_test((ppr->sd_k_per_decade < 5.) || (ppr->sd_k_per_decade > 1.e5),
+             "sd_k_per_decade = %g: the integral over k needs between 5 and 1e5 steps per decade",
+             ppr->sd_k_per_decade);
+
+  const double lnk_min = log(ppr->k_min_acc_diss);
+  const double lnk_max = log(ppr->k_max_acc_diss);
+  const int k_size = static_cast<int>(ceil((lnk_max - lnk_min) / log(10.) * ppr->sd_k_per_decade)) +
+                     1;
+  const double dlnk = (lnk_max - lnk_min) / (k_size - 1);
+
+  std::vector<double> power(inverse_kD2.size(), 0.);
+  for (int index_k = 0; index_k < k_size; index_k++) {
+    /* the last point is k_max_acc_diss itself: a table of P(k) ends there */
+    const double k = std::min(exp(lnk_min + index_k * dlnk), ppr->k_max_acc_diss);
+    double pk;
+    primordial_module_->primordial_spectrum_at_k(perturbations_module_->index_md_scalars_,
+                                                 linear,
+                                                 k,
+                                                 &pk);
+    const bool at_end   = (index_k == 0) || (index_k == k_size - 1);
+    const double weight = (at_end ? 0.5 : 1.) * dlnk * k * k * pk;
+    for (size_t index_z = 0; index_z < power.size(); index_z++) {
+      power[index_z] += weight * exp(-2. * k * k * inverse_kD2[index_z]);
+    }
+  }
+  return power;
+}
+
+/**
+ * The spectrum today: the heat integrated against the Green's function, and the fit of mu, y
+ * and g to it.
+ */
+void DistortionsModule::ComputeSpectrum() {
+  const GreensFunction greens(ppr->sd_greens_file);
+  const size_t z_size = greens.lnz.size();
+
+  class_test((log1p(ppr->sd_z_min) < greens.lnz.front() - ppr->smallest_allowed_variation) ||
+                 (log1p(ppr->sd_z_max) > greens.lnz.back() * (1. + 1.e-6)),
+             "the Green's function is tabulated from z = %g to %g, which does not cover "
+             "sd_z_min = %g to sd_z_max = %g",
+             expm1(greens.lnz.front()),
+             expm1(greens.lnz.back()),
+             ppr->sd_z_min,
+             ppr->sd_z_max);
+
+  /** - the channels, and the Green's function in them */
+
+  const double GHz_per_x = _k_B_ * pba->T_cmb / _h_P_ * 1.e-9;
+  const double Jy_per_sr = 2. * pow(_k_B_ * pba->T_cmb, 3) / pow(_h_P_ * _c_, 2) * 1.e26;
+  /* 1e-6 of a step keeps nu_max itself whatever the rounding */
+  const int nu_size = static_cast<int>(floor((psd->nu_max - psd->nu_min) / psd->nu_delta + 1.e-6)) +
+                      1;
+  class_test((log(psd->nu_min / GHz_per_x) < greens.lnx.front()) ||
+                 (log(psd->nu_max / GHz_per_x) > greens.lnx.back()),
+             "the Green's function is tabulated from %g to %g GHz, which does not cover the "
+             "channels from %g to %g GHz",
+             exp(greens.lnx.front()) * GHz_per_x,
+             exp(greens.lnx.back()) * GHz_per_x,
+             psd->nu_min,
+             psd->nu_max);
+
+  std::vector<double> y_shape(nu_size);
+  std::vector<double> mu_shape(nu_size);
+  std::vector<double> g_shape(nu_size);
+  /* one line per tabulated redshift: the channels, and the energy as the last column */
+  const size_t columns = nu_size + 1;
+  std::vector<double> in_channels(z_size * columns);
+  SplinedTable over_x(greens.lnx, greens.table);
+  for (int index_nu = 0; index_nu < nu_size; index_nu++) {
+    const double x      = (psd->nu_min + index_nu * psd->nu_delta) / GHz_per_x;
+    const Shapes shapes = ShapesAt(x);
+    y_shape[index_nu]   = shapes.y;
+    mu_shape[index_nu]  = shapes.mu;
+    g_shape[index_nu]   = shapes.g;
+
+    const std::vector<double>& at_x = over_x.At(log(x));
+    for (size_t index_z = 0; index_z < z_size; index_z++) {
+      in_channels[index_z * columns + index_nu] = at_x[index_z];
+    }
+  }
+  for (size_t index_z = 0; index_z < z_size; index_z++) {
+    in_channels[index_z * columns + nu_size] = greens.energy[index_z];
+  }
+
+  /** - integrate over ln(1+z). The visibility is the part of the heat that double Compton
+      scattering has not turned into a higher temperature. z_th = 2e6 makes the table conserve
+      energy to 1e-4; its dependence on the cosmology is eq. 5.55 of J. Chluba's PhD thesis
+      (2005), which class_public uses too. */
+
+  const double omega_b = pba->Omega0_b * pba->h * pba->h;
+  const double z_th =
+      2.0e6 * pow((1. - thermodynamics_module_->YHe_ / 2.) / 0.8767 * omega_b / 0.02225, -2. / 5.) *
+      pow(pba->T_cmb / 2.726, 1. / 5.);
+
+  std::vector<double> spectrum(nu_size, 0.);
+  double thermalised = 0.;
+  SplinedTable over_z(greens.lnz, in_channels);
+  for (size_t index = 0; index < heating_.size(); index++) {
+    const double z      = heating_[index].z;
+    const bool at_end   = (index == 0) || (index == heating_.size() - 1);
+    const double heat   = (at_end ? 0.5 : 1.) * dlnz_ * heating_[index].Total();
+    const double weight = heat * exp(-pow(z / z_th, 2.5));
+
+    const std::vector<double>& at_z = over_z.At(log1p(z));
+    for (int index_nu = 0; index_nu < nu_size; index_nu++) {
+      spectrum[index_nu] += weight * at_z[index_nu];
+    }
+    thermalised += heat - weight * at_z[nu_size];
+  }
+
+  /** - the least-squares fit: make mu orthogonal to y, and g to both, and solve backwards */
+
+  const double yy   = Dot(y_shape, y_shape);
+  const double mu_y = Dot(mu_shape, y_shape) / yy;
+  const double g_y  = Dot(g_shape, y_shape) / yy;
+  auto without_y    = [&](const std::vector<double>& shape, double overlap) {
+    std::vector<double> rest(nu_size);
+    for (int index_nu = 0; index_nu < nu_size; index_nu++) {
+      rest[index_nu] = shape[index_nu] - overlap * y_shape[index_nu];
+    }
+    return rest;
+  };
+  const std::vector<double> mu_rest = without_y(mu_shape, mu_y);
+  std::vector<double> g_rest        = without_y(g_shape, g_y);
+  const double mumu                 = Dot(mu_rest, mu_rest);
+  const double g_mu                 = Dot(g_rest, mu_rest) / mumu;
+  for (int index_nu = 0; index_nu < nu_size; index_nu++) {
+    g_rest[index_nu] -= g_mu * mu_rest[index_nu];
+  }
+  const double g_fit = Dot(spectrum, g_rest) / Dot(g_rest, g_rest);
+  mu_                = Dot(spectrum, mu_rest) / mumu - g_mu * g_fit;
+  y_                 = Dot(spectrum, y_shape) / yy - mu_y * mu_ - g_y * g_fit;
+  /* the heat that became temperature: rho goes as T^4 */
+  g_ = g_fit + thermalised / 4.;
+
+  channels_.resize(nu_size);
+  for (int index_nu = 0; index_nu < nu_size; index_nu++) {
+    const double mu_part = mu_ * mu_shape[index_nu];
+    const double y_part  = y_ * y_shape[index_nu];
+    channels_[index_nu]  = {.nu       = psd->nu_min + index_nu * psd->nu_delta,
+                            .mu       = Jy_per_sr * mu_part,
+                            .y        = Jy_per_sr * y_part,
+                            .g        = Jy_per_sr * g_ * g_shape[index_nu],
+                            .residual = Jy_per_sr * (spectrum[index_nu] - mu_part - y_part -
+                                                     g_fit * g_shape[index_nu])};
+  }
+}
+
+void DistortionsModule::CheckComputed() const {
+  class_test_severe(!psd->has_distortions,
+                    "No spectral distortions computed: add 'Sd' to the field 'output'.");
+}
+
+OutputTable DistortionsModule::GetOutputTable() const {
+  CheckComputed();
+  OutputTable table("spectral distortions");
+  table.ReserveRows(channels_.size());
+  for (const Channel& channel : channels_) {
+    table.Set("nu [GHz]", channel.nu);
+    table.Set("DI_tot [Jy/sr]", channel.Total());
+    table.Set("DI_mu [Jy/sr]", channel.mu);
+    table.Set("DI_y [Jy/sr]", channel.y);
+    table.Set("DI_res [Jy/sr]", channel.residual);
+    table.Set("DI_g [Jy/sr]", channel.g);
+    table.EndRow();
+  }
+  return table;
+}
+
+OutputTable DistortionsModule::GetHeatingOutputTable() const {
+  CheckComputed();
+  OutputTable table("heating of the photons");
+  table.ReserveRows(heating_.size());
+  for (const Heating& heating : heating_) {
+    table.Set("z", heating.z);
+    table.Set("dQ_tot", heating.Total());
+    table.Set("dQ_acoustic", heating.acoustic);
+    table.Set("dQ_cooling", heating.cooling);
+    table.Set("dQ_exotic", heating.exotic);
+    table.EndRow();
+  }
+  return table;
+}
+
+const DerivedParameterTable<DistortionsModule>& DistortionsModule::DerivedParameters() {
+  using M                                     = DistortionsModule;
+  static const DerivedParameterTable<M> table = {
+      {"mu_sd",
+       [](const M& m) {
+         m.CheckComputed();
+         return m.mu_;
+       }},
+      {"y_sd",
+       [](const M& m) {
+         m.CheckComputed();
+         return m.y_;
+       }},
+      {"g_sd",
+       [](const M& m) {
+         m.CheckComputed();
+         return m.g_;
+       }},
+  };
+  return table;
+}

@@ -26,6 +26,7 @@ class NonlinearModule;
 class TransferModule;
 class SpectraModule;
 class LensingModule;
+class DistortionsModule;
 class FileContent;
 
 using InputModulePtr          = std::shared_ptr<const InputModule>;
@@ -37,6 +38,7 @@ using NonlinearModulePtr      = std::shared_ptr<const NonlinearModule>;
 using TransferModulePtr       = std::shared_ptr<const TransferModule>;
 using SpectraModulePtr        = std::shared_ptr<const SpectraModule>;
 using LensingModulePtr        = std::shared_ptr<const LensingModule>;
+using DistortionsModulePtr    = std::shared_ptr<const DistortionsModule>;
 
 #ifndef __COMMON__
 #define __COMMON__

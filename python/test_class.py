@@ -400,6 +400,23 @@ class TestReviewRegressions(TestClass):
             'N_ur': 0.0,
         }
 
+    def test_spectral_distortions(self):
+        scenario = {**self.verbose, **self._dot_syntax_base(), 'output': 'Sd', 'N_ur': 3.044,
+                    'sd_detector_name': 'FOSSIL'}
+        del scenario['l_max_scalars']  # no C_l
+        self.cosmo.set(scenario)
+        derived = self.cosmo.get_current_derived_parameters(['mu_sd', 'y_sd', 'g_sd'])
+        self.assertTrue(1.5e-8 < derived['mu_sd'] < 2.5e-8)
+        nu, total = self.cosmo.spectral_distortion()
+        self.assertEqual((nu[0], nu[-1], len(nu)), (57.5, 1992.5, 130))
+        table = self.cosmo.get_distortions()
+        np.testing.assert_allclose(
+            total, table['DI_mu [Jy/sr]'] + table['DI_y [Jy/sr]'] + table['DI_res [Jy/sr]'])
+        heating = self.cosmo.get_heating()
+        self.assertTrue((heating['dQ_acoustic'] > 0).all())
+        self.assertTrue((heating['dQ_cooling'] < 0).all())
+        self.assertTrue((heating['dQ_exotic'] == 0).all())
+
     def _assert_compute_succeeds(self, scenario):
         self.cosmo.set(dict(self.verbose, **scenario))
         self.cosmo.compute()

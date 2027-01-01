@@ -21,7 +21,8 @@ int main(int argc, char** argv) {
                                cosmology.GetPrimordialModule(),
                                cosmology.GetNonlinearModule(),
                                cosmology.GetSpectraModule(),
-                               cosmology.GetLensingModule());
+                               cosmology.GetLensingModule(),
+                               cosmology.GetDistortionsModule());
   }
   catch (const std::exception& e) {
     printf("\n\nError in Class:\n%s\n", e.what());

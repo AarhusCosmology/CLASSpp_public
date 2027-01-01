@@ -197,7 +197,11 @@ void PrimordialModule::primordial_init() {
 
   const double k_min = perturbations_module_->k_min_;
   /* the CMB lensing source is continued past the last mode, and the spectra integrate it there */
-  const double k_max = std::max(perturbations_module_->k_max_, ppt->k_max_lensing_extrapolated);
+  double k_max = std::max(perturbations_module_->k_max_, ppt->k_max_lensing_extrapolated);
+  /* and the spectral distortions need far smaller scales than any transfer function */
+  if (psd->has_distortions && !psd->only_exotic) {
+    k_max = std::max(k_max, ppr->k_max_acc_diss);
+  }
 
   class_test(k_min <= 0., "k_min negative or null: stop to avoid segmentation fault");
 
@@ -1591,6 +1595,12 @@ void PrimordialModule::primordial_external_spectrum_init() {
              "at least 2 points after the maximum value of k: %e . "
              "The splines interpolation would not be safe.",
              perturbations_module_->k_max_);
+  /* no extrapolation here: mu measures the primordial spectrum at these scales */
+  class_test(psd->has_distortions && !psd->only_exotic && (k[n_data - 1] < ppr->k_max_acc_diss),
+             "Your table for the primordial spectrum ends at k = %e, and the spectral distortions "
+             "need it up to k_max_acc_diss = %e.",
+             k[n_data - 1],
+             ppr->k_max_acc_diss);
 
   /** - The CMB lensing source is continued past the last perturbation mode, and the spectra
         integrate it there, up to k_max_lensing_extrapolated. The table only has to cover the

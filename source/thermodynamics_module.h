@@ -48,6 +48,7 @@ class ThermodynamicsModule : public BaseModule {
                            int* last_index,
                            const double* pvecback,
                            double* pvecthermo) const;
+  double thermodynamics_onthespot_energy_injection(double z) const;
 
   double tau_ini_ =
       0.0; /**< initial conformal time at which thermodynamical variables have been be integrated */
@@ -177,7 +178,6 @@ class ThermodynamicsModule : public BaseModule {
   double thermodynamics_delta_neff_at_bbn();
   void thermodynamics_helium_from_bbn();
   void thermodynamics_helium_from_bbn_network();
-  double thermodynamics_onthespot_energy_injection(double z) const;
   double thermodynamics_energy_injection(double z) const;
   double thermodynamics_reionization_function(double z, const reionization* preio) const;
   void thermodynamics_reionization(recombination* preco, reionization* preio, double* pvecback);

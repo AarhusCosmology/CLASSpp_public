@@ -66,6 +66,7 @@ set(CMAKE_XCODE_GENERATE_SCHEME ON)
 set(CLASS_SOURCE_FILES
   source/background_module.cpp
   source/cosmology.cpp
+  source/distortions_module.cpp
   source/energy_deposition.cpp
   source/input_module.cpp
   source/lensing_module.cpp
@@ -349,7 +350,7 @@ if(CLASS_BUILD_PYTHON)
   endforeach()
   add_custom_target(classy_python_files ALL DEPENDS ${_class_pkg_py_out})
   add_dependencies(classy_core classy_python_files)
-  foreach(_subdir bbn hyrec)
+  foreach(_subdir bbn distortions hyrec)
     file(GLOB _data_${_subdir} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/${_subdir}/*.dat)
     file(MAKE_DIRECTORY ${_class_pkg_dir}/data/${_subdir})
     foreach(_dat ${_data_${_subdir}})
@@ -359,12 +360,13 @@ if(CLASS_BUILD_PYTHON)
   endforeach()
 
   # 4) Wheel layout: the package <name>/ with __init__.py and the other modules, _core.<soabi>.so
-  #    and data/{bbn,hyrec}. Each renamed build (classyref) carries its own data, so two of
+  #    and data/{bbn,distortions,hyrec}. Each renamed build (classyref) carries its own data, so two of
   #    them never share a file.
   if(SKBUILD)
     install(TARGETS classy_core LIBRARY DESTINATION ${CLASS_PYTHON_MODULE_NAME})
     install(FILES ${_class_pkg_py} DESTINATION ${CLASS_PYTHON_MODULE_NAME})
     install(FILES ${_data_bbn} DESTINATION ${CLASS_PYTHON_MODULE_NAME}/data/bbn)
+    install(FILES ${_data_distortions} DESTINATION ${CLASS_PYTHON_MODULE_NAME}/data/distortions)
     install(FILES ${_data_hyrec} DESTINATION ${CLASS_PYTHON_MODULE_NAME}/data/hyrec)
   endif()
 endif()

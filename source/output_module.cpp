@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "background_module.h"
+#include "distortions_module.h"
 #include "lensing_module.h"
 #include "nonlinear_module.h"
 #include "perturbations_module.h"
@@ -28,13 +29,15 @@ OutputModule::OutputModule(InputModulePtr input_module,
                            PrimordialModulePtr primordial_module,
                            NonlinearModulePtr nonlinear_module,
                            SpectraModulePtr spectra_module,
-                           LensingModulePtr lensing_module)
+                           LensingModulePtr lensing_module,
+                           DistortionsModulePtr distortions_module)
     : BaseModule(std::move(input_module)), background_module_(std::move(background_module)),
       thermodynamics_module_(std::move(thermodynamics_module)),
       perturbations_module_(std::move(perturbations_module)),
       primordial_module_(std::move(primordial_module)),
       nonlinear_module_(std::move(nonlinear_module)), spectra_module_(std::move(spectra_module)),
-      lensing_module_(std::move(lensing_module)) {
+      lensing_module_(std::move(lensing_module)),
+      distortions_module_(std::move(distortions_module)) {
   output_init();
 }
 
@@ -52,7 +55,8 @@ void OutputModule::output_init() {
   if ((!ppt->has_cls) && (!ppt->has_pk_matter) && (!ppt->has_density_transfers) &&
       (!ppt->has_velocity_transfers) && (!ppt->has_vector_velocity_transfers) &&
       (!pop->write_background) && (!pop->write_thermodynamics) && (!pop->write_bbn) &&
-      (!pop->write_bbn_neutrinos) && (!pop->write_perturbations) && (!pop->write_primordial)) {
+      (!pop->write_bbn_neutrinos) && (!pop->write_perturbations) && (!pop->write_primordial) &&
+      (!psd->has_distortions)) {
     if (pop->output_verbose > 0) {
       printf("No output files requested. Output module skipped.\n");
     }
@@ -119,6 +123,12 @@ void OutputModule::output_init() {
 
   if (pop->write_primordial) {
     output_primordial();
+  }
+
+  /** - deal with spectral distortions */
+
+  if (psd->has_distortions) {
+    output_distortions();
   }
 }
 
@@ -593,6 +603,28 @@ void OutputModule::output_bbn() {
   output_print_table(bbnfile, table);
 
   fclose(bbnfile);
+}
+
+void OutputModule::output_distortions() {
+  FILE* spectrum = open_file("sd.dat");
+  if (pop->write_header) {
+    fprintf(spectrum, "# Spectral distortion of the CMB, averaged over the sky\n");
+    fprintf(spectrum,
+            "# mu = %.6e, y = %.6e (heat before recombination only)\n",
+            distortions_module_->mu_,
+            distortions_module_->y_);
+    fprintf(spectrum, "# DI_tot = DI_mu + DI_y + DI_res: what the spectrometer sees\n");
+    fprintf(spectrum, "#   DI_g = temperature shift, which is part of T_cmb as measured\n");
+  }
+  output_print_table(spectrum, distortions_module_->GetOutputTable());
+  fclose(spectrum);
+
+  FILE* heating = open_file("sd_heating.dat");
+  if (pop->write_header) {
+    fprintf(heating, "# Heat given to the photons, d(Q/rho_g)/dln(1+z)\n");
+  }
+  output_print_table(heating, distortions_module_->GetHeatingOutputTable());
+  fclose(heating);
 }
 
 void OutputModule::output_bbn_neutrinos() {

@@ -8,7 +8,7 @@ name = "classy-community"
 # _VERSION_ macro from this line, so the wheel metadata and the binary can't drift.
 # A pull request that changes shipped files raises it by one step (STYLE.md §12,
 # .github/scripts/check_version.py), and the nightly releases each new version it passes.
-version = "27.2.0"
+version = "27.3.0"
 authors = [
   { name="Thomas Tram", email="thomas.tram@phys.au.dk"},
 ]
@@ -45,7 +45,7 @@ wheel.py-api = "cp312"
 wheel.packages = []
 # sdist: scikit-build-core includes the source tree minus .gitignore matches.
 # Exclude local clutter that is not gitignored; everything the build needs
-# (sources, headers, src/classy/, bbn/hyrec data,
+# (sources, headers, src/classy/, bbn/distortions/hyrec data,
 # CMakeLists.txt) is included by default. /scripts stays in: the sdist ships
 # the Makefile, whose classy target calls scripts/montepython_layout.py.
 sdist.exclude = [

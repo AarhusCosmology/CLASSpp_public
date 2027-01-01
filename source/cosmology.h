@@ -30,6 +30,7 @@ class Cosmology {
   TransferModulePtr& GetTransferModule();
   SpectraModulePtr& GetSpectraModule();
   LensingModulePtr& GetLensingModule();
+  DistortionsModulePtr& GetDistortionsModule();
 
   /** One named derived parameter (classy's get_current_derived_parameters). Builds only the
    *  module that owns the name, and none for a name read from the input (h, T_cmb, ...). "<instance>.<field>" asks that species instance alone; a name
@@ -48,6 +49,7 @@ class Cosmology {
   TransferModulePtr transfer_module_ptr_;
   SpectraModulePtr spectra_module_ptr_;
   LensingModulePtr lensing_module_ptr_;
+  DistortionsModulePtr distortions_module_ptr_;
   std::shared_ptr<BesselTableCache> bessel_cache_;
 };
 #endif  //COSMOLOGY_H

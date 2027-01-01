@@ -228,6 +228,19 @@ struct precision {
    */
   std::string neutrino_decoupling_rates_file = "/bbn/neutrino_decoupling_rates.dat";
 
+  /*
+   * Spectral distortions (DistortionsModule)
+   */
+
+  /** Green's function of the thermalisation; made by scripts/make_distortions_greens_function.py */
+  std::string sd_greens_file = "/distortions/greens_function.dat";
+  double sd_z_min            = 1.02e3; /**< last redshift at which heat counts */
+  double sd_z_max            = 5.e6;   /**< first one; heat from before it only changes T_cmb */
+  int sd_z_size              = 1000;   /**< number of redshifts, uniform in ln(1+z) */
+  double k_min_acc_diss      = 0.12; /**< smallest k of the acoustic waves that dissipate, 1/Mpc */
+  double k_max_acc_diss      = 2.e5; /**< largest one; k_D at sd_z_max is 4e4 */
+  double sd_k_per_decade     = 50.;  /**< steps of the integral over k */
+
   /** Relative tolerance for the BBN network integration. */
   double tol_bbn_integration = 1.e-8;
 

@@ -12,6 +12,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <iomanip>
+#include <map>
 #include <mutex>
 #include <ranges>
 #include <sstream>
@@ -1111,6 +1112,58 @@ double InputModule::ElectronMassDuringBbn() const {
   return z_t <= z_end ? pth->varconst_me : 1.;
 }
 
+/** The channels over which mu and y are fitted ('Sd'). */
+void InputModule::ReadSpectrometer() {
+  const FileContent& fc = file_content_;
+  distortions& sd       = distortions_;
+
+  struct Spectrometer {
+    double nu_min, nu_max, nu_delta; /* GHz */
+  };
+  const std::map<std::string, Spectrometer> known = {
+      {"PIXIE", {30., 1005., 15.}}, /* as in class_public v3 */
+      /* arXiv:2609.17618: 130 channels of 15 GHz between 50 GHz and 2 THz. These are their
+         centres; the paper does not list them. */
+      {"FOSSIL", {57.5, 1992.5, 15.}},
+  };
+
+  const auto name     = fc.get<std::string>("sd_detector_name");
+  const auto nu_min   = fc.get<double>("sd_detector_nu_min");
+  const auto nu_max   = fc.get<double>("sd_detector_nu_max");
+  const auto nu_delta = fc.get<double>("sd_detector_nu_delta");
+
+  if (nu_min || nu_max || nu_delta) {
+    class_test_severe(name.has_value(),
+                      "Give either 'sd_detector_name' or the channels (sd_detector_nu_min, "
+                      "sd_detector_nu_max, sd_detector_nu_delta), not both.");
+    class_test_severe(!(nu_min && nu_max && nu_delta),
+                      "The channels need all of sd_detector_nu_min, sd_detector_nu_max and "
+                      "sd_detector_nu_delta (GHz).");
+    sd.nu_min   = *nu_min;
+    sd.nu_max   = *nu_max;
+    sd.nu_delta = *nu_delta;
+  }
+  else if (name) {
+    const auto spectrometer = known.find(*name);
+    class_test_severe(spectrometer == known.end(),
+                      "sd_detector_name = '%s' is not known: use PIXIE or FOSSIL, or give the "
+                      "channels (sd_detector_nu_min, sd_detector_nu_max, sd_detector_nu_delta).",
+                      name->c_str());
+    sd.nu_min   = spectrometer->second.nu_min;
+    sd.nu_max   = spectrometer->second.nu_max;
+    sd.nu_delta = spectrometer->second.nu_delta;
+  }
+
+  const double steps = (sd.nu_max - sd.nu_min) / sd.nu_delta;
+  class_test(IsNonFinite(sd.nu_min) || IsNonFinite(steps) || (sd.nu_min <= 0.) ||
+                 (sd.nu_delta <= 0.) || (steps < 3. - 1.e-6) || (steps > 1.e5),
+             "mu, y and the temperature shift are fitted to the channels: between four and 1e5 of "
+             "them are needed, from a positive frequency (now %g to %g GHz in steps of %g)",
+             sd.nu_min,
+             sd.nu_max,
+             sd.nu_delta);
+}
+
 /**
  * Phase iii: read everything that does not feed species construction —
  * thermodynamics, reionization, energy injection, output / perturbation /
@@ -1354,6 +1407,17 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
                              ppt->has_cl_lensing_potential;
     ppt->has_perturbations = ppt->has_cls || ppt->has_pk_matter || ppt->has_density_transfers ||
                              ppt->has_velocity_transfers || ppt->has_vector_velocity_transfers;
+
+    distortions_.has_distortions = contains_any(*output, {"Sd", "SD"});
+  }
+
+  if (distortions_.has_distortions) {
+    distortions_.only_exotic = pfc->get_yes_no("sd_only_exotic").value_or(false);
+    /* The acoustic waves need the primordial spectrum, and that module takes its modes and initial
+       conditions from the perturbations. With no other output there are no sources, and the
+       perturbations module stops before it evolves anything. */
+    ppt->has_perturbations = ppt->has_perturbations || !distortions_.only_exotic;
+    ReadSpectrometer();
   }
 
   if (ppt->has_density_transfers) {
@@ -2300,7 +2364,9 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
     non_linear = legacy_non_linear;
   }
   if (non_linear) {
-    class_test_severe(!ppt->has_perturbations,
+    /* spectral distortions alone set has_perturbations too, and compute no spectrum */
+    class_test_severe(!(ppt->has_cls || ppt->has_pk_matter || ppt->has_density_transfers ||
+                        ppt->has_velocity_transfers || ppt->has_vector_velocity_transfers),
                       "You requested non linear computation but no linear computation. You must "
                       "set "
                       "output to tCl or similar.");
@@ -2426,6 +2492,21 @@ void InputModule::ReadDerived() {  // NOLINT(readability-function-size)
   pnl->nonlinear_verbose = pfc->get_or<int>("nonlinear_verbose", pnl->nonlinear_verbose);
 
   ple->lensing_verbose = pfc->get_or<int>("lensing_verbose", ple->lensing_verbose);
+
+  distortions_.distortions_verbose = pfc->get_or<int>("distortions_verbose",
+                                                      distortions_.distortions_verbose);
+
+  class_test_severe(distortions_.has_distortions && distortions_.only_exotic &&
+                        (pth->annihilation == 0.) && (pth->decay == 0.),
+                    "sd_only_exotic = yes leaves no heat: it needs dark matter that decays or "
+                    "annihilates ('decay' or 'annihilation').");
+
+  class_test_severe(distortions_.has_distortions && !distortions_.only_exotic &&
+                        (!ppt->has_scalars || !ppt->has_ad || ppt->has_bi || ppt->has_cdi ||
+                         ppt->has_nid || ppt->has_niv),
+                    "The heat of the acoustic waves (output 'Sd') is coded for scalar modes with "
+                    "adiabatic initial conditions only. Set 'sd_only_exotic = yes' to leave it "
+                    "out.");
 
   pop->output_verbose = pfc->get_or<int>("output_verbose", pop->output_verbose);
 
@@ -2683,6 +2764,7 @@ void precision::ResolveDataPaths() {
   sBBN_file                      = class_dir + sBBN_file;
   bbn_rates_file                 = class_dir + bbn_rates_file;
   neutrino_decoupling_rates_file = class_dir + neutrino_decoupling_rates_file;
+  sd_greens_file                 = class_dir + sd_greens_file;
   hyrec_path                     = class_dir + hyrec_path;
 }
 
@@ -2710,6 +2792,15 @@ void precision::parse(const FileContent& fc) {
   read(fc, "sBBN file", sBBN_file);
   read(fc, "bbn_rates_file", bbn_rates_file);
   read(fc, "neutrino_decoupling_rates_file", neutrino_decoupling_rates_file);
+
+  /* Spectral distortions */
+  read(fc, "sd_greens_file", sd_greens_file);
+  read(fc, "sd_z_min", sd_z_min);
+  read(fc, "sd_z_max", sd_z_max);
+  read(fc, "sd_z_size", sd_z_size);
+  read(fc, "k_min_acc_diss", k_min_acc_diss);
+  read(fc, "k_max_acc_diss", k_max_acc_diss);
+  read(fc, "sd_k_per_decade", sd_k_per_decade);
   read(fc, "tol_bbn_integration", tol_bbn_integration);
   read(fc, "evolver_histograms", evolver_histograms);
   read(fc, "bbn_T9_initial", bbn_T9_initial);

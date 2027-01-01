@@ -701,6 +701,13 @@ void PerturbationsModule::perturb_init() {
 
   perturb_indices_of_perturbs();
 
+  /* Spectral distortions alone need the modes, the initial conditions and the range of k for the
+     primordial spectrum, but no source. */
+  if ((ppt->k_output_values_num == 0) &&
+      std::ranges::all_of(tp_size_, [](int size) { return size == 0; })) {
+    return;
+  }
+
   if (ppt->z_max_pk > thermodynamics_module_->z_rec_) {
     class_test(has_cmb_,
                "You requested a very high z_pk=%e, higher than z_rec=%e. This works very well when "
@@ -743,6 +750,10 @@ void PerturbationsModule::perturb_init() {
   std::vector<std::future<void>> future_output;
 
   for (int index_md = 0; index_md < md_size_; index_md++) {
+    /* scalars that only the spectral distortions asked for, beside vectors with sources */
+    if ((tp_size_[index_md] == 0) && (ppt->k_output_values_num == 0)) {
+      continue;
+    }
     if (ppt->perturbations_verbose > 1) {
       printf("Evolving mode %d/%d\n", index_md + 1, md_size_);
     }
@@ -1001,7 +1012,7 @@ void PerturbationsModule::perturb_indices_of_perturbs() {
       class_define_index(index_tp_k2gamma_Nb_, has_source_k2gamma_Nb_, index_type, 1);
       tp_size_[index_md] = index_type;
 
-      class_test(index_type == 0,
+      class_test((index_type == 0) && !psd->has_distortions,
                  "inconsistent input: you asked for scalars, so you should have at least one "
                  "non-zero scalar source type (temperature, polarization, lensing/gravitational "
                  "potential, ...). Please adjust your input.");

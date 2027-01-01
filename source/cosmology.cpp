@@ -6,6 +6,7 @@
 #include <string>
 
 #include "background_module.h"
+#include "distortions_module.h"
 #include "lensing_module.h"
 #include "nonlinear_module.h"
 #include "output_module.h"
@@ -129,6 +130,18 @@ LensingModulePtr& Cosmology::GetLensingModule() {
   return lensing_module_ptr_;
 }
 
+DistortionsModulePtr& Cosmology::GetDistortionsModule() {
+  GetInputModule();  // may adopt a converged shooting build, filling the pointers below
+  if (!distortions_module_ptr_) {
+    distortions_module_ptr_ = std::make_shared<DistortionsModule>(GetInputModule(),
+                                                                  GetBackgroundModule(),
+                                                                  GetThermodynamicsModule(),
+                                                                  GetPerturbationsModule(),
+                                                                  GetPrimordialModule());
+  }
+  return distortions_module_ptr_;
+}
+
 namespace {
 // Names that species answer, which callers ask for also in runs without that species.
 // classy returned these values in such runs before the species answered for themselves,
@@ -207,6 +220,9 @@ double Cosmology::GetDerivedParameter(const std::string& name) {
   }
   if (const auto* reader = FindReader<NonlinearModule>(name)) {
     return (*reader)(*GetNonlinearModule());
+  }
+  if (const auto* reader = FindReader<DistortionsModule>(name)) {
+    return (*reader)(*GetDistortionsModule());
   }
   const auto answers = GetBackgroundModule()->SpeciesAnswers(name);
   if (answers.size() == 1) {

@@ -24,6 +24,7 @@
 #include "background_module.h"
 #include "bessel_table_cache.h"
 #include "cosmology.h"
+#include "distortions_module.h"
 #include "errors.h"
 #include "hyperspherical.h"
 #include "input_module.h"
@@ -163,7 +164,8 @@ class PyCosmology {
          {"nonlinear", [](Cosmology& c) { c.GetNonlinearModule(); }},
          {"transfer", [](Cosmology& c) { c.GetTransferModule(); }},
          {"spectra", [](Cosmology& c) { c.GetSpectraModule(); }},
-         {"lensing", [](Cosmology& c) { c.GetLensingModule(); }}};
+         {"lensing", [](Cosmology& c) { c.GetLensingModule(); }},
+         {"distortions", [](Cosmology& c) { c.GetDistortionsModule(); }}};
     const auto build = levels.find(level);
     if (build != levels.end()) {
       build->second(cosmo());
@@ -923,6 +925,30 @@ spectra : dictionary of arrays: 'y' (a p in the stage's normalisation), 'f_e', '
 Returns
 -------
 primordial : dictionary containing k-vector and primordial scalar and tensor P(k).)doc")
+      .def(
+          "get_distortions",
+          [](PyCosmology& self) {
+            return TableDict(self.cosmo().GetDistortionsModule()->GetOutputTable());
+          },
+          R"doc(Return the sky-averaged spectral distortion of the CMB in the channels of the
+spectrometer. 'output' must contain 'Sd'.
+
+Returns
+-------
+distortions : dictionary of arrays: 'nu [GHz]' and the intensities in Jy/sr: 'DI_tot' and its
+        parts 'DI_mu', 'DI_y' and 'DI_res', and the unobservable temperature shift 'DI_g'.)doc")
+      .def(
+          "get_heating",
+          [](PyCosmology& self) {
+            return TableDict(self.cosmo().GetDistortionsModule()->GetHeatingOutputTable());
+          },
+          R"doc(Return the heat given to the photons as d(Q/rho_g)/dln(1+z). 'output' must contain
+'Sd'.
+
+Returns
+-------
+heating : dictionary of arrays: 'z', 'dQ_tot' and its parts 'dQ_acoustic', 'dQ_cooling' and
+        'dQ_exotic'.)doc")
       .def(
           "get_perturbations",
           [](PyCosmology& self) { return self.GetPerturbations(); },

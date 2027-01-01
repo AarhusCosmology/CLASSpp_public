@@ -10,6 +10,7 @@
 #include "../species/species_collection.h"
 #include "background.h"
 #include "common.h"
+#include "distortions.h"
 #include "input_module.h"
 #include "lensing.h"
 #include "nonlinear.h"
@@ -42,7 +43,8 @@ class BaseModule {
         pth(&input_module_->thermodynamics_), ppt(&input_module_->perturbations_),
         ppm(&input_module_->primordial_), pnl(&input_module_->nonlinear_),
         ptr(&input_module_->transfers_), psp(&input_module_->spectra_),
-        ple(&input_module_->lensing_), pop(&input_module_->output_) {}
+        ple(&input_module_->lensing_), psd(&input_module_->distortions_),
+        pop(&input_module_->output_) {}
   BaseModule(const BaseModule&) = delete;
 
   /** Const reference to the species owned by InputModule. Use .at("CDM")
@@ -61,6 +63,7 @@ class BaseModule {
   const transfers* const ptr;
   const spectra* const psp;
   const lensing* const ple;
+  const distortions* const psd;
   const output* const pop;
 };
 
