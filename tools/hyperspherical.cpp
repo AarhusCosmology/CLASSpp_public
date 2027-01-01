@@ -8,12 +8,16 @@
 #include "hyperspherical.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
+#include <future>
 #include <stdexcept>
 #include <utility>
 
 #include "function_ref.h"
 #include "fzero_brent.h"
+#include "thread_pool.h"
 
 namespace {
 
@@ -221,10 +225,13 @@ void ForwardsRecurrence(int K,
                                PhiL + chunk + index_x);
   }
   for (int l = 2; l <= lmax; l++) {
+    const double a             = (2 * l - 1) * one_over_sqrtK[l];
+    const double b             = sqrtK[l - 1] * one_over_sqrtK[l];
+    const double* __restrict m = PhiL + (l - 1) * chunk;
+    const double* __restrict n = PhiL + (l - 2) * chunk;
+    double* __restrict out     = PhiL + l * chunk;
     for (int index_x = 0; index_x < chunk; index_x++) {
-      PhiL[l * chunk + index_x] = ((2 * l - 1) * cotK[index_x] * PhiL[(l - 1) * chunk + index_x] -
-                                   PhiL[(l - 2) * chunk + index_x] * sqrtK[l - 1]) *
-                                  one_over_sqrtK[l];
+      out[index_x] = a * cotK[index_x] * m[index_x] - b * n[index_x];
     }
   }
 }
@@ -240,6 +247,11 @@ void BackwardsRecurrence(int K,
                          const double* one_over_sqrtK,
                          double* PhiL) {
   double scalevec[_HYPER_CHUNK_] = {0};
+  struct Rescaling {
+    int l;
+    std::array<double, _HYPER_CHUNK_> factor;
+  };
+  std::vector<Rescaling> rescalings;
 
   for (int index_x = 0; index_x < chunk; index_x++) {
     double phi_top;
@@ -268,10 +280,13 @@ void BackwardsRecurrence(int K,
   }
   for (int l = lmax - 2; l >= 0; l--) {
     //Use recurrence Phi_{l} = --Phi_{l+1} + -- Phi_{l+2}
+    const double a             = (2 * l + 3) * one_over_sqrtK[l + 1];
+    const double b             = sqrtK[l + 2] * one_over_sqrtK[l + 1];
+    const double* __restrict m = PhiL + (l + 1) * chunk;
+    const double* __restrict n = PhiL + (l + 2) * chunk;
+    double* __restrict out     = PhiL + l * chunk;
     for (int index_x = 0; index_x < chunk; index_x++) {
-      PhiL[l * chunk + index_x] = one_over_sqrtK[l + 1] *
-                                  ((2 * l + 3) * cotK[index_x] * PhiL[(l + 1) * chunk + index_x] -
-                                   sqrtK[l + 2] * PhiL[(l + 2) * chunk + index_x]);
+      out[index_x] = a * cotK[index_x] * m[index_x] - b * n[index_x];
     }
 
     /* Check if any entry in the chunk has overflowed — the original code only
@@ -281,16 +296,14 @@ void BackwardsRecurrence(int K,
       maxabs = std::max(maxabs, fabs(PhiL[l * chunk + index_x]));
     }
     if (maxabs > kOverflow) {
-      //Rescale whole Phi vector until this point.
-      //Create scale vector:
+      /* Continue from rows l and l+1 rescaled, and remember the factors: the rows above get the
+         product of all their factors in the single pass at the end. */
+      Rescaling& rescaling = rescalings.emplace_back();
+      rescaling.l          = l;
       for (int index_x = 0; index_x < chunk; index_x++) {
-        scalevec[index_x] = fabs(1.0 / PhiL[l * chunk + index_x]);
-      }
-      //Now do the scaling: (We do it this way to access elements in order)
-      for (int k = l; k <= lmax; k++) {
-        for (int index_x = 0; index_x < chunk; index_x++) {
-          PhiL[k * chunk + index_x] *= scalevec[index_x];
-        }
+        rescaling.factor[index_x]        = fabs(1.0 / PhiL[l * chunk + index_x]);
+        PhiL[l * chunk + index_x]       *= rescaling.factor[index_x];
+        PhiL[(l + 1) * chunk + index_x] *= rescaling.factor[index_x];
       }
     }
   }
@@ -312,7 +325,16 @@ void BackwardsRecurrence(int K,
     const bool use_phi0    = phi0_larger ? fabs(phi0_down) > 1e-280 : fabs(phi1_down) <= 1e-280;
     scalevec[index_x]      = use_phi0 ? phi0_exact / phi0_down : phi1_exact / phi1_down;
   }
+  /* Upwards in l, a rescaling made at row l also holds for the rows above it; rows l and l+1
+     have had theirs. */
+  int next = static_cast<int>(rescalings.size()) - 1;
   for (int k = 0; k <= lmax; k++) {
+    while (next >= 0 && rescalings[next].l + 2 == k) {
+      for (int index_x = 0; index_x < chunk; index_x++) {
+        scalevec[index_x] *= rescalings[next].factor[index_x];
+      }
+      next--;
+    }
     for (int index_x = 0; index_x < chunk; index_x++) {
       PhiL[k * chunk + index_x] *= scalevec[index_x];
     }
@@ -481,7 +503,8 @@ HypersphericalInterpolationStructure::HypersphericalInterpolationStructure(int K
             return Grid{nx, (xmax - xmin) / (nx - 1.0)};
           }(),
           l_WKB,
-          phiminabs) {}
+          phiminabs,
+          1) {}
 
 HypersphericalInterpolationStructure HypersphericalInterpolationStructure::OnFixedSpacing(
     int K,
@@ -492,7 +515,8 @@ HypersphericalInterpolationStructure HypersphericalInterpolationStructure::OnFix
     double xmax,
     double sampling,
     int l_WKB,
-    double phiminabs) {
+    double phiminabs,
+    int num_threads) {
   const double deltax = 2 * _PI_ / beta / sampling;
   int nx              = std::max(static_cast<int>(ceil((xmax - xmin) / deltax)) + 1, 2);
   /* The recurrences run over chunks of _HYPER_CHUNK_ nodes: backwards from node 0 up to the
@@ -502,7 +526,7 @@ HypersphericalInterpolationStructure HypersphericalInterpolationStructure::OnFix
       ForwardsStart(K, beta, xmin, deltax, RecurrenceTop(lvec, nl, l_WKB).first, nx);
   const int start = (nx > xfwdidx) ? xfwdidx : 0;
   nx              = start + (nx - start + _HYPER_CHUNK_ - 1) / _HYPER_CHUNK_ * _HYPER_CHUNK_;
-  return {K, beta, nl, lvec, xmin, Grid{nx, deltax}, l_WKB, phiminabs};
+  return {K, beta, nl, lvec, xmin, Grid{nx, deltax}, l_WKB, phiminabs, num_threads};
 }
 
 HypersphericalInterpolationStructure::HypersphericalInterpolationStructure(int K,
@@ -512,7 +536,8 @@ HypersphericalInterpolationStructure::HypersphericalInterpolationStructure(int K
                                                                            double xmin,
                                                                            Grid grid,
                                                                            int l_WKB,
-                                                                           double phiminabs) {
+                                                                           double phiminabs,
+                                                                           int num_threads) {
   /** Size the std::vector members for this geometry, then compute the values
       of Phi and dPhi to complete the interpolation structure. */
   class_test((K != 0) && (K != 1) && (K != -1), "K must be -1, 0, or 1 (got %d)", K);
@@ -556,8 +581,6 @@ HypersphericalInterpolationStructure::HypersphericalInterpolationStructure(int K
   const int xfwdidx = ForwardsStart(K, beta, xmin, deltax, l_recurrence_max, nx);
   //Calculate and assign Phi and dPhi values:
 
-  std::vector<double> PhiL((lmax + 2) * _HYPER_CHUNK_);
-
   const bool hit_the_ceiling = ((K == 1) && (static_cast<int>(beta + 0.2) == (lmax + 1)));
   if (hit_the_ceiling) {
     /** Take care of special case lmax = beta-1.
@@ -572,33 +595,78 @@ HypersphericalInterpolationStructure::HypersphericalInterpolationStructure(int K
     lmax--;
   }
 
-  // Backwards recurrence up to node xfwdidx, forwards from there:
-  int current_chunk;
-  for (int j = 0; j < nx; j += current_chunk) {
-    const bool backwards  = j < xfwdidx;
-    const auto recurrence = backwards ? BackwardsRecurrence : ForwardsRecurrence;
-    current_chunk         = std::min(_HYPER_CHUNK_, (backwards ? xfwdidx : nx) - j);
-    recurrence(K,
-               std::min(l_recurrence_max, lmax) + 1,
-               beta,
-               this->x.data() + j,
-               this->sinK.data() + j,
-               this->cotK.data() + j,
-               current_chunk,
-               sqrtK.data(),
-               one_over_sqrtK.data(),
-               PhiL.data());
-    //We have now populated PhiL at x, assign Phi and dPhi for all l in lvec:
-    for (int k = 0; k <= index_recurrence_max; k++) {
-      const int l = lvec[k];
-      for (int index_x = 0; index_x < current_chunk; index_x++) {
-        this->phi[k * nx + j + index_x] = PhiL[l * current_chunk + index_x];
-        const double PhiL_plus_one =
-            ((hit_the_ceiling && l > lmax) ? 0.0 : PhiL[(l + 1) * current_chunk + index_x]);
-        this->dphi[k * nx + j + index_x] = l * this->cotK[j + index_x] *
-                                               PhiL[l * current_chunk + index_x] -
-                                           sqrtK[l + 1] * PhiL_plus_one;
+  // Chunks of nodes: backwards recurrence up to node xfwdidx, forwards from there. They are
+  // independent of each other, so the threads take the next one when they are done with one.
+  std::vector<int> chunk_starts;
+  for (int j = 0; j < nx;) {
+    chunk_starts.push_back(j);
+    j = std::min(j + _HYPER_CHUNK_, (j < xfwdidx) ? xfwdidx : nx);
+  }
+  // Below chi_at_phimin a function is smaller than phiminabs, and neglected. A chunk of the
+  // backwards recurrence therefore starts at the first multipole that is negligible at all its
+  // nodes, and the functions above that one stay zero there. The continued fraction holds at any
+  // l, so the others do not change. The extra node in compute_chunks keeps the lower end of the
+  // interval that contains chi_at_phimin. A few values further below are read all the same, in
+  // closed models beyond the equator, where chi is folded back: kMargin makes the zeros there
+  // stand for values far below phiminabs.
+  // docs/superpowers/specs/2026-12-30-bessel-table-build-design.md
+  constexpr double kMargin = 1e-10;
+  std::vector<double> x_negligible(index_recurrence_max + 1);
+  for (int k = 0; k <= index_recurrence_max; k++) {
+    x_negligible[k] =
+        hyperspherical_get_xmin_from_approx(K, lvec[k], beta, 0., kMargin * phiminabs);
+  }
+  std::atomic<size_t> next_chunk{0};
+  auto compute_chunks = [&]() {
+    std::vector<double> PhiL((l_recurrence_max + 3) * _HYPER_CHUNK_);
+    for (size_t c = next_chunk++; c < chunk_starts.size(); c = next_chunk++) {
+      const int j             = chunk_starts[c];
+      const bool backwards    = j < xfwdidx;
+      const auto recurrence   = backwards ? BackwardsRecurrence : ForwardsRecurrence;
+      const int current_chunk = std::min(_HYPER_CHUNK_, (backwards ? xfwdidx : nx) - j);
+      int index_top           = index_recurrence_max;
+      if (backwards) {
+        const double x_end = this->x[j + current_chunk - 1] + deltax;
+        while (index_top > 0 && x_negligible[index_top - 1] > x_end) {
+          index_top--;
+        }
       }
+      recurrence(K,
+                 std::min({l_recurrence_max, lmax, lvec[index_top]}) + 1,
+                 beta,
+                 this->x.data() + j,
+                 this->sinK.data() + j,
+                 this->cotK.data() + j,
+                 current_chunk,
+                 sqrtK.data(),
+                 one_over_sqrtK.data(),
+                 PhiL.data());
+      //We have now populated PhiL at x, assign Phi and dPhi for all l in lvec:
+      for (int k = 0; k <= index_top; k++) {
+        const int l = lvec[k];
+        for (int index_x = 0; index_x < current_chunk; index_x++) {
+          this->phi[k * nx + j + index_x] = PhiL[l * current_chunk + index_x];
+          const double PhiL_plus_one =
+              ((hit_the_ceiling && l > lmax) ? 0.0 : PhiL[(l + 1) * current_chunk + index_x]);
+          this->dphi[k * nx + j + index_x] = l * this->cotK[j + index_x] *
+                                                 PhiL[l * current_chunk + index_x] -
+                                             sqrtK[l + 1] * PhiL_plus_one;
+        }
+      }
+    }
+  };
+  const int num_tasks = std::min(num_threads, static_cast<int>(chunk_starts.size()));
+  if (num_tasks <= 1) {
+    compute_chunks();
+  }
+  else {
+    Tools::TaskSystem task_system(num_tasks);
+    std::vector<std::future<void>> done;
+    for (int i = 0; i < num_tasks; i++) {
+      done.push_back(task_system.AsyncTask(compute_chunks));
+    }
+    for (std::future<void>& future : done) {
+      future.get();
     }
   }
 

@@ -13,9 +13,9 @@
  *
  * The table depends on the multipoles, on the x range and on three precision parameters, but
  * on the cosmology only through how far in x it must reach. Built afresh for every cosmology,
- * it cost 24 ms of 0.85 s on one thread for LCDM to l = 3000, in a serial step ahead of the
- * threaded transfer loop. A sampler calls compute() thousands of times on one classy object,
- * which owns one cache (CAMB keeps its Bessel tables for the same reason).
+ * it costs about 12 ms on one thread for LCDM to l = 3000 and 50 ms to l = 6500. A sampler calls
+ * compute() thousands of times on one classy object, which owns one cache (CAMB keeps its Bessel
+ * tables for the same reason).
  *
  * The cached table is reused only when it was built for the same multipoles and parameters
  * and reaches at least as far in x. Tables are built on a fixed spacing
@@ -32,7 +32,8 @@ class BesselTableCache {
                                                double xmax,
                                                double sampling,
                                                int l_WKB,
-                                               double phiminabs) {
+                                               double phiminabs,
+                                               int num_threads = 1) {
     std::scoped_lock guard(mutex_);
     const bool reusable = table_ && l == l_ && xmin == xmin_ && sampling == sampling_ &&
                           l_WKB == l_WKB_ && phiminabs == phiminabs_ && table_->x.back() >= xmax;
@@ -48,7 +49,8 @@ class BesselTableCache {
                                             kHeadroom * xmax,
                                             sampling,
                                             l_WKB,
-                                            phiminabs));
+                                            phiminabs,
+                                            num_threads));
       l_         = l;
       xmin_      = xmin;
       sampling_  = sampling;

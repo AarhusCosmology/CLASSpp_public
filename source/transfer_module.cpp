@@ -150,7 +150,8 @@ void TransferModule::transfer_init() {
                          xmax,
                          ppr->hyper_sampling_flat,
                          l_[l_size_max_ - 1] + 1,
-                         ppr->hyper_phi_min_abs);
+                         ppr->hyper_phi_min_abs,
+                         static_cast<int>(pba->number_of_threads));
 
   /** - loop over all wavenumbers (parallelized), in the normal scheme and,
       if needed, in the full Limber scheme */
@@ -1667,9 +1668,11 @@ void TransferModule::transfer_radial_coordinates(struct transfer_workspace* ptw,
   switch (ptw->sgnK) {
     case 1:
       for (int index_tau = 0; index_tau < tau_size; index_tau++) {
-        ptw->chi[index_tau]     = sqrt_absK * tau0_minus_tau[index_tau];
-        ptw->cscKgen[index_tau] = sqrt_absK / k / sin(ptw->chi[index_tau]);
-        ptw->cotKgen[index_tau] = ptw->cscKgen[index_tau] * cos(ptw->chi[index_tau]);
+        ptw->chi[index_tau]          = sqrt_absK * tau0_minus_tau[index_tau];
+        const double csc             = 1. / sin(ptw->chi[index_tau]);
+        ptw->chi_over_sin[index_tau] = ptw->chi[index_tau] * csc;
+        ptw->cscKgen[index_tau]      = sqrt_absK / k * csc;
+        ptw->cotKgen[index_tau]      = ptw->cscKgen[index_tau] * cos(ptw->chi[index_tau]);
       }
       break;
     case 0:
@@ -1681,9 +1684,11 @@ void TransferModule::transfer_radial_coordinates(struct transfer_workspace* ptw,
       break;
     case -1:
       for (int index_tau = 0; index_tau < tau_size; index_tau++) {
-        ptw->chi[index_tau]     = sqrt_absK * tau0_minus_tau[index_tau];
-        ptw->cscKgen[index_tau] = sqrt_absK / k / sinh(ptw->chi[index_tau]);
-        ptw->cotKgen[index_tau] = ptw->cscKgen[index_tau] * cosh(ptw->chi[index_tau]);
+        ptw->chi[index_tau]          = sqrt_absK * tau0_minus_tau[index_tau];
+        const double csc             = 1. / sinh(ptw->chi[index_tau]);
+        ptw->chi_over_sin[index_tau] = ptw->chi[index_tau] * csc;
+        ptw->cscKgen[index_tau]      = sqrt_absK / k * csc;
+        ptw->cotKgen[index_tau]      = ptw->cscKgen[index_tau] * cosh(ptw->chi[index_tau]);
       }
       break;
   }
@@ -2665,13 +2670,13 @@ void TransferModule::transfer_bessel_interpolate(
         rescale_function[j] = std::min(rescale_amplitude *
                                            (1 + 0.34 * atan(l / nu) * (x - chi_tp) +
                                             2.00 * pow(atan(l / nu) * (x - chi_tp), 2)),
-                                       x / sin(x));
+                                       ptw->chi_over_sin[x_size - 1 - j]);
       }
       else {
         rescale_function[j] = std::max(rescale_amplitude *
                                            (1 - 0.38 * atan(l / nu) * (x - chi_tp) +
                                             0.40 * pow(atan(l / nu) * (x - chi_tp), 2)),
-                                       x / sinh(x));
+                                       ptw->chi_over_sin[x_size - 1 - j]);
       }
     }
   }
@@ -2915,6 +2920,7 @@ void TransferModule::transfer_workspace_init(struct transfer_workspace* ptw,
   ptw->chi.resize(tau_size_max_);
   ptw->cscKgen.resize(tau_size_max_);
   ptw->cotKgen.resize(tau_size_max_);
+  ptw->chi_over_sin.resize(tau_size_max_);
   ptw->Phi.resize(tau_size_max_);
   ptw->dPhi.resize(tau_size_max_);
   ptw->d2Phi.resize(tau_size_max_);

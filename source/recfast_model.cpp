@@ -35,22 +35,37 @@ IonisationDerivatives RecfastModel::Derivatives(const RecombinationState& state,
      the two are the same until long after recombination, and the gas is the colder one after
      that. Gas that decays or annihilation heat above the CMB must not ionize itself, though:
      at 3000 K it did so completely, where HyRec has x_e = 0.05 (2026-12-29). */
-  const double T_up       = std::min(Tmat, state.T_rad / constants.TemperatureRescale());
-  auto recombination_rate = [](double T) {
-    return 1.e-19 * _a_PPB_ * pow((T / 1.e4), _b_PPB_) / (1. + _c_PPB_ * pow((T / 1.e4), _d_PPB_));
+  const double T_up = std::min(Tmat, state.T_rad / constants.TemperatureRescale());
+  /* The rates at one temperature. Their powers share a few logarithms, and T_up is Tmat itself
+     whenever the gas is the colder one, i.e. most of the time. */
+  struct Rates {
+    double H;       /* hydrogen, case B */
+    double He;      /* helium, singlets */
+    double He_trip; /* helium, triplets */
+    double thermal; /* (CR T)^(3/2) */
   };
-  double Rdown = recombination_rate(Tmat);
-  double Rup = recombination_rate(T_up) * pow((preco_->CR * T_up), 1.5) * exp(-preco_->CDB / T_up);
-
-  auto helium_recombination_rate = [](double T, double a, double b) {
-    const double sq_0 = sqrt(T / _T_0_);
-    const double sq_1 = sqrt(T / _T_1_);
-    return a / (sq_0 * pow((1. + sq_0), (1. - b)) * pow((1. + sq_1), (1. + b)));
+  auto rates_at = [this](double T) {
+    const double ln_t4   = log(T / 1.e4);
+    const double sq_0    = sqrt(T / _T_0_);
+    const double sq_1    = sqrt(T / _T_1_);
+    const double ln_sq_0 = log(1. + sq_0);
+    const double ln_sq_1 = log(1. + sq_1);
+    auto helium          = [&](double a, double b) {
+      return a / sq_0 * exp(-(1. - b) * ln_sq_0 - (1. + b) * ln_sq_1);
+    };
+    const double t = preco_->CR * T;
+    return Rates{1.e-19 * _a_PPB_ * exp(_b_PPB_ * ln_t4) / (1. + _c_PPB_ * exp(_d_PPB_ * ln_t4)),
+                 helium(_a_VF_, _b_VF_),
+                 helium(_a_trip_, _b_trip_),
+                 t * sqrt(t)};
   };
-  double Rdown_He = helium_recombination_rate(Tmat, _a_VF_, _b_VF_);
-  double Rup_He   = 4. * helium_recombination_rate(T_up, _a_VF_, _b_VF_) *
-                    pow((preco_->CR * T_up), 1.5) * exp(-preco_->CDB_He / T_up);
-  double K        = preco_->CK / Hz * rescale_K;
+  const Rates down = rates_at(Tmat);
+  const Rates up   = (T_up == Tmat) ? down : rates_at(T_up);
+  double Rdown     = down.H;
+  double Rup       = up.H * up.thermal * exp(-preco_->CDB / T_up);
+  double Rdown_He  = down.He;
+  double Rup_He    = 4. * up.He * up.thermal * exp(-preco_->CDB_He / T_up);
+  double K         = preco_->CK / Hz * rescale_K;
 
   /* following is from recfast 1.5 */
 
@@ -66,10 +81,9 @@ IonisationDerivatives RecfastModel::Derivatives(const RecombinationState& state,
 
   /* following is from recfast 1.4 */
 
-  double Rdown_trip               = helium_recombination_rate(Tmat, _a_trip_, _b_trip_);
+  double Rdown_trip               = down.He_trip;
   const double T_ion_trip         = _h_P_ * _c_ * _L_He2St_ion_ / _k_B_;
-  const double Rup_trip_prefactor = helium_recombination_rate(T_up, _a_trip_, _b_trip_) *
-                                    pow(preco_->CR * T_up, 1.5) * 4. / 3.;
+  const double Rup_trip_prefactor = up.He_trip * up.thermal * 4. / 3.;
   double Rup_trip                 = Rup_trip_prefactor * exp(-T_ion_trip / T_up);
 
   /* The rates' own powers of alpha and m_e go on last: each Rup is built from its

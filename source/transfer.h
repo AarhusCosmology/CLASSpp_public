@@ -227,12 +227,13 @@ struct transfer_workspace {
   std::vector<int>
       index_tau_max; /**< index_tau_max[index_n]: last sampled time contributing to the line-of-sight integral */
 
-  std::vector<double> chi;     /**< chi[index_tau]: value of argument of bessel
+  std::vector<double> chi;          /**< chi[index_tau]: value of argument of bessel
                                     function: k(tau0-tau) (flat case)
                                     or sqrt(|K|)(tau0-tau) (non-flat
                                     case) */
-  std::vector<double> cscKgen; /**< cscKgen[index_tau]: useful trigonometric function */
-  std::vector<double> cotKgen; /**< cotKgen[index_tau]: useful trigonometric function */
+  std::vector<double> cscKgen;      /**< cscKgen[index_tau]: useful trigonometric function */
+  std::vector<double> cotKgen;      /**< cotKgen[index_tau]: useful trigonometric function */
+  std::vector<double> chi_over_sin; /**< chi / sin_K(chi), curved space only */
 
   /** Bessel functions of the current (q, l) at the first bessel_size times of the current
    *  sampling, interpolated once for all types by transfer_bessel_interpolate(), in reverse

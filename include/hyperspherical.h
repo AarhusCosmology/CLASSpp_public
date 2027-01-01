@@ -51,7 +51,8 @@ struct HypersphericalInterpolationStructure {
                                                              double xmax,
                                                              double sampling,
                                                              int l_WKB,
-                                                             double phiminabs);
+                                                             double phiminabs,
+                                                             int num_threads = 1);
 
  private:
   struct Grid {
@@ -65,7 +66,8 @@ struct HypersphericalInterpolationStructure {
                                        double xmin,
                                        Grid grid,
                                        int l_WKB,
-                                       double phiminabs);
+                                       double phiminabs,
+                                       int num_threads);
 };
 using HyperInterpStruct = HypersphericalInterpolationStructure;
 
