@@ -1,13 +1,16 @@
 name: Build sdist and wheels
 env:
-  # CPython 3.10 and 3.11 get a wheel each. From 3.12 on there is one stable-ABI (abi3) wheel per
+  # CPython 3.11 gets a wheel of its own. From 3.12 on there is one stable-ABI (abi3) wheel per
   # platform (wheel.py-api in pyproject.toml): cibuildwheel builds it on 3.12 and only tests it on
   # the later versions. cp3* is every CPython the pinned cibuildwheel knows, so a new Python needs
-  # no edit here; requires-python in pyproject.toml sets the floor.
+  # no edit here.
   CIBW_BUILD: "cp3*-*"
   # Free-threaded CPython has no stable ABI in nanobind's linked mode, so it would need a wheel per
   # version, and classy would have to be made safe without the GIL first.
-  CIBW_SKIP: "cp3??t-*"
+  # No wheels for CPython 3.10 (end of life October 2026) or musllinux (Alpine): they were 58% of a
+  # release, and PyPI gives a project 10 GB. pip builds the sdist there. requires-python stays at
+  # 3.10, since pip enforces it for builds from source too, and CLiENT's environment is on 3.10.
+  CIBW_SKIP: "cp3??t-* cp310-* *-musllinux_*"
   # On Windows, auto adds 32-bit x86 wheels.
   CIBW_ARCHS_WINDOWS: auto64
   # Each wheel, installed in a fresh environment on every selected Python, computes the background
@@ -65,7 +68,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        # ubuntu-24.04-arm builds the Linux aarch64 wheels (manylinux and musllinux) natively.
+        # ubuntu-24.04-arm builds the Linux aarch64 wheels natively.
         # Free in CLASSpp_public; in CLASSpp, arm64 runners draw on the minutes like the others.
         os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
 

@@ -36,6 +36,9 @@ To install CLASS for use exclusively through the Python wrapper `classy`, use on
 ```
 pip install classy-community
 ```
+There are ready-made wheels for Python 3.11 and later on Linux (glibc, x86_64 and aarch64), macOS
+(Apple silicon) and Windows (x86_64). Elsewhere, including Python 3.10 and Alpine Linux, pip
+compiles the code, which needs a C++23 compiler (see Building).
 2. **Installation from GitHub:**
 ```
 pip install 'classy-community @ git+https://github.com/AarhusCosmology/CLASSpp_public.git'

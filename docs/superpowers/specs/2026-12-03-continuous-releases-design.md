@@ -1,5 +1,9 @@
 # Continuous releases: every version the nightly passes goes to PyPI
 
+**Update (2027-01-01):** no more wheels for musllinux and Python 3.10. A release goes from 18 wheels
+and 30.2 MiB to 8 wheels and 12.6 MiB. At the 14 releases of the first 29 days, the space left on
+PyPI (787 MiB used) lasts about 4 years instead of 21 months. Releases still follow the nightly.
+
 **Status (2026-12-03):** approved by Thomas, and built on the branch `ci/continuous-releases`.
 Thomas has added the PyPI publisher. The build departs from the text below in three places:
 
