@@ -556,13 +556,13 @@ int main() {
                 {},
                 5e-4,
                 2e-3,
-                {{"tmu", -6.127e-17},
-                 {"ty", 2.403e-17},
-                 {"emu", -1.430e-19},
-                 {"ey", 6.547e-20},
-                 {"mumu", 4.990e-24},
-                 {"muy", -1.956e-24},
-                 {"yy", 7.684e-25}}});
+                {{"tmu", -5.540e-17},
+                 {"ty", 2.255e-17},
+                 {"emu", -1.288e-19},
+                 {"ey", 6.109e-20},
+                 {"mumu", 4.079e-24},
+                 {"muy", -1.659e-24},
+                 {"yy", 6.764e-25}}});
   CheckSpectra({"decay with a lifetime",
                 {{"sd_only_exotic", "yes"}, {"decay", "1e-20"}, {"decay_lifetime", "1e10"}},
                 5e-4,
@@ -578,7 +578,7 @@ int main() {
                 {{"sd_f_NL", "1000"}},
                 5e-4,
                 1e-3,
-                {{"tmu", 4.716e-14}, {"ty", 7.254e-15}, {"emu", 3.112e-16}, {"ey", 4.106e-17}}});
+                {{"tmu", 4.700e-14}, {"ty", 6.891e-15}, {"emu", 3.102e-16}, {"ey", 3.953e-17}}});
   CheckSpectra({"curved", {{"Omega_k", "0.05"}}, 5e-4, 1., {}});
   CheckLocalPatch(3e4, 5e3, 5e-5);
   CheckLocalPatch(1.5e5, 1e4, 5e-5);

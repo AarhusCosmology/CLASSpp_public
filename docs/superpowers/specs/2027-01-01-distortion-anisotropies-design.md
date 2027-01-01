@@ -143,7 +143,8 @@ M_T + M_BK on Theta_0 y0 gains P/2 + M_B P - P M_B:
 In photon number this is 1/2 + 3 - (M_B)_mumu = 1.51 times the average production, so it agrees with the 5/2 [M]. The rows differ: that of
 mu has 3/2, and the rest of its change passes through the Y_k. So 5/2 on the whole production term is an approximation, and the last
 column of the table is the exact form. It matters for heat before
-z ~ 3e5 only. The authors argue for a coefficient of 1 (paper II, appendix C.3; paper IV, section 4) and have not seen ours [?]. Their check, a
+z ~ 3e5 only. The authors argued for a coefficient of 1 (paper II, appendix C.3; paper IV, section 4). Wayne Hu, Jens Chluba and David
+Zegeye (arXiv:2611.38173, November 2026) have since published the same correction as ours, T^5, 3/2 and the commutator, which we had found without knowing of it. It is in CosmoTherm, their public code. Their check, a
 uniform temperature shift without distortions, cannot see the difference: no photons are produced in it.
 
 **Line of sight.** mu and y are fits over the channels of the instrument, as in stage 1, so each is a sum over the amplitudes with fixed
@@ -178,8 +179,10 @@ its size, but T mu is off by factors of 0.3 to 1.5 [M]. Paper IV reports a facto
 for paper III's method does not have the high second peak of paper III's figure. The cause is not known [?].
 
 **The heat of the acoustic waves inside the horizon** is the same function of the local temperature as outside, a guess. Two others that agree with it outside:
-a function of the baryon density changes T mu by less than 1e-4 and T y by 2%; a function of the time of the dark matter, 3% and 17%, and yy by 43% [M]. So mu x T is
-safe, and y x T is not known better than that. y from after reionization is larger anyway. A second-order calculation would settle it.
+a function of the baryon density changes T mu by less than 1e-4 and T y by 2%; a function of the time of the dark matter, 3% and 17%, and yy by 43% [M]. But the mu x T of
+LambdaCDM is less certain than that. Most of it comes from the average y: a boosted y looks like mu = -29 y to PIXIE's channels, and a boosted mu like 1.5 mu. So it depends
+on the smallest wavenumber that dissipates, 19% for 0.06/Mpc instead of 0.12, and on the channels, 23% more for FOSSIL's [M, in review]. The mu x T from non-Gaussianity does not.
+And y x T is not known better than 17%. y from after reionization is larger anyway. A second-order calculation would settle it.
 
 **Length of the hierarchy.** The photons need only l_max_g = 12, because they change to the streaming approximation. The distortions are followed
 on while there is heat, and need more: with 12, T mu was 6% low at l = 400 for decays that go on. `sd_l_max` = 25 [M].
@@ -214,13 +217,13 @@ f_NL = -f_NL(WMAP) (arXiv:1610.08711, before eq. 20), and so does the figure of 
 Single-field inflation gives no observable mu x T of this kind (Cabass, Pajer & van der Woude, arXiv:1805.08775): `sd_f_NL` is the observable
 one, without the -5/12 (n_s - 1) of the consistency relation.
 
-**Against 2608.09457** (f_NL = 1000, figures digitised [M]): mu x T has the same zeros (l = 53, 385, ...) and 0.77 to 0.84 of the size. Most of it is the heat: theirs is
+**Against 2608.09457** (f_NL = 1000, figures digitised [M]): mu x T has the same zeros (l = 53, 385, ...) and 0.76 to 0.83 of the size. Most of it is the heat: theirs is
 1.19 times ours at z > 1e5, close to 6/5. They leave the polarisation out of the source, 9/2 Theta_2^2, but keep it in the
 transfer functions. With -1/2 Theta_2 (Theta_0^P + Theta_2^P) and tight coupling the source is 15/4 Theta_2^2, as in eq. 2 of arXiv:1610.08711. One standing wave
 loses 1.00 times the heat of the latter, and the former gives 1.20 times that [M, and in an independent review]. Near recombination the excess is less, 5% at z = 1100 [M, in review]. The rest, 5 to 8% at all l, is not explained [?]: not by
-the channels, the basis or the numerics [M, in review]. y x T: 0.79 to 0.89 at l >= 100, which depends on the smallest wavenumber that dissipates
-(`k_min_acc_diss` = 0.12/Mpc: 0.05 gives 14% more at l = 100, and no change of mu x T) [M, in review]; on large scales ours is smaller, by a factor of 2 to 5 at l = 2, as their own two figures
-differ (0.07 and 0.17 muK^2). That part is heat from around recombination, for which our average heat assumes tight coupling too. It waits for stage 3.
+the channels, the basis or the numerics [M, in review]. y x T: 0.77 to 0.85 at l >= 100, which depends on the smallest wavenumber that dissipates
+(`k_min_acc_diss` = 0.12/Mpc: 0.05 gives 12% more at l = 100, and no change of mu x T) [M, in review]; on large scales ours is smaller, by a factor of 2 to 5 at l = 2, as their own two figures
+differ (0.07 and 0.17 muK^2). That part is heat from around recombination, for which our average heat assumes tight coupling too. It would need stage 3 of the other design, which is not planned.
 
 **Left out:** the part of mumu, muy and yy from the random number of small waves in a region, and the average heat that goes as f_NL^2 (about 4e-8 f_NL^2 of the other: 4% for f_NL = 1000, and
 as much as the other for 5000).

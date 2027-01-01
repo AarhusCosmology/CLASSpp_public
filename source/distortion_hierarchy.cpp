@@ -262,9 +262,9 @@ DistortionHierarchy::DistortionHierarchy(FrequencyHierarchy basis,
     for (int i = 0; i < n; i++) {
       /* A patch that is hotter by Theta_0 follows the average equation at its own temperature:
          it scatters faster (theta_z), makes photons faster still (x_c goes as T^1/2), and its
-         spectrum is the boosted one. This is where we differ from arXiv:2602.14963, which takes
-         the double Compton emissivity as T^2 at fixed frequency where it is T^5: see the
-         design. */
+         spectrum is the boosted one. arXiv:2602.14963 takes the double Compton emissivity as
+         T^2 at fixed frequency where it is T^5; Hu, Chluba & Zegeye (arXiv:2611.38173) correct
+         that as we do here. */
       table_[row * n + i] = {.boosted = ((i == FrequencyHierarchy::index_G) ? 1. : 0.) + shift[i],
                              .thermal = thermal[i],
                              .thermal_shift = thermal[i] + 0.5 * (thermal[i] - compton[i]) +

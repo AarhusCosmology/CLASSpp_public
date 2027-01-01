@@ -212,6 +212,7 @@ std::vector<DistortionsModule::Heating> DistortionsModule::HeatingHistory(
 
   std::vector<Heating> history(z_size);
   std::vector<double> dissipation(z_size); /* d(1/k_D^2)/dln(1+z), without its sign */
+  std::vector<double> loading(z_size, 1.); /* (1+R)^(-1/2), see below */
   std::vector<double> inverse_kD2(z_size);
   std::vector<double> to_photons(z_size); /* share of the baryons' heat that the photons get */
   std::vector<double> scatters(z_size);   /* chance of a photon to scatter within a Hubble time */
@@ -267,6 +268,7 @@ std::vector<DistortionsModule::Heating> DistortionsModule::HeatingHistory(
     const double R       = 0.75 * all_species_.baryons().Rho(pvecback.data()) / rho_g;
     dissipation[index_z] = (1. + z) / (H * dkappa) * (16. / 15. + R * R / (1. + R)) /
                            (6. * (1. + R));
+    loading[index_z]     = 1. / sqrt(1. + R);
     inverse_kD2[index_z] = (index_z == 0)
                                ? dissipation[0] / 3.
                                : inverse_kD2[index_z - 1] +
@@ -293,7 +295,9 @@ std::vector<DistortionsModule::Heating> DistortionsModule::HeatingHistory(
 
   /* A mode that enters the horizon in radiation domination oscillates with the amplitude
      A = 1/(1 + 4/15 f_nu) of the curvature perturbation, where f_nu is the share of the
-     free-streaming radiation then (Chluba, Khatri & Sunyaev, arXiv:1202.0057). */
+     free-streaming radiation then (Chluba, Khatri & Sunyaev, arXiv:1202.0057). The amplitude falls
+     as (1+R)^(-1/4) while the baryons get heavier, R = 3 rho_b/(4 rho_g) (Hu & Sugiyama,
+     astro-ph/9407093), which class_public leaves out: its y is 8% higher, and its mu 0.4%. */
   const std::vector<double> early = background_module_->GetBackgroundAtZ(ppr->sd_z_max);
   double rho_nu                   = 0.;
   for (const auto& sp : all_species_) {
@@ -305,7 +309,8 @@ std::vector<DistortionsModule::Heating> DistortionsModule::HeatingHistory(
 
   const std::vector<double> power = AcousticPower(inverse_kD2);
   for (int index_z = 0; index_z < z_size; index_z++) {
-    history[index_z].acoustic = 4. * amplitude * amplitude * dissipation[index_z] * power[index_z];
+    history[index_z].acoustic = 4. * amplitude * amplitude * loading[index_z] *
+                                dissipation[index_z] * power[index_z];
   }
   return history;
 }
